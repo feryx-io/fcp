@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Boxes } from 'lucide-react'
+import { SignInMark } from '@/components/AppMark'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -186,7 +186,7 @@ export function LoginPage() {
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
           <div className="flex justify-center mb-4">
-            <Boxes className="h-12 w-12 text-primary" />
+            <SignInMark />
           </div>
           <CardTitle className="text-2xl">FCP Portal</CardTitle>
           <CardDescription>

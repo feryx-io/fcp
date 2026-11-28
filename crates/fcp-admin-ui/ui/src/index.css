@@ -42,6 +42,126 @@
     --input: 217.2 32.6% 17.5%;
     --ring: 224.3 76.3% 48%;
   }
+
+  /* Feryx: feryx.io's palette — charcoal, silver buttons, a peach accent.
+     Dark only; the `dark` class is set beside it, so `dark:` utilities
+     apply too. */
+  .feryx {
+    color-scheme: dark;
+    --background: 220 10.3% 5.7%; /* #0D0E10 */
+    --foreground: 220 12% 95.1%; /* #F1F2F4 */
+    --card: 216 11.6% 8.4%; /* #131518 */
+    --card-foreground: 220 12% 95.1%;
+    --primary: 22.9 84.8% 71.6%; /* #F4A879 */
+    --primary-foreground: 220 10.3% 5.7%;
+    --secondary: 240 4.8% 8.2%; /* #141416 */
+    --secondary-foreground: 0 0% 94.9%; /* #F2F2F2 */
+    --muted: 220 10.3% 11.4%; /* #1A1C20 */
+    --muted-foreground: 221.5 9.2% 72.4%; /* #B2B6BF */
+    --accent: 214.3 10.4% 13.1%; /* #1E2125 */
+    --accent-foreground: 220 12% 95.1%;
+    --destructive: 2.4 53.8% 36.5%; /* #8F2F2B */
+    --destructive-foreground: 220 12% 95.1%;
+    --border: 217.5 8.3% 18.8%; /* #2C2F34 */
+    --input: 240 4.9% 23.9%; /* #3A3A40 */
+    --ring: 22.9 84.8% 71.6%; /* #F4A879 */
+    --radius: 0.375rem;
+    --feryx-sans: 'Inter Variable', Inter, 'Segoe UI', system-ui, sans-serif;
+    --feryx-mono: 'IBM Plex Mono', Consolas, monospace;
+    /* The flow builder's canvas: the homepage's dotted grid. */
+    --xy-background-color-default: #0d0e10;
+    --xy-background-pattern-dots-color-default: #48484c;
+    --xy-node-background-color-default: #131518;
+    --xy-node-border-default: 1px solid #2c2f34;
+    --xy-edge-stroke-default: #9d8473;
+  }
+}
+
+/* What only Feryx shows (its emblem, its wordmark) and what it hides. */
+.feryx-only {
+  display: none;
+}
+.feryx .feryx-only {
+  display: block;
+}
+.feryx .not-feryx {
+  display: none;
+}
+
+/* Feryx's type, buttons and badges, on the hooks the components carry
+   (`btn-*`, `badge-*`) and nothing else, so the other themes are as they
+   were. */
+.feryx body {
+  font-family: var(--feryx-sans);
+}
+.feryx :is(h1, h2, h3) {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.feryx :is(code, kbd, samp, pre, .font-mono) {
+  font-family: var(--feryx-mono);
+}
+.feryx pre {
+  background: #15171b;
+  color: #d2d6dd;
+}
+.feryx :not(pre) > code {
+  background: #25282d;
+  border-radius: 3px;
+  padding: 0.1em 0.35em;
+}
+.feryx .btn-primary {
+  border: 0;
+  background: linear-gradient(135deg, #f2f2f2 0%, #bdbdc2 55%, #8c8c92 100%);
+  color: #0a0a0b;
+  font-weight: 600;
+}
+.feryx .btn-primary:hover {
+  background: linear-gradient(135deg, #f2f2f2 0%, #bdbdc2 55%, #8c8c92 100%);
+  filter: brightness(1.1);
+}
+.feryx :is(.btn-outline, .btn-secondary) {
+  border: 1px solid #3a3a40;
+  background: #141416;
+  color: #f2f2f2;
+}
+.feryx :is(.btn-outline, .btn-secondary):hover {
+  border-color: #f4a879;
+  background: #141416;
+  color: #f2f2f2;
+}
+.feryx .badge {
+  border-radius: 3px;
+  font-family: var(--feryx-mono);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.feryx :is(.badge-default, .badge-warning) {
+  border-color: #634938;
+  background: #251c18;
+  color: #ffc09b;
+}
+.feryx :is(.badge-secondary, .badge-success) {
+  border-color: #465859;
+  background: #1b2425;
+  color: #a9d3cd;
+}
+.feryx .badge-destructive {
+  border-color: #6b3532;
+  background: #2a1716;
+  color: #f2a39b;
+}
+.feryx .nav-active {
+  background: #1e2125;
+  color: #f1f2f4;
+  box-shadow: inset 2px 0 0 #f4a879;
+}
+.feryx .nav-active svg {
+  color: #f4a879;
+}
+.feryx .badge-outline {
+  border-color: #2c2f34;
+  color: #b2b6bf;
 }
 
 @layer base {

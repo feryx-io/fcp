@@ -12,7 +12,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import type { SipTraceMessage } from '@/api/endpoints'
-import { useThemeStore } from '@/stores/theme'
+import { colorMode, useThemeStore } from '@/stores/theme'
 
 interface SipLadderProps {
   messages: SipTraceMessage[]
@@ -440,7 +440,7 @@ function SipLadderInner({ messages, live }: SipLadderProps) {
           maxZoom={2}
           fitView
           fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
-          colorMode={theme}
+          colorMode={colorMode(theme)}
         >
           <Background gap={20} />
           <Controls showInteractive={false} />

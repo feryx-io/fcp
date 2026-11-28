@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import {
-  Archive, LayoutDashboard, Users, UsersRound, Phone, Boxes, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch,
+  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,8 @@ import {
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { useAuthStore } from '@/stores/auth'
 import { TenantContextPicker } from '@/components/TenantSelector'
-import { useThemeStore } from '@/stores/theme'
+import { AppMark } from '@/components/AppMark'
+import { nextTheme, themeLabel, useThemeStore, type Theme } from '@/stores/theme'
 import { useWebSocketStore } from '@/stores/websocket'
 import { ToastContainer } from '@/components/ToastContainer'
 import { CommandPalette } from '@/components/CommandPalette'
@@ -78,27 +79,12 @@ const navItems: NavItem[] = [
   { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System' },
 ]
 
-const themeIcon = (theme: string) => {
+const themeIcon = (theme: Theme) => {
   switch (theme) {
     case 'dark': return Sun
     case 'light': return Moon
+    case 'feryx': return Palette
     default: return Monitor
-  }
-}
-
-const nextTheme = (current: string): 'light' | 'dark' | 'system' => {
-  switch (current) {
-    case 'light': return 'dark'
-    case 'dark': return 'system'
-    default: return 'light'
-  }
-}
-
-const themeLabel = (theme: string) => {
-  switch (theme) {
-    case 'dark': return 'Dark'
-    case 'light': return 'Light'
-    default: return 'System'
   }
 }
 
@@ -180,7 +166,7 @@ export function AdminLayout() {
                         className={cn(
                           'flex items-center justify-center rounded-md p-2 my-1 transition-colors',
                           active
-                            ? 'bg-primary text-primary-foreground'
+                            ? 'nav-active bg-primary text-primary-foreground'
                             : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
                         )}
                       >
@@ -200,7 +186,7 @@ export function AdminLayout() {
                   className={cn(
                     'flex items-center gap-3 rounded-md px-3 py-2 my-1 text-sm font-medium transition-colors',
                     active
-                      ? 'bg-primary text-primary-foreground'
+                      ? 'nav-active bg-primary text-primary-foreground'
                       : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
                   )}
                 >
@@ -276,7 +262,7 @@ export function AdminLayout() {
           <div className="flex h-14 items-center border-b px-4">
             {!collapsed && (
               <Link to="/admin" className="flex items-center gap-2">
-                <Boxes className="h-6 w-6 text-primary" />
+                <AppMark className="h-6 w-6" />
                 <span className="text-lg font-bold">FCP Admin</span>
               </Link>
             )}
@@ -302,7 +288,7 @@ export function AdminLayout() {
         >
           <div className="flex h-14 items-center justify-between border-b px-4">
             <Link to="/admin" className="flex items-center gap-2">
-              <Boxes className="h-6 w-6 text-primary" />
+              <AppMark className="h-6 w-6" />
               <span className="text-lg font-bold">FCP Admin</span>
             </Link>
             <Button
