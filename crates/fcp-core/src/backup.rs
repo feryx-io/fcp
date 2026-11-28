@@ -400,6 +400,74 @@ pub fn daily_due(daily_at: &str, last: Option<SystemTime>, now: SystemTime) -> O
 /// before it is overdue (`docs/SCHEDULED_BACKUPS.md` §2).
 pub const OVERDUE_AFTER: std::time::Duration = std::time::Duration::from_secs(26 * 3600);
 
+/// How long after a cron schedule's time a destination may go without a
+/// good backup before it is overdue: the same two hours a daily backup has
+/// past its day.
+pub const CRON_GRACE: std::time::Duration = std::time::Duration::from_secs(2 * 3600);
+
+/// A schedule's cron expression read as five fields, `min hour dom month
+/// dow`, in UTC as `daily_at` is; seconds and years are refused.
+pub fn parse_cron(expr: &str) -> Result<croner::Cron, String> {
+    use croner::parser::{CronParser, Seconds, Year};
+    if expr.split_whitespace().count() != 5 {
+        return Err(format!(
+            "a cron expression has five fields (min hour dom month dow): {expr:?}"
+        ));
+    }
+    CronParser::builder()
+        .seconds(Seconds::Disallowed)
+        .year(Year::Disallowed)
+        .build()
+        .parse(expr)
+        .map_err(|e| format!("not a cron expression: {expr:?}: {e}"))
+}
+
+/// The first time `expr` names after `after` (UTC); `None` for an
+/// expression that does not parse or names no time to come.
+pub fn cron_next(expr: &str, after: SystemTime) -> Option<SystemTime> {
+    let cron = parse_cron(expr).ok()?;
+    let after: chrono::DateTime<chrono::Utc> = after.into();
+    cron.find_next_occurrence(&after, false)
+        .ok()
+        .map(Into::into)
+}
+
+/// When the schedule next runs after `now`: its cron expression's next
+/// time, else its daily time today or tomorrow; `None` with neither.
+pub fn schedule_next(schedule: &BackupSchedule, now: SystemTime) -> Option<SystemTime> {
+    use chrono::{NaiveTime, TimeZone, Utc};
+    if let Some(expr) = schedule.cron.as_deref().filter(|c| !c.trim().is_empty()) {
+        return cron_next(expr, now);
+    }
+    let time = NaiveTime::parse_from_str(schedule.daily_at.as_deref()?, "%H:%M").ok()?;
+    let now: chrono::DateTime<Utc> = now.into();
+    let today = Utc.from_utc_datetime(&now.date_naive().and_time(time));
+    let next = if today > now {
+        today
+    } else {
+        today + chrono::Duration::days(1)
+    };
+    Some(next.into())
+}
+
+/// Whether a scheduled run is due at `now`, by the schedule's cron
+/// expression when it has one, else its daily time: the schedule's next
+/// time after the last scheduled run has come (or there was none).
+/// `None` when nothing is scheduled or the schedule does not parse.
+pub fn schedule_due(
+    schedule: &BackupSchedule,
+    last: Option<SystemTime>,
+    now: SystemTime,
+) -> Option<bool> {
+    if let Some(expr) = schedule.cron.as_deref().filter(|c| !c.trim().is_empty()) {
+        return Some(match last {
+            None => true,
+            Some(last) => cron_next(expr, last)? <= now,
+        });
+    }
+    daily_due(schedule.daily_at.as_deref()?, last, now)
+}
+
 /// How often a destination's data is read back.
 pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
@@ -413,23 +481,32 @@ pub fn overdue(
     let scheduled = dest.schedule.daily_at.is_some() || dest.schedule.cron.is_some();
     overdue_from(
         dest.enabled && scheduled,
+        dest.schedule.cron.as_deref(),
         dest.created_at,
         last_success,
         now,
     )
 }
 
-/// [`overdue`], from what a status holds.
+/// [`overdue`], from what a status holds: on a cron schedule, overdue
+/// [`CRON_GRACE`] past its first time after the last good backup (or the
+/// destination's making); on a daily one, [`OVERDUE_AFTER`] after it.
 pub fn overdue_from(
     watched: bool,
+    cron: Option<&str>,
     created_at: SystemTime,
     last_success: Option<SystemTime>,
     now: SystemTime,
 ) -> bool {
-    watched
-        && now
-            .duration_since(last_success.unwrap_or(created_at))
-            .is_ok_and(|d| d > OVERDUE_AFTER)
+    if !watched {
+        return false;
+    }
+    let base = last_success.unwrap_or(created_at);
+    if let Some(expr) = cron.filter(|c| !c.trim().is_empty()) {
+        return cron_next(expr, base)
+            .is_some_and(|due| now.duration_since(due).is_ok_and(|late| late > CRON_GRACE));
+    }
+    now.duration_since(base).is_ok_and(|d| d > OVERDUE_AFTER)
 }
 
 /// A destination as a site's link reports it up (`docs/SCHEDULED_BACKUPS.md`
@@ -559,5 +636,86 @@ mod tests {
         // Run today at 02:00: done until tomorrow.
         assert_eq!(daily_due("02:00", Some(at(2, 0)), at(23, 0)), Some(false));
         assert_eq!(daily_due("25:00", None, at(2, 0)), None);
+    }
+
+    #[test]
+    fn a_cron_schedule_is_due_at_its_times_and_overdue_past_them() {
+        let at = |d: u32, h: u32, m: u32| -> SystemTime {
+            Utc.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap().into()
+        };
+        // Sundays (the 29th) at 03:30.
+        let weekly = BackupSchedule {
+            daily_at: Some("02:00".into()),
+            cron: Some("30 3 * * 0".into()),
+        };
+        // The cron expression wins over the daily time.
+        assert_eq!(schedule_due(&weekly, None, at(27, 9, 0)), Some(true));
+        let ran = at(22, 3, 30); // the Sunday before
+        assert_eq!(schedule_due(&weekly, Some(ran), at(28, 2, 0)), Some(false));
+        assert_eq!(schedule_due(&weekly, Some(ran), at(29, 3, 29)), Some(false));
+        assert_eq!(schedule_due(&weekly, Some(ran), at(29, 3, 30)), Some(true));
+        assert_eq!(
+            schedule_due(&weekly, Some(at(29, 3, 30)), at(30, 12, 0)),
+            Some(false)
+        );
+        // Without one, the daily time as before; nothing set, nothing due.
+        let daily = BackupSchedule {
+            daily_at: Some("02:00".into()),
+            cron: None,
+        };
+        assert_eq!(
+            schedule_due(&daily, Some(at(26, 2, 0)), at(27, 2, 0)),
+            Some(true)
+        );
+        let none = BackupSchedule {
+            daily_at: None,
+            cron: None,
+        };
+        assert_eq!(schedule_due(&none, None, at(27, 2, 0)), None);
+
+        // Overdue two hours past the first time after the last good backup:
+        // a week's wait is not overdue, a missed Sunday is.
+        let cron = Some("30 3 * * 0");
+        assert!(!overdue_from(
+            true,
+            cron,
+            at(1, 0, 0),
+            Some(ran),
+            at(28, 12, 0)
+        ));
+        assert!(!overdue_from(
+            true,
+            cron,
+            at(1, 0, 0),
+            Some(ran),
+            at(29, 5, 30)
+        ));
+        assert!(overdue_from(
+            true,
+            cron,
+            at(1, 0, 0),
+            Some(ran),
+            at(29, 5, 31)
+        ));
+        assert!(!overdue_from(
+            false,
+            cron,
+            at(1, 0, 0),
+            Some(ran),
+            at(30, 0, 0)
+        ));
+
+        // What the page shows as next.
+        assert_eq!(schedule_next(&weekly, at(27, 9, 0)), Some(at(29, 3, 30)));
+        assert_eq!(schedule_next(&daily, at(27, 9, 0)), Some(at(28, 2, 0)));
+        assert_eq!(schedule_next(&daily, at(27, 1, 0)), Some(at(27, 2, 0)));
+        assert_eq!(schedule_next(&none, at(27, 1, 0)), None);
+
+        // Five fields, no seconds or years.
+        assert!(parse_cron("0 2 * * *").is_ok());
+        assert!(parse_cron("0 0 2 * * *").is_err());
+        assert!(parse_cron("0 2 * *").is_err());
+        assert!(parse_cron("61 2 * * *").is_err());
+        assert!(parse_cron("every night").is_err());
     }
 }
