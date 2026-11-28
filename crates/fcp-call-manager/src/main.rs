@@ -1899,6 +1899,8 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
+        .auth_blocks(fcp_sip::auth_block::control)
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))
