@@ -458,9 +458,11 @@ async fn the_shipped_stack_carries_a_call() {
         "every record is this call manager's: {records:?}"
     );
     // The prompt uploaded through the admin, opened at its row's path by
-    // every node that plays prompts. Made when fresh; after an upgrade from
-    // a release that kept uploads in the admin's /tmp (before v0.25.679) it
-    // is uploaded again; restored, it must be there from the backup.
+    // every node that plays prompts. Made when fresh, on the previous
+    // release's compose project, which may keep uploads in the admin's /tmp
+    // (before v0.25.679): checked once this release runs. After the upgrade
+    // it is uploaded again if that lost it; restored, it must be there from
+    // the backup.
     let path = admin
         .prompt_audio(&tenant, mode != Mode::Restored)
         .await
@@ -485,6 +487,9 @@ async fn the_shipped_stack_carries_a_call() {
             .expect("audio after the upload");
     }
     for reader in PROMPT_READERS {
+        if mode == Mode::Fresh {
+            break;
+        }
         assert!(
             opened_by(reader, &path),
             "{reader} cannot open the prompt the admin wrote at {path} ({})",
