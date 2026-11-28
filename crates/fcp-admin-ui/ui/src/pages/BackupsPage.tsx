@@ -318,6 +318,7 @@ interface Draft {
   has_secret: boolean
   password: string
   time_of_day: string
+  cron: string
   daily: string
   weekly: string
   monthly: string
@@ -329,7 +330,7 @@ const empty: Draft = {
   name: '', type: 'sftp', host: '', port: '22', user: '', path: '', private_key: '', has_private_key: false,
   endpoint: '', bucket: '', region: '', prefix: '', access_key_id: '', secret_access_key: '', has_secret: false,
   url: '', username: '', rest_password: '', has_rest_password: false, remote: '', rclone_config: '', has_config: false,
-  password: '', time_of_day: '02:00', daily: '7', weekly: '4', monthly: '12', include_key: false, enabled: true,
+  password: '', time_of_day: '02:00', cron: '', daily: '7', weekly: '4', monthly: '12', include_key: false, enabled: true,
 }
 
 const draftOf = (d: BackupDestination): Draft => {
@@ -350,6 +351,7 @@ const draftOf = (d: BackupDestination): Draft => {
             ? { url: t.url, username: t.username ?? '', has_rest_password: t.has_password }
             : { remote: t.remote, has_config: t.has_config }),
     time_of_day: d.schedule.time_of_day ?? '',
+    cron: d.schedule.cron ?? '',
     daily: String(d.keep.daily), weekly: String(d.keep.weekly), monthly: String(d.keep.monthly),
     include_key: d.include_key,
     enabled: d.enabled,
@@ -369,7 +371,7 @@ const requestOf = (d: Draft): BackupDestinationRequest => ({
           ? { type: 'rest', url: d.url, username: d.username || null, password: d.rest_password || null }
           : { type: 'rclone', remote: d.remote, config: d.rclone_config || null },
   password: d.password || null,
-  schedule: { time_of_day: d.time_of_day || null },
+  schedule: { time_of_day: d.time_of_day || null, cron: d.cron.trim() || null },
   keep: { daily: Number(d.daily) || 0, weekly: Number(d.weekly) || 0, monthly: Number(d.monthly) || 0 },
   include_key: d.include_key,
   enabled: d.enabled,
@@ -526,10 +528,20 @@ function DestinationDialog({ draft, setDraft, onSaved }: {
               <Input id="dest-password" type="password" autoComplete="new-password" value={draft.password}
                 placeholder={draft.id ? 'Kept' : 'Leave empty to have one made'} onChange={(e) => set({ password: e.target.value })} />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="dest-cron">Cron schedule (UTC, optional)</Label>
+              <Input id="dest-cron" className="font-mono" placeholder="30 3 * * 0" value={draft.cron}
+                onChange={(e) => set({ cron: e.target.value })} />
+              <p className="text-xs text-muted-foreground">
+                Five fields, minute hour day-of-month month day-of-week. When set it runs in place of the daily time:
+                <span className="font-mono"> 30 3 * * 0</span> is Sundays at 03:30.
+              </p>
+            </div>
             <div className="grid gap-2 sm:grid-cols-4">
               <div className="space-y-1">
                 <Label htmlFor="dest-time">Daily at (UTC)</Label>
-                <Input id="dest-time" placeholder="02:00" value={draft.time_of_day} onChange={(e) => set({ time_of_day: e.target.value })} />
+                <Input id="dest-time" placeholder="02:00" value={draft.time_of_day} disabled={draft.cron.trim() !== ''}
+                  onChange={(e) => set({ time_of_day: e.target.value })} />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="dest-daily">Keep daily</Label>
@@ -736,7 +748,10 @@ function TenantBackupsView() {
         <CardHeader>
           <CardTitle>Schedule</CardTitle>
           <CardDescription>
-            {s?.times_of_day.length ? `Daily at ${s.times_of_day.join(', ')} UTC.` : 'No scheduled backups.'}{' '}
+            {s?.times_of_day.length
+              ? `Daily at ${s.times_of_day.join(', ')} UTC.`
+              : s?.next_backup_at ? 'On a schedule.' : 'No scheduled backups.'}{' '}
+            {s?.next_backup_at ? `The next is due ${formatDateTime(s.next_backup_at)}.` : ''}{' '}
             {s?.last_good_backup_at ? `The last good backup finished ${formatDateTime(s.last_good_backup_at)}.` : 'No backup has finished yet.'}
           </CardDescription>
         </CardHeader>
@@ -875,7 +890,16 @@ function PlatformBackups() {
                         {d.overdue && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
                       </TableCell>
                       <TableCell className="font-mono text-xs">{d.repository}</TableCell>
-                      <TableCell>{d.schedule.time_of_day ? `Daily at ${d.schedule.time_of_day} UTC` : 'By hand'}</TableCell>
+                      <TableCell>
+                        <div>
+                          {d.schedule.cron
+                            ? <span className="font-mono text-xs">{d.schedule.cron}</span>
+                            : d.schedule.time_of_day ? `Daily at ${d.schedule.time_of_day} UTC` : 'By hand'}
+                        </div>
+                        {d.schedule.next_at && (
+                          <div className="text-xs text-muted-foreground">Next {new Date(d.schedule.next_at).toLocaleString()}</div>
+                        )}
+                      </TableCell>
                       <TableCell>{d.keep.daily} daily, {d.keep.weekly} weekly, {d.keep.monthly} monthly</TableCell>
                       <TableCell>
                         <div className="flex flex-col gap-1">

@@ -15,7 +15,10 @@
 //! `FCP_LIVE_CA`), one calls the other and a tone is heard through the
 //! container's media path, the admin's node list has the call manager
 //! with its release and no skew, and the call's record reaches the
-//! database through the job worker. Skipped, with a notice, when
+//! database through the job worker. A prompt uploaded through the admin
+//! is a file every node that plays prompts opens at the path its row
+//! names (the shared `prompts` volume), and it comes back with a restore.
+//! Skipped, with a notice, when
 //! `FCP_LIVE_STACK` is unset, so `cargo test --all-targets` never waits
 //! on a stack.
 
@@ -33,6 +36,16 @@ const PASSWORD: &str = "Alice-lives-2026!";
 const A_WHILE: Duration = Duration::from_secs(20);
 /// The compose call manager's node id.
 const CALL_MANAGER_NODE: &str = "cm-docker-01";
+
+/// The prompt the live test uploads, and the containers that must open it:
+/// the admin writes it into the `prompts` volume, and these play prompts.
+const PROMPT: &str = "live_prompt";
+const PROMPT_READERS: [&str; 4] = [
+    "fcp-call-manager",
+    "fcp-ivr",
+    "fcp-voicemail",
+    "fcp-conference",
+];
 
 /// Every service the compose file runs by default, by the health URL the
 /// testkit read from it.
@@ -96,6 +109,85 @@ impl Admin {
             code,
             serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)),
         )
+    }
+
+    /// The live prompt's file as its row names it: made and uploaded when
+    /// `upload`, found otherwise; `None` when the row has no audio.
+    async fn prompt_audio(&self, tenant: &str, upload: bool) -> Option<String> {
+        let (code, listed) = self
+            .call("GET", "/api/v1/prompts?limit=200", Some(tenant), None)
+            .await;
+        assert_eq!(code, 200, "{listed}");
+        let found = listed["data"]
+            .as_array()
+            .and_then(|list| list.iter().find(|p| p["name"] == PROMPT))
+            .cloned();
+        let prompt = match found {
+            Some(p) => p,
+            None if upload => {
+                let body =
+                    format!(r#"{{"name":"{PROMPT}","language":"en-US","source_type":"file"}}"#);
+                let (code, made) = self
+                    .call("POST", "/api/v1/prompts", Some(tenant), Some(&body))
+                    .await;
+                assert!(code == 200 || code == 201, "{made}");
+                made
+            }
+            None => panic!("the live prompt is gone: {listed}"),
+        };
+        let id = prompt["id"].as_str().expect("the prompt's id").to_string();
+        if upload && prompt["has_audio"] != true {
+            self.upload_audio(tenant, &id).await;
+        }
+        let (code, now) = self
+            .call("GET", &format!("/api/v1/prompts/{id}"), Some(tenant), None)
+            .await;
+        assert_eq!(code, 200, "{now}");
+        now["audio_path"].as_str().map(String::from)
+    }
+
+    /// A second of 8 kHz silence as the prompt's audio, by multipart.
+    async fn upload_audio(&self, tenant: &str, id: &str) {
+        let samples = 8000u32;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples * 2).to_le_bytes());
+        wav.resize(wav.len() + (samples * 2) as usize, 0);
+        let boundary = "fcp-live-boundary";
+        let mut body = format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"audio\"; filename=\"live.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+        )
+        .into_bytes();
+        body.extend_from_slice(&wav);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let res = reqwest::Client::new()
+            .post(loopback(8080, &format!("/api/v1/prompts/{id}/audio")))
+            .bearer_auth(&self.token)
+            .header("x-fcp-tenant-id", tenant)
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()
+            .await
+            .expect("upload the prompt's audio");
+        let code = res.status();
+        assert!(
+            code.is_success(),
+            "upload: {code} {}",
+            res.text().await.unwrap_or_default()
+        );
     }
 
     /// The live tenant's id: made in a fresh stack, found in any other.
@@ -365,10 +457,58 @@ async fn the_shipped_stack_carries_a_call() {
         records.iter().all(|r| r["node_id"] == CALL_MANAGER_NODE),
         "every record is this call manager's: {records:?}"
     );
+    // The prompt uploaded through the admin, opened at its row's path by
+    // every node that plays prompts. Made when fresh, on the previous
+    // release's compose project, which may keep uploads in the admin's /tmp
+    // (before v0.25.681): checked once this release runs. After the upgrade
+    // it is uploaded again if that lost it; restored, it must be there from
+    // the backup.
+    let path = admin
+        .prompt_audio(&tenant, mode != Mode::Restored)
+        .await
+        .unwrap_or_else(|| panic!("the live prompt has no audio ({})", mode.name()));
+    let mut path = path;
+    if mode == Mode::Upgraded && !opened_by("fcp-call-manager", &path) {
+        eprintln!("the live prompt's file did not survive the upgrade (kept in /tmp before); uploading it again");
+        let (code, listed) = admin
+            .call("GET", "/api/v1/prompts?limit=200", Some(&tenant), None)
+            .await;
+        assert_eq!(code, 200, "{listed}");
+        let id = listed["data"]
+            .as_array()
+            .and_then(|l| l.iter().find(|p| p["name"] == PROMPT))
+            .and_then(|p| p["id"].as_str())
+            .expect("the live prompt")
+            .to_string();
+        admin.upload_audio(&tenant, &id).await;
+        path = admin
+            .prompt_audio(&tenant, false)
+            .await
+            .expect("audio after the upload");
+    }
+    for reader in PROMPT_READERS {
+        if mode == Mode::Fresh {
+            break;
+        }
+        assert!(
+            opened_by(reader, &path),
+            "{reader} cannot open the prompt the admin wrote at {path} ({})",
+            mode.name()
+        );
+    }
+
     println!(
         "live stack ({}): {} on the node list, {} call record(s), release {version}",
         mode.name(),
         CALL_MANAGER_NODE,
         records.len()
     );
+}
+
+/// Whether `container` holds a non-empty file at `path`.
+fn opened_by(container: &str, path: &str) -> bool {
+    std::process::Command::new("docker")
+        .args(["exec", container, "test", "-s", path])
+        .status()
+        .is_ok_and(|s| s.success())
 }

@@ -55,12 +55,20 @@ test('a platform administrator sets up an off-site destination', async ({ page, 
   await page.getByRole('button', { name: 'Edit Off site' }).click()
   await expect(dialog.getByLabel('Private key')).toHaveValue('')
   await dialog.getByLabel('Name').fill('Off site, Ohio')
+  // Weekly by a cron expression, in place of the daily time.
+  await dialog.getByLabel('Cron schedule (UTC, optional)').fill('30 3 * * 0')
+  await expect(dialog.getByLabel('Daily at (UTC)')).toBeDisabled()
   await dialog.getByRole('button', { name: 'Save destination' }).click()
   await expect(dialog).toBeHidden()
   const after = await (await api.get('/api/v1/system/backups/destinations')).json()
   const dest = (after.data ?? after)[0]
   expect(dest.name).toBe('Off site, Ohio')
   expect(dest.target.has_private_key).toBe(true)
+  expect(dest.schedule.cron).toBe('30 3 * * 0')
+  expect(new Date(dest.schedule.next_at).getUTCDay()).toBe(0)
+  const weekly = page.getByRole('row', { name: /Off site, Ohio sftp:/ })
+  await expect(weekly).toContainText('30 3 * * 0')
+  await expect(weekly).toContainText('Next ')
 
   // B3a: its snapshots, and one made a download. The backup service is not
   // run under this test, so its three answers are stood in for here.
