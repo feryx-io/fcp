@@ -217,4 +217,67 @@ impl SignInSecurityStore for PostgresStorage {
             .await?;
         Ok(done.rows_affected())
     }
+
+    async fn replace_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()> {
+        let mut tx = self.writes().begin().await?;
+        sqlx::query("DELETE FROM sip_source_rules")
+            .execute(&mut *tx)
+            .await?;
+        for rule in rules {
+            sqlx::query(
+                "INSERT INTO sip_source_rules (id, network, action, note, created_by, created_at, expires_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(rule.id)
+            .bind(rule.rule.network.to_string())
+            .bind(match rule.rule.action {
+                RuleAction::Allow => "allow",
+                RuleAction::Deny => "deny",
+            })
+            .bind(&rule.note)
+            .bind(&rule.created_by)
+            .bind(at(rule.created_at))
+            .bind(rule.rule.expires_at.map(at))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn blocks_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, String, BlockRecord)>> {
+        let rows = sqlx::query(
+            "SELECT ship_seq, stream_id, source, node_id, blocked_at, until, failures, usernames, realm
+               FROM sip_auth_blocks
+              WHERE site_id IS NULL AND ship_seq > $1
+              ORDER BY ship_seq LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit as i64)
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let source: String = row.try_get("source")?;
+                let failures: i32 = row.try_get("failures")?;
+                Ok((
+                    row.try_get("ship_seq")?,
+                    row.try_get("stream_id")?,
+                    BlockRecord {
+                        source: source.parse()?,
+                        node: row.try_get("node_id")?,
+                        failures: failures.max(0) as u32,
+                        usernames: row.try_get("usernames")?,
+                        realm: row.try_get("realm")?,
+                        at: secs(row.try_get("blocked_at")?),
+                        until: secs(row.try_get("until")?),
+                    },
+                ))
+            })
+            .collect()
+    }
 }

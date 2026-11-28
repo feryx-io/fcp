@@ -51,8 +51,21 @@ pub fn spawn(state: ApiState, redis: RedisStorage, publisher: Arc<dyn fcp_events
         }
         let mut tick = tokio::time::interval(RECORD_EVERY);
         let mut rounds: u64 = 0;
+        let mut handed = held(&state).await;
         loop {
             tick.tick().await;
+            // Changed in the database by another admin, or at a site by
+            // its link from the cloud (S4): handed to the nodes again.
+            let now = held(&state).await;
+            if now.is_some() && now != handed {
+                match fcp_api_core::v1::sign_in_security::publish_all(&state).await {
+                    Ok(()) => {
+                        info!("Sign-in security: changed settings or rules handed to every node");
+                        handed = now;
+                    }
+                    Err(e) => warn!(error = ?e, "Sign-in security: a change was not handed out"),
+                }
+            }
             if let Err(e) = record(&state, &redis, publisher.as_ref()).await {
                 warn!(error = %e, "Sign-in security: blocks not recorded this round");
             }
@@ -113,6 +126,14 @@ async fn record(
         );
     }
     Ok(())
+}
+
+/// The stored settings and rules, to notice a change by.
+async fn held(state: &ApiState) -> Option<String> {
+    let store = state.storage.as_ref()?.sign_in_security_store()?;
+    let settings = store.get_sign_in_security().await.ok()?;
+    let rules = store.list_source_rules().await.ok()?;
+    serde_json::to_string(&(settings, rules)).ok()
 }
 
 async fn sweep(state: &ApiState) {
