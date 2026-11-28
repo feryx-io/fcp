@@ -460,7 +460,7 @@ async fn the_shipped_stack_carries_a_call() {
     // The prompt uploaded through the admin, opened at its row's path by
     // every node that plays prompts. Made when fresh, on the previous
     // release's compose project, which may keep uploads in the admin's /tmp
-    // (before v0.25.679): checked once this release runs. After the upgrade
+    // (before v0.25.681): checked once this release runs. After the upgrade
     // it is uploaded again if that lost it; restored, it must be there from
     // the backup.
     let path = admin

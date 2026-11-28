@@ -15479,6 +15479,16 @@ export interface components {
         ScheduleView: {
             /** @description A daily backup at `HH:MM`, UTC; unset, none is scheduled. */
             time_of_day?: string | null;
+            /**
+             * @description A cron expression, five fields (`min hour dom month dow`) in UTC,
+             *     run in place of `time_of_day` when set.
+             */
+            cron?: string | null;
+            /**
+             * @description When the next scheduled backup is due (RFC 3339); unset when none
+             *     is scheduled. Ignored in a request.
+             */
+            next_at?: string | null;
         };
         SealRequest: {
             /** @description The credential to seal, in plaintext. */
@@ -16454,6 +16464,11 @@ export interface components {
         TenantBackups: {
             /** @description When the platform backs up each day, `HH:MM` UTC. */
             times_of_day: string[];
+            /**
+             * @description When the next scheduled backup of any destination is due (RFC 3339),
+             *     whether by a daily time or a cron expression; unset with none.
+             */
+            next_backup_at?: string | null;
             /** @description When the last good backup finished, RFC 3339. */
             last_good_backup_at?: string | null;
             /** @description Whether lost files can be put back here now. */

@@ -468,7 +468,7 @@ Changes that need something of a configuration the operator keeps:
     mailbox or its owner's name changes. Until then callers hear the
     standard greeting.
 
-- **v0.25.679: prompts in their own volume.** The compose admin kept
+- **v0.25.681: prompts in their own volume.** The compose admin kept
   uploaded and spoken prompts in its container's `/tmp`, where no node
   that plays them could open them and an upgrade lost them; it now writes
   them to the `prompts` volume at `/app/data/prompts`, which the call
