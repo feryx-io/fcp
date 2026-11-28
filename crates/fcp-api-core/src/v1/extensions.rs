@@ -288,11 +288,26 @@ pub async fn create_extension(
 
     extension.set_enabled(req.enabled);
 
-    // Store the extension
-    storage
-        .put_extension(extension.clone())
+    // A number something else answers is refused, never replaced
+    // (docs/LOCATION_DIAL_PLANS.md L0); the insert refuses one taken
+    // between the check and the write.
+    crate::v1::numbers::ensure_free(
+        storage,
+        &tenant.0,
+        std::slice::from_ref(&extension.number),
+        crate::v1::numbers::Owner::NewExtension,
+    )
+    .await?;
+    let made = storage
+        .insert_extension(extension.clone())
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to create extension: {}", e)))?;
+    if !made {
+        return Err(ApiError::Conflict(format!(
+            "{} is an extension already",
+            extension.number
+        )));
+    }
 
     // Publish ConfigChanged event for cache invalidation
     let _ = state

@@ -466,6 +466,16 @@ Changes that need something of a configuration the operator keeps:
     mailbox or its owner's name changes. Until then callers hear the
     standard greeting.
 
+- **v0.25.684: a number is refused, not replaced, and hunt groups have a
+  tenant** (`docs/LOCATION_DIAL_PLANS.md` L0). `POST /extensions` with a
+  number that is already an extension used to replace that extension
+  silently; it is now refused (409), as is any number a parking lot, a
+  queue, a meeting room or a user's own extension already answers, each
+  checked against the others. A node's `[pbx.hunt_groups."<n>"]` gains
+  `tenant` (`tenant-<uuid>`); a group without one is the default tenant's,
+  and another tenant's caller dialing its number no longer reaches it —
+  set `tenant` on a group meant for any other.
+
 ### 5.5 Proved
 
 - `crates/fcp-storage-postgres/tests/upgrade.rs`: this release opens an
