@@ -95,6 +95,11 @@ pub struct SiteHeartbeat {
     /// database; empty from an older link or a site with none.
     #[serde(default)]
     pub backups: Vec<crate::backup::BackupStatus>,
+    /// The site's database: its size and largest tables, read hourly
+    /// (`docs/STORAGE_MONITORING.md` T5). Its disks come up with its
+    /// services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<crate::service_health::DatabaseSize>,
 }
 
 /// The site's registrations as its link last saw them.
@@ -424,6 +429,7 @@ mod tests {
             services: Vec::new(),
             parked: Vec::new(),
             backups: Vec::new(),
+            storage: None,
         });
         let groups = site.versions();
         assert_eq!(groups["0.25.268"], vec!["cm-1", "cm-2"]);

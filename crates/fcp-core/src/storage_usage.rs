@@ -59,6 +59,15 @@ pub trait StorageUsageStore: Send + Sync {
         -> anyhow::Result<Vec<Unsized>>;
     /// The size of one, once someone could see it.
     async fn set_file_size(&self, table: &str, id: &str, bytes: u64) -> anyhow::Result<()>;
+
+    /// The database's size and largest tables (T5: a site's link sends
+    /// its own up); `None` where the store cannot tell.
+    async fn database_size(
+        &self,
+        _largest: usize,
+    ) -> anyhow::Result<Option<crate::service_health::DatabaseSize>> {
+        Ok(None)
+    }
 }
 
 /// Fill the sizes of the files this process can see; how many.

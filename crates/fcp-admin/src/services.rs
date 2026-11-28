@@ -435,6 +435,7 @@ where
             get(get_storage_levels).put(put_storage_levels),
         )
         .route("/system/storage/database", get(storage_database))
+        .route("/system/storage/sites", get(storage_sites))
         .layer(Extension(state))
 }
 
@@ -668,7 +669,8 @@ async fn forget_service(
     storage_disks,
     get_storage_levels,
     put_storage_levels,
-    storage_database
+    storage_database,
+    storage_sites
 ))]
 pub struct ServicesDoc;
 
@@ -1314,4 +1316,59 @@ async fn storage_database(
             .collect(),
         growth_bytes_per_day,
     }))
+}
+
+/// A site's database, as its link last said (T5).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SiteDatabaseView {
+    pub site_id: String,
+    pub site_name: String,
+    pub tenant_id: String,
+    /// When the site measured it, RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+    pub tables: Vec<fcp_core::service_health::TableSize>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/sites",
+    tag = "storage",
+    operation_id = "storage_sites",
+    params(PageQuery),
+    responses(
+        (status = 200, description = "Each site's database, as its link last said", body = Page<SiteDatabaseView>),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn storage_sites(
+    Extension(state): Extension<ServicesApiState>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Page<SiteDatabaseView>>, ApiError> {
+    use fcp_core::SiteStore;
+    let sites = state
+        .storage
+        .list_all_sites()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to read sites: {e}")))?;
+    let list: Vec<SiteDatabaseView> = sites
+        .into_iter()
+        .filter_map(|s| {
+            let db = s.last_heartbeat.as_ref()?.storage.clone()?;
+            Some(SiteDatabaseView {
+                site_id: s.id.to_string(),
+                site_name: s.name.clone(),
+                tenant_id: s.tenant_id.to_string(),
+                at: fcp_api_core::time::format_system_time(at(db.at)),
+                size_bytes: db.size_bytes,
+                tables: db.tables,
+            })
+        })
+        .collect();
+    Ok(Json(fcp_api_core::page::paginate(
+        list,
+        &page,
+        Order::Ascending,
+        |v| v.site_id.clone(),
+    )?))
 }

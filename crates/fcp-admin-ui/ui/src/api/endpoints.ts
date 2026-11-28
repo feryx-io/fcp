@@ -1,7 +1,7 @@
 import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
-  DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels,
+  DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -1623,5 +1623,6 @@ export const storage = {
   putLevels: (body: StorageLevels) => apiClient.put<StorageLevels>('/system/storage/levels', body),
   database: () => apiClient.get<DatabaseView>('/system/storage/database'),
   tenants: () => apiClient.getAll<TenantStorageView>('/system/storage/tenants'),
+  sites: () => apiClient.getAll<SiteDatabaseView>('/system/storage/sites'),
   own: () => apiClient.get<OwnStorageView>('/storage'),
 }
