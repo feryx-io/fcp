@@ -4264,3 +4264,127 @@ async fn zero_rings_the_callers_locations_operator_else_the_tenants() {
     }
     stack.finish().await;
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L2: numbering by location. Head office and
+/// the branch each have a 101. Alone, 101 rings the caller's own location's;
+/// 8 and a site code ring the other's, shown with where the caller is; a
+/// caller placed nowhere must dial the site code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_location_has_its_own_101_reached_across_by_site_code() {
+    use fcp_core::dial_plan::{DialPlanStore, LocationDialPlan, Numbering, TenantDialPlan};
+    use fcp_core::storage::{ExtensionStore, SiteLocationStore};
+    let stack = stack_or_skip!();
+    let tenant = stack.seed.tenant_id;
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let carol = stack.seed.user("carol", "carol-pw", "1003").await;
+    let dave = stack.seed.user("dave", "dave-pw", "1004").await;
+    let storage = stack.seed.storage();
+    let mut places = Vec::new();
+    for (name, code) in [("Head office", "23"), ("Branch", "4")] {
+        let loc = fcp_core::SiteLocation::new(name.to_string(), tenant);
+        storage.put_location(loc.clone()).await.unwrap();
+        storage
+            .put_location_dial_plan(
+                &tenant,
+                &loc.id,
+                &LocationDialPlan {
+                    site_code: Some(code.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        places.push(loc.id);
+    }
+    let (hq, branch) = (places[0], places[1]);
+    // Alice and Bob at head office, Carol at the branch; Dave nowhere.
+    for (user, place) in [(&alice, hq), (&bob, hq), (&carol, branch)] {
+        let mut ext = storage
+            .get_extension_by_number(&tenant, &user.extension)
+            .await
+            .unwrap()
+            .unwrap();
+        ext.location_id = Some(place);
+        storage.put_extension(ext).await.unwrap();
+    }
+    // Bob is head office's 101, Carol the branch's.
+    for (user, place) in [(&bob, hq), (&carol, branch)] {
+        let target = storage
+            .get_extension_by_number(&tenant, &user.extension)
+            .await
+            .unwrap()
+            .unwrap()
+            .target;
+        let mut ext = fcp_core::Extension::new("101".into(), target, tenant).unwrap();
+        ext.location_id = Some(place);
+        assert!(
+            storage.insert_extension(ext).await.unwrap(),
+            "a 101 at each"
+        );
+    }
+    storage
+        .put_tenant_dial_plan(
+            &tenant,
+            &TenantDialPlan {
+                numbering: Numbering::Location,
+                site_prefix: Some("8".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let phones = [
+        stack.phone(&alice).await,
+        stack.phone(&bob).await,
+        stack.phone(&carol).await,
+        stack.phone(&dave).await,
+    ];
+    for p in &phones {
+        assert_eq!(p.register().await.unwrap(), 200);
+    }
+    let [alice_phone, bob_phone, carol_phone, dave_phone] = phones;
+
+    // (caller, dialed, who rings, who must not, what they see)
+    for (caller, dialed, rings, quiet, shows) in [
+        (&alice_phone, "101", &bob_phone, &carol_phone, None),
+        (
+            &alice_phone,
+            "84101",
+            &carol_phone,
+            &bob_phone,
+            Some("(Head office)"),
+        ),
+        (&dave_phone, "823101", &bob_phone, &carol_phone, None),
+    ] {
+        let call = caller.call(dialed).await.unwrap();
+        let incoming = rings
+            .incoming(SOON)
+            .await
+            .unwrap_or_else(|| panic!("{dialed} rings its location's 101"));
+        if let Some(shows) = shows {
+            let from = incoming.header("From").unwrap_or_default();
+            assert!(
+                from.contains(shows),
+                "the caller is shown with their location: {from}"
+            );
+        }
+        let answered = incoming.answer().await.unwrap();
+        call.answered(SOON).await.unwrap();
+        assert!(
+            quiet
+                .incoming(std::time::Duration::from_millis(300))
+                .await
+                .is_none(),
+            "only one 101 rings for {dialed}"
+        );
+        assert_eq!(call.hangup().await.unwrap(), 200);
+        assert!(answered.ended(SOON).await);
+    }
+
+    // Placed nowhere, 101 alone is no one's.
+    let call = dave_phone.call("101").await.unwrap();
+    assert_eq!(call.failed(SOON).await, Some(404));
+    stack.finish().await;
+}

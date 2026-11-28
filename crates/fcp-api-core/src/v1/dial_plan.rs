@@ -11,7 +11,7 @@ use fcp_core::dial_plan::{
     DialPlanStep, DialPlanStore, LocationDialPlan, Numbering, OperatorFrom, TenantDialPlan,
 };
 use fcp_core::permissions::Permission;
-use fcp_core::storage::SiteLocationStore;
+use fcp_core::storage::{ExtensionStore, SiteLocationStore};
 use fcp_core::{CallTarget, LocationId, TenantId};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -186,11 +186,87 @@ pub async fn put(
         default_extension_length: req.default_extension_length,
     };
     plan.validate().map_err(ApiError::BadRequest)?;
+    check_switch(&state, &tenant.0, &plan).await?;
     store(&state)?
         .put_tenant_dial_plan(&tenant.0, &plan)
         .await
         .map_err(internal)?;
     Ok(Json(tenant_view(plan)))
+}
+
+/// The mode switch (`docs/LOCATION_DIAL_PLANS.md` L2): to `location`,
+/// every location needs a site code, and no extension may start with the
+/// site prefix; to `tenant`, no number may be at two locations. Each
+/// refusal lists what is in the way.
+async fn check_switch(
+    state: &ApiState,
+    tenant: &TenantId,
+    plan: &TenantDialPlan,
+) -> Result<(), ApiError> {
+    let storage = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("No storage".into()))?;
+    let extensions = storage
+        .list_extensions(tenant)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    match plan.numbering {
+        Numbering::Location => {
+            let plans = store(state)?
+                .list_location_dial_plans(tenant)
+                .await
+                .map_err(internal)?;
+            let mut missing = Vec::new();
+            for loc in storage
+                .list_locations(tenant)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?
+            {
+                let coded = plans
+                    .iter()
+                    .any(|(id, p)| *id == loc.id && p.site_code.is_some());
+                if !coded {
+                    missing.push(loc.name);
+                }
+            }
+            if !missing.is_empty() {
+                return Err(ApiError::Conflict(format!(
+                    "Every location needs a site code first; these have none: {}",
+                    missing.join(", ")
+                )));
+            }
+            let prefix = plan.site_prefix.as_deref().unwrap_or_default();
+            let clashing: Vec<_> = extensions
+                .iter()
+                .filter(|e| e.number.starts_with(prefix))
+                .map(|e| e.number.clone())
+                .collect();
+            if !clashing.is_empty() {
+                return Err(ApiError::Conflict(format!(
+                    "These extensions start with the site prefix {prefix}: {}",
+                    clashing.join(", ")
+                )));
+            }
+        }
+        Numbering::Tenant => {
+            let mut seen = std::collections::HashSet::new();
+            let mut twice: Vec<String> = extensions
+                .iter()
+                .filter(|e| !seen.insert(e.number.as_str()))
+                .map(|e| e.number.clone())
+                .collect();
+            twice.sort();
+            twice.dedup();
+            if !twice.is_empty() {
+                return Err(ApiError::Conflict(format!(
+                    "These numbers are at more than one location; renumber them first: {}",
+                    twice.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn location_of(
@@ -245,6 +321,15 @@ pub async fn put_location(
     };
     plan.validate().map_err(ApiError::BadRequest)?;
     let store = store(&state)?;
+    let tenant_plan = store
+        .get_tenant_dial_plan(&tenant.0)
+        .await
+        .map_err(internal)?;
+    if tenant_plan.numbering == Numbering::Location && plan.site_code.is_none() {
+        return Err(ApiError::BadRequest(
+            "site_code: numbering by location needs one for every location".into(),
+        ));
+    }
     // A site code is the tenant's: no other location's, and none a prefix
     // of another (so 8 23 101 is never also 8 2 3101).
     if let Some(code) = &plan.site_code {
@@ -283,8 +368,11 @@ pub struct PreviewQuery {
 /// What a string reaches by the dial plan.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct DialPlanPreview {
-    /// `operator`, `outside`, or `unchanged` (the call path decides as
-    /// before: an extension, a number, a feature code…).
+    /// `operator`, `outside`, `extension` (numbering by location: the
+    /// extension found, by site code or at the caller's location),
+    /// `nothing` (numbering by location: no such extension where it was
+    /// looked for), or `unchanged` (the call path decides as before: an
+    /// extension, a number, a feature code…).
     pub reaches: String,
     /// The operator's target, or the outside number.
     pub target: Option<String>,
@@ -317,16 +405,17 @@ pub async fn preview(
         .get_tenant_dial_plan(&tenant.0)
         .await
         .map_err(internal)?;
-    let location = match q.from_location.as_deref().filter(|s| !s.is_empty()) {
-        Some(id) => {
-            let id = location_of(&state, &tenant.0, id).await?;
-            Some(
-                store
-                    .get_location_dial_plan(&tenant.0, &id)
-                    .await
-                    .map_err(internal)?,
-            )
-        }
+    let from = match q.from_location.as_deref().filter(|s| !s.is_empty()) {
+        Some(id) => Some(location_of(&state, &tenant.0, id).await?),
+        None => None,
+    };
+    let location = match &from {
+        Some(id) => Some(
+            store
+                .get_location_dial_plan(&tenant.0, id)
+                .await
+                .map_err(internal)?,
+        ),
         None => None,
     };
     let dial = q.dial.trim();
@@ -347,6 +436,9 @@ pub async fn preview(
                 target: Some(number),
                 why: "the location's outside prefix is stripped and the rest goes out".into(),
             },
+            DialPlanStep::Unchanged if plan.numbering == Numbering::Location => {
+                by_location_preview(&state, &tenant.0, &plan, from.as_ref(), dial).await?
+            }
             DialPlanStep::Unchanged => DialPlanPreview {
                 reaches: "unchanged".into(),
                 target: None,
@@ -355,6 +447,91 @@ pub async fn preview(
             },
         },
     ))
+}
+
+/// The preview in `location` numbering: a site code and an extension, the
+/// caller's location's extension, else the tenant's own.
+async fn by_location_preview(
+    state: &ApiState,
+    tenant: &TenantId,
+    plan: &TenantDialPlan,
+    from: Option<&LocationId>,
+    dial: &str,
+) -> Result<DialPlanPreview, ApiError> {
+    let storage = state.storage.as_ref().expect("store implies storage");
+    let plans = store(state)?
+        .list_location_dial_plans(tenant)
+        .await
+        .map_err(internal)?;
+    let name_of = |id: LocationId| async move {
+        storage
+            .get_location(&id)
+            .await
+            .ok()
+            .flatten()
+            .map(|l| l.name)
+            .unwrap_or_else(|| id.to_string())
+    };
+    let found = |ext: &fcp_core::Extension| match &ext.target {
+        fcp_core::ExtensionTarget::User(id) => format!("user:{id}"),
+        other => format!("{other:?}"),
+    };
+    if let Some((other, ext)) = fcp_core::dial_plan::by_site_code(dial, plan, &plans) {
+        let row = storage
+            .get_extension_at(tenant, Some(&other), ext)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .filter(|r| r.location_id == Some(other));
+        let name = name_of(other).await;
+        return Ok(match row {
+            Some(row) => DialPlanPreview {
+                reaches: "extension".into(),
+                target: Some(found(&row)),
+                why: format!("the site code reaches {name}, and {ext} is its extension"),
+            },
+            None => DialPlanPreview {
+                reaches: "nothing".into(),
+                target: None,
+                why: format!("the site code reaches {name}, which has no extension {ext}"),
+            },
+        });
+    }
+    match storage
+        .get_extension_at(tenant, from, dial)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+    {
+        Some(row) => Ok(DialPlanPreview {
+            reaches: "extension".into(),
+            target: Some(found(&row)),
+            why: match row.location_id {
+                Some(id) => format!("{dial} is an extension at {}", name_of(id).await),
+                None => format!("{dial} is the tenant's own extension, dialable from anywhere"),
+            },
+        }),
+        None => {
+            let elsewhere = storage
+                .get_extension_by_number(tenant, dial)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?
+                .is_some_and(|e| e.location_id.is_some());
+            Ok(if elsewhere {
+                DialPlanPreview {
+                    reaches: "nothing".into(),
+                    target: None,
+                    why: format!(
+                        "{dial} is another location's extension: dial its site code first"
+                    ),
+                }
+            } else {
+                DialPlanPreview {
+                    reaches: "unchanged".into(),
+                    target: None,
+                    why: "no extension here: a number or a feature code decides".into(),
+                }
+            })
+        }
+    }
 }
 
 /// The length a new extension at `location` (or none) must have, if any.

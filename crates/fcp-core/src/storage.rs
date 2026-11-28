@@ -2036,6 +2036,19 @@ pub trait ExtensionStore: Send + Sync {
         number: &str,
     ) -> Result<Option<crate::Extension>>;
 
+    /// An extension as a caller at `location` reaches it
+    /// (`docs/LOCATION_DIAL_PLANS.md` L2): the location's own, else one with
+    /// no location (the tenant's). With none, only the tenant's.
+    async fn get_extension_at(
+        &self,
+        tenant_id: &crate::TenantId,
+        location: Option<&crate::LocationId>,
+        number: &str,
+    ) -> Result<Option<crate::Extension>> {
+        let _ = location;
+        self.get_extension_by_number(tenant_id, number).await
+    }
+
     /// List all extensions for a tenant
     async fn list_extensions(&self, tenant_id: &crate::TenantId) -> Result<Vec<crate::Extension>>;
 
@@ -5045,6 +5058,17 @@ impl ExtensionStore for DynStorage {
 
     async fn put_extension(&self, extension: crate::Extension) -> Result<()> {
         self.extension_store.put_extension(extension).await
+    }
+
+    async fn get_extension_at(
+        &self,
+        tenant_id: &crate::TenantId,
+        location: Option<&crate::LocationId>,
+        number: &str,
+    ) -> Result<Option<crate::Extension>> {
+        self.extension_store
+            .get_extension_at(tenant_id, location, number)
+            .await
     }
 
     async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {

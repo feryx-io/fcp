@@ -31576,7 +31576,7 @@
         "properties": {
           "reaches": {
             "type": "string",
-            "description": "`operator`, `outside`, or `unchanged` (the call path decides as\nbefore: an extension, a number, a feature code…)."
+            "description": "`operator`, `outside`, `extension` (numbering by location: the\nextension found, by site code or at the caller's location),\n`nothing` (numbering by location: no such extension where it was\nlooked for), or `unchanged` (the call path decides as before: an\nextension, a number, a feature code…)."
           },
           "target": {
             "type": [

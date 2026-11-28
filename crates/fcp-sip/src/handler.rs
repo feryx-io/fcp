@@ -14647,21 +14647,20 @@ impl SipMessageHandler {
     ) -> Option<Result<()>> {
         let store = self.storage.as_ref()?.dial_plan_store()?.clone();
         let dialed = user_of_uri(&request.start_line().uri().to_string())?;
-        // Only what a dial plan can act on: 0, or an outside number behind
-        // a prefix, longer than any extension. Every other call costs no
-        // read here.
-        if !dialed.chars().all(|c| c.is_ascii_digit())
-            || (dialed != "0" && dialed.len() <= self.b2bua_config.max_extension_digits as usize)
+        if !dialed.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let plan = self.tenant_dial_plan(&tenant_id).await?;
+        let by_location = plan.numbering == fcp_core::dial_plan::Numbering::Location;
+        // Only what a dial plan can act on: 0, an outside number behind a
+        // prefix (longer than any extension), or — numbering by location —
+        // any extension. Every other call costs no further read here.
+        if !by_location
+            && dialed != "0"
+            && dialed.len() <= self.b2bua_config.max_extension_digits as usize
         {
             return None;
         }
-        let plan = match store.get_tenant_dial_plan(&tenant_id).await {
-            Ok(plan) => plan,
-            Err(e) => {
-                warn!(call_id = %call_id, error = %e, "The tenant's dial plan could not be read");
-                return None;
-            }
-        };
         let caller = extract_from_uri(request)
             .ok()
             .and_then(|u| u.user().map(str::to_string));
@@ -14673,9 +14672,9 @@ impl SipMessageHandler {
             Some(id) => store.get_location_dial_plan(&tenant_id, id).await.ok(),
             None => None,
         };
+        let a_leg = Arc::new(handle.clone());
         let step = fcp_core::dial_plan::resolve(&dialed, &plan, location_plan.as_ref());
         let (target, reason) = match step {
-            fcp_core::dial_plan::DialPlanStep::Unchanged => return None,
             fcp_core::dial_plan::DialPlanStep::Operator { target, from } => {
                 info!(call_id = %call_id, ?target, ?from, "0: the operator");
                 (target, "operator")
@@ -14686,8 +14685,20 @@ impl SipMessageHandler {
                 info!(call_id = %call_id, number = %number, "An outside call past the location's prefix");
                 (fcp_core::CallTarget::Number(number), "outside_prefix")
             }
+            fcp_core::dial_plan::DialPlanStep::Unchanged if by_location => {
+                return Box::pin(self.dial_by_location(
+                    request,
+                    &a_leg,
+                    call_id,
+                    &tenant_id,
+                    &plan,
+                    location.as_ref(),
+                    &dialed,
+                ))
+                .await;
+            }
+            fcp_core::dial_plan::DialPlanStep::Unchanged => return None,
         };
-        let a_leg = Arc::new(handle.clone());
         self.apply_treatment(
             request,
             &a_leg,
@@ -14698,6 +14709,180 @@ impl SipMessageHandler {
         )
         .await;
         Some(Ok(()))
+    }
+
+    /// The tenant's dial plan, read at most every 15 s per tenant.
+    async fn tenant_dial_plan(
+        &self,
+        tenant: &fcp_core::TenantId,
+    ) -> Option<fcp_core::dial_plan::TenantDialPlan> {
+        static PLANS: std::sync::LazyLock<
+            dashmap::DashMap<
+                fcp_core::TenantId,
+                (std::time::Instant, fcp_core::dial_plan::TenantDialPlan),
+            >,
+        > = std::sync::LazyLock::new(dashmap::DashMap::new);
+        if let Some(held) = PLANS.get(tenant) {
+            if held.0.elapsed() < Duration::from_secs(15) {
+                return Some(held.1.clone());
+            }
+        }
+        let store = self.storage.as_ref()?.dial_plan_store()?;
+        match store.get_tenant_dial_plan(tenant).await {
+            Ok(plan) => {
+                PLANS.insert(*tenant, (std::time::Instant::now(), plan.clone()));
+                Some(plan)
+            }
+            Err(e) => {
+                warn!(tenant = %tenant, error = %e, "The tenant's dial plan could not be read");
+                None
+            }
+        }
+    }
+
+    /// Numbering by location (`docs/LOCATION_DIAL_PLANS.md` L2): a site
+    /// code and an extension reach that location's; a short number the
+    /// caller's location's, else the tenant's own; another location's
+    /// number alone is not reached. `None` when the dial plan leaves the
+    /// string to the rest of the call path.
+    #[allow(clippy::too_many_arguments)]
+    async fn dial_by_location(
+        &self,
+        request: &sip_core::Request,
+        a_leg: &Arc<ServerTransactionHandle>,
+        call_id: &fcp_b2bua_core::CallId,
+        tenant: &fcp_core::TenantId,
+        plan: &fcp_core::dial_plan::TenantDialPlan,
+        location: Option<&fcp_core::LocationId>,
+        dialed: &str,
+    ) -> Option<Result<()>> {
+        let storage = self.storage.as_ref()?;
+        let store = storage.dial_plan_store()?;
+        // Another location by its site code.
+        let plans = store
+            .list_location_dial_plans(tenant)
+            .await
+            .unwrap_or_default();
+        if let Some((other, ext)) = fcp_core::dial_plan::by_site_code(dialed, plan, &plans) {
+            return match storage.get_extension_at(tenant, Some(&other), ext).await {
+                Ok(Some(row)) if row.location_id == Some(other) => {
+                    info!(call_id = %call_id, location = %other, extension = %ext, "A site code and an extension");
+                    self.ring_extension(request, a_leg, call_id, &row, dialed, location)
+                        .await
+                }
+                _ => {
+                    let response = self.create_simple_response(request, 404, "Not Found");
+                    a_leg.send_final(response).await;
+                    let _ = self.call_manager.terminate_call_with(
+                        call_id,
+                        fcp_cdr::TerminationReason::Failed {
+                            status: Some(404),
+                            detail: format!("No extension {ext} at that location"),
+                        },
+                    );
+                    Some(Ok(()))
+                }
+            };
+        }
+        if dialed.len() > self.b2bua_config.max_extension_digits as usize {
+            return None;
+        }
+        match storage.get_extension_at(tenant, location, dialed).await {
+            Ok(Some(row)) => {
+                self.ring_extension(request, a_leg, call_id, &row, dialed, location)
+                    .await
+            }
+            Ok(None) => {
+                // Only at another location: not this caller's to dial
+                // without its site code.
+                let elsewhere = storage
+                    .get_extension_by_number(tenant, dialed)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|e| e.location_id.is_some());
+                if !elsewhere {
+                    return None;
+                }
+                info!(call_id = %call_id, extension = %dialed, "An extension of another location, dialed without its site code");
+                let response = self.create_simple_response(request, 404, "Not Found");
+                a_leg.send_final(response).await;
+                let _ = self.call_manager.terminate_call_with(
+                    call_id,
+                    fcp_cdr::TerminationReason::Failed {
+                        status: Some(404),
+                        detail: "An extension of another location: dial its site code".into(),
+                    },
+                );
+                Some(Ok(()))
+            }
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "The extension could not be read");
+                None
+            }
+        }
+    }
+
+    /// Ring what a location's extension names, by a name no other location
+    /// shares: its user's SIP name, or its number.
+    async fn ring_extension(
+        &self,
+        request: &sip_core::Request,
+        a_leg: &Arc<ServerTransactionHandle>,
+        call_id: &fcp_b2bua_core::CallId,
+        row: &fcp_core::Extension,
+        dialed: &str,
+        caller_location: Option<&fcp_core::LocationId>,
+    ) -> Option<Result<()>> {
+        let storage = self.storage.as_ref()?;
+        let destination = match &row.target {
+            fcp_core::ExtensionTarget::User(id) => storage
+                .get_user_by_id(id)
+                .await
+                .ok()
+                .flatten()
+                .map(|u| u.sip_name().to_string()),
+            fcp_core::ExtensionTarget::PhoneNumber(id) => storage
+                .get_phone_number(id)
+                .await
+                .ok()
+                .flatten()
+                .map(|n| n.e164.to_string()),
+            _ => None,
+        }?;
+        let _ = self.call_manager.update_call(call_id, |c| {
+            if c.original_callee.is_none() {
+                c.original_callee = Some(dialed.to_string());
+            }
+        });
+        // A caller from another location is shown with where they are
+        // (docs/LOCATION_DIAL_PLANS.md §2, identity follows the extension).
+        let elsewhere = match (caller_location, row.location_id.as_ref()) {
+            (Some(from), Some(to)) if from != to => Some(*from),
+            _ => None,
+        };
+        let shown;
+        let request = match elsewhere {
+            Some(from) => {
+                match fcp_core::storage::SiteLocationStore::get_location(storage.as_ref(), &from)
+                    .await
+                    .ok()
+                    .flatten()
+                {
+                    Some(place) => {
+                        let name = extract_from_display_name(request).unwrap_or_default();
+                        shown = with_from_display(request, &format!("{name} ({})", place.name));
+                        &shown
+                    }
+                    None => request,
+                }
+            }
+            None => request,
+        };
+        Some(
+            self.route_cfna(request, a_leg, *call_id, &destination, Some(dialed), None)
+                .await,
+        )
     }
 
     /// The line key a phone is rung with for the call (`X-FCP-Line`): only
@@ -21408,6 +21593,32 @@ fn normalize_from_uri(uri: sip_core::SipUri) -> sip_core::SipUri {
 
     // Return original if normalization failed
     uri
+}
+
+/// A copy of `request` whose From shows `display`, its URI and tag kept.
+fn with_from_display(request: &sip_core::Request, display: &str) -> sip_core::Request {
+    let mut copy = request.clone();
+    let Some(from) = sip_parse::header(request.headers(), "From").map(|f| f.to_string()) else {
+        return copy;
+    };
+    let rest = match from.find('<') {
+        Some(at) => from[at..].to_string(),
+        None => {
+            let (uri, params) = from.split_once(';').unwrap_or((from.as_str(), ""));
+            if params.is_empty() {
+                format!("<{}>", uri.trim())
+            } else {
+                format!("<{}>;{params}", uri.trim())
+            }
+        }
+    };
+    let quoted = display.replace(['"', '\\'], "");
+    copy.headers_mut().remove("From");
+    let _ = copy.headers_mut().push(
+        SmolStr::new("From"),
+        SmolStr::new(format!("\"{quoted}\" {rest}")),
+    );
+    copy
 }
 
 /// Helper to extract display name from From header.

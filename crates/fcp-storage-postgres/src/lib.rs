@@ -4016,13 +4016,41 @@ impl ExtensionStore for PostgresStorage {
             "SELECT id, number, target_type, target_id, tenant_id, description, location_id, enabled,
                     created_at, updated_at
              FROM extensions
-             WHERE tenant_id = $1 AND number = $2",
+             WHERE tenant_id = $1 AND number = $2
+             ORDER BY location_id IS NOT NULL, created_at
+             LIMIT 1",
         )
         .bind(tenant_id.to_string())
         .bind(number)
         .fetch_optional(self.reads())
         .await?;
 
+        match row {
+            Some(row) => Ok(Some(row_to_extension(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn get_extension_at(
+        &self,
+        tenant_id: &TenantId,
+        location: Option<&fcp_core::LocationId>,
+        number: &str,
+    ) -> Result<Option<Extension>> {
+        let row = sqlx::query(
+            "SELECT id, number, target_type, target_id, tenant_id, description, location_id, enabled,
+                    created_at, updated_at
+             FROM extensions
+             WHERE tenant_id = $1 AND number = $2
+               AND (location_id = $3 OR location_id IS NULL)
+             ORDER BY location_id IS NULL
+             LIMIT 1",
+        )
+        .bind(tenant_id.to_string())
+        .bind(number)
+        .bind(location.map(|l| l.to_string()))
+        .fetch_optional(self.reads())
+        .await?;
         match row {
             Some(row) => Ok(Some(row_to_extension(row)?)),
             None => Ok(None),
@@ -4068,7 +4096,8 @@ impl ExtensionStore for PostgresStorage {
                 created_at, updated_at
              )
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT(tenant_id, number) DO UPDATE SET
+             ON CONFLICT(id) DO UPDATE SET
+                 number = EXCLUDED.number,
                  target_type = EXCLUDED.target_type,
                  target_id = EXCLUDED.target_id,
                  description = EXCLUDED.description,
@@ -4112,7 +4141,7 @@ impl ExtensionStore for PostgresStorage {
                 created_at, updated_at
              )
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT(tenant_id, number) DO NOTHING",
+             ON CONFLICT(tenant_id, (COALESCE(location_id, '')), number) DO NOTHING",
         )
         .bind(&id)
         .bind(&extension.number)

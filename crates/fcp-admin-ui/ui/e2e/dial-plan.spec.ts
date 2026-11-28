@@ -49,3 +49,35 @@ test('a location gets its own operator and outside prefix', async ({ page, api }
   })
   expect(back.status()).toBe(200)
 })
+
+test('numbering by location needs a site code everywhere, then dials across by it', async ({ page, api }) => {
+  // A tenant of its own, so the default tenant's numbering is left alone.
+  const made = await api.post('/api/v1/tenants', { data: { name: `Dial ${Date.now()}` } })
+  expect(made.status(), await made.text()).toBe(201)
+  const tenant = (await made.json()).id as string
+  const headers = { 'x-fcp-tenant-id': tenant }
+  const hq = await (await api.post('/api/v1/locations', { headers, data: { name: 'HQ' } })).json()
+  await signIn(page, admin())
+  await settled(page)
+  await pickTenant(page, api, tenant)
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Dial Plan' }).click()
+  await settled(page)
+
+  await page.getByLabel('Numbering').click()
+  await page.getByRole('option', { name: 'By location, with site codes' }).click()
+  await page.getByLabel('Site prefix').fill('8')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText(/HQ/).filter({ hasText: 'site code' })).toBeVisible()
+
+  await page.getByLabel('HQ site code').fill('23')
+  await page.getByRole('button', { name: 'Save HQ' }).click()
+  await settled(page)
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Saved.')).toBeVisible()
+
+  await page.getByLabel('Dialed').fill('823101')
+  await page.getByRole('button', { name: 'Try' }).click()
+  await expect(page.getByText(/site code reaches HQ/)).toBeVisible()
+  expect(hq.id).toBeTruthy()
+})
+

@@ -9847,8 +9847,11 @@ export interface components {
         /** @description What a string reaches by the dial plan. */
         DialPlanPreview: {
             /**
-             * @description `operator`, `outside`, or `unchanged` (the call path decides as
-             *     before: an extension, a number, a feature code…).
+             * @description `operator`, `outside`, `extension` (numbering by location: the
+             *     extension found, by site code or at the caller's location),
+             *     `nothing` (numbering by location: no such extension where it was
+             *     looked for), or `unchanged` (the call path decides as before: an
+             *     extension, a number, a feature code…).
              */
             reaches: string;
             /** @description The operator's target, or the outside number. */

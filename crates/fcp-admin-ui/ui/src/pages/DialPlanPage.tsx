@@ -21,11 +21,21 @@ const str = (v: string) => (v.trim() === '' ? null : v.trim())
 
 function TenantCard({ plan }: { plan: TenantDialPlanView }) {
   const queryClient = useQueryClient()
+  const [numbering, setNumbering] = useState(plan.numbering || 'tenant')
+  const [prefix, setPrefix] = useState(plan.site_prefix ?? '')
   const [operator, setOperator] = useState(plan.operator ?? '')
   const [length, setLength] = useState(plan.default_extension_length?.toString() ?? '')
   const [note, setNote] = useState<string | null>(null)
+  useEffect(() => {
+    setNumbering(plan.numbering || 'tenant')
+    setPrefix(plan.site_prefix ?? '')
+    setOperator(plan.operator ?? '')
+    setLength(plan.default_extension_length?.toString() ?? '')
+  }, [plan])
   const save = useMutation({
-    mutationFn: () => dialPlan.put({ ...plan, operator: str(operator), default_extension_length: num(length) }),
+    mutationFn: () => dialPlan.put({
+      numbering, site_prefix: str(prefix), operator: str(operator), default_extension_length: num(length),
+    }),
     onSuccess: () => { setNote('Saved.'); queryClient.invalidateQueries({ queryKey: ['dial-plan'] }) },
     onError: (e) => setNote((e as Error).message),
   })
@@ -33,10 +43,29 @@ function TenantCard({ plan }: { plan: TenantDialPlanView }) {
     <Card>
       <CardHeader>
         <CardTitle>The tenant</CardTitle>
-        <CardDescription>Extensions are unique across the tenant. 0 rings a location's operator, else this one.</CardDescription>
+        <CardDescription>
+          {numbering === 'location'
+            ? "Each location numbers its own extensions; another location is dialed by the site prefix, its site code and the extension."
+            : 'Extensions are unique across the tenant.'}{' '}
+          0 rings a location's operator, else this one.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="dp-numbering">Numbering</Label>
+            <Select value={numbering} onValueChange={setNumbering}>
+              <SelectTrigger id="dp-numbering"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tenant">Unique across the tenant</SelectItem>
+                <SelectItem value="location">By location, with site codes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="dp-prefix">Site prefix</Label>
+            <Input id="dp-prefix" inputMode="numeric" placeholder={numbering === 'location' ? 'e.g. 8' : 'Only by location'} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+          </div>
           <div className="space-y-1">
             <Label htmlFor="dp-operator">Operator</Label>
             <Input id="dp-operator" className="font-mono" placeholder="queue:reception or ext:100" value={operator} onChange={(e) => setOperator(e.target.value)} />
@@ -64,6 +93,14 @@ function LocationRow({ id, name, plan }: { id: string; name: string; plan: Locat
     outside: plan.outside_prefix ?? '',
   })
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setD({
+      length: plan.extension_length?.toString() ?? '',
+      operator: plan.operator ?? '',
+      site: plan.site_code ?? '',
+      outside: plan.outside_prefix ?? '',
+    })
+  }, [plan])
   const save = useMutation({
     mutationFn: () => dialPlan.putLocation(id, {
       extension_length: num(d.length), operator: str(d.operator), site_code: str(d.site), outside_prefix: str(d.outside),
@@ -128,8 +165,6 @@ function TryCard({ locations }: { locations: { location_id: string; name: string
 
 export function DialPlanPage() {
   const plans = useQuery({ queryKey: ['dial-plan'], queryFn: dialPlan.get })
-  const [key, setKey] = useState(0)
-  useEffect(() => { if (plans.data) setKey((k) => k + 1) }, [plans.data])
   const d = plans.data
   return (
     <div className="space-y-6">
@@ -140,7 +175,7 @@ export function DialPlanPage() {
       <TenantScope what="the dial plan">
         {d && (
           <>
-            <TenantCard key={`t${key}`} plan={d.tenant} />
+            <TenantCard plan={d.tenant} />
             <Card>
               <CardHeader>
                 <CardTitle>Locations</CardTitle>
@@ -158,7 +193,7 @@ export function DialPlanPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {d.locations.map((l) => <LocationRow key={`${l.location_id}${key}`} id={l.location_id} name={l.name} plan={l.plan} />)}
+                      {d.locations.map((l) => <LocationRow key={l.location_id} id={l.location_id} name={l.name} plan={l.plan} />)}
                     </TableBody>
                   </Table>
                 )}

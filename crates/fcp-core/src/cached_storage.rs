@@ -409,6 +409,17 @@ impl ExtensionStore for CachedExtensionStore {
         self.inner.list_extensions(tenant_id).await
     }
 
+    async fn get_extension_at(
+        &self,
+        tenant_id: &crate::TenantId,
+        location: Option<&crate::LocationId>,
+        number: &str,
+    ) -> Result<Option<crate::Extension>> {
+        self.inner
+            .get_extension_at(tenant_id, location, number)
+            .await
+    }
+
     async fn put_extension(&self, extension: crate::Extension) -> Result<()> {
         self.inner.put_extension(extension).await?;
         // Evict all — we don't know the old number if it changed
