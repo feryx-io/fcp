@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Voicemail, PhoneForwarded, Users, Settings, LogOut,
-  Moon, Sun, Monitor, Menu, X, Boxes, Key, Smartphone, Contact,
+  Moon, Sun, Monitor, Menu, X, Key, Smartphone, Contact, Palette,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,8 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useAuthStore } from '@/stores/auth'
-import { useThemeStore } from '@/stores/theme'
+import { AppMark } from '@/components/AppMark'
+import { nextTheme, themeLabel, useThemeStore, type Theme } from '@/stores/theme'
 import { me } from '@/api/endpoints'
 
 interface NavItem {
@@ -31,27 +32,12 @@ const navItems: NavItem[] = [
   { label: 'Settings', href: '/user/settings', icon: Settings },
 ]
 
-const themeIcon = (theme: string) => {
+const themeIcon = (theme: Theme) => {
   switch (theme) {
     case 'dark': return Sun
     case 'light': return Moon
+    case 'feryx': return Palette
     default: return Monitor
-  }
-}
-
-const nextTheme = (current: string): 'light' | 'dark' | 'system' => {
-  switch (current) {
-    case 'light': return 'dark'
-    case 'dark': return 'system'
-    default: return 'light'
-  }
-}
-
-const themeLabel = (theme: string) => {
-  switch (theme) {
-    case 'dark': return 'Dark'
-    case 'light': return 'Light'
-    default: return 'System'
   }
 }
 
@@ -103,7 +89,7 @@ export function UserLayout() {
               className={cn(
                 'flex items-center gap-3 rounded-md px-3 py-2 my-1 text-sm font-medium transition-colors',
                 active
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'nav-active bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
               )}
             >
@@ -150,7 +136,7 @@ export function UserLayout() {
         <aside className="hidden md:flex w-64 flex-col border-r bg-card">
           <div className="flex h-14 items-center border-b px-4">
             <Link to="/user" className="flex items-center gap-2">
-              <Boxes className="h-6 w-6 text-primary" />
+              <AppMark className="h-6 w-6" />
               <span className="text-lg font-bold">FCP Portal</span>
             </Link>
           </div>
@@ -166,7 +152,7 @@ export function UserLayout() {
         >
           <div className="flex h-14 items-center justify-between border-b px-4">
             <Link to="/user" className="flex items-center gap-2">
-              <Boxes className="h-6 w-6 text-primary" />
+              <AppMark className="h-6 w-6" />
               <span className="text-lg font-bold">FCP Portal</span>
             </Link>
             <Button

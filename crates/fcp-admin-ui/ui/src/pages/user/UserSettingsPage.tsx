@@ -12,10 +12,10 @@ import {
 import {
   Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { Moon, Sun, Monitor, Camera, Trash2 } from 'lucide-react'
+import { Moon, Sun, Monitor, Palette, Camera, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
-import { useThemeStore } from '@/stores/theme'
+import { THEMES, themeLabel, useThemeStore } from '@/stores/theme'
 import { me } from '@/api/endpoints'
 import type { MeProfile } from '@/types'
 import { TIMEZONE_GROUPS } from '@/constants/timezones'
@@ -567,8 +567,9 @@ export function UserSettingsPage() {
         </CardHeader>
         <CardContent>
           <div className="flex gap-2">
-            {(['light', 'dark', 'system'] as const).map((t) => {
-              const Icon = t === 'light' ? Sun : t === 'dark' ? Moon : Monitor
+            {THEMES.map((t) => {
+              const Icon =
+                t === 'light' ? Sun : t === 'dark' ? Moon : t === 'feryx' ? Palette : Monitor
               return (
                 <Button
                   key={t}
@@ -577,7 +578,7 @@ export function UserSettingsPage() {
                   onClick={() => setTheme(t)}
                 >
                   <Icon className="h-4 w-4" />
-                  {t.charAt(0).toUpperCase() + t.slice(1)}
+                  {themeLabel(t)}
                 </Button>
               )
             })}

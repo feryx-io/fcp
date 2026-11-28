@@ -22,7 +22,7 @@ import {
   Upload, Volume2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useThemeStore } from '@/stores/theme'
+import { colorMode, useThemeStore } from '@/stores/theme'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -1253,7 +1253,7 @@ export function FlowBuilderPage() {
             onConnect={onConnect}
             onNodeClick={(_, node) => setSelectedNode(node.id)}
             onPaneClick={() => setSelectedNode(null)}
-            colorMode={theme}
+            colorMode={colorMode(theme)}
             fitView
           >
             <Controls />

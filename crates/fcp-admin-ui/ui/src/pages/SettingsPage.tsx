@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useThemeStore } from '@/stores/theme'
+import { useThemeStore, type Theme } from '@/stores/theme'
 import { useAuthStore } from '@/stores/auth'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
@@ -75,19 +75,20 @@ export function SettingsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label>Theme</Label>
-              <Select value={theme} onValueChange={(v) => setTheme(v as 'light' | 'dark' | 'system')}>
-                <SelectTrigger>
+              <Label htmlFor="theme">Theme</Label>
+              <Select value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+                <SelectTrigger id="theme">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="light">Light</SelectItem>
                   <SelectItem value="dark">Dark</SelectItem>
                   <SelectItem value="system">System</SelectItem>
+                  <SelectItem value="feryx">Feryx</SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                System follows your OS preference.
+                System follows your OS preference; Feryx is always dark.
               </p>
             </div>
           </CardContent>
