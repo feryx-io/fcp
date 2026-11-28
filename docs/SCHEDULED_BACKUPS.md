@@ -508,7 +508,7 @@ is the one dangerous power in the design.
       - The admin's routes in
         `lost_files_are_put_back_and_a_tenant_reaches_only_its_own`, and
         `e2e/backups.spec.ts`.
-    - **Proved end to end (v0.25.682):** the nightly's stack job switches
+    - **Proved end to end (v0.25.683):** the nightly's stack job switches
       restores on and runs `compose_live.rs`'s
       `the_whole_system_is_restored_from_the_admin` on the populated
       stack: a directory destination and a backup through the admin, a
