@@ -730,3 +730,110 @@ async fn a_taken_number_is_refused_not_replaced() {
         .await;
     assert_eq!(theirs.status, StatusCode::CREATED, "{}", theirs.text);
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L1: the tenant's and each location's dial
+/// plan — an operator, a length, a site code, an outside prefix — checked
+/// when saved, a new extension held to its location's length, and the
+/// preview saying what a string reaches.
+#[tokio::test]
+async fn dial_plans_are_kept_checked_and_previewed() {
+    let app = require_app!();
+    let alice = app.create_user("alice", None).await;
+    let hq = app.create_location(app.tenant_a, "HQ").await;
+    let branch = app.create_location(app.tenant_a, "Branch").await;
+
+    let got = app.admin(Method::GET, "/api/v1/dial-plan", None).await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.text);
+    assert_eq!(got.json["tenant"]["numbering"], "tenant");
+    assert_eq!(
+        got.json["locations"].as_array().unwrap().len(),
+        2,
+        "{}",
+        got.text
+    );
+
+    // The tenant's: an operator; numbering by location not yet.
+    let put = app
+        .admin(
+            Method::PUT,
+            "/api/v1/dial-plan",
+            Some(json!({ "numbering": "tenant", "operator": "queue:reception" })),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    let not_yet = app
+        .admin(
+            Method::PUT,
+            "/api/v1/dial-plan",
+            Some(json!({ "numbering": "location" })),
+        )
+        .await;
+    assert_eq!(not_yet.status, StatusCode::BAD_REQUEST, "{}", not_yet.text);
+
+    // HQ: 3-digit extensions, its own operator, 9 for outside, site code 23.
+    let hq_plan = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/locations/{hq}/dial-plan"),
+            Some(json!({ "extension_length": 3, "operator": "ext:100",
+                         "outside_prefix": "9", "site_code": "23" })),
+        )
+        .await;
+    assert_eq!(hq_plan.status, StatusCode::OK, "{}", hq_plan.text);
+    for (body, want) in [
+        (json!({ "site_code": "2" }), StatusCode::CONFLICT),
+        (json!({ "site_code": "234" }), StatusCode::CONFLICT),
+        (json!({ "extension_length": 9 }), StatusCode::BAD_REQUEST),
+        (json!({ "operator": "voicemail" }), StatusCode::BAD_REQUEST),
+        (json!({ "outside_prefix": "0" }), StatusCode::BAD_REQUEST),
+    ] {
+        let res = app
+            .admin(
+                Method::PUT,
+                &format!("/api/v1/locations/{branch}/dial-plan"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(res.status, want, "{body}: {}", res.text);
+    }
+
+    // A new extension at HQ has its length.
+    let ext = |n: &str, at: &str| json!({ "number": n, "target": { "type": "user", "id": alice }, "location_id": at });
+    let long = app
+        .admin(Method::POST, "/api/v1/extensions", Some(ext("1001", &hq)))
+        .await;
+    assert_eq!(long.status, StatusCode::BAD_REQUEST, "{}", long.text);
+    let right = app
+        .admin(Method::POST, "/api/v1/extensions", Some(ext("101", &hq)))
+        .await;
+    assert_eq!(right.status, StatusCode::CREATED, "{}", right.text);
+
+    // The preview.
+    let preview = |dial: &str, from: Option<&str>| {
+        let mut path = format!("/api/v1/dial-plan/preview?dial={dial}");
+        if let Some(from) = from {
+            path.push_str(&format!("&from_location={from}"));
+        }
+        path
+    };
+    let at_hq = app.admin(Method::GET, &preview("0", Some(&hq)), None).await;
+    assert_eq!(at_hq.json["reaches"], "operator", "{}", at_hq.text);
+    assert_eq!(at_hq.json["target"], "ext:100");
+    let at_branch = app
+        .admin(Method::GET, &preview("0", Some(&branch)), None)
+        .await;
+    assert_eq!(
+        at_branch.json["target"], "queue:reception",
+        "{}",
+        at_branch.text
+    );
+    let outside = app
+        .admin(Method::GET, &preview("915125550100", Some(&hq)), None)
+        .await;
+    assert_eq!(outside.json["reaches"], "outside", "{}", outside.text);
+    assert_eq!(outside.json["target"], "15125550100");
+    let plain = app
+        .admin(Method::GET, &preview("101", Some(&hq)), None)
+        .await;
+    assert_eq!(plain.json["reaches"], "unchanged", "{}", plain.text);
+}

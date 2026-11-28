@@ -18202,6 +18202,182 @@
         }
       }
     },
+    "/api/v1/dial-plan": {
+      "get": {
+        "tags": [
+          "dial-plan"
+        ],
+        "summary": "GET /dial-plan — the tenant's plan and every location's.",
+        "operationId": "dial_plan_get",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialPlansView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "dial-plan"
+        ],
+        "summary": "PUT /dial-plan — the tenant's plan.",
+        "operationId": "dial_plan_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantDialPlanView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDialPlanView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/locations/{id}/dial-plan": {
+      "put": {
+        "tags": [
+          "dial-plan"
+        ],
+        "summary": "PUT /locations/{id}/dial-plan — a location's plan.",
+        "operationId": "dial_plan_put_location",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The location",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocationDialPlanView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationDialPlanView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dial-plan/preview": {
+      "get": {
+        "tags": [
+          "dial-plan"
+        ],
+        "summary": "GET /dial-plan/preview — what `dial` reaches for a caller at\n`from_location`.",
+        "operationId": "dial_plan_preview",
+        "parameters": [
+          {
+            "name": "dial",
+            "in": "path",
+            "description": "What is dialed.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from_location",
+            "in": "path",
+            "description": "The caller's location; none for a caller placed nowhere.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DialPlanPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backups/destinations/{id}/snapshots/{run}/restore-system": {
       "post": {
         "tags": [
@@ -31390,6 +31566,50 @@
           }
         }
       },
+      "DialPlanPreview": {
+        "type": "object",
+        "description": "What a string reaches by the dial plan.",
+        "required": [
+          "reaches",
+          "why"
+        ],
+        "properties": {
+          "reaches": {
+            "type": "string",
+            "description": "`operator`, `outside`, or `unchanged` (the call path decides as\nbefore: an extension, a number, a feature code…)."
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The operator's target, or the outside number."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why, in a sentence."
+          }
+        }
+      },
+      "DialPlansView": {
+        "type": "object",
+        "description": "The tenant's and every location's dial plans.",
+        "required": [
+          "tenant",
+          "locations"
+        ],
+        "properties": {
+          "tenant": {
+            "$ref": "#/components/schemas/TenantDialPlanView"
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationPlanEntry"
+            }
+          }
+        }
+      },
       "DialogInfo": {
         "type": "object",
         "description": "Dialog information response.",
@@ -33769,6 +33989,57 @@
           },
           "total_exact": {
             "type": "boolean"
+          }
+        }
+      },
+      "LocationDialPlanView": {
+        "type": "object",
+        "description": "A location's dial plan, as the API shows it.",
+        "properties": {
+          "extension_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "site_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LocationPlanEntry": {
+        "type": "object",
+        "required": [
+          "location_id",
+          "name",
+          "plan"
+        ],
+        "properties": {
+          "location_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/LocationDialPlanView"
           }
         }
       },
@@ -50974,6 +51245,40 @@
             "type": "integer",
             "format": "int32",
             "description": "Days an uploaded capture is kept (1 to 365), unless a hold keeps it.",
+            "minimum": 0
+          }
+        }
+      },
+      "TenantDialPlanView": {
+        "type": "object",
+        "description": "The tenant's dial plan, as the API shows it.",
+        "required": [
+          "numbering"
+        ],
+        "properties": {
+          "numbering": {
+            "type": "string",
+            "description": "`tenant` (unique across the tenant) or `location` (site codes, L2)."
+          },
+          "site_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A call target (`ext:100`, `queue:reception`, `user:<id>`, …)."
+          },
+          "default_extension_length": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
             "minimum": 0
           }
         }

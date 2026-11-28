@@ -761,3 +761,9 @@ export type GroupRequest = S['GroupRequest']
 export type GroupMember = S['GroupMemberResponse']
 
 export type ScheduleRequest = S['ScheduleRequest']
+
+// Dial plans (docs/LOCATION_DIAL_PLANS.md)
+export type DialPlansView = S['DialPlansView']
+export type TenantDialPlanView = S['TenantDialPlanView']
+export type LocationDialPlanView = S['LocationDialPlanView']
+export type DialPlanPreview = S['DialPlanPreview']

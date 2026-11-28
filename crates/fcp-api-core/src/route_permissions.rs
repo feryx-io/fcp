@@ -625,6 +625,10 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/locations/:id", Needs(LocationRead)),
     (PATCH, "/locations/:id", Needs(LocationManage)),
     (DELETE, "/locations/:id", Needs(LocationManage)),
+    (PUT, "/locations/:id/dial-plan", Needs(LocationManage)),
+    (GET, "/dial-plan", Needs(LocationRead)),
+    (PUT, "/dial-plan", Needs(LocationManage)),
+    (GET, "/dial-plan/preview", Needs(LocationRead)),
     // Live queues and their agents.
     (GET, "/queues", Needs(QueueRead)),
     (GET, "/queues/stats", Needs(QueueRead)),
