@@ -533,6 +533,10 @@ async fn the_whole_system_is_restored_from_the_admin() {
     let admin = Admin {
         token: stack.dotenv("FCP_ADMIN_AUTH_TOKEN"),
     };
+    // The WebRTC gateway's health check is HTTPS under the stack's own CA.
+    if let Ok(ca) = std::env::var("FCP_LIVE_CA") {
+        trust_ca(Path::new(&ca));
+    }
     let tenant = admin.tenant(&Mode::Restored).await;
 
     // Restores are on: the backup service has the Docker socket.
