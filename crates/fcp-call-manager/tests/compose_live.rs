@@ -18,6 +18,11 @@
 //! database through the job worker. A prompt uploaded through the admin
 //! is a file every node that plays prompts opens at the path its row
 //! names (the shared `prompts` volume), and it comes back with a restore.
+//! `system` (`docs/SCHEDULED_BACKUPS.md` B3c) is the restored stack with
+//! restores switched on: a backup to a directory through the admin, a user
+//! made after it, the whole system restored from the admin to that point —
+//! the user gone, the old database kept, every service healthy again, the
+//! prompt still opened, and a call carried.
 //! Skipped, with a notice, when
 //! `FCP_LIVE_STACK` is unset, so `cargo test --all-targets` never waits
 //! on a stack.
@@ -307,8 +312,10 @@ async fn the_shipped_stack_carries_a_call() {
         Ok("fresh") => Mode::Fresh,
         Ok("upgraded") => Mode::Upgraded,
         Ok("restored") => Mode::Restored,
+        // The whole-system restore below has its own test.
+        Ok("system") => return,
         Ok(other) => {
-            panic!("FCP_LIVE_STACK is {other:?}; it is `fresh`, `upgraded` or `restored`")
+            panic!("FCP_LIVE_STACK is {other:?}; it is `fresh`, `upgraded`, `restored` or `system`")
         }
         Err(_) => {
             eprintln!("FCP_LIVE_STACK not set; skipping the live stack test");
@@ -511,4 +518,211 @@ fn opened_by(container: &str, path: &str) -> bool {
         .args(["exec", container, "test", "-s", path])
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The whole system restored from the admin (`docs/SCHEDULED_BACKUPS.md`
+/// B3c), on the stack the earlier modes left, with
+/// `docker-compose.restore.yml` on.
+#[tokio::test]
+async fn the_whole_system_is_restored_from_the_admin() {
+    if std::env::var("FCP_LIVE_STACK").as_deref() != Ok("system") {
+        eprintln!("FCP_LIVE_STACK is not `system`; skipping the whole-system restore");
+        return;
+    }
+    let stack = ComposeStack::load();
+    let admin = Admin {
+        token: stack.dotenv("FCP_ADMIN_AUTH_TOKEN"),
+    };
+    let tenant = admin.tenant(&Mode::Restored).await;
+
+    // Restores are on: the backup service has the Docker socket.
+    let (code, caps) = admin
+        .call("GET", "/api/v1/system/backups/capabilities", None, None)
+        .await;
+    assert_eq!(code, 200, "{caps}");
+    assert_eq!(caps["full_restore"], true, "restores switched on: {caps}");
+
+    // A destination in the backup service's own volume, and a backup now.
+    let body = serde_json::json!({
+        "name": "Live restore",
+        "target": { "type": "directory", "path": "/var/lib/fcp-backup/live-repo" },
+        "keep": { "daily": 7, "weekly": 0, "monthly": 0 },
+        "enabled": true,
+    });
+    let (code, dest) = admin
+        .call(
+            "POST",
+            "/api/v1/system/backups/destinations",
+            None,
+            Some(&body.to_string()),
+        )
+        .await;
+    assert_eq!(code, 201, "{dest}");
+    let dest = dest["id"]
+        .as_str()
+        .expect("the destination's id")
+        .to_string();
+    let (code, run) = admin
+        .call(
+            "POST",
+            &format!("/api/v1/system/backups/destinations/{dest}/run"),
+            None,
+            None,
+        )
+        .await;
+    assert!(code == 200 || code == 202, "{run}");
+    let run = run["id"].as_str().expect("the run's id").to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(600);
+    loop {
+        let (code, now) = admin
+            .call(
+                "GET",
+                &format!("/api/v1/system/backups/runs/{run}"),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{now}");
+        match now["state"].as_str() {
+            Some("succeeded") => break,
+            Some("failed") => panic!("the backup failed: {now}"),
+            _ if std::time::Instant::now() > deadline => panic!("the backup never finished: {now}"),
+            _ => tokio::time::sleep(Duration::from_secs(5)).await,
+        }
+    }
+
+    // After the point: a user who must not survive the restore.
+    admin.user(&tenant, "carol", "1003").await;
+    assert!(has_user(&admin, &tenant, "carol").await);
+
+    // The point, by its run, and the restore, confirmed by its time.
+    let (code, points) = admin
+        .call(
+            "GET",
+            &format!("/api/v1/system/backups/destinations/{dest}/snapshots"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(code, 200, "{points}");
+    let point = points["data"]
+        .as_array()
+        .and_then(|l| l.iter().find(|p| p["run"] == run.as_str()))
+        .unwrap_or_else(|| panic!("the run's point: {points}"))
+        .clone();
+    let confirm = serde_json::json!({ "confirm": point["time"] });
+    let (code, started) = admin
+        .call(
+            "POST",
+            &format!("/api/v1/system/backups/destinations/{dest}/snapshots/{run}/restore-system"),
+            None,
+            Some(&confirm.to_string()),
+        )
+        .await;
+    assert!(code == 200 || code == 202, "{started}");
+
+    // The admin is stopped part way: asked again until the restore ends.
+    let deadline = std::time::Instant::now() + Duration::from_secs(900);
+    let restore = loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let url = loopback(8080, "/api/v1/system/backups/restores/current");
+        let bearer = format!("Bearer {}", admin.token);
+        if let Ok((200, text)) =
+            http_request("GET", &url, &[("Authorization", &bearer)], None).await
+        {
+            let now: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            if matches!(now["state"].as_str(), Some("succeeded" | "failed")) {
+                break now;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the restore never ended"
+        );
+    };
+    assert_eq!(restore["state"], "succeeded", "{restore}");
+    assert!(
+        restore["previous_database"]
+            .as_str()
+            .is_some_and(|d| d.contains("_before_")),
+        "the old database kept: {restore}"
+    );
+
+    // Every service healthy again.
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    for name in SERVICES {
+        let url = &stack.service(name).health_url;
+        loop {
+            if let Ok((200, _)) = http_request("GET", url, &[], None).await {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{name} not healthy after the restore"
+            );
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    }
+
+    // The point's state: no Carol, Alice and Bob kept, the prompt opened.
+    assert!(
+        !has_user(&admin, &tenant, "carol").await,
+        "Carol came after the point"
+    );
+    assert!(has_user(&admin, &tenant, "alice").await);
+    let path = admin
+        .prompt_audio(&tenant, false)
+        .await
+        .expect("the live prompt's audio, restored");
+    for reader in PROMPT_READERS {
+        assert!(
+            opened_by(reader, &path),
+            "{reader} cannot open {path} after the restore"
+        );
+    }
+
+    // And a call is carried.
+    let cm_sip: SocketAddr = "127.0.0.1:5060".parse().unwrap();
+    let alice = Phone::new("alice", PASSWORD, REALM, cm_sip)
+        .await
+        .expect("phone binds");
+    let bob = Phone::new("bob", PASSWORD, REALM, cm_sip)
+        .await
+        .expect("phone binds");
+    assert_eq!(alice.register().await.expect("REGISTER"), 200);
+    assert_eq!(bob.register().await.expect("REGISTER"), 200);
+    let call = alice.call("1002").await.expect("INVITE sent");
+    let Some(incoming) = bob.incoming(A_WHILE).await else {
+        panic!("Bob's phone did not ring after the restore");
+    };
+    let bob_call = incoming.answer().await.expect("Bob answers");
+    call.answered(A_WHILE)
+        .await
+        .expect("Alice hears the answer");
+    call.media().play_tone(440.0, 4000);
+    assert!(
+        bob_call.media().heard(440, A_WHILE).await,
+        "a tone after the restore"
+    );
+    assert_eq!(call.hangup().await.expect("BYE"), 200);
+    println!(
+        "live stack (system): restored to {} from run {run}, the old database kept as {}",
+        point["time"], restore["previous_database"]
+    );
+}
+
+/// Whether the tenant has a user by that name.
+async fn has_user(admin: &Admin, tenant: &str, username: &str) -> bool {
+    let (code, listed) = admin
+        .call(
+            "GET",
+            &format!("/api/v1/users?q={username}&limit=50"),
+            Some(tenant),
+            None,
+        )
+        .await;
+    assert_eq!(code, 200, "{listed}");
+    listed["data"]
+        .as_array()
+        .is_some_and(|l| l.iter().any(|u| u["username"] == username))
 }

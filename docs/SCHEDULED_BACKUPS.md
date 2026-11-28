@@ -508,10 +508,15 @@ is the one dangerous power in the design.
       - The admin's routes in
         `lost_files_are_put_back_and_a_tenant_reaches_only_its_own`, and
         `e2e/backups.spec.ts`.
-    - **Not proved:** the stack restored end to end in containers (a
-      populated compose stack, a destination it can reach, a call placed
-      after). That belongs with the nightly stack test, which runs the
-      images.
+    - **Proved end to end (v0.25.682):** the nightly's stack job switches
+      restores on and runs `compose_live.rs`'s
+      `the_whole_system_is_restored_from_the_admin` on the populated
+      stack: a directory destination and a backup through the admin, a
+      user made after it, the whole system restored to that point through
+      the admin (followed across the admin's own restart), the user gone,
+      the old database kept as `<db>_before_<stamp>`, every service
+      healthy, the prompt opened by every node that plays it, and a call
+      carried; then restores off again.
     - **Needs:** the database user may create, rename and drop databases
       (compose's `fcp` is the superuser).
 
