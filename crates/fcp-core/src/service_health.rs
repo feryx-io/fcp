@@ -130,6 +130,28 @@ impl StorageLevels {
     }
 }
 
+/// One table's share of the database (`docs/STORAGE_MONITORING.md` T2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TableSize {
+    /// A partitioned table's partitions are summed under it.
+    pub name: String,
+    /// With its indexes and TOAST.
+    pub bytes: u64,
+    /// Postgres's estimate.
+    pub rows: u64,
+}
+
+/// The database's size and largest tables at one moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DatabaseSize {
+    /// Unix seconds.
+    pub at: u64,
+    pub size_bytes: u64,
+    pub tables: Vec<TableSize>,
+}
+
 /// What one running process says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

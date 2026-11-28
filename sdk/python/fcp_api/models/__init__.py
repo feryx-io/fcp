@@ -111,6 +111,8 @@ from .create_user_request import CreateUserRequest
 from .create_webhook_request import CreateWebhookRequest
 from .dashboard_summary import DashboardSummary
 from .data_class import DataClass
+from .database_sample import DatabaseSample
+from .database_view import DatabaseView
 from .dead_letter_report import DeadLetterReport
 from .debug_call_info import DebugCallInfo
 from .debug_summary import DebugSummary
@@ -613,6 +615,7 @@ from .supervise_request import SuperviseRequest
 from .synthesize_greeting_request import SynthesizeGreetingRequest
 from .system_restore import SystemRestore
 from .system_restore_request import SystemRestoreRequest
+from .table_size import TableSize
 from .target_request_type_0 import TargetRequestType0
 from .target_request_type_0_type import TargetRequestType0Type
 from .target_request_type_1 import TargetRequestType1
@@ -836,6 +839,8 @@ __all__ = (
     "CreateUserRequest",
     "CreateWebhookRequest",
     "DashboardSummary",
+    "DatabaseSample",
+    "DatabaseView",
     "DataClass",
     "DeadLetterReport",
     "DebugCallInfo",
@@ -1339,6 +1344,7 @@ __all__ = (
     "SynthesizeGreetingRequest",
     "SystemRestore",
     "SystemRestoreRequest",
+    "TableSize",
     "TargetRequestType0",
     "TargetRequestType0Type",
     "TargetRequestType1",

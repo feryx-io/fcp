@@ -7753,6 +7753,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_database"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs": {
         parameters: {
             query?: never;
@@ -9562,6 +9578,27 @@ export interface components {
          * @enum {string}
          */
         DataClass: "cdr" | "call_recording" | "conference_recording" | "voicemail" | "sip_trace" | "flow_trace" | "audit_event" | "device_capture" | "conference_chat" | "webinar_question" | "webinar_registrant";
+        DatabaseSample: {
+            /** @description RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /** @description The database now, and how it has grown (T2). */
+        DatabaseView: {
+            /** @description When measured, RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+            tables: components["schemas"]["TableSize"][];
+            /** @description Hourly samples over the last 90 days, oldest first. */
+            samples: components["schemas"]["DatabaseSample"][];
+            /**
+             * Format: int64
+             * @description Bytes a day, over the samples of the last week; none without two.
+             */
+            growth_bytes_per_day?: number | null;
+        };
         DeadLetterReport: {
             /** @description Whether this host reached the dead letters. */
             reached: boolean;
@@ -16497,6 +16534,21 @@ export interface components {
             confirm: string;
             key_file?: string | null;
             passphrase?: string | null;
+        };
+        /** @description One table's share of the database (`docs/STORAGE_MONITORING.md` T2). */
+        TableSize: {
+            /** @description A partitioned table's partitions are summed under it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description With its indexes and TOAST.
+             */
+            bytes: number;
+            /**
+             * Format: int64
+             * @description Postgres's estimate.
+             */
+            rows: number;
         };
         /**
          * @description A destination's target to keep; a secret left out on a change keeps the
@@ -36235,6 +36287,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageLevels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The database's size, largest tables and growth */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseView"];
                 };
             };
             /** @description An error */
