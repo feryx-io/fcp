@@ -3,7 +3,7 @@
 // and a backup (which wait for fcp-backup: none runs under this test), edits
 // it without its key, downloads a snapshot, and deletes it. Encryption at rest is off for the
 // admin under test, so the key card says nothing needs downloading.
-import { test, expect, admin, tenantAdmin, signIn, settled } from './fixtures'
+import { test, expect, admin, tenantAdmin, signIn, settled, DEFAULT_TENANT } from './fixtures'
 
 test.afterEach(async ({ troubles }) => {
   expect(troubles, JSON.stringify(troubles, null, 2)).toEqual([])
@@ -117,6 +117,34 @@ test('a platform administrator sets up an off-site destination', async ({ page, 
 
 // A tenant administrator's Backups (Q9): the schedule and their own lost
 // files, never the destinations.
+// B5: every tenant's sites and what their links last said, whichever tenant
+// is picked. No site runs under this test, so the list is stood in for.
+test("a platform administrator sees every tenant's sites' backups", async ({ page, api }) => {
+  const listed = await (await api.get('/api/v1/tenants')).json()
+  const other = (listed.data ?? listed).find((t: { id: string }) => t.id !== DEFAULT_TENANT)
+  const site = (id: string, tenant: string, name: string, backups: unknown[]) => ({
+    id, tenant_id: tenant, name, status: 'active', created_at: 0, updated_at: 0, versions: {}, nodes: [], backups,
+  })
+  await page.route('**/api/v1/cluster/sites', (r) => r.fulfill({ json: { available: true, sites: [
+    site('site-00000000-0000-0000-0000-00000000000a', DEFAULT_TENANT, 'Head office', [{
+      destination_id: 'bkd-00000000-0000-0000-0000-00000000000b', name: 'Basement NAS', kind: 'directory',
+      enabled: true, scheduled: true, overdue: true, last_success_at: null, last_run_state: 'failed', last_run_at: null,
+    }]),
+    site('site-00000000-0000-0000-0000-00000000000c', other?.id ?? 'tenant-elsewhere', 'Warehouse', []),
+  ] } }))
+  await signIn(page, admin())
+  await settled(page)
+  await page.goto('/admin/backups')
+  await settled(page)
+  await expect(page.getByText('Each site backs itself up')).toBeVisible()
+  const head = page.getByRole('row', { name: /Head office/ })
+  await expect(head).toContainText('Basement NAS')
+  await expect(head).toContainText('Overdue')
+  const warehouse = page.getByRole('row', { name: /Warehouse/ })
+  await expect(warehouse).toContainText('No backups set up')
+  if (other) await expect(warehouse).toContainText(other.name)
+})
+
 test('a tenant administrator sees the schedule and their lost files', async ({ page }) => {
   await signIn(page, tenantAdmin())
   await settled(page)

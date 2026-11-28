@@ -589,7 +589,9 @@ is the one dangerous power in the design.
       site storage now with the backup store).
     - The cloud's `/api/v1/sites/{id}` shows them as `backups`, and the
       platform's Backups page lists each site's destinations, with
-      overdue in red.
+      overdue in red: every tenant's sites by their tenant (from
+      `/cluster/sites`, v0.25.681; it listed only the picked tenant's
+      before).
     - A site's own `system.backup_*` events go up with the site's other
       events.
   - **Proved by:** `fcp-link/tests/backups.rs`: an overdue destination in
