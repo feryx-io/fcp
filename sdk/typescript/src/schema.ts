@@ -5622,6 +5622,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/storage/tenants — every tenant's storage by kind, as last
+         *     counted (hourly). Platform administrators.
+         */
+        get: operations["storage_tenants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /storage — the tenant's own storage by kind, with its history. */
+        get: operations["storage_own"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/backups/destinations/{id}/snapshots/{run}/restore-system": {
         parameters: {
             query?: never;
@@ -10631,6 +10668,18 @@ export interface components {
             last_exported_at?: string | null;
             last_exported_by?: string | null;
         };
+        /** @description One kind of a tenant's files. */
+        KindView: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            files: number;
+            /**
+             * Format: int64
+             * @description Files whose size is not known yet; never counted as nothing.
+             */
+            unknown_files: number;
+        };
         LcrRouteResponse: {
             id: string;
             tenant_id: string;
@@ -11330,6 +11379,16 @@ export interface components {
             id: string;
             label: string;
             state: components["schemas"]["StatusState"];
+        };
+        /** @description A tenant's own storage and its daily history. */
+        OwnStorageView: {
+            /** Format: int64 */
+            total_bytes: number;
+            kinds: {
+                [key: string]: components["schemas"]["KindView"];
+            };
+            /** @description Daily totals over the last 90 days, oldest first. */
+            history: components["schemas"]["StorageDay"][];
         };
         /** @description A page of a list. */
         Page_AgentResponse: {
@@ -14021,6 +14080,28 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_TenantStorageView: {
+            data: {
+                tenant_id: string;
+                /** Format: int64 */
+                total_bytes: number;
+                /**
+                 * @description By kind: recordings, voicemail, conference_recordings, prompts,
+                 *     captures, exports.
+                 */
+                kinds: {
+                    [key: string]: components["schemas"]["KindView"];
+                };
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_TrunkResponse: {
             data: {
                 id: string;
@@ -16358,6 +16439,12 @@ export interface components {
          * @enum {string}
          */
         StatusState: "available" | "away" | "busy" | "dnd";
+        StorageDay: {
+            /** @description The day's start, RFC 3339. */
+            day: string;
+            /** Format: int64 */
+            bytes: number;
+        };
         /**
          * @description When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`
          *     §2): either its used share or its free bytes past the line.
@@ -16852,6 +16939,19 @@ export interface components {
              *     refresh (`docs/SOFTPHONE.md` §2.3); absent, 90.
              */
             app_session_days?: number | null;
+        };
+        /** @description A tenant's storage, by kind. */
+        TenantStorageView: {
+            tenant_id: string;
+            /** Format: int64 */
+            total_bytes: number;
+            /**
+             * @description By kind: recordings, voicemail, conference_recordings, prompts,
+             *     captures, exports.
+             */
+            kinds: {
+                [key: string]: components["schemas"]["KindView"];
+            };
         };
         /**
          * @description A tenant's word on video: calls carry it unless the tenant, or a
@@ -31373,6 +31473,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreCapabilities"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_tenants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `total` (largest first, the default) or `tenant`. */
+                sort: string | null;
+                limit: number | null;
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TenantStorageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnStorageView"];
                 };
             };
             /** @description An error */

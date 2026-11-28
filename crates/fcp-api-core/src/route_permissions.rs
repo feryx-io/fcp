@@ -247,6 +247,8 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(SystemConfig),
     ),
     (GET, "/system/backups/capabilities", Needs(SystemConfig)),
+    (GET, "/system/storage/tenants", Needs(SystemViewLogs)),
+    (GET, "/storage", Needs(StorageRead)),
     (
         POST,
         "/system/backups/destinations/:id/snapshots/:run/restore-system",

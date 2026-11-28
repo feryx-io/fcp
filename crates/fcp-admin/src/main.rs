@@ -834,6 +834,8 @@ async fn main() -> Result<()> {
     // Apps' captures removed when they expire, and their files, once an
     // hour (docs/CALL_DIAGNOSTICS.md §3).
     fcp_api_core::v1::device_captures::spawn_sweep(api_state.clone());
+    // Each tenant's storage, counted hourly (docs/STORAGE_MONITORING.md T3).
+    fcp_api_core::v1::storage::spawn_count(api_state.clone());
 
     // SAML providers' metadata fetched again from its URL once a day, so a
     // rotated certificate is followed (docs/SSO.md §8).

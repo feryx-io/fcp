@@ -288,6 +288,9 @@ impl App {
                     .with_backup_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::backup::BackupStore>
                     )
+                    .with_storage_usage_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::storage_usage::StorageUsageStore>
+                    )
                     .with_contact_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::contact::ContactStore>
                     )

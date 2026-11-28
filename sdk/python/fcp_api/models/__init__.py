@@ -205,6 +205,7 @@ from .join_role import JoinRole
 from .join_token_response import JoinTokenResponse
 from .key_export_request import KeyExportRequest
 from .key_status import KeyStatus
+from .kind_view import KindView
 from .lcr_route_response import LcrRouteResponse
 from .library_template_response import LibraryTemplateResponse
 from .line_binding_response import LineBindingResponse
@@ -256,6 +257,8 @@ from .order_statuses_request import OrderStatusesRequest
 from .own_hand_request import OwnHandRequest
 from .own_status_request import OwnStatusRequest
 from .own_status_response import OwnStatusResponse
+from .own_storage_view import OwnStorageView
+from .own_storage_view_kinds import OwnStorageViewKinds
 from .page_agent_response import PageAgentResponse
 from .page_agent_response_data_item import PageAgentResponseDataItem
 from .page_api_token_response import PageApiTokenResponse
@@ -436,6 +439,9 @@ from .page_subscription_info import PageSubscriptionInfo
 from .page_subscription_info_data_item import PageSubscriptionInfoDataItem
 from .page_tenant_response import PageTenantResponse
 from .page_tenant_response_data_item import PageTenantResponseDataItem
+from .page_tenant_storage_view import PageTenantStorageView
+from .page_tenant_storage_view_data_item import PageTenantStorageViewDataItem
+from .page_tenant_storage_view_data_item_kinds import PageTenantStorageViewDataItemKinds
 from .page_trunk_response import PageTrunkResponse
 from .page_trunk_response_data_item import PageTrunkResponseDataItem
 from .page_user_device_response import PageUserDeviceResponse
@@ -596,6 +602,7 @@ from .sso_exchange_request import SsoExchangeRequest
 from .start_recording_request import StartRecordingRequest
 from .status_response import StatusResponse
 from .status_state import StatusState
+from .storage_day import StorageDay
 from .storage_levels import StorageLevels
 from .stream_link_request import StreamLinkRequest
 from .stream_link_response import StreamLinkResponse
@@ -649,6 +656,8 @@ from .tenant_restore_outcome import TenantRestoreOutcome
 from .tenant_restore_request import TenantRestoreRequest
 from .tenant_restored import TenantRestored
 from .tenant_sign_in import TenantSignIn
+from .tenant_storage_view import TenantStorageView
+from .tenant_storage_view_kinds import TenantStorageViewKinds
 from .tenant_video import TenantVideo
 from .test_webhook_request import TestWebhookRequest
 from .time_window import TimeWindow
@@ -934,6 +943,7 @@ __all__ = (
     "JoinTokenResponse",
     "KeyExportRequest",
     "KeyStatus",
+    "KindView",
     "LcrRouteResponse",
     "LibraryTemplateResponse",
     "LineBindingResponse",
@@ -985,6 +995,8 @@ __all__ = (
     "OwnHandRequest",
     "OwnStatusRequest",
     "OwnStatusResponse",
+    "OwnStorageView",
+    "OwnStorageViewKinds",
     "PageAgentResponse",
     "PageAgentResponseDataItem",
     "PageApiTokenResponse",
@@ -1165,6 +1177,9 @@ __all__ = (
     "PageSubscriptionInfoDataItem",
     "PageTenantResponse",
     "PageTenantResponseDataItem",
+    "PageTenantStorageView",
+    "PageTenantStorageViewDataItem",
+    "PageTenantStorageViewDataItemKinds",
     "PageTrunkResponse",
     "PageTrunkResponseDataItem",
     "PageUserDeviceResponse",
@@ -1325,6 +1340,7 @@ __all__ = (
     "StartRecordingRequest",
     "StatusResponse",
     "StatusState",
+    "StorageDay",
     "StorageLevels",
     "StreamLinkRequest",
     "StreamLinkResponse",
@@ -1378,6 +1394,8 @@ __all__ = (
     "TenantRestoreOutcome",
     "TenantRestoreRequest",
     "TenantSignIn",
+    "TenantStorageView",
+    "TenantStorageViewKinds",
     "TenantVideo",
     "TestWebhookRequest",
     "TimeWindow",
