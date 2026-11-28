@@ -95,9 +95,8 @@ async fn limits_and_rules_go_down_and_blocks_come_up() {
         let (code, body) = cloud.admin_call("GET", history, true, None).await;
         assert_eq!(code, 200, "{body}");
         body["data"].as_array().is_some_and(|l| {
-            l.iter().any(|b| {
-                b["site_id"] == cloud.site_id.to_string() && b["usernames"] == json!(["admin"])
-            })
+            l.iter()
+                .any(|b| b["site_id"] == cloud.site_id && b["usernames"] == json!(["admin"]))
         })
     })
     .await;
