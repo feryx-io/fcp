@@ -55,6 +55,7 @@ pub mod registrations;
 pub mod routing;
 pub mod schedules;
 pub mod self_service;
+pub mod sign_in_security;
 pub mod signup;
 pub mod sip_trace;
 pub mod sites;
@@ -493,6 +494,35 @@ pub fn router() -> Router<ApiState> {
             post(backups::restore_volume_files),
         )
         .route("/system/backups/capabilities", get(backups::capabilities))
+        // docs/SIGN_IN_SECURITY.md S2.
+        .route(
+            "/system/sign-in-security",
+            get(sign_in_security::get_settings).put(sign_in_security::put_settings),
+        )
+        .route(
+            "/system/sign-in-security/blocked",
+            get(sign_in_security::blocked),
+        )
+        .route(
+            "/system/sign-in-security/blocked/:source",
+            axum::routing::delete(sign_in_security::unblock),
+        )
+        .route(
+            "/system/sign-in-security/history",
+            get(sign_in_security::history),
+        )
+        .route(
+            "/system/sign-in-security/rules",
+            get(sign_in_security::list_rules).post(sign_in_security::create_rule),
+        )
+        .route(
+            "/system/sign-in-security/rules/:id",
+            axum::routing::put(sign_in_security::update_rule).delete(sign_in_security::delete_rule),
+        )
+        .route(
+            "/system/sign-in-security/locked-accounts",
+            get(sign_in_security::locked_accounts),
+        )
         .route(
             "/system/backups/destinations/:id/snapshots/:run/restore-system",
             post(backups::restore_system),

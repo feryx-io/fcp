@@ -1370,3 +1370,259 @@ async fn more_destinations_a_check_and_the_overdue_watch() {
     );
     app.finish().await;
 }
+
+/// A stand-in for the admin's Redis: what would reach every node.
+#[derive(Default)]
+struct HubSeen {
+    settings: std::sync::Mutex<Vec<fcp_core::sign_in_security::SipBlockSettings>>,
+    rules: std::sync::Mutex<Vec<Vec<fcp_core::sign_in_security::SourceRule>>>,
+    unblocked: std::sync::Mutex<Vec<std::net::IpAddr>>,
+    blocked: std::sync::Mutex<Vec<(std::net::IpAddr, u64)>>,
+}
+
+#[async_trait::async_trait]
+impl fcp_api_core::v1::sign_in_security::SignInSecurityHub for HubSeen {
+    async fn publish_settings(
+        &self,
+        sip: &fcp_core::sign_in_security::SipBlockSettings,
+    ) -> Result<(), String> {
+        self.settings.lock().unwrap().push(sip.clone());
+        Ok(())
+    }
+    async fn publish_rules(
+        &self,
+        rules: &[fcp_core::sign_in_security::SourceRule],
+    ) -> Result<(), String> {
+        self.rules.lock().unwrap().push(rules.to_vec());
+        Ok(())
+    }
+    async fn unblock(&self, source: std::net::IpAddr) -> Result<(), String> {
+        self.unblocked.lock().unwrap().push(source);
+        self.blocked.lock().unwrap().retain(|(ip, _)| *ip != source);
+        Ok(())
+    }
+    async fn blocked(&self) -> Result<Vec<(std::net::IpAddr, u64)>, String> {
+        Ok(self.blocked.lock().unwrap().clone())
+    }
+}
+
+/// `docs/SIGN_IN_SECURITY.md` S2: the platform's limits kept and handed to
+/// every node, the web lockout applied from them at the next sign-in,
+/// allow and deny rules, the sources blocked now with what their record
+/// says, lifted by hand, the history paged — a platform administrator's
+/// alone.
+#[tokio::test]
+async fn sign_in_security_is_kept_and_reaches_every_node() {
+    use fcp_core::sign_in_security::{BlockRecord, SignInSecurityStore};
+    let Some(mut app) = App::build(DeploymentMode::default(), None).await else {
+        return;
+    };
+    let hub = Arc::new(HubSeen::default());
+    app.state = app.state.clone().with_sign_in_hub(
+        Arc::clone(&hub) as Arc<dyn fcp_api_core::v1::sign_in_security::SignInSecurityHub>
+    );
+    app.router = create_router(app.state.clone(), &test_api_config());
+
+    // The defaults until something is stored.
+    let got = app
+        .admin(Method::GET, "/api/v1/system/sign-in-security", None)
+        .await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.text);
+    assert_eq!(got.json["sip"]["max_failures"], 20);
+    assert_eq!(got.json["web"]["max_failed_attempts"], 5);
+
+    // Changed: kept, handed to the nodes; nonsense refused.
+    let settings = json!({
+        "sip": { "enabled": true, "max_failures": 8, "window_secs": 120,
+                 "block_secs": 3600, "cluster_wide": true },
+        "web": { "max_failed_attempts": 2, "lockout_secs": 600 },
+    });
+    let put = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/sign-in-security",
+            Some(settings.clone()),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    assert_eq!(hub.settings.lock().unwrap().last().unwrap().max_failures, 8);
+    let got = app
+        .admin(Method::GET, "/api/v1/system/sign-in-security", None)
+        .await;
+    assert_eq!(got.json, settings, "{}", got.text);
+    let mut bad = settings.clone();
+    bad["sip"]["window_secs"] = json!(5);
+    let bad = app
+        .admin(Method::PUT, "/api/v1/system/sign-in-security", Some(bad))
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    // The web lockout as stored: two wrong passwords lock the account.
+    app.create_user("lockme", None).await;
+    for _ in 0..2 {
+        let wrong = app.login("lockme", "not-the-password-1!").await;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{}", wrong.text);
+    }
+    let locked = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/locked-accounts",
+            None,
+        )
+        .await;
+    assert_eq!(locked.status, StatusCode::OK, "{}", locked.text);
+    assert!(
+        locked
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["username"] == "lockme"),
+        "{}",
+        locked.text
+    );
+
+    // Rules: made, changed, removed; the nodes told each time.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/sign-in-security/rules",
+            Some(json!({ "network": "203.0.113.0/24", "action": "allow", "note": "HQ NAT" })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let rule = made.json["id"].as_str().unwrap().to_string();
+    assert!(rule.starts_with("siprule-"), "{rule}");
+    assert_eq!(hub.rules.lock().unwrap().last().unwrap().len(), 1);
+    let nonsense = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/sign-in-security/rules",
+            Some(json!({ "network": "not an address", "action": "deny" })),
+        )
+        .await;
+    assert_eq!(
+        nonsense.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        nonsense.text
+    );
+    let changed = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/sign-in-security/rules/{rule}"),
+            Some(json!({ "network": "198.51.100.66", "action": "deny",
+                         "expires_at": "2099-01-01T00:00:00Z" })),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["network"], "198.51.100.66/32");
+    assert_eq!(changed.json["active"], true);
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/sign-in-security/rules", None)
+        .await;
+    assert_eq!(listed.json.as_array().unwrap().len(), 1, "{}", listed.text);
+    let gone = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/sign-in-security/rules/{rule}"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    assert!(hub.rules.lock().unwrap().last().unwrap().is_empty());
+
+    // Blocked now, with what its record says; lifted by hand.
+    let store: &dyn SignInSecurityStore = app.storage.as_ref();
+    let now = fcp_core::sign_in_security::unix(std::time::SystemTime::now());
+    for (n, source) in ["192.0.2.1", "192.0.2.2", "198.51.100.7"]
+        .into_iter()
+        .enumerate()
+    {
+        let record = BlockRecord {
+            source: source.parse().unwrap(),
+            node: "cm-docker-01".into(),
+            failures: 8,
+            usernames: vec!["admin".into(), "100".into()],
+            realm: Some("fcp.local".into()),
+            at: now - 10 + n as u64,
+            until: now + 3600,
+        };
+        assert!(store
+            .record_block(&format!("{}-0", 1000 + n), &record, None)
+            .await
+            .unwrap());
+        assert!(
+            !store
+                .record_block(&format!("{}-0", 1000 + n), &record, None)
+                .await
+                .unwrap(),
+            "a stream entry is recorded once"
+        );
+    }
+    hub.blocked
+        .lock()
+        .unwrap()
+        .push(("198.51.100.7".parse().unwrap(), now + 3600));
+    let blocked = app
+        .admin(Method::GET, "/api/v1/system/sign-in-security/blocked", None)
+        .await;
+    assert_eq!(blocked.status, StatusCode::OK, "{}", blocked.text);
+    let first = &blocked.json[0];
+    assert_eq!(first["source"], "198.51.100.7");
+    assert_eq!(first["node"], "cm-docker-01");
+    assert_eq!(first["usernames"], json!(["admin", "100"]));
+    let lifted = app
+        .admin(
+            Method::DELETE,
+            "/api/v1/system/sign-in-security/blocked/198.51.100.7",
+            None,
+        )
+        .await;
+    assert_eq!(lifted.status, StatusCode::NO_CONTENT, "{}", lifted.text);
+    assert_eq!(
+        *hub.unblocked.lock().unwrap(),
+        vec!["198.51.100.7".parse::<std::net::IpAddr>().unwrap()]
+    );
+
+    // The history, newest first, paged; the lifted block says by whom.
+    let page = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/history?limit=2",
+            None,
+        )
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    assert_eq!(page.json.as_array().unwrap().len(), 2);
+    assert_eq!(page.json[0]["source"], "198.51.100.7");
+    assert!(page.json[0]["unblocked_by"].is_string(), "{}", page.text);
+    let cursor = page.body["next_cursor"].as_str().unwrap().to_string();
+    let rest = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/sign-in-security/history?limit=2&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(rest.json.as_array().unwrap().len(), 1, "{}", rest.text);
+    assert_eq!(rest.json[0]["source"], "192.0.2.1");
+    let one = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/history?source=192.0.2.2",
+            None,
+        )
+        .await;
+    assert_eq!(one.json.as_array().unwrap().len(), 1, "{}", one.text);
+
+    // Not a tenant administrator's.
+    app.create_user_with_role("signinta", "tenant_admin").await;
+    let login = app.login("signinta", PASSWORD).await;
+    let ta = login.json["token"].as_str().unwrap().to_string();
+    let refused = app
+        .send_as(&ta, Method::GET, "/api/v1/system/sign-in-security", None)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    app.finish().await;
+}
