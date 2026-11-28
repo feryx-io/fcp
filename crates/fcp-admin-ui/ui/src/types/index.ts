@@ -761,3 +761,10 @@ export type GroupRequest = S['GroupRequest']
 export type GroupMember = S['GroupMemberResponse']
 
 export type ScheduleRequest = S['ScheduleRequest']
+
+// Storage (docs/STORAGE_MONITORING.md)
+export type DiskView = S['DiskView']
+export type DatabaseView = S['DatabaseView']
+export type TenantStorageView = S['TenantStorageView']
+export type OwnStorageView = S['OwnStorageView']
+export type StorageLevels = S['StorageLevels']
