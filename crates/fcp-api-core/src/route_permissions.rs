@@ -966,6 +966,9 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/system/services/summary", Needs(SystemViewLogs)),
     (GET, "/system/services/:id", Needs(SystemViewLogs)),
     (DELETE, "/system/services/:id", Needs(SystemConfig)),
+    (GET, "/system/storage/disks", Needs(SystemViewLogs)),
+    (GET, "/system/storage/levels", Needs(SystemViewLogs)),
+    (PUT, "/system/storage/levels", Needs(SystemConfig)),
 ];
 
 /// The gate for a route, by method and path template relative to

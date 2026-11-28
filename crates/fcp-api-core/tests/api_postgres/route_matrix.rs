@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 fn bound_elsewhere(path: &str) -> bool {
     path.starts_with("/cluster/")
         || path.starts_with("/system/services")
+        || path.starts_with("/system/storage")
         || path.starts_with("/logs")
 }
 

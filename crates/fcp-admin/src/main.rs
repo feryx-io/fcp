@@ -880,6 +880,33 @@ async fn main() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "admin")
                 .http(config.api.bind_address),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            (
+                "prompts_dir",
+                config.prompts_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "profile_pictures_dir",
+                config.profile_pictures_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "voicemail_recordings_dir",
+                config.voicemail_recordings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "voicemail_greetings_dir",
+                config.voicemail_greetings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "call_recordings_dir",
+                config.call_recordings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "compliance.exports_dir",
+                config.compliance.exports_dir.clone(),
+            ),
+        ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&storage) as Arc<dyn fcp_core::storage::TenantStore>
         ));
@@ -919,6 +946,8 @@ async fn main() -> Result<()> {
             config.service.node_id.clone(),
             std::time::Duration::from_secs(config.services.forget_after_days * 86_400),
         );
+        // Every disk against the storage levels (docs/STORAGE_MONITORING.md T1).
+        Arc::clone(&registry).spawn_storage_watch();
         registry
     });
     let api_state = match &services_registry {

@@ -135,6 +135,9 @@ from .directory_entry import DirectoryEntry
 from .discover_request import DiscoverRequest
 from .discover_response import DiscoverResponse
 from .discovered_provider import DiscoveredProvider
+from .disk_level import DiskLevel
+from .disk_usage import DiskUsage
+from .disk_view import DiskView
 from .download_request import DownloadRequest
 from .download_view import DownloadView
 from .e911_address_response import E911AddressResponse
@@ -294,6 +297,8 @@ from .page_dialog_info import PageDialogInfo
 from .page_dialog_info_data_item import PageDialogInfoDataItem
 from .page_directory_entry import PageDirectoryEntry
 from .page_directory_entry_data_item import PageDirectoryEntryDataItem
+from .page_disk_view import PageDiskView
+from .page_disk_view_data_item import PageDiskViewDataItem
 from .page_emergency_call_response import PageEmergencyCallResponse
 from .page_emergency_call_response_data_item import PageEmergencyCallResponseDataItem
 from .page_extension_response import PageExtensionResponse
@@ -589,6 +594,7 @@ from .sso_exchange_request import SsoExchangeRequest
 from .start_recording_request import StartRecordingRequest
 from .status_response import StatusResponse
 from .status_state import StatusState
+from .storage_levels import StorageLevels
 from .stream_link_request import StreamLinkRequest
 from .stream_link_response import StreamLinkResponse
 from .stream_state_response import StreamStateResponse
@@ -855,6 +861,9 @@ __all__ = (
     "DiscoveredProvider",
     "DiscoverRequest",
     "DiscoverResponse",
+    "DiskLevel",
+    "DiskUsage",
+    "DiskView",
     "DownloadRequest",
     "DownloadView",
     "E911AddressResponse",
@@ -1014,6 +1023,8 @@ __all__ = (
     "PageDialogInfoDataItem",
     "PageDirectoryEntry",
     "PageDirectoryEntryDataItem",
+    "PageDiskView",
+    "PageDiskViewDataItem",
     "PageEmergencyCallResponse",
     "PageEmergencyCallResponseDataItem",
     "PageExtensionResponse",
@@ -1309,6 +1320,7 @@ __all__ = (
     "StartRecordingRequest",
     "StatusResponse",
     "StatusState",
+    "StorageLevels",
     "StreamLinkRequest",
     "StreamLinkResponse",
     "StreamStateResponse",

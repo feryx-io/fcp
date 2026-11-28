@@ -1268,6 +1268,24 @@ async fn main() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            ("recordings_dir", config.conference.recordings_dir.clone()),
+            (
+                "announcements_dir",
+                config.conference.announcements_dir.clone(),
+            ),
+            ("tts.cache_dir", config.tts.cache_dir.clone()),
+            (
+                "cdr.spool_dir",
+                config
+                    .cdr
+                    .spool_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))

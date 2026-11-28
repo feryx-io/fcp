@@ -1899,6 +1899,37 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            ("recording_dir", config.media.recording_dir.clone()),
+            ("prompts_dir", config.media.prompts_dir.clone()),
+            ("tts_cache_dir", config.media.tts_cache_dir.clone()),
+            (
+                "voicemail_recordings_dir",
+                config
+                    .media
+                    .voicemail_recordings_dir
+                    .clone()
+                    .unwrap_or_default(),
+            ),
+            (
+                "voicemail_greetings_dir",
+                config
+                    .media
+                    .voicemail_greetings_dir
+                    .clone()
+                    .unwrap_or_default(),
+            ),
+            (
+                "cdr.spool_dir",
+                config
+                    .cdr
+                    .spool_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))

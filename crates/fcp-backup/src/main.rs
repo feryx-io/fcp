@@ -100,6 +100,11 @@ async fn main() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "backup")
                 .http(&config.http.bind_address),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([(
+            "backup.work_dir",
+            config.backup.work_dir.display().to_string(),
+        )])
         .start(fcp_storage_redis::RedisConfig {
             url,
             ..Default::default()

@@ -91,4 +91,58 @@ impl ServiceInstanceStore for PostgresStorage {
             .await?;
         Ok(done.rows_affected())
     }
+
+    async fn storage_levels(&self) -> anyhow::Result<fcp_core::service_health::StorageLevels> {
+        let row: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT levels FROM storage_levels WHERE id = 1")
+                .fetch_optional(self.reads())
+                .await?;
+        Ok(match row {
+            Some(v) => serde_json::from_value(v)?,
+            None => Default::default(),
+        })
+    }
+
+    async fn put_storage_levels(
+        &self,
+        levels: &fcp_core::service_health::StorageLevels,
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO storage_levels (id, levels, updated_at) VALUES (1, $1, now())
+             ON CONFLICT (id) DO UPDATE SET levels = EXCLUDED.levels, updated_at = now()",
+        )
+        .bind(serde_json::to_value(levels)?)
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
+    async fn storage_noticed(
+        &self,
+        disk: &str,
+    ) -> anyhow::Result<Option<fcp_core::service_health::DiskLevel>> {
+        let level: Option<String> =
+            sqlx::query_scalar("SELECT level FROM storage_notices WHERE disk = $1")
+                .bind(disk)
+                .fetch_optional(self.reads())
+                .await?;
+        Ok(level.and_then(|l| serde_json::from_value(serde_json::Value::String(l)).ok()))
+    }
+
+    async fn note_storage(
+        &self,
+        disk: &str,
+        level: fcp_core::service_health::DiskLevel,
+    ) -> anyhow::Result<()> {
+        let level = serde_json::to_value(level)?;
+        sqlx::query(
+            "INSERT INTO storage_notices (disk, level, noticed_at) VALUES ($1, $2, now())
+             ON CONFLICT (disk) DO UPDATE SET level = EXCLUDED.level, noticed_at = now()",
+        )
+        .bind(disk)
+        .bind(level.as_str().unwrap_or("ok"))
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
 }
