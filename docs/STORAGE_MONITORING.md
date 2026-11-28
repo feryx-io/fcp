@@ -1,6 +1,6 @@
 # Storage monitoring
 
-Designed 2026-11-28 for D8 finding 75. Agreed before writing: disks per node with
+Designed 2026-11-28 and agreed the same day on every recommendation (§ Questions), for D8 finding 75. Agreed before writing: disks per node with
 warnings, the database's size and its largest tables, each tenant's usage by kind
 (tenant administrators seeing their own), and sites reporting up their link.
 

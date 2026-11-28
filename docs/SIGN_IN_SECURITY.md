@@ -1,6 +1,6 @@
 # Sign-in security
 
-Designed 2026-11-28 for D8 finding 74. Agreed before writing: the limits live
+Designed 2026-11-28 and agreed the same day on every recommendation (§ Questions), for D8 finding 74. Agreed before writing: the limits live
 in FCP and are changed from the admin, reaching every node without a restart;
 one page covers blocked SIP sources (with their history, the usernames tried,
 unblock and an allow/deny list) and locked web accounts.

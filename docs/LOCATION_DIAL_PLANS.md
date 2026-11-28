@@ -1,6 +1,6 @@
 # Dial plans per location
 
-Designed 2026-11-28 for D8 finding 76: an enterprise with many sites, each with
+Designed 2026-11-28 and agreed the same day on every recommendation (§ Questions), for D8 finding 76: an enterprise with many sites, each with
 its own operator on 0 and its own extension length, which affects only that site's
 people. Agreed before writing:
 
