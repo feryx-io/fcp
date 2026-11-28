@@ -1,0 +1,189 @@
+# Sign-in security
+
+Designed 2026-11-28 for D8 finding 74. Agreed before writing: the limits live
+in FCP and are changed from the admin, reaching every node without a restart;
+one page covers blocked SIP sources (with their history, the usernames tried,
+unblock and an allow/deny list) and locked web accounts.
+
+## 1. What there is
+
+**SIP: blocking a source that keeps failing digest auth** (`fcp_sip::auth_block`,
+installed by the call manager, the standalone registrar and the presence server;
+the SBC only refuses what is blocked, since it authenticates no one):
+
+- `max_auth_failures_per_source` (20) failures inside a fixed 60 s window block
+  the source for `auth_block_secs` (900, at most a day). Each binary reads both
+  from its own TOML (`[sip]`, the SBC's `[security]`) once, at startup.
+- A failure is counted in one place, `Ha1Authenticator::refused`
+  (`fcp-sip/src/auth.rs`): another realm, no such user, a wrong digest — on
+  REGISTER, INVITE and SUBSCRIBE/PUBLISH, and only while our nonce is live. The
+  username and realm are parsed there but not passed on: `on_failure` takes only
+  the address.
+- What a process keeps is in memory and keyed by address: the window's count and
+  each block's end. No first failure, no usernames, no history. A restart forgets
+  every block, and so does `install()` (the only way to change the limits).
+- Each node blocks alone. A source blocked by one call manager may go on trying
+  another, or the registrar.
+- Siphon's transport asks FCP's predicate for every packet, frame and accepted
+  connection, before TLS (`sip_transport::set_ingress_block`, v2026.11.25). The
+  predicate may change at any time.
+- Exempt from blocking and from the per-source rate limit: `[sip]
+  trusted_sources`, `[e911] trusted_edges`, trunks' addresses, cluster members,
+  the SBC's bound sites (`fcp_sip::ingress::Exemptions`). Nothing can be allowed
+  or denied by hand.
+- Seen only as `warn!`/`info!` log lines (so on the Logs page) and on the call
+  manager's and presence server's `/status` (`auth_block`: blocked now with
+  seconds left, totals) and `/metrics`. The registrar and SBC show nothing; the
+  admin gathers nothing; no event is published.
+
+**Web and API: locking an account that keeps failing**
+(`fcp_api_core::SecurityPolicy`): 5 failures lock the account for 1800 s
+(`account_status = locked`, `account_locked_until`), from fcp-admin's
+`[security]`, set once at startup. A wrong TOTP code counts; app sign-in goes
+through the same path. `user.sign_in_failed` (username, tenant, reason, source
+address) is published and audited. `POST /users/{username}/unlock` exists; no
+page lists who is locked.
+
+## 2. The model
+
+**Settings in the database, one row for the platform** (`sign_in_security`):
+
+| Setting | Default | |
+|---|---|---|
+| `sip.enabled` | on | |
+| `sip.max_failures` | 20 | per source per window |
+| `sip.window_secs` | 60 | now a setting, 10–3600 |
+| `sip.block_secs` | 900 | 60–86 400 |
+| `sip.cluster_wide` | on | a block anywhere is a block everywhere (Q1) |
+| `web.max_failed_attempts` | 5 | |
+| `web.lockout_secs` | 1800 | |
+
+A TOML value is the seed when the row does not exist yet, as `config_settings`
+does; after that the row wins and the TOML keys are read by nothing but the seed.
+
+**How a node learns of a change: Redis, on the beacon's tick.** Every binary that
+blocks already runs a `ServiceBeacon` with a Redis connection and polls
+`logs:level:<id>` every 5 s for the Logs page. It polls one more key,
+`auth_block:config` (the settings and a version, written by the admin on every
+change), and applies a new version with `AuthBlock::configure` — which, unlike
+`install`, keeps the blocks and counts it has. A change reaches every node within
+5 s. Without Redis, the TOML values stand.
+
+**Blocks shared through Redis** (`sip.cluster_wide`):
+
+- A node that blocks a source writes `auth_block:blocked:<addr>` with the block's
+  end as its TTL, and a record of the block (`node`, `failures`, `usernames`,
+  `realm`, `at`) onto the stream `auth_block:events` (capped).
+- On each tick, every node reads the set of blocked addresses (a sorted set by
+  end time, `auth_block:blocked`) and refuses those too.
+- So a block reaches every node within 5 s. A restart keeps them: the node reads
+  the set on its first tick.
+
+**What is kept per failure window:** the count, when it began, and the last
+distinct usernames tried (up to 10, at most 64 characters each). The username
+reaches `note_failure` through `refused(source, nonce, username, realm)`. A
+password is never kept or logged.
+
+**Unblock, allow and deny** (platform administrators):
+
+- **Unblock** removes the address from the set and publishes `auth_block:unblock`.
+  Each node drops it from its own map on the next tick, and its count starts
+  again from nothing.
+- **Allow and deny rules** (`sip_source_rules`: an address or CIDR, `allow` or
+  `deny`, a note, who, when, an optional expiry) are written to the Redis key
+  `auth_block:rules` with a version.
+  - An allowed address is exempt, like `trusted_sources`. It is never blocked and
+    never rate-limited, so it suits an office's NAT address.
+  - A denied address is refused at the transport, always, and never counted.
+  - An expired rule stops applying, and is swept.
+
+**History in Postgres, written by the admin.** The admin reads `auth_block:events`
+(a consumer group, so one admin of several writes each block once) into
+`sip_auth_blocks`:
+
+| Column | |
+|---|---|
+| `id`, `source` (inet) | |
+| `node_id`, `site_id` | |
+| `blocked_at`, `until` | |
+| `failures`, `usernames`, `realm` | |
+| `unblocked_at`, `unblocked_by` | when someone lifted it early |
+
+The admin also publishes `system.sip_source_blocked`, so a webhook or the
+notification channels can tell someone. Rows are kept for 90 days (Q2), swept by
+the admin's existing retention task.
+
+**Web lockout live:** the admin reads `web.*` from the settings row through a
+10 s cache, in place of the startup `SecurityPolicy`. The page lists accounts
+locked now, and the recent failed sign-ins from the audit's `user.sign_in_failed`
+rows (who, from where, why). Unlock is the existing route.
+
+**Sites.** A site's nodes block with the cloud's settings: the row is journaled
+and synced, so the site's admin writes the same Redis key on the site's own Redis.
+A site's blocks stay at the site. Its admin records them in the site's
+`sip_auth_blocks`, and the link ships them up as it ships CDRs, so the cloud shows
+them with `site_id`. Rules are synced down too. A site cannot change either; its
+admin's page shows them read-only, as other synced resources are.
+
+## 3. The API
+
+Under `/api/v1/system/sign-in-security`, platform administrators only (Q3):
+
+| Route | |
+|---|---|
+| `GET`, `PUT /` | the settings |
+| `GET /blocked` | blocked now, cluster-wide, with node, failures, usernames, seconds left |
+| `DELETE /blocked/{addr}` | unblock |
+| `GET /history?source=&since=&limit=&cursor=` | past blocks, paged |
+| `GET`, `POST /rules`; `PUT`, `DELETE /rules/{id}` | allow and deny |
+| `GET /locked-accounts` | across tenants |
+| `GET /failed-sign-ins` | recent, from the audit |
+
+A tenant administrator sees their own tenant's locked accounts and failed sign-ins
+on the Users page: a Locked filter and a Sign-in activity tab, both from routes
+that already exist or are filtered by tenant.
+
+## 4. The page
+
+**System › Sign-in security**, with three tabs:
+
+- **SIP.** The settings. Blocked now (address, nodes, failures, usernames tried,
+  time left, Unblock). History, searchable by address. Rules (allow/deny, CIDR,
+  note, expiry).
+- **Web sign-in.** The two settings. Locked accounts (user, tenant, until,
+  Unlock). Recent failed sign-ins.
+- **Metrics.** `fcp_sip_auth_blocks_total` and `fcp_sip_auth_dropped_total`
+  summed across nodes, which the nodes already export.
+
+## 5. Phases
+
+- **S1, the node.**
+  - `AuthBlock::configure` (limits changed live, blocks kept) and the window as a
+    setting.
+  - Usernames and realm into `note_failure`.
+  - The Redis keys `auth_block:{config,blocked,rules,events}` read on the beacon's
+    tick, and allow/deny in the predicate.
+  - The registrar and SBC exposing `auth_block` on `/status`.
+  - Proved by a two-node test: one node's block refuses the source at the other,
+    and survives a restart.
+- **S2, the admin.**
+  - The `sign_in_security` row (seeded from TOML), `sip_source_rules` and
+    `sip_auth_blocks` (migration).
+  - The routes, the consumer recording blocks, `system.sip_source_blocked`, and
+    web lockout read live.
+- **S3, the page,** with a browser test.
+- **S4, sites.** The settings and rules journaled down, blocks shipped up.
+
+## 6. Questions
+
+1. **Cluster-wide blocks:** a block on any node applies to every node
+   (recommended); or each node blocks alone, as today.
+2. **History kept:** 90 days (recommended); a setting; or as long as the audit
+   log.
+3. **Who sees SIP blocks:** platform administrators only, since an address isn't a
+   tenant's (recommended). Tenant administrators see their own users' locked
+   accounts and failed sign-ins.
+4. **Rules' expiry:** optional per rule (recommended); always permanent; or always
+   expiring.
+5. **Telling someone:** `system.sip_source_blocked` as an event, so webhooks and
+   notification channels can carry it (recommended); or the page alone.
