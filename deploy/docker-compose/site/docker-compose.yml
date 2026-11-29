@@ -102,6 +102,9 @@ services:
       - ./configs/fcp-admin.toml:/app/fcp-admin.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - admin-data:/app/data
+      # Prompts, shared with the call manager at one path: a prompt's row
+      # names its file by path.
+      - prompts:/app/data/prompts
       # The firmware the link fetches from the cloud, served to the site's
       # phones (docs/PROVISIONING.md §11).
       - site-firmware:/var/lib/fcp/firmware:ro
@@ -147,6 +150,7 @@ services:
       - ./cloud-ca.crt:/var/lib/fcp/cloud/ca.crt:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - call-manager-data:/app/data
+      - prompts:/app/data/prompts
     environment:
       <<: *otlp
       RUST_LOG: info
@@ -241,6 +245,7 @@ services:
       - admin-data:/data/admin:ro
       - call-manager-data:/data/call-manager:ro
       - link-data:/data/link:ro
+      - prompts:/data/prompts:ro
     environment:
       <<: *otlp
       RUST_LOG: info
@@ -269,6 +274,7 @@ volumes:
   fcp-certs:
   admin-data:
   call-manager-data:
+  prompts:
   link-data:
 
 networks:

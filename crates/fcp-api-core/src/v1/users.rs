@@ -1730,7 +1730,14 @@ pub(crate) async fn check_user_extension(
             )));
         }
     }
-    Ok(())
+    // Nor a lot's, a queue's or a meeting room's number.
+    crate::v1::numbers::ensure_free(
+        storage,
+        tenant,
+        &[number.to_string()],
+        crate::v1::numbers::Owner::User(user_id),
+    )
+    .await
 }
 
 /// Keep the extension that dials a user with their `extension` field: a

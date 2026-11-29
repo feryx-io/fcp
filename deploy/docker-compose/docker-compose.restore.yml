@@ -19,4 +19,5 @@ services:
       - conference-cdr-spool:/data/conference-cdr-spool
       - media-recordings:/data/media-recordings
       - media-prompts:/data/media-prompts
+      - prompts:/data/prompts
       - /var/run/docker.sock:/var/run/docker.sock

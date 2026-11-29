@@ -579,8 +579,51 @@ async fn backup_destinations_are_kept_and_runs_asked_for() {
         "the password kept"
     );
 
+    // A daily time shows when it next runs; a cron expression runs in
+    // its place and is read back.
+    let next = listed.json[0]["schedule"]["next_at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(next.ends_with("T02:30:00Z"), "{next}");
+    let mut weekly = sftp.clone();
+    weekly["name"] = json!("Off site, Ohio");
+    weekly["target"]
+        .as_object_mut()
+        .unwrap()
+        .remove("private_key");
+    weekly["schedule"] = json!({ "time_of_day": "02:30", "cron": "30 3 * * 0" });
+    let weekly = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/backups/destinations/{id}"),
+            Some(weekly),
+        )
+        .await;
+    assert_eq!(weekly.status, StatusCode::OK, "{}", weekly.text);
+    assert_eq!(weekly.json["schedule"]["cron"], "30 3 * * 0");
+    let next: chrono::DateTime<chrono::Utc> = weekly.json["schedule"]["next_at"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    use chrono::{Datelike, Timelike};
+    assert_eq!(
+        (next.weekday(), next.hour(), next.minute()),
+        (chrono::Weekday::Sun, 3, 30),
+        "{next}"
+    );
+
     // Refused: a second of the same name, a bad time, no key, nothing kept.
     for (body, want) in [
+        (
+            json!({ "name": "B", "target": sftp["target"], "schedule": { "cron": "every night" } }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "name": "B", "target": sftp["target"], "schedule": { "cron": "0 0 2 * * *" } }),
+            StatusCode::BAD_REQUEST,
+        ),
         (
             json!({ "name": "off site, ohio", "target": sftp["target"] }),
             StatusCode::CONFLICT,

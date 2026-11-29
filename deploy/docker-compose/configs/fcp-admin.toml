@@ -6,6 +6,12 @@
 # messages are played from it.
 voicemail_greetings_dir = "/var/lib/fcp/voicemail/greetings"
 voicemail_recordings_dir = "/var/lib/fcp/voicemail/recordings"
+# Prompts uploaded and spoken here, in the prompts volume the call
+# manager, IVR, voicemail and conference server open them from (unset, they
+# stayed in the container's /tmp, seen by no other node and lost on upgrade).
+prompts_dir = "/app/data/prompts"
+# People's pictures, in admin-data with the rest of what is kept here.
+profile_pictures_dir = "/app/data/profile-pictures"
 
 [service]
 service_type = "admin"
