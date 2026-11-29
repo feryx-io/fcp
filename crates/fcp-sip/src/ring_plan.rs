@@ -8,7 +8,7 @@
 
 use crate::registrar::FcpRegistrar;
 use fcp_core::storage::{
-    CredentialStore, DeviceStore, ExtensionStore, PhoneNumberStore, TenantStore, VoicemailStore,
+    CredentialStore, DeviceStore, PhoneNumberStore, TenantStore, VoicemailStore,
 };
 use fcp_core::{
     CallingSettings, CallingStore, DynStorage, LineBinding, TenantId, Treatment, Treatments, UserId,
@@ -405,17 +405,11 @@ pub async fn registrations_at_name(
 }
 
 /// The user a dialed name is: an extension pointing at a user, else a
-/// username of the tenant.
+/// username of the tenant. From nowhere: numbering by location, only the
+/// tenant's own extensions and site codes (`crate::numbering`); a caller's
+/// location is given with [`crate::numbering::user_at`].
 pub async fn user_of(storage: &DynStorage, tenant_id: &TenantId, dialed: &str) -> Option<UserId> {
-    if let Ok(Some(ext)) = storage.get_extension_by_number(tenant_id, dialed).await {
-        if let fcp_core::ExtensionTarget::User(user_id) = ext.target {
-            return Some(user_id);
-        }
-    }
-    match storage.get_user_by_sip_name(dialed, tenant_id).await {
-        Ok(Some(user)) => Some(user.id),
-        _ => None,
-    }
+    crate::numbering::user_at(storage, tenant_id, None, dialed).await
 }
 
 #[cfg(test)]

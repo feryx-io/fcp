@@ -364,18 +364,73 @@ pub(crate) async fn device_context(
         }
     }
 
+    let values = key_values(storage, device).await;
     c.line_keys = device
         .line_keys
         .iter()
+        .zip(values)
         .enumerate()
-        .map(|(i, k)| TemplateLineKey {
+        .map(|(i, (k, value))| TemplateLineKey {
             index: i as u32 + 1,
             kind: k.kind.as_str().to_string(),
-            value: k.value.clone(),
+            value,
             label: k.label.clone().unwrap_or_else(|| k.value.clone()),
         })
         .collect();
     Ok(c)
+}
+
+/// What each of a device's keys watches or dials, as the phone is told.
+/// Numbering by location (`docs/LOCATION_DIAL_PLANS.md` L3), a BLF or
+/// speed-dial key's number is read at the device's location and written in
+/// its site code form when it is a location's, so the key reaches the same
+/// person whatever location the phone moves to and a BLF lamp watches an
+/// address no other location shares. Otherwise each value as it is.
+async fn key_values(storage: &fcp_core::DynStorage, device: &Device) -> Vec<String> {
+    use fcp_core::dial_plan::Numbering;
+    use fcp_core::storage::ExtensionStore;
+    let as_is = || device.line_keys.iter().map(|k| k.value.clone()).collect();
+    let Some(store) = storage.dial_plan_store() else {
+        return as_is();
+    };
+    let plan = match store.get_tenant_dial_plan(&device.tenant_id).await {
+        Ok(plan) if plan.numbering == Numbering::Location => plan,
+        _ => return as_is(),
+    };
+    let plans = store
+        .list_location_dial_plans(&device.tenant_id)
+        .await
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(device.line_keys.len());
+    for key in &device.line_keys {
+        let value = key.value.trim();
+        let numeric = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
+        if key.kind == fcp_core::LineKeyKind::Park
+            || !numeric
+            || fcp_core::dial_plan::by_site_code(value, &plan, &plans).is_some()
+        {
+            out.push(key.value.clone());
+            continue;
+        }
+        let ext = storage
+            .get_extension_at(&device.tenant_id, device.location_id.as_ref(), value)
+            .await
+            .ok()
+            .flatten();
+        out.push(
+            ext.and_then(|e| {
+                fcp_core::dial_plan::dial_string(
+                    &plan,
+                    &plans,
+                    None,
+                    &e.number,
+                    e.location_id.as_ref(),
+                )
+            })
+            .unwrap_or_else(|| key.value.clone()),
+        );
+    }
+    out
 }
 
 /// A device's configuration, rendered from its template: refused (as not

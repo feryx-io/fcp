@@ -20,7 +20,7 @@ use sip_transaction::{
 use sip_uac::UserAgentClient;
 
 use crate::registrar::FcpRegistrar;
-use fcp_core::storage::{DeviceStore, ExtensionStore, LineBindingStore, PhoneNumberStore};
+use fcp_core::storage::{DeviceStore, LineBindingStore, PhoneNumberStore};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
@@ -1012,9 +1012,17 @@ impl FlowCallHandler {
                                             "Looking up extension via storage (extension → device chain)"
                                         );
 
-                                        if let Ok(Some(extension)) = storage
-                                            .get_extension_by_number(&tenant_id, &destination)
-                                            .await
+                                        // Numbering by location, read from
+                                        // where the flow's caller is.
+                                        let from =
+                                            self.caller_location(&a_leg_call_id, storage).await;
+                                        if let Some(extension) = crate::numbering::extension_at(
+                                            storage,
+                                            &tenant_id,
+                                            from.as_ref(),
+                                            &destination,
+                                        )
+                                        .await
                                         {
                                             info!(
                                                 a_leg_call_id = %a_leg_call_id,
@@ -1422,6 +1430,26 @@ impl FlowCallHandler {
     /// emergency number for the call's tenant: the call is marked, its
     /// record written and `call.emergency` published before any attempt.
     /// `Some(Err)` when there is no route to place it on.
+    /// Where the flow's caller is: numbering by location, the location a
+    /// number they dial is read from (`docs/LOCATION_DIAL_PLANS.md` L3).
+    /// `None` without a call or numbering across the tenant.
+    async fn caller_location(
+        &self,
+        a_leg_call_id: &CallId,
+        storage: &fcp_core::DynStorage,
+    ) -> Option<fcp_core::LocationId> {
+        let call = self.call_manager.as_ref()?.get_call(a_leg_call_id)?;
+        if !crate::numbering::by_location(storage, &call.tenant_id).await {
+            return None;
+        }
+        let name = call
+            .original_invite
+            .as_ref()
+            .and_then(|r| crate::handler::extract_from_uri(r).ok())
+            .and_then(|u| u.user().map(str::to_string))?;
+        crate::numbering::location_of(storage, &call.tenant_id, &name).await
+    }
+
     async fn emergency_dial_plan(
         &self,
         a_leg_call_id: CallId,
@@ -2447,7 +2475,14 @@ impl FlowCallHandler {
             let user = if extension.is_empty() || pin.is_empty() {
                 None
             } else {
-                hoteling_guest(storage, &device.tenant_id, &extension, &pin).await
+                hoteling_guest(
+                    storage,
+                    &device.tenant_id,
+                    device.location_id.as_ref(),
+                    &extension,
+                    &pin,
+                )
+                .await
             };
             match user {
                 Some(user) => match hoteling.login(&device, &user).await {
@@ -5514,14 +5549,19 @@ mod transport_of_tests {
 
 /// The user an extension and PIN log in: the extension's user (or the
 /// username), enabled, with a PIN that matches.
+///
+/// Numbering by location, the extension is read at the host device's
+/// location; a guest from another location dials their site code first
+/// (`docs/LOCATION_DIAL_PLANS.md` L3).
 async fn hoteling_guest(
     storage: &fcp_core::DynStorage,
     tenant_id: &fcp_core::TenantId,
+    at: Option<&fcp_core::LocationId>,
     extension: &str,
     pin: &str,
 ) -> Option<fcp_core::User> {
     use fcp_core::storage::CredentialStore;
-    let user_id = crate::ring_plan::user_of(storage, tenant_id, extension).await?;
+    let user_id = crate::numbering::user_at(storage, tenant_id, at, extension).await?;
     let user = storage.get_user_by_id(&user_id).await.ok().flatten()?;
     let hash = user.pin.clone().filter(|_| user.may_use_services())?;
     // bcrypt: off the async workers.

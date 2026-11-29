@@ -177,6 +177,36 @@ pub fn by_site_code<'a>(
     })
 }
 
+/// How an extension is dialed from `from`: its number, or — numbering by
+/// location, from anywhere but its own location — the site prefix, its
+/// location's site code and its number. `None` when it cannot be dialed
+/// from there (its location has no site code).
+pub fn dial_string(
+    plan: &TenantDialPlan,
+    plans: &[(crate::LocationId, LocationDialPlan)],
+    from: Option<&crate::LocationId>,
+    number: &str,
+    at: Option<&crate::LocationId>,
+) -> Option<String> {
+    if plan.numbering != Numbering::Location {
+        return Some(number.to_string());
+    }
+    match at {
+        None => Some(number.to_string()),
+        Some(at) if Some(at) == from => Some(number.to_string()),
+        Some(at) => {
+            let code = plans
+                .iter()
+                .find(|(id, _)| id == at)
+                .and_then(|(_, p)| p.site_code.as_deref())?;
+            Some(format!(
+                "{}{code}{number}",
+                plan.site_prefix.as_deref().unwrap_or_default()
+            ))
+        }
+    }
+}
+
 /// Where dial plans are kept.
 #[async_trait::async_trait]
 pub trait DialPlanStore: Send + Sync {
@@ -254,6 +284,51 @@ mod tests {
         );
         assert_eq!(resolve("9", &tenant, Some(&hq)), DialPlanStep::Unchanged);
         assert_eq!(resolve("101", &tenant, Some(&hq)), DialPlanStep::Unchanged);
+    }
+
+    #[test]
+    fn a_number_is_dialed_with_its_site_code_from_elsewhere() {
+        let plan = TenantDialPlan {
+            numbering: Numbering::Location,
+            site_prefix: Some("8".into()),
+            ..Default::default()
+        };
+        let (hq, branch) = (crate::LocationId::new(), crate::LocationId::new());
+        let plans = vec![
+            (
+                hq,
+                LocationDialPlan {
+                    site_code: Some("23".into()),
+                    ..Default::default()
+                },
+            ),
+            (branch, LocationDialPlan::default()),
+        ];
+        assert_eq!(
+            dial_string(&plan, &plans, Some(&hq), "101", Some(&hq)).as_deref(),
+            Some("101")
+        );
+        assert_eq!(
+            dial_string(&plan, &plans, Some(&branch), "101", Some(&hq)).as_deref(),
+            Some("823101")
+        );
+        assert_eq!(
+            dial_string(&plan, &plans, None, "101", Some(&hq)).as_deref(),
+            Some("823101")
+        );
+        assert_eq!(
+            dial_string(&plan, &plans, Some(&branch), "500", None).as_deref(),
+            Some("500")
+        );
+        assert_eq!(
+            dial_string(&plan, &plans, Some(&hq), "7", Some(&branch)),
+            None
+        );
+        let unique = TenantDialPlan::default();
+        assert_eq!(
+            dial_string(&unique, &plans, Some(&branch), "101", Some(&hq)).as_deref(),
+            Some("101")
+        );
     }
 
     #[test]

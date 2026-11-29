@@ -942,3 +942,98 @@ async fn numbering_by_location_lets_each_location_have_its_own_numbers() {
     assert_eq!(back.status, StatusCode::CONFLICT, "{}", back.text);
     assert!(back.text.contains("101"), "{}", back.text);
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L3: numbering by location, a user's own
+/// extension is theirs at their location, so two users at two locations
+/// each have 101; a route by number names its location (409 without when
+/// two have it); a user moved onto a location whose 101 is taken is
+/// refused; and the directory gives what to dial from where the reader is.
+#[tokio::test]
+async fn a_users_own_extension_is_theirs_at_their_location() {
+    let app = require_app!();
+    let hq = app.create_location(app.tenant_a, "HQ").await;
+    let branch = app.create_location(app.tenant_a, "Branch").await;
+    for (at, code) in [(&hq, "23"), (&branch, "4")] {
+        let res = app
+            .admin(
+                Method::PUT,
+                &format!("/api/v1/locations/{at}/dial-plan"),
+                Some(json!({ "site_code": code })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    }
+    let on = app
+        .admin(
+            Method::PUT,
+            "/api/v1/dial-plan",
+            Some(json!({ "numbering": "location", "site_prefix": "8" })),
+        )
+        .await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.text);
+
+    let make = |name: &'static str, at: &str| {
+        let body = json!({
+            "username": name,
+            "password": PASSWORD,
+            "role": "end_user",
+            "extension": "101",
+            "location_id": at,
+        });
+        let app = &app;
+        async move { app.admin(Method::POST, "/api/v1/users", Some(body)).await }
+    };
+    let ann = make("l3-ann", &hq).await;
+    assert_eq!(ann.status, StatusCode::CREATED, "{}", ann.text);
+    let ben = make("l3-ben", &branch).await;
+    assert_eq!(ben.status, StatusCode::CREATED, "{}", ben.text);
+    let ann_id = ann.json["id"].as_str().unwrap().to_string();
+    let ben_id = ben.json["id"].as_str().unwrap().to_string();
+    let again = make("l3-cid", &hq).await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+
+    let both = app.admin(Method::GET, "/api/v1/extensions/101", None).await;
+    assert_eq!(both.status, StatusCode::CONFLICT, "{}", both.text);
+    for (at, who) in [(&hq, &ann_id), (&branch, &ben_id)] {
+        let one = app
+            .admin(
+                Method::GET,
+                &format!("/api/v1/extensions/101?location_id={at}"),
+                None,
+            )
+            .await;
+        assert_eq!(one.status, StatusCode::OK, "{}", one.text);
+        assert_eq!(one.json["location_id"], json!(at), "{}", one.text);
+        assert_eq!(one.json["target"]["id"], json!(who), "{}", one.text);
+    }
+
+    let moved = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/users/{}", "l3-ben"),
+            Some(json!({ "location_id": hq })),
+        )
+        .await;
+    assert_eq!(moved.status, StatusCode::CONFLICT, "{}", moved.text);
+
+    let login = app.login("l3-ann", PASSWORD).await;
+    assert_eq!(login.status, StatusCode::OK, "{}", login.text);
+    let token = login.json["token"].as_str().unwrap().to_string();
+    let dir = app
+        .send_as(&token, Method::GET, "/api/v1/me/directory", None)
+        .await;
+    assert_eq!(dir.status, StatusCode::OK, "{}", dir.text);
+    let entry = |name: &str| -> Value {
+        dir.json
+            .as_array()
+            .or_else(|| dir.json["data"].as_array())
+            .unwrap_or_else(|| panic!("not a list: {}", dir.text))
+            .iter()
+            .find(|e| e["username"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} not listed: {}", dir.text))
+    };
+    assert_eq!(entry("l3-ann")["dial"], "101", "{}", dir.text);
+    assert_eq!(entry("l3-ben")["dial"], "84101", "{}", dir.text);
+    assert_eq!(entry("l3-ben")["location"], "Branch", "{}", dir.text);
+}

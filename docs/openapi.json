@@ -11713,6 +11713,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "description": "The extension's location; unset, the tenant's own (no location), or\nthe one extension with the number.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11752,6 +11761,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "description": "The extension's location; unset, the tenant's own (no location), or\nthe one extension with the number.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11781,6 +11799,15 @@
             "name": "number",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "description": "The extension's location; unset, the tenant's own (no location), or\nthe one extension with the number.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -32565,6 +32592,20 @@
               "null"
             ]
           },
+          "dial": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the signed-in user dials to reach them: the extension, or — in\na tenant numbering by location, at another location — the site\nprefix, its site code and the extension\n(`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to\ndial, or its location has no site code."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The extension's location's name, numbering by location."
+          },
           "email": {
             "type": [
               "string",
@@ -38764,6 +38805,20 @@
                     "string",
                     "null"
                   ]
+                },
+                "dial": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What the signed-in user dials to reach them: the extension, or — in\na tenant numbering by location, at another location — the site\nprefix, its site code and the extension\n(`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to\ndial, or its location has no site code."
+                },
+                "location": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The extension's location's name, numbering by location."
                 },
                 "email": {
                   "type": [

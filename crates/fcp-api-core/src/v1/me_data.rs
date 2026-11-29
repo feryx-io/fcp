@@ -225,6 +225,16 @@ pub struct DirectoryEntry {
     pub username: Option<String>,
     pub display_name: Option<String>,
     pub extension: Option<String>,
+    /// What the signed-in user dials to reach them: the extension, or — in
+    /// a tenant numbering by location, at another location — the site
+    /// prefix, its site code and the extension
+    /// (`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to
+    /// dial, or its location has no site code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<String>,
+    /// The extension's location's name, numbering by location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     pub email: Option<String>,
     pub department: Option<String>,
     pub job_title: Option<String>,
@@ -330,6 +340,11 @@ pub async fn list_directory(
         Some(p) => Some(p.tenant_presence(&me.tenant_id).await),
         None => None,
     };
+    let extensions = storage
+        .list_extensions(&me.tenant_id)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let numbering = Numbering::read(storage, &me.tenant_id, &extensions, &me).await?;
     let mut entries = Vec::new();
     let users = storage
         .list_users_in_tenant(&me.tenant_id, &UserFilter::default())
@@ -361,16 +376,20 @@ pub async fn list_directory(
                 None => (None, None, None, false),
             },
             None => {
-                let (state, note) = presence_of(&[Some(u.sip_name()), u.extension.as_deref()]);
+                let (state, note) =
+                    presence_of(&[Some(u.sip_name()), numbering.watched(u).as_deref()]);
                 (state, None, note, false)
             }
         };
+        let (dial, location) = numbering.of_user(u);
         entries.push(DirectoryEntry {
             kind: "user",
             user_id: Some(u.id.to_string()),
             username: Some(u.username.clone()),
             display_name: u.shown_name(),
             extension: u.extension.clone(),
+            dial,
+            location,
             email: u.email.clone(),
             department: u.department.clone(),
             job_title: u.job_title.clone(),
@@ -380,10 +399,6 @@ pub async fn list_directory(
             presence_idle: idle,
         });
     }
-    let extensions = storage
-        .list_extensions(&me.tenant_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
     for x in extensions.iter().filter(|x| x.enabled) {
         if matches!(x.target, fcp_core::ExtensionTarget::User(_)) {
             continue;
@@ -391,13 +406,17 @@ pub async fn list_directory(
         if !found(&[Some(x.number.as_str()), x.description.as_deref()]) {
             continue;
         }
-        let (state, note) = presence_of(&[Some(x.number.as_str())]);
+        let (dial, location) = numbering.of(x);
+        let watched = numbering.anywhere(x);
+        let (state, note) = presence_of(&[watched.as_deref()]);
         entries.push(DirectoryEntry {
             kind: "extension",
             user_id: None,
             username: None,
             display_name: x.description.clone(),
             extension: Some(x.number.clone()),
+            dial,
+            location,
             email: None,
             department: None,
             job_title: None,
@@ -428,6 +447,127 @@ pub async fn list_directory(
             )
         },
     )?))
+}
+
+/// How the directory's numbers are dialed from where the signed-in user
+/// is (`docs/LOCATION_DIAL_PLANS.md` L3).
+struct Numbering<'a> {
+    plan: fcp_core::dial_plan::TenantDialPlan,
+    plans: Vec<(fcp_core::LocationId, fcp_core::dial_plan::LocationDialPlan)>,
+    names: std::collections::HashMap<fcp_core::LocationId, String>,
+    extensions: &'a [fcp_core::Extension],
+    here: Option<fcp_core::LocationId>,
+}
+
+impl<'a> Numbering<'a> {
+    async fn read(
+        storage: &fcp_core::DynStorage,
+        tenant: &fcp_core::TenantId,
+        extensions: &'a [fcp_core::Extension],
+        me: &fcp_core::User,
+    ) -> Result<Numbering<'a>, ApiError> {
+        use fcp_core::storage::SiteLocationStore;
+        let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
+        let (plan, plans) = match storage.dial_plan_store() {
+            Some(store) => {
+                let plan = store.get_tenant_dial_plan(tenant).await.map_err(internal)?;
+                let plans = if plan.numbering == fcp_core::dial_plan::Numbering::Location {
+                    store
+                        .list_location_dial_plans(tenant)
+                        .await
+                        .map_err(internal)?
+                } else {
+                    Vec::new()
+                };
+                (plan, plans)
+            }
+            None => Default::default(),
+        };
+        let mut numbering = Numbering {
+            plan,
+            plans,
+            names: Default::default(),
+            extensions,
+            here: None,
+        };
+        if numbering.by_location() {
+            numbering.names = storage
+                .list_locations(tenant)
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .map(|l| (l.id, l.name))
+                .collect();
+            numbering.here = numbering.own(me).map_or(me.location_id, |e| e.location_id);
+        }
+        Ok(numbering)
+    }
+
+    fn by_location(&self) -> bool {
+        self.plan.numbering == fcp_core::dial_plan::Numbering::Location
+    }
+
+    /// A user's own extension row.
+    fn own(&self, user: &fcp_core::User) -> Option<&'a fcp_core::Extension> {
+        let number = user.extension.as_deref()?;
+        let mine = fcp_core::ExtensionTarget::User(user.id);
+        let theirs = || {
+            self.extensions
+                .iter()
+                .filter(|e| e.number == number && e.target == mine)
+        };
+        theirs()
+            .find(|e| e.location_id == user.location_id)
+            .or_else(|| theirs().next())
+    }
+
+    /// What to dial for `ext` from here, and its location's name.
+    fn of(&self, ext: &fcp_core::Extension) -> (Option<String>, Option<String>) {
+        if !self.by_location() {
+            return (Some(ext.number.clone()), None);
+        }
+        (
+            fcp_core::dial_plan::dial_string(
+                &self.plan,
+                &self.plans,
+                self.here.as_ref(),
+                &ext.number,
+                ext.location_id.as_ref(),
+            ),
+            ext.location_id.and_then(|l| self.names.get(&l).cloned()),
+        )
+    }
+
+    fn of_user(&self, user: &fcp_core::User) -> (Option<String>, Option<String>) {
+        match (self.by_location(), self.own(user)) {
+            (true, Some(ext)) => self.of(ext),
+            (true, None) => (None, None),
+            (false, _) => (user.extension.clone(), None),
+        }
+    }
+
+    /// The name an extension's presence is laid on: its number, or —
+    /// numbering by location, at a location — its site code form.
+    fn anywhere(&self, ext: &fcp_core::Extension) -> Option<String> {
+        if !self.by_location() {
+            return Some(ext.number.clone());
+        }
+        fcp_core::dial_plan::dial_string(
+            &self.plan,
+            &self.plans,
+            None,
+            &ext.number,
+            ext.location_id.as_ref(),
+        )
+    }
+
+    fn watched(&self, user: &fcp_core::User) -> Option<String> {
+        match (self.by_location(), self.own(user)) {
+            (true, Some(ext)) => self.anywhere(ext),
+            (true, None) => None,
+            (false, _) => user.extension.clone(),
+        }
+    }
 }
 
 /// Put a recording request for `user`, a party to the call, to the node

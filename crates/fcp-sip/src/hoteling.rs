@@ -8,8 +8,7 @@ use std::time::SystemTime;
 use anyhow::Result;
 use fcp_core::hoteling::{HotelingSession, HotelingStore, SessionEnd};
 use fcp_core::storage::{
-    CredentialStore, DeviceStore, ExtensionStore, LineBindingStore, PhoneNumberStore, TenantStore,
-    VoicemailStore,
+    CredentialStore, DeviceStore, LineBindingStore, PhoneNumberStore, TenantStore, VoicemailStore,
 };
 use fcp_core::{Device, DeviceId, DynStorage, TenantId, User, UserId};
 use fcp_events::{EventPublisher, PlatformEvent, UserEvent};
@@ -89,7 +88,12 @@ pub async fn may_act_as(
                     return true;
                 }
             }
-            if let Ok(Some(ext)) = storage.get_extension_by_number(tenant_id, aor_user).await {
+            // Numbering by location, the number at the user's own
+            // location (`docs/LOCATION_DIAL_PLANS.md` L3).
+            let at = crate::numbering::location_of_user(storage, &user.id).await;
+            if let Some(ext) =
+                crate::numbering::extension_at(storage, tenant_id, at.as_ref(), aor_user).await
+            {
                 if ext.target == fcp_core::ExtensionTarget::User(user.id) {
                     return true;
                 }
@@ -106,7 +110,12 @@ pub async fn may_act_as(
                 return true;
             }
             if let Some(owner) = device.owner_user_id {
-                let target = crate::ring_plan::user_of(storage, tenant_id, aor_user).await;
+                let at = match device.location_id {
+                    Some(at) => Some(at),
+                    None => crate::numbering::location_of_user(storage, &owner).await,
+                };
+                let target =
+                    crate::numbering::user_at(storage, tenant_id, at.as_ref(), aor_user).await;
                 if target == Some(owner) {
                     return true;
                 }

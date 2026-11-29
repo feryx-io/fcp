@@ -5105,8 +5105,9 @@ impl SipMessageHandler {
         if let Some(to_user) = header_user("To") {
             if let Ok(Some(user)) = storage.get_user_by_sip_name(&to_user, &tenant).await {
                 dialled_user = Some(user);
-            } else if let Ok(Some(extension)) =
-                storage.get_extension_by_number(&tenant, &to_user).await
+            } else if let Ok(Some(extension)) = self
+                .extension_for_caller(storage, &tenant, request, &to_user)
+                .await
             {
                 match &extension.target {
                     fcp_core::ExtensionTarget::User(id) => {
@@ -6679,8 +6680,8 @@ impl SipMessageHandler {
                     "Looking up extension (tenant-aware)"
                 );
 
-                match storage
-                    .get_extension_by_number(&tenant_id, extension_number)
+                match self
+                    .extension_for_caller(storage, &tenant_id, request, extension_number)
                     .await
                 {
                     Ok(Some(extension)) => {
@@ -14441,17 +14442,76 @@ impl SipMessageHandler {
             attended = target.replaces.is_some(),
             "Carrying out a transfer"
         );
+        let to = self.transfer_target(call, referrer, &target.user).await;
         let run = self.transfer_run(
             uac,
             call,
             referrer,
             Some(referrer_dialog),
-            &target.user,
+            &to,
             target.replaces.clone(),
             true,
         );
         crate::spawn_here(run.run());
         self.create_simple_response(request, 202, "Accepted")
+    }
+
+    /// What a transfer the API asks for, keeping `keep`, dials for
+    /// `target`: numbering by location, as the party dropped reaches it
+    /// (see [`Self::transfer_target`]). Given to [`Self::transfer_call`].
+    pub async fn transfer_target_for(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        keep: fcp_b2bua_core::LegSide,
+        target: &str,
+    ) -> String {
+        match self.call_manager.get_call(call_id) {
+            Some(call) => {
+                self.transfer_target(&call, keep.other(), target.trim())
+                    .await
+            }
+            None => target.to_string(),
+        }
+    }
+
+    /// Where a transfer by `referrer` to `user` is dialed: numbering by
+    /// location, the number as the referrer reaches it from where they are,
+    /// made a string the transferred party's new leg reaches from anywhere
+    /// (`docs/LOCATION_DIAL_PLANS.md` L3); else `user` as it is.
+    async fn transfer_target(
+        &self,
+        call: &fcp_b2bua_core::Call,
+        referrer: fcp_b2bua_core::LegSide,
+        user: &str,
+    ) -> String {
+        let Some(storage) = self.storage.as_ref() else {
+            return user.to_string();
+        };
+        if !user.chars().all(|c| c.is_ascii_digit())
+            || !crate::numbering::by_location(storage, &call.tenant_id).await
+        {
+            return user.to_string();
+        }
+        let from = match referrer {
+            fcp_b2bua_core::LegSide::B => match call.callee_user_id.as_ref() {
+                Some(id) => crate::numbering::location_of_user(storage, id).await,
+                None => None,
+            },
+            fcp_b2bua_core::LegSide::A => {
+                let caller = call
+                    .original_invite
+                    .as_ref()
+                    .and_then(|invite| extract_from_uri(invite).ok())
+                    .and_then(|u| u.user().map(str::to_string));
+                match (caller, call.original_invite.as_ref()) {
+                    (Some(caller), Some(invite)) => {
+                        self.caller_location(&call.tenant_id, invite, &caller).await
+                    }
+                    _ => None,
+                }
+            }
+        };
+        crate::numbering::reachable_from(storage, &call.tenant_id, from.as_ref(), user).await
     }
 
     /// A transfer of `call`'s party on the other side of `referrer` to
@@ -14711,33 +14771,37 @@ impl SipMessageHandler {
         Some(Ok(()))
     }
 
+    /// The extension `number` is for the caller of `request`: numbering by
+    /// location, as reached from where the caller is
+    /// (`docs/LOCATION_DIAL_PLANS.md` L3); else the tenant's.
+    async fn extension_for_caller(
+        &self,
+        storage: &fcp_core::DynStorage,
+        tenant: &fcp_core::TenantId,
+        request: &Request,
+        number: &str,
+    ) -> Result<Option<fcp_core::Extension>> {
+        if !crate::numbering::by_location(storage, tenant).await {
+            return storage.get_extension_by_number(tenant, number).await;
+        }
+        let caller = extract_from_uri(request)
+            .ok()
+            .and_then(|u| u.user().map(str::to_string));
+        let from = match caller {
+            Some(caller) => self.caller_location(tenant, request, &caller).await,
+            None => None,
+        };
+        Ok(crate::numbering::extension_at(storage, tenant, from.as_ref(), number).await)
+    }
+
     /// The tenant's dial plan, read at most every 15 s per tenant.
     async fn tenant_dial_plan(
         &self,
         tenant: &fcp_core::TenantId,
     ) -> Option<fcp_core::dial_plan::TenantDialPlan> {
-        static PLANS: std::sync::LazyLock<
-            dashmap::DashMap<
-                fcp_core::TenantId,
-                (std::time::Instant, fcp_core::dial_plan::TenantDialPlan),
-            >,
-        > = std::sync::LazyLock::new(dashmap::DashMap::new);
-        if let Some(held) = PLANS.get(tenant) {
-            if held.0.elapsed() < Duration::from_secs(15) {
-                return Some(held.1.clone());
-            }
-        }
-        let store = self.storage.as_ref()?.dial_plan_store()?;
-        match store.get_tenant_dial_plan(tenant).await {
-            Ok(plan) => {
-                PLANS.insert(*tenant, (std::time::Instant::now(), plan.clone()));
-                Some(plan)
-            }
-            Err(e) => {
-                warn!(tenant = %tenant, error = %e, "The tenant's dial plan could not be read");
-                None
-            }
-        }
+        let storage = self.storage.as_ref()?;
+        storage.dial_plan_store()?;
+        Some(crate::numbering::tenant_plan(storage, tenant).await)
     }
 
     /// Numbering by location (`docs/LOCATION_DIAL_PLANS.md` L2): a site
@@ -14757,12 +14821,9 @@ impl SipMessageHandler {
         dialed: &str,
     ) -> Option<Result<()>> {
         let storage = self.storage.as_ref()?;
-        let store = storage.dial_plan_store()?;
+        storage.dial_plan_store()?;
         // Another location by its site code.
-        let plans = store
-            .list_location_dial_plans(tenant)
-            .await
-            .unwrap_or_default();
+        let plans = crate::numbering::location_plans(storage, tenant).await;
         if let Some((other, ext)) = fcp_core::dial_plan::by_site_code(dialed, plan, &plans) {
             return match storage.get_extension_at(tenant, Some(&other), ext).await {
                 Ok(Some(row)) if row.location_id == Some(other) => {
@@ -15013,16 +15074,7 @@ impl SipMessageHandler {
             }
         }
         // The caller is named by a number or by their SIP name.
-        let number = match storage.get_user_by_sip_name(caller, tenant_id).await {
-            Ok(Some(user)) => user.extension.unwrap_or_else(|| caller.to_string()),
-            _ => caller.to_string(),
-        };
-        storage
-            .get_extension_by_number(tenant_id, &number)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|ext| ext.location_id)
+        crate::numbering::location_of(storage, tenant_id, caller).await
     }
 
     /// Where a caller is, for the routing rules of a location
@@ -17686,9 +17738,23 @@ impl SipMessageHandler {
                         }
                     }
                     fcp_core::FindMeTarget::Target(fcp_core::CallTarget::Extension(ext)) => {
+                        // The user's own location is where their number
+                        // is read from (`docs/LOCATION_DIAL_PLANS.md` L3).
                         let user = match &self.storage {
                             Some(storage) => {
-                                crate::ring_plan::user_of(storage, &call.tenant_id, ext).await
+                                let from = match call.callee_user_id.as_ref() {
+                                    Some(owner) => {
+                                        crate::numbering::location_of_user(storage, owner).await
+                                    }
+                                    None => None,
+                                };
+                                crate::numbering::user_at(
+                                    storage,
+                                    &call.tenant_id,
+                                    from.as_ref(),
+                                    ext,
+                                )
+                                .await
                             }
                             None => None,
                         };
@@ -18443,13 +18509,35 @@ impl SipMessageHandler {
             fcp_core::CallTarget::Number(n) => {
                 self.forward_allowed(&call_id, n).await.then(|| n.clone())
             }
-            fcp_core::CallTarget::Extension(e) => Some(e.clone()),
+            // Numbering by location, the forwarding user's number is
+            // read from where they are (`docs/LOCATION_DIAL_PLANS.md` L3).
+            fcp_core::CallTarget::Extension(e) => {
+                match (&self.storage, self.call_manager.get_call(&call_id)) {
+                    (Some(storage), Some(call)) => Some(
+                        crate::numbering::reachable_from_anywhere(
+                            storage,
+                            &call.tenant_id,
+                            call.callee_user_id.as_ref(),
+                            e,
+                        )
+                        .await,
+                    ),
+                    _ => Some(e.clone()),
+                }
+            }
             fcp_core::CallTarget::Sip(u) => {
                 self.forward_allowed(&call_id, u).await.then(|| u.clone())
             }
             fcp_core::CallTarget::User(user_id) => {
                 let storage = self.storage.as_ref()?;
                 match storage.get_user_by_id(user_id).await {
+                    // Numbering by location a number may repeat; a SIP
+                    // name does not.
+                    Ok(Some(user))
+                        if crate::numbering::by_location(storage, &user.tenant_id).await =>
+                    {
+                        Some(user.sip_name().to_string())
+                    }
                     Ok(Some(user)) => Some(
                         user.extension
                             .clone()
@@ -21530,7 +21618,7 @@ fn caller_number(request: &sip_core::Request) -> Option<String> {
     Some(user)
 }
 
-fn extract_from_uri(request: &sip_core::Request) -> anyhow::Result<sip_core::SipUri> {
+pub(crate) fn extract_from_uri(request: &sip_core::Request) -> anyhow::Result<sip_core::SipUri> {
     let from_header = sip_parse::header(request.headers(), "From")
         .ok_or_else(|| anyhow::anyhow!("Missing From header"))?;
 

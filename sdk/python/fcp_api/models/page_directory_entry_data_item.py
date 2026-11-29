@@ -31,6 +31,12 @@ class PageDirectoryEntryDataItem:
             username (None | str | Unset):
             display_name (None | str | Unset):
             extension (None | str | Unset):
+            dial (None | str | Unset): What the signed-in user dials to reach them: the extension, or — in
+                a tenant numbering by location, at another location — the site
+                prefix, its site code and the extension
+                (`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to
+                dial, or its location has no site code.
+            location (None | str | Unset): The extension's location's name, numbering by location.
             email (None | str | Unset):
             department (None | str | Unset):
             job_title (None | str | Unset):
@@ -49,6 +55,8 @@ class PageDirectoryEntryDataItem:
     username: None | str | Unset = UNSET
     display_name: None | str | Unset = UNSET
     extension: None | str | Unset = UNSET
+    dial: None | str | Unset = UNSET
+    location: None | str | Unset = UNSET
     email: None | str | Unset = UNSET
     department: None | str | Unset = UNSET
     job_title: None | str | Unset = UNSET
@@ -88,6 +96,18 @@ class PageDirectoryEntryDataItem:
             extension = UNSET
         else:
             extension = self.extension
+
+        dial: None | str | Unset
+        if isinstance(self.dial, Unset):
+            dial = UNSET
+        else:
+            dial = self.dial
+
+        location: None | str | Unset
+        if isinstance(self.location, Unset):
+            location = UNSET
+        else:
+            location = self.location
 
         email: None | str | Unset
         if isinstance(self.email, Unset):
@@ -141,6 +161,10 @@ class PageDirectoryEntryDataItem:
             field_dict["display_name"] = display_name
         if extension is not UNSET:
             field_dict["extension"] = extension
+        if dial is not UNSET:
+            field_dict["dial"] = dial
+        if location is not UNSET:
+            field_dict["location"] = location
         if email is not UNSET:
             field_dict["email"] = email
         if department is not UNSET:
@@ -203,6 +227,26 @@ class PageDirectoryEntryDataItem:
             return cast(None | str | Unset, data)
 
         extension = _parse_extension(d.pop("extension", UNSET))
+
+
+        def _parse_dial(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        dial = _parse_dial(d.pop("dial", UNSET))
+
+
+        def _parse_location(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        location = _parse_location(d.pop("location", UNSET))
 
 
         def _parse_email(data: object) -> None | str | Unset:
@@ -273,6 +317,8 @@ class PageDirectoryEntryDataItem:
             username=username,
             display_name=display_name,
             extension=extension,
+            dial=dial,
+            location=location,
             email=email,
             department=department,
             job_title=job_title,

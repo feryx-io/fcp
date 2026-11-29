@@ -610,6 +610,7 @@ pub async fn create_user(
         &user.tenant_id,
         &user.id,
         user.extension.as_deref(),
+        user.location_id.as_ref(),
     )
     .await?;
 
@@ -769,7 +770,6 @@ pub async fn update_user(
     if let Some(extension) = req.extension {
         // Empty clears it.
         user.extension = Some(extension).filter(|e| !e.is_empty());
-        check_user_extension(storage, &tenant.0, &user.id, user.extension.as_deref()).await?;
     }
     if let Some(department) = req.department {
         user.department = cleared(department);
@@ -801,6 +801,17 @@ pub async fn update_user(
             }
             Some(location_id)
         };
+    }
+    // The extension is checked where the user now is.
+    if user.extension != before.extension || user.location_id != before.location_id {
+        check_user_extension(
+            storage,
+            &tenant.0,
+            &user.id,
+            user.extension.as_deref(),
+            user.location_id.as_ref(),
+        )
+        .await?;
     }
     if let Some(language) = req.language {
         user.language = language;
@@ -1710,38 +1721,43 @@ fn generated_sip_password() -> String {
 /// Whether `number` may be a user's extension: a valid number, free or
 /// already theirs. Routing dials what the extensions table holds, not the
 /// user's `extension` field, so the two are kept together
-/// ([`sync_user_extension`]).
+/// ([`sync_user_extension`]). Numbering by location
+/// (`docs/LOCATION_DIAL_PLANS.md` L3) the number is the user's at their
+/// `location`, free there and among the tenant's own.
 pub(crate) async fn check_user_extension(
     storage: &fcp_core::DynStorage,
     tenant: &fcp_core::TenantId,
     user_id: &fcp_core::UserId,
     number: Option<&str>,
+    location: Option<&fcp_core::LocationId>,
 ) -> Result<(), ApiError> {
-    use fcp_core::storage::ExtensionStore;
     let Some(number) = number.filter(|n| !n.is_empty()) else {
         return Ok(());
     };
     fcp_core::Extension::validate_extension_number(number)
         .map_err(|e| ApiError::BadRequest(format!("Invalid extension: {e}")))?;
-    if let Some(existing) = storage.get_extension_by_number(tenant, number).await? {
-        if existing.target != fcp_core::ExtensionTarget::User(*user_id) {
-            return Err(ApiError::Conflict(format!(
-                "Extension {number} already dials something else"
-            )));
-        }
-    }
-    // Nor a lot's, a queue's or a meeting room's number.
-    crate::v1::numbers::ensure_free(
+    // Another extension, a lot's, a queue's or a meeting room's number.
+    match crate::v1::numbers::taken_at(
         storage,
         tenant,
         &[number.to_string()],
         crate::v1::numbers::Owner::User(user_id),
+        location,
     )
-    .await
+    .await?
+    {
+        Some(why) if why.ends_with("is an extension") => Err(ApiError::Conflict(format!(
+            "Extension {number} already dials something else"
+        ))),
+        Some(why) => Err(ApiError::Conflict(format!("{why} already"))),
+        None => Ok(()),
+    }
 }
 
 /// Keep the extension that dials a user with their `extension` field: a
 /// row for the number they have now, none left for the number they had.
+/// Numbering by location the row is at the user's location, and moves with
+/// them.
 pub(crate) async fn sync_user_extension(
     storage: &fcp_core::DynStorage,
     user: &User,
@@ -1750,23 +1766,58 @@ pub(crate) async fn sync_user_extension(
     use fcp_core::storage::ExtensionStore;
     let now = user.extension.as_deref().filter(|n| !n.is_empty());
     let mine = fcp_core::ExtensionTarget::User(user.id);
+    let by_location = match storage.dial_plan_store() {
+        Some(store) => {
+            store
+                .get_tenant_dial_plan(&user.tenant_id)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?
+                .numbering
+                == fcp_core::dial_plan::Numbering::Location
+        }
+        None => false,
+    };
+    let theirs: Vec<fcp_core::Extension> = storage
+        .list_extensions(&user.tenant_id)
+        .await?
+        .into_iter()
+        .filter(|e| e.target == mine)
+        .collect();
     if let Some(previous) = previous.filter(|p| !p.is_empty() && Some(*p) != now) {
-        if let Some(old) = storage
-            .get_extension_by_number(&user.tenant_id, previous)
-            .await?
-            .filter(|e| e.target == mine)
-        {
+        for old in theirs.iter().filter(|e| e.number == previous) {
             storage.delete_extension(&old.id).await?;
         }
     }
-    if let Some(number) = now {
-        let existing = storage
-            .get_extension_by_number(&user.tenant_id, number)
-            .await?;
-        if existing.is_none() {
-            let extension = fcp_core::Extension::new(number.to_string(), mine, user.tenant_id)
-                .map_err(|e| ApiError::BadRequest(format!("Invalid extension: {e}")))?;
-            storage.put_extension(extension).await?;
+    let Some(number) = now else {
+        return Ok(());
+    };
+    match theirs.into_iter().find(|e| e.number == number) {
+        Some(mut row) if by_location && row.location_id != user.location_id => {
+            row.location_id = user.location_id;
+            row.updated_at = std::time::SystemTime::now();
+            storage.put_extension(row).await?;
+        }
+        Some(_) => {}
+        None => {
+            let taken = if by_location {
+                storage
+                    .get_extension_at(&user.tenant_id, user.location_id.as_ref(), number)
+                    .await?
+                    .filter(|e| e.location_id == user.location_id)
+            } else {
+                storage
+                    .get_extension_by_number(&user.tenant_id, number)
+                    .await?
+            };
+            if taken.is_none() {
+                let mut extension =
+                    fcp_core::Extension::new(number.to_string(), mine, user.tenant_id)
+                        .map_err(|e| ApiError::BadRequest(format!("Invalid extension: {e}")))?;
+                if by_location {
+                    extension.location_id = user.location_id;
+                }
+                storage.put_extension(extension).await?;
+            }
         }
     }
     Ok(())

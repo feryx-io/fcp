@@ -124,13 +124,7 @@ impl PeopleOnPhones {
                 return Vec::new();
             }
         };
-        let mut names = vec![user.sip_name().to_lowercase()];
-        for ext in [extension, user.extension.as_deref()].into_iter().flatten() {
-            let ext = ext.to_lowercase();
-            if !names.contains(&ext) {
-                names.push(ext);
-            }
-        }
+        let names = crate::numbering::presence_names(&self.storage, &user, extension).await;
         self.lay(tenant, &names, presence, None).await
     }
 
@@ -208,10 +202,7 @@ impl PeopleOnPhones {
         let Ok(Some(user)) = self.storage.get_user_by_id(&user_id).await else {
             return;
         };
-        let mut names = vec![user.sip_name().to_lowercase()];
-        if let Some(ext) = &user.extension {
-            names.push(ext.to_lowercase());
-        }
+        let names = crate::numbering::presence_names(&self.storage, &user, None).await;
         let known = names.iter().find_map(|n| self.shown.get(tenant, n));
         let presence = match known {
             Some(p) => p,
@@ -249,7 +240,11 @@ impl PeopleOnPhones {
             .flatten()
             .is_some_and(|s| s.dnd);
 
-        let mut names: HashSet<String> = HashSet::from([user.sip_name().to_lowercase()]);
+        let mut names: HashSet<String> =
+            crate::numbering::presence_names(&self.storage, user, None)
+                .await
+                .into_iter()
+                .collect();
         if let Some(ext) = &user.extension {
             names.insert(ext.to_lowercase());
         }
