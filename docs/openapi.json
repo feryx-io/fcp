@@ -49136,6 +49136,20 @@
               "null"
             ],
             "description": "A daily backup at `HH:MM`, UTC; unset, none is scheduled."
+          },
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A cron expression, five fields (`min hour dom month dow`) in UTC,\nrun in place of `time_of_day` when set."
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the next scheduled backup is due (RFC 3339); unset when none\nis scheduled. Ignored in a request."
           }
         }
       },
@@ -51846,6 +51860,13 @@
               "type": "string"
             },
             "description": "When the platform backs up each day, `HH:MM` UTC."
+          },
+          "next_backup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the next scheduled backup of any destination is due (RFC 3339),\nwhether by a daily time or a cron expression; unset with none."
           },
           "last_good_backup_at": {
             "type": [

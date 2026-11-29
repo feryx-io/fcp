@@ -515,6 +515,14 @@ pub async fn create_meeting(
             req.room_number
         )));
     }
+    // Nor an extension's, a lot's or a queue's number.
+    crate::v1::numbers::ensure_free(
+        require_storage!(state),
+        &tenant_id,
+        std::slice::from_ref(&req.room_number),
+        crate::v1::numbers::Owner::Meeting(None),
+    )
+    .await?;
 
     let now = SystemTime::now();
     let meeting = Meeting {
