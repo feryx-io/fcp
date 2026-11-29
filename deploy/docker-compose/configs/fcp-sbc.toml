@@ -29,6 +29,11 @@ tls_key = "/var/lib/fcp/certs/fcp-sbc.key"
 trusted_sources = ["127.0.0.0/8"]
 max_message_size = 65535
 
+[core.e911]
+# The call manager on this host names the tenant and caller of what it
+# sends here for a site to answer (docs/LOCATION_DIAL_PLANS.md L4).
+trusted_edges = ["127.0.0.0/8"]
+
 [core.admission]
 max_cps = 100
 max_concurrent_calls = 500

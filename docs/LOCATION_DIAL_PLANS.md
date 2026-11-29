@@ -173,6 +173,52 @@ caller's. This is the bulk of the work, in phases L2–L3.
 - **A1 (Anvil).** The app's dialer and directory showing site codes; nothing else
   changes, as it dials strings.
 
+## 4a. As built
+
+- **L0 (v0.25.685).** `POST /extensions` refuses a taken number (409);
+  extensions, parking lots, queues and meeting rooms share one clash check
+  (`fcp_api_core::v1::numbers`); the node's hunt groups carry `tenant`.
+- **L1 (v0.25.695).** `fcp_core::dial_plan` (the tenant's and each
+  location's plan, migration 169), 0 to the location's operator else the
+  tenant's, lengths, outside prefixes, `/dial-plan`,
+  `/locations/{id}/dial-plan`, `/dial-plan/preview`, the Dial Plan page.
+- **L2 (v0.25.696).** Numbering by location: extensions unique per
+  (tenant, location) (migration 170), site codes behind the site prefix,
+  another location's number alone refused (404), a caller from elsewhere
+  shown as "Name (Location)", the mode switch and its clash list. A put of
+  a number already stored writes over it, as before.
+- **L3 (v0.25.697).** Every lookup through `fcp_sip::numbering`, read
+  from a location: forwards and find-me from the owner's, REFER and API
+  transfers from the referrer's, the flow `Dial` node from the caller's,
+  hoteling from the host device's; a device's extension line keyed
+  `extension:<location>:<number>` and registered by its site code form;
+  presence, BLF and speed-dial keys and queue agent names in the site code
+  form; a user's own extension at their location;
+  `/extensions/{number}?location_id`; `dial` and `location` on
+  `/me/directory`.
+- **L4 (v0.25.698).** A location's plan names the site that serves it
+  (`served_by_site`, checked to be the tenant's). Dial plans are journaled
+  (migration 171) and synced: a site resolves as the cloud does, and its
+  admin refuses `dial-plan` (a location's is under `locations`). A call
+  for an extension is rung where its location is served
+  (`SipMessageHandler::extension_to_site`):
+  - at a site, one it does not serve goes up its link
+    (`InboundTrunks::link_to_cloud`), as the string no other location
+    shares (the site code form);
+  - at the cloud's edge (the SBC, `InboundTrunks::is_cloud_edge`), one a
+    site serves goes down that site's link, and one the cloud serves to
+    the call manager behind it; the edge applies no dial plan of its own;
+  - at a call manager of the cloud's, a number or extension a site serves
+    goes to the edge, `[b2bua] cloud_edge_uri`, naming its tenant and
+    caller (`X-FCP-Caller-Tenant`/`-User`), which the edge believes from
+    its `[core.e911] trusted_edges`; unset, it is rung there and nothing
+    answers.
+  Proved by `fcp-link/tests/extensions.rs`: two sites and the cloud; site
+  A to the branch's extension at site B, site B to head office, head
+  office to site A, audio both ways; with site B's call manager gone its
+  extensions answer 480. The Dial Plan page has "Served by".
+- **Left.** A1 (Anvil's dialer and directory showing site codes).
+
 ## 5. Questions
 
 1. **0 when no operator is set:** falls through as today (recommended); or refused
