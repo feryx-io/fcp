@@ -38,7 +38,7 @@ wherever it backs up.
 | Binary | Key | Default | Compose stack |
 |---|---|---|---|
 | `fcp-call-manager` | `[media] recording_dir` | `./recordings` (the working directory) | `/app/data/recordings` (`call-manager-data`) |
-| | `[media] prompts_dir` (also the built-in `hold-music.wav`, re-derivable: written at startup) | `/tmp/fcp/audio/prompts` | `/app/data/prompts` |
+| | `[media] prompts_dir` (system prompts spoken at startup, re-derivable, and the built-in `hold-music.wav`, likewise) | `/tmp/fcp/audio/prompts` | `/app/data/prompts` (`prompts`, shared with the admin) |
 | | `[media] tts_cache_dir` | `/tmp/fcp/tts_cache` | `/app/data/tts-cache` |
 | | `[cdr] spool_dir` | — | `/app/data/cdr-spool` |
 | `fcp-conference` | `[conference] recordings_dir` | `/var/fcp/conference/recordings` | the same (`conference-recordings`) |
@@ -48,6 +48,8 @@ wherever it backs up.
 | | `[recording] prompts_dir` | `/var/lib/fcp/media/prompts` | the same (`media-prompts`) |
 | `fcp-voicemail` | `[voicemail] recordings_dir`, `greetings_dir` | `/var/fcp/voicemail/…` | `/var/lib/fcp/voicemail/…` (`voicemail-data`) |
 | `fcp-admin` | `[compliance] exports_dir` | `/var/lib/fcp/exports` | `/app/data/exports` (`admin-data`) |
+| | `prompts_dir` | `/tmp/fcp/audio/prompts` | `/app/data/prompts` (`prompts`): prompts uploaded and spoken here, not re-derivable. A prompt's row names its file by path, and every node that plays it (call manager, IVR, voicemail, conference) opens that path, so the volume is mounted at the same path in each |
+| | `profile_pictures_dir` | `/tmp/fcp/profile-pictures` | `/app/data/profile-pictures` (`admin-data`) |
 | | `[api.firmware] directory` | unset (no uploads) | `/app/data/firmware` (`admin-data`): uploaded firmware images, re-derivable by uploading them again, but the rows in `firmware_images` name them |
 | | `[api.captures] directory` | unset (no captures) | `/app/data/captures` (`admin-data`): captures apps uploaded (`docs/CALL_DIAGNOSTICS.md` §3), not re-derivable; the rows in `device_captures` name them, and a file restored without its row is never served or removed |
 | `fcp-tts` | `[tts] cache_dir` | `/tmp/fcp/tts_cache` | `/var/lib/fcp/tts_cache` (`tts-cache`; a cache) |
@@ -84,7 +86,7 @@ it prints every step. It writes:
 |---|---|
 | `fcp.dump` | `pg_dump -Fc --no-owner --no-privileges` of the `fcp` database: one consistent snapshot of every table in §1, the key ring included |
 | `fcp-certs.tar.gz` | the master key, the CA and every service certificate |
-| `call-manager-data.tar.gz`, `admin-data.tar.gz`, `voicemail-data.tar.gz`, `conference-recordings.tar.gz`, `conference-cdr-spool.tar.gz`, `media-recordings.tar.gz`, `media-prompts.tar.gz` | each stateful volume of §2, a tar of its root with ownership kept; a volume that does not exist because its service never ran is skipped and named under `volumes_absent` |
+| `call-manager-data.tar.gz`, `admin-data.tar.gz`, `voicemail-data.tar.gz`, `conference-recordings.tar.gz`, `conference-cdr-spool.tar.gz`, `media-recordings.tar.gz`, `media-prompts.tar.gz`, `prompts.tar.gz` | each stateful volume of §2, a tar of its root with ownership kept; a volume that does not exist because its service never ran is skipped and named under `volumes_absent` |
 | `manifest` | `taken_at`, `stack_version` (the admin image's binary asked `--version`, or the checkout's when no image is built), `project`, `kek_id` (the key ring's active KEK — what `master.key` must fingerprint to), `volumes`, `volumes_absent` |
 | `SHA256SUMS` | every file's checksum; `sha256sum -c SHA256SUMS` verifies a copy |
 
@@ -466,7 +468,18 @@ Changes that need something of a configuration the operator keeps:
     mailbox or its owner's name changes. Until then callers hear the
     standard greeting.
 
-- **v0.25.684: a number is refused, not replaced, and hunt groups have a
+- **v0.25.681: prompts in their own volume.** The compose admin kept
+  uploaded and spoken prompts in its container's `/tmp`, where no node
+  that plays them could open them and an upgrade lost them; it now writes
+  them to the `prompts` volume at `/app/data/prompts`, which the call
+  manager, IVR, voicemail and conference server mount at the same path,
+  and backups hold it. A prompt uploaded before is gone with the old
+  container: upload it again. The call manager's system prompts, kept in
+  `call-manager-data` until now, are spoken again into the new volume at
+  its first start. Profile pictures move from `/tmp` to `admin-data`;
+  those uploaded before are likewise gone.
+
+- **v0.25.685: a number is refused, not replaced, and hunt groups have a
   tenant** (`docs/LOCATION_DIAL_PLANS.md` L0). `POST /extensions` with a
   number that is already an extension used to replace that extension
   silently; it is now refused (409), as is any number a parking lot, a

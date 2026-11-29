@@ -31,10 +31,11 @@ fcp-certs = "/var/lib/fcp/certs"
 admin-data = "/data/admin"
 call-manager-data = "/data/call-manager"
 link-data = "/data/link"
+prompts = "/data/prompts"
 
 [backup.service_paths]
 "/app/data/recordings" = "/data/call-manager/recordings"
-"/app/data/prompts" = "/data/call-manager/prompts"
+"/app/data/prompts" = "/data/prompts"
 
 [restore]
 pg_restore = "/usr/lib/postgresql/16/bin/pg_restore"

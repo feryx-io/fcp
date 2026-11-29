@@ -1726,6 +1726,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
+name = "croner"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0097e28936e948e8f759478e1b5ec2e5ca70ab62cf38aaa9bd3aa660023e3fca"
+dependencies = [
+ "chrono",
+ "derive_builder",
+ "strum 0.27.2",
+]
+
+[[package]]
 name = "crossbeam-channel"
 version = "0.5.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2567,7 +2578,7 @@ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
 name = "fcp-admin"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2619,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-admin-ui"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "axum 0.7.9",
  "include_dir",
@@ -2628,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-core"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "age",
  "anyhow",
@@ -2692,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-gateway"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2725,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-b2bua-core"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2749,7 +2760,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-backup"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2777,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-billing"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2793,7 +2804,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-call-manager"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2865,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cdr"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2896,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cli"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2929,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cluster"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2957,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-conference-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3035,6 +3046,7 @@ dependencies = [
  "bytes",
  "chrono",
  "chrono-tz",
+ "croner",
  "dashmap 6.1.0",
  "data-encoding",
  "flate2",
@@ -3062,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-crypto"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3080,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3098,7 +3110,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -3156,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-ivr"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3197,7 +3209,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-jobs"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3232,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-link"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -3262,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-loadgen"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3324,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-media-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "clap",
@@ -3348,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-notify"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3370,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-pbx"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "dashmap 6.1.0",
  "fcp-b2bua-core",
@@ -3409,7 +3421,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3437,7 +3449,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3470,7 +3482,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-push"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3489,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-queue"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3511,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-registrar"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3562,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3614,7 +3626,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc-core"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3705,7 +3717,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-postgres"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3732,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-redis"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3753,7 +3765,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-testkit"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3804,7 +3816,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-tts-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3849,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-voicemail-server"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3893,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webhooks"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "fcp-core",
@@ -3913,7 +3925,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webrtc-gateway"
-version = "0.25.684"
+version = "0.25.685"
 dependencies = [
  "anyhow",
  "async-trait",

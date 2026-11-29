@@ -20,6 +20,7 @@ bcrypt = { workspace = true }
 bytes = { workspace = true }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
+croner = { workspace = true }
 dashmap = "6"
 md5 = "0.7"
 serde = { workspace = true }
