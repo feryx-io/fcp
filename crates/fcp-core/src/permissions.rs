@@ -245,6 +245,8 @@ pub enum Permission {
     BackupRead,
     /// A tenant's own lost files put back from a backup, picked by its rows.
     BackupRestoreOwn,
+    /// Storage (`docs/STORAGE_MONITORING.md` T3): a tenant's own usage by kind.
+    StorageRead,
     /// The tenant's identity providers: who signs in through what, and
     /// the roles their groups give (docs/IDENTITY_AND_DEVICES.md phase 3).
     IdentityProviderManage,
@@ -337,6 +339,7 @@ impl FromStr for Permission {
             "log_read" => Ok(Self::LogRead),
             "backup_read" => Ok(Self::BackupRead),
             "backup_restore_own" => Ok(Self::BackupRestoreOwn),
+            "storage_read" => Ok(Self::StorageRead),
             "identity_provider_manage" => Ok(Self::IdentityProviderManage),
             "branding_manage" => Ok(Self::BrandingManage),
             "group_read" => Ok(Self::GroupRead),
@@ -417,6 +420,7 @@ impl Permission {
         Self::LogRead,
         Self::BackupRead,
         Self::BackupRestoreOwn,
+        Self::StorageRead,
         Self::IdentityProviderManage,
         Self::BrandingManage,
         Self::GroupRead,
@@ -474,6 +478,7 @@ impl Permission {
             Self::WebhookManage => "Webhooks",
             Self::LogRead => "Logs",
             Self::BackupRead | Self::BackupRestoreOwn => "Backups",
+            Self::StorageRead => "Storage",
             Self::IdentityProviderManage => "Single sign-on",
             Self::BrandingManage => "Branding",
             Self::GroupRead | Self::GroupManage => "Groups",
@@ -550,6 +555,7 @@ impl Permission {
             Self::LogRead => "log_read",
             Self::BackupRead => "backup_read",
             Self::BackupRestoreOwn => "backup_restore_own",
+            Self::StorageRead => "storage_read",
             Self::IdentityProviderManage => "identity_provider_manage",
             Self::BrandingManage => "branding_manage",
             Self::GroupRead => "group_read",
@@ -628,6 +634,7 @@ impl Permission {
             Self::LogRead => "View Logs",
             Self::BackupRead => "See Backups",
             Self::BackupRestoreOwn => "Restore Own Files",
+            Self::StorageRead => "See Storage",
             Self::IdentityProviderManage => "Manage Identity Providers",
             Self::BrandingManage => "Manage Branding",
             Self::GroupRead => "View Groups",
@@ -706,6 +713,8 @@ impl UserRole {
             (_, BackupRead, _) => false,
             (TenantAdmin, BackupRestoreOwn, _) => true,
             (_, BackupRestoreOwn, _) => false,
+            (TenantAdmin | ReadOnly, StorageRead, _) => true,
+            (_, StorageRead, _) => false,
 
             // Compliance belongs to whoever administers the tenant: the
             // policy decides what is deleted, holds stop deletion, and

@@ -113,6 +113,14 @@ async fn main() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "link")
                 .http(config.health.bind_address),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            ("link.state_dir", config.link.state_dir.clone()),
+            (
+                "site.firmware_dir",
+                config.site.firmware_dir.clone().unwrap_or_default(),
+            ),
+        ])
         // The cloud: not required, a site goes on alone.
         .check(fcp_cluster::Check::new("cloud", false, move || {
             let status = watched.status();

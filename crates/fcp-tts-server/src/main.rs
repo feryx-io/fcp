@@ -227,6 +227,8 @@ async fn main() -> Result<()> {
             .member(config.cluster.enabled)
             .http(&config.http.bind_address),
     )
+    // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+    .disks([("tts.cache_dir", config.tts.cache_dir.display().to_string())])
     .start(fcp_storage_redis::RedisConfig {
         url: config.cluster.redis_url.clone(),
         ..Default::default()

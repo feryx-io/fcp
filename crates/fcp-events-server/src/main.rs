@@ -1427,7 +1427,10 @@ fn process_event_for_state(
                 | SystemEvent::DevicePushFailed { .. }
                 | SystemEvent::BackupCompleted { .. }
                 | SystemEvent::BackupFailed { .. }
-                | SystemEvent::BackupOverdue { .. } => {
+                | SystemEvent::BackupOverdue { .. }
+                | SystemEvent::StorageLow { .. }
+                | SystemEvent::StorageRecovered { .. }
+                | SystemEvent::SipSourceBlocked { .. } => {
                     // Delivered to the tenant's webhooks and live views.
                 }
                 SystemEvent::NodeJoined { node_id, .. } => {

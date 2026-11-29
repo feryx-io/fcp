@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 fn bound_elsewhere(path: &str) -> bool {
     path.starts_with("/cluster/")
         || path.starts_with("/system/services")
+        || path.starts_with("/system/storage")
         || path.starts_with("/logs")
 }
 
@@ -802,6 +803,11 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
     }
     if path.starts_with("/system/backups/") {
         return Some("the platform's backups (docs/SCHEDULED_BACKUPS.md): no tenant's");
+    }
+    if path.starts_with("/system/sign-in-security/") {
+        return Some(
+            "the platform's sign-in security (docs/SIGN_IN_SECURITY.md): addresses and rules, no tenant's",
+        );
     }
     if path.starts_with("/system/speech/caps/") {
         return Some("a platform provider's default cap, by the provider's name: no tenant's");

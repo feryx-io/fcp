@@ -767,3 +767,17 @@ export type DialPlansView = S['DialPlansView']
 export type TenantDialPlanView = S['TenantDialPlanView']
 export type LocationDialPlanView = S['LocationDialPlanView']
 export type DialPlanPreview = S['DialPlanPreview']
+// Storage (docs/STORAGE_MONITORING.md)
+export type DiskView = S['DiskView']
+export type DatabaseView = S['DatabaseView']
+export type TenantStorageView = S['TenantStorageView']
+export type OwnStorageView = S['OwnStorageView']
+export type StorageLevels = S['StorageLevels']
+export type SiteDatabaseView = S['SiteDatabaseView']
+
+// Sign-in security (docs/SIGN_IN_SECURITY.md)
+export type SignInSecuritySettings = S['SignInSecuritySettings']
+export type SipBlockView = S['BlockView']
+export type SourceRuleView = S['RuleView']
+export type SourceRuleRequest = S['RuleRequest']
+export type LockedAccount = S['LockedAccount']

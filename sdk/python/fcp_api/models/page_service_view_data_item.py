@@ -13,6 +13,7 @@ from typing import cast
 import datetime
 
 if TYPE_CHECKING:
+  from ..models.disk_usage import DiskUsage
   from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad
   from ..models.service_check_view import ServiceCheckView
 
@@ -41,6 +42,7 @@ class PageServiceViewDataItem:
             member (bool): Also a cluster member.
             checks (list[ServiceCheckView]):
             load (PageServiceViewDataItemLoad):
+            disks (list[DiskUsage]): The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
             site_id (None | str | Unset): The site it runs at; null for the platform's own.
             site_name (None | str | Unset):
             down_since (datetime.datetime | None | Unset):
@@ -61,6 +63,7 @@ class PageServiceViewDataItem:
     member: bool
     checks: list[ServiceCheckView]
     load: PageServiceViewDataItemLoad
+    disks: list[DiskUsage]
     site_id: None | str | Unset = UNSET
     site_name: None | str | Unset = UNSET
     down_since: datetime.datetime | None | Unset = UNSET
@@ -76,6 +79,7 @@ class PageServiceViewDataItem:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
         id = self.id
@@ -102,6 +106,13 @@ class PageServiceViewDataItem:
 
 
         load = self.load.to_dict()
+
+        disks = []
+        for disks_item_data in self.disks:
+            disks_item = disks_item_data.to_dict()
+            disks.append(disks_item)
+
+
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -169,6 +180,7 @@ class PageServiceViewDataItem:
             "member": member,
             "checks": checks,
             "load": load,
+            "disks": disks,
         })
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
@@ -193,6 +205,7 @@ class PageServiceViewDataItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
         d = dict(src_dict)
@@ -231,6 +244,16 @@ class PageServiceViewDataItem:
         load = PageServiceViewDataItemLoad.from_dict(d.pop("load"))
 
 
+
+
+        disks = []
+        _disks = d.pop("disks")
+        for disks_item_data in (_disks):
+            disks_item = DiskUsage.from_dict(disks_item_data)
+
+
+
+            disks.append(disks_item)
 
 
         def _parse_site_id(data: object) -> None | str | Unset:
@@ -344,6 +367,7 @@ class PageServiceViewDataItem:
             member=member,
             checks=checks,
             load=load,
+            disks=disks,
             site_id=site_id,
             site_name=site_name,
             down_since=down_since,
