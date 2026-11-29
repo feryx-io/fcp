@@ -11049,6 +11049,11 @@ export interface components {
             operator?: string | null;
             site_code?: string | null;
             outside_prefix?: string | null;
+            /**
+             * @description The hybrid site whose stack serves the location's phones
+             *     (`docs/LOCATION_DIAL_PLANS.md` L4); unset, the cloud.
+             */
+            served_by_site?: string | null;
         };
         LocationPlanEntry: {
             location_id: string;
@@ -32074,14 +32079,14 @@ export interface operations {
     };
     dial_plan_preview: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query: {
                 /** @description What is dialed. */
                 dial: string;
                 /** @description The caller's location; none for a caller placed nowhere. */
-                from_location: string | null;
+                from_location?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -32108,14 +32113,14 @@ export interface operations {
     };
     storage_tenants: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description `total` (largest first, the default) or `tenant`. */
-                sort: string | null;
-                limit: number | null;
-                cursor: string | null;
+                sort?: string;
+                limit?: number;
+                cursor?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -32295,14 +32300,14 @@ export interface operations {
     };
     sign_in_security_history: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description One address's blocks. */
-                source: string | null;
-                limit: number | null;
-                cursor: string | null;
+                source?: string;
+                limit?: number;
+                cursor?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
