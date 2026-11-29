@@ -24,6 +24,11 @@ function TenantCard({ plan }: { plan: TenantDialPlanView }) {
   const [operator, setOperator] = useState(plan.operator ?? '')
   const [length, setLength] = useState(plan.default_extension_length?.toString() ?? '')
   const [note, setNote] = useState<string | null>(null)
+  // Read again when the plan is: kept in place, so a note stays shown.
+  useEffect(() => {
+    setOperator(plan.operator ?? '')
+    setLength(plan.default_extension_length?.toString() ?? '')
+  }, [plan])
   const save = useMutation({
     mutationFn: () => dialPlan.put({ ...plan, operator: str(operator), default_extension_length: num(length) }),
     onSuccess: () => { setNote('Saved.'); queryClient.invalidateQueries({ queryKey: ['dial-plan'] }) },
@@ -64,6 +69,14 @@ function LocationRow({ id, name, plan }: { id: string; name: string; plan: Locat
     outside: plan.outside_prefix ?? '',
   })
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setD({
+      length: plan.extension_length?.toString() ?? '',
+      operator: plan.operator ?? '',
+      site: plan.site_code ?? '',
+      outside: plan.outside_prefix ?? '',
+    })
+  }, [plan])
   const save = useMutation({
     mutationFn: () => dialPlan.putLocation(id, {
       extension_length: num(d.length), operator: str(d.operator), site_code: str(d.site), outside_prefix: str(d.outside),
@@ -128,8 +141,6 @@ function TryCard({ locations }: { locations: { location_id: string; name: string
 
 export function DialPlanPage() {
   const plans = useQuery({ queryKey: ['dial-plan'], queryFn: dialPlan.get })
-  const [key, setKey] = useState(0)
-  useEffect(() => { if (plans.data) setKey((k) => k + 1) }, [plans.data])
   const d = plans.data
   return (
     <div className="space-y-6">
@@ -140,7 +151,7 @@ export function DialPlanPage() {
       <TenantScope what="the dial plan">
         {d && (
           <>
-            <TenantCard key={`t${key}`} plan={d.tenant} />
+            <TenantCard plan={d.tenant} />
             <Card>
               <CardHeader>
                 <CardTitle>Locations</CardTitle>
@@ -158,7 +169,7 @@ export function DialPlanPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {d.locations.map((l) => <LocationRow key={`${l.location_id}${key}`} id={l.location_id} name={l.name} plan={l.plan} />)}
+                      {d.locations.map((l) => <LocationRow key={l.location_id} id={l.location_id} name={l.name} plan={l.plan} />)}
                     </TableBody>
                   </Table>
                 )}

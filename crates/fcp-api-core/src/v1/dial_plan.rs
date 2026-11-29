@@ -273,6 +273,7 @@ pub async fn put_location(
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PreviewQuery {
     /// What is dialed.
     pub dial: String,
