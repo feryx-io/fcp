@@ -117,6 +117,9 @@ pub async fn initialize_storage(config: &StorageConfig) -> Result<StorageResult>
         .with_speech_account_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechAccountStore>)
         .with_speech_usage_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechUsageStore>)
         .with_backup_store(storage.clone() as Arc<dyn fcp_core::backup::BackupStore>)
+        .with_storage_usage_store(
+            storage.clone() as Arc<dyn fcp_core::storage_usage::StorageUsageStore>
+        )
         .with_sign_in_security_store(
             storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
         )

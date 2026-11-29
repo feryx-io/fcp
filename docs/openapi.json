@@ -18202,6 +18202,96 @@
         }
       }
     },
+    "/api/v1/system/storage/tenants": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "GET /system/storage/tenants — every tenant's storage by kind, as last\ncounted (hourly). Platform administrators.",
+        "operationId": "storage_tenants",
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`total` (largest first, the default) or `tenant`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TenantStorageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/storage": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "GET /storage — the tenant's own storage by kind, with its history.",
+        "operationId": "storage_own",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnStorageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/sign-in-security": {
       "get": {
         "tags": [
@@ -34363,6 +34453,33 @@
           }
         }
       },
+      "KindView": {
+        "type": "object",
+        "description": "One kind of a tenant's files.",
+        "required": [
+          "bytes",
+          "files",
+          "unknown_files"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unknown_files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files whose size is not known yet; never counted as nothing.",
+            "minimum": 0
+          }
+        }
+      },
       "LcrRouteResponse": {
         "type": "object",
         "required": [
@@ -36295,6 +36412,38 @@
           },
           "state": {
             "$ref": "#/components/schemas/StatusState"
+          }
+        }
+      },
+      "OwnStorageView": {
+        "type": "object",
+        "description": "A tenant's own storage and its daily history.",
+        "required": [
+          "total_bytes",
+          "kinds",
+          "history"
+        ],
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindView"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageDay"
+            },
+            "description": "Daily totals over the last 90 days, oldest first."
           }
         }
       },
@@ -44909,6 +45058,63 @@
           }
         }
       },
+      "Page_TenantStorageView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A tenant's storage, by kind.",
+              "required": [
+                "tenant_id",
+                "total_bytes",
+                "kinds"
+              ],
+              "properties": {
+                "tenant_id": {
+                  "type": "string"
+                },
+                "total_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "kinds": {
+                  "type": "object",
+                  "description": "By kind: recordings, voicemail, conference_recordings, prompts,\ncaptures, exports.",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/KindView"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_TrunkResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -51431,6 +51637,24 @@
           "dnd"
         ]
       },
+      "StorageDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "bytes"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "The day's start, RFC 3339."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "StorageLevels": {
         "type": "object",
         "description": "When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`\n§2): either its used share or its free bytes past the line.",
@@ -52770,6 +52994,35 @@
             "format": "int32",
             "description": "How many days an app session (the softphone's) lasts after its last\nrefresh (`docs/SOFTPHONE.md` §2.3); absent, 90.",
             "minimum": 0
+          }
+        }
+      },
+      "TenantStorageView": {
+        "type": "object",
+        "description": "A tenant's storage, by kind.",
+        "required": [
+          "tenant_id",
+          "total_bytes",
+          "kinds"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "object",
+            "description": "By kind: recordings, voicemail, conference_recordings, prompts,\ncaptures, exports.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindView"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

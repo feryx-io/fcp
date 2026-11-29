@@ -61,6 +61,7 @@ mod sign_in_security;
 pub mod sip_trace;
 pub mod sittings;
 mod speech;
+mod storage_usage;
 mod subject_erase;
 mod subject_export;
 mod subject_requests;

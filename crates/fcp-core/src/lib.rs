@@ -71,6 +71,7 @@ pub mod site;
 pub mod site_location;
 pub mod speech;
 pub mod storage;
+pub mod storage_usage;
 pub mod stream_token;
 pub mod subject;
 pub mod subject_erasure;

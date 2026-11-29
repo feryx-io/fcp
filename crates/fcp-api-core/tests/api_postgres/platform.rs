@@ -1414,6 +1414,89 @@ async fn more_destinations_a_check_and_the_overdue_watch() {
     app.finish().await;
 }
 
+/// `docs/STORAGE_MONITORING.md` T3: each tenant's storage by kind, counted
+/// from the rows — a recording's size filled from the file this admin can
+/// see, one whose file nobody can see counted as unknown, never as
+/// nothing — the platform's view of every tenant, a tenant's of its own.
+#[tokio::test]
+async fn tenants_storage_is_counted_by_kind() {
+    let Some(app) = App::build(DeploymentMode::default(), None).await else {
+        return;
+    };
+    let tenant = app.tenant_a.to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("call.wav");
+    std::fs::write(&file, vec![0u8; 4096]).unwrap();
+    for (id, path) in [
+        ("rec-seen", file.display().to_string()),
+        ("rec-unseen", "/nowhere/at/all.wav".to_string()),
+    ] {
+        sqlx::query(
+            "INSERT INTO call_recordings (id, tenant_id, call_id, source, node_id, path, format, started_at, ended_at)
+             VALUES ($1, $2, 'call-1', 'api', 'cm-1', $3, 'wav', now(), now())",
+        )
+        .bind(id)
+        .bind(&tenant)
+        .bind(path)
+        .execute(app.storage.pool())
+        .await
+        .unwrap();
+    }
+
+    let kept = fcp_api_core::v1::storage::count(&app.state).await.unwrap();
+    assert!(kept >= 1);
+    let all = app
+        .admin(Method::GET, "/api/v1/system/storage/tenants", None)
+        .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.text);
+    let mine = all
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tenant_id"] == tenant.as_str())
+        .unwrap_or_else(|| panic!("tenant A: {}", all.text))
+        .clone();
+    let recordings = &mine["kinds"]["recordings"];
+    assert_eq!(recordings["files"], 2, "{mine}");
+    assert_eq!(
+        recordings["bytes"], 4096,
+        "the size filled from the file: {mine}"
+    );
+    assert_eq!(
+        recordings["unknown_files"], 1,
+        "the file nobody can see: {mine}"
+    );
+    assert!(
+        mine["kinds"]["voicemail"].is_object(),
+        "every kind listed: {mine}"
+    );
+
+    // A tenant administrator: their own, with today in the history; not
+    // every tenant's.
+    app.create_user_with_role("storageta", "tenant_admin").await;
+    let login = app.login("storageta", PASSWORD).await;
+    let ta = login.json["token"].as_str().unwrap().to_string();
+    let own = app.send_as(&ta, Method::GET, "/api/v1/storage", None).await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(
+        own.json["kinds"]["recordings"]["bytes"], 4096,
+        "{}",
+        own.text
+    );
+    assert_eq!(
+        own.json["history"].as_array().unwrap().len(),
+        1,
+        "{}",
+        own.text
+    );
+    let refused = app
+        .send_as(&ta, Method::GET, "/api/v1/system/storage/tenants", None)
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    app.finish().await;
+}
+
 /// A stand-in for the admin's Redis: what would reach every node.
 #[derive(Default)]
 struct HubSeen {

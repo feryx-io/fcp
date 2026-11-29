@@ -258,6 +258,22 @@ async fn run() -> Result<()> {
         storage::apply_cached_stores(dyn_storage, cache_ttl);
     let dyn_storage = cached_storage;
 
+    // The sizes of this node's recordings made before they were kept
+    // (docs/STORAGE_MONITORING.md T3): this node can see the files.
+    if let Some(usage) = dyn_storage.storage_usage_store().cloned() {
+        let node = config.service.node_id.clone();
+        tokio::spawn(async move {
+            match fcp_core::storage_usage::fill_sizes(usage.as_ref(), Some(&node), 5000).await {
+                Ok(0) => {}
+                Ok(n) => info!(
+                    filled = n,
+                    "Recording sizes filled for the tenants' storage"
+                ),
+                Err(e) => warn!(error = %e, "Recording sizes not filled"),
+            }
+        });
+    }
+
     // 4b3. Create event bus early (needed by cluster membership and registrar)
     let event_bus = Arc::new(InMemoryEventBus::new());
 

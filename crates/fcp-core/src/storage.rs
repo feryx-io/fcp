@@ -3771,6 +3771,7 @@ pub struct DynStorage {
     speech_account_store: Option<Arc<dyn crate::speech::SpeechAccountStore>>,
     speech_usage_store: Option<Arc<dyn crate::speech::SpeechUsageStore>>,
     backup_store: Option<Arc<dyn crate::backup::BackupStore>>,
+    storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
@@ -3865,6 +3866,7 @@ impl DynStorage {
             speech_account_store: None,
             speech_usage_store: None,
             backup_store: None,
+            storage_usage_store: None,
             sign_in_security_store: None,
             contact_store: None,
             presence_status_store: None,
@@ -3968,6 +3970,7 @@ impl DynStorage {
             speech_account_store: None,
             speech_usage_store: None,
             backup_store: None,
+            storage_usage_store: None,
             sign_in_security_store: None,
             contact_store: None,
             presence_status_store: None,
@@ -4433,6 +4436,19 @@ impl DynStorage {
     }
 
     /// Backup destinations and runs (`docs/SCHEDULED_BACKUPS.md`).
+    pub fn with_storage_usage_store(
+        mut self,
+        store: Arc<dyn crate::storage_usage::StorageUsageStore>,
+    ) -> Self {
+        self.storage_usage_store = Some(store);
+        self
+    }
+
+    /// Each tenant's storage by kind (`docs/STORAGE_MONITORING.md` T3).
+    pub fn storage_usage_store(&self) -> Option<&Arc<dyn crate::storage_usage::StorageUsageStore>> {
+        self.storage_usage_store.as_ref()
+    }
+
     pub fn with_sign_in_security_store(
         mut self,
         store: Arc<dyn crate::sign_in_security::SignInSecurityStore>,

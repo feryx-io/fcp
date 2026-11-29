@@ -63,6 +63,7 @@ pub mod sites;
 pub mod softphone;
 pub mod speech;
 pub mod sso;
+pub mod storage;
 pub mod supervision;
 pub mod system;
 pub mod tenants;
@@ -495,6 +496,9 @@ pub fn router() -> Router<ApiState> {
             post(backups::restore_volume_files),
         )
         .route("/system/backups/capabilities", get(backups::capabilities))
+        // docs/STORAGE_MONITORING.md T3.
+        .route("/system/storage/tenants", get(storage::tenants))
+        .route("/storage", get(storage::own))
         // docs/SIGN_IN_SECURITY.md S2.
         .route(
             "/system/sign-in-security",

@@ -426,6 +426,8 @@ use utoipa::{Modify, OpenApi};
         crate::v1::backups::download_state,
         crate::v1::backups::restore_volume_files,
         crate::v1::backups::capabilities,
+        crate::v1::storage::tenants,
+        crate::v1::storage::own,
         crate::v1::sign_in_security::get_settings,
         crate::v1::sign_in_security::put_settings,
         crate::v1::sign_in_security::blocked,
