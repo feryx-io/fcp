@@ -133,6 +133,8 @@ from .device_line import DeviceLine
 from .device_redirection_response import DeviceRedirectionResponse
 from .device_response import DeviceResponse
 from .device_validation_response import DeviceValidationResponse
+from .dial_plan_preview import DialPlanPreview
+from .dial_plans_view import DialPlansView
 from .dialog_info import DialogInfo
 from .directory_entry import DirectoryEntry
 from .discover_request import DiscoverRequest
@@ -215,6 +217,8 @@ from .line_key_kind import LineKeyKind
 from .line_kind import LineKind
 from .line_label_request import LineLabelRequest
 from .list_cdrs_response import ListCdrsResponse
+from .location_dial_plan_view import LocationDialPlanView
+from .location_plan_entry import LocationPlanEntry
 from .location_response import LocationResponse
 from .location_validation_response import LocationValidationResponse
 from .locked_account import LockedAccount
@@ -663,6 +667,7 @@ from .template_resync_response import TemplateResyncResponse
 from .tenant_backups import TenantBackups
 from .tenant_calling import TenantCalling
 from .tenant_diagnostics import TenantDiagnostics
+from .tenant_dial_plan_view import TenantDialPlanView
 from .tenant_directory import TenantDirectory
 from .tenant_lines import TenantLines
 from .tenant_offboarding import TenantOffboarding
@@ -889,6 +894,8 @@ __all__ = (
     "DeviceResponse",
     "DeviceValidationResponse",
     "DialogInfo",
+    "DialPlanPreview",
+    "DialPlansView",
     "DirectoryEntry",
     "DiscoveredProvider",
     "DiscoverRequest",
@@ -970,6 +977,8 @@ __all__ = (
     "LineKind",
     "LineLabelRequest",
     "ListCdrsResponse",
+    "LocationDialPlanView",
+    "LocationPlanEntry",
     "LocationResponse",
     "LocationValidationResponse",
     "LockedAccount",
@@ -1418,6 +1427,7 @@ __all__ = (
     "TenantBackups",
     "TenantCalling",
     "TenantDiagnostics",
+    "TenantDialPlanView",
     "TenantDirectory",
     "TenantLines",
     "TenantOffboarding",

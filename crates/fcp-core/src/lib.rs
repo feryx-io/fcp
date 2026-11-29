@@ -22,6 +22,7 @@ pub mod contact;
 pub mod contact_file;
 pub mod device;
 pub mod device_capture;
+pub mod dial_plan;
 pub mod e911;
 pub mod encryption;
 pub mod error;

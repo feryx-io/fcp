@@ -1,0 +1,263 @@
+//! Dial plans (`docs/LOCATION_DIAL_PLANS.md`): a tenant's numbering and
+//! operator, and each location's extension length, operator on 0, site code
+//! and outside-line prefix.
+
+use crate::calling::CallTarget;
+use serde::{Deserialize, Serialize};
+
+/// How a tenant's extensions are numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum Numbering {
+    /// Unique across the tenant; any extension dialed alone (today's).
+    #[default]
+    Tenant,
+    /// Unique within a location; another reached by its site code (L2).
+    Location,
+}
+
+/// The tenant's dial plan.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TenantDialPlan {
+    #[serde(default)]
+    pub numbering: Numbering,
+    /// The digit that starts "another site" in `location` numbering.
+    #[serde(default)]
+    pub site_prefix: Option<String>,
+    /// 0 for a caller with no location, or at a location without one.
+    #[serde(default)]
+    pub operator: Option<CallTarget>,
+    /// The length of a new extension where its location sets none.
+    #[serde(default)]
+    pub default_extension_length: Option<u8>,
+}
+
+/// A location's dial plan.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LocationDialPlan {
+    /// The length of the location's extensions, 2 to 6.
+    #[serde(default)]
+    pub extension_length: Option<u8>,
+    /// 0 for the location's callers.
+    #[serde(default)]
+    pub operator: Option<CallTarget>,
+    /// Digits unique in the tenant, reaching the location from another
+    /// (L2).
+    #[serde(default)]
+    pub site_code: Option<String>,
+    /// Stripped before an outside call is routed, e.g. 9.
+    #[serde(default)]
+    pub outside_prefix: Option<String>,
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+}
+
+impl TenantDialPlan {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.numbering == Numbering::Location {
+            return Err(
+                "numbering by location is not available yet; it arrives with site codes".into(),
+            );
+        }
+        if let Some(p) = &self.site_prefix {
+            if !digits(p) || p.len() > 2 {
+                return Err("site_prefix is one or two digits".into());
+            }
+        }
+        if let Some(n) = self.default_extension_length {
+            if !(2..=6).contains(&n) {
+                return Err("default_extension_length is 2 to 6".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+impl LocationDialPlan {
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(n) = self.extension_length {
+            if !(2..=6).contains(&n) {
+                return Err("extension_length is 2 to 6".into());
+            }
+        }
+        if let Some(c) = &self.site_code {
+            if !digits(c) || c.len() > 4 {
+                return Err("site_code is one to four digits".into());
+            }
+        }
+        if let Some(p) = &self.outside_prefix {
+            if !digits(p) || p.len() > 2 || p.starts_with('0') {
+                return Err("outside_prefix is one or two digits, not starting with 0".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The number dialed past the outside prefix, if it starts with it and
+    /// something follows.
+    pub fn outside_number<'a>(&self, dialed: &'a str) -> Option<&'a str> {
+        let prefix = self.outside_prefix.as_deref()?;
+        dialed
+            .strip_prefix(prefix)
+            .filter(|rest| digits(rest) || rest.starts_with('+'))
+    }
+}
+
+/// What a dialed string reaches by the dial plan alone, before the rest of
+/// the call path (`docs/LOCATION_DIAL_PLANS.md` §2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reaches", rename_all = "snake_case")]
+pub enum DialPlanStep {
+    /// 0: the location's operator, else the tenant's.
+    Operator {
+        target: CallTarget,
+        from: OperatorFrom,
+    },
+    /// The outside prefix stripped: what follows goes out.
+    Outside { number: String },
+    /// The dial plan says nothing: the call path decides, as before.
+    Unchanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorFrom {
+    Location,
+    Tenant,
+}
+
+/// What `dialed` reaches for a caller at a location with `location`'s plan
+/// (none for a caller placed nowhere), under the tenant's `tenant` plan.
+pub fn resolve(
+    dialed: &str,
+    tenant: &TenantDialPlan,
+    location: Option<&LocationDialPlan>,
+) -> DialPlanStep {
+    if dialed == "0" {
+        if let Some(target) = location.and_then(|l| l.operator.clone()) {
+            return DialPlanStep::Operator {
+                target,
+                from: OperatorFrom::Location,
+            };
+        }
+        if let Some(target) = tenant.operator.clone() {
+            return DialPlanStep::Operator {
+                target,
+                from: OperatorFrom::Tenant,
+            };
+        }
+        return DialPlanStep::Unchanged;
+    }
+    if let Some(number) = location.and_then(|l| l.outside_number(dialed)) {
+        return DialPlanStep::Outside {
+            number: number.to_string(),
+        };
+    }
+    DialPlanStep::Unchanged
+}
+
+/// Where dial plans are kept.
+#[async_trait::async_trait]
+pub trait DialPlanStore: Send + Sync {
+    async fn get_tenant_dial_plan(
+        &self,
+        tenant: &crate::TenantId,
+    ) -> anyhow::Result<TenantDialPlan>;
+    async fn put_tenant_dial_plan(
+        &self,
+        tenant: &crate::TenantId,
+        plan: &TenantDialPlan,
+    ) -> anyhow::Result<()>;
+    /// Every location's plan in the tenant, by location id.
+    async fn list_location_dial_plans(
+        &self,
+        tenant: &crate::TenantId,
+    ) -> anyhow::Result<Vec<(crate::LocationId, LocationDialPlan)>>;
+    async fn get_location_dial_plan(
+        &self,
+        tenant: &crate::TenantId,
+        location: &crate::LocationId,
+    ) -> anyhow::Result<LocationDialPlan>;
+    async fn put_location_dial_plan(
+        &self,
+        tenant: &crate::TenantId,
+        location: &crate::LocationId,
+        plan: &LocationDialPlan,
+    ) -> anyhow::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_reaches_the_locations_operator_else_the_tenants() {
+        let tenant = TenantDialPlan {
+            operator: Some(CallTarget::Queue("reception".into())),
+            ..Default::default()
+        };
+        let hq = LocationDialPlan {
+            operator: Some(CallTarget::Extension("100".into())),
+            outside_prefix: Some("9".into()),
+            ..Default::default()
+        };
+        let branch = LocationDialPlan::default();
+        assert_eq!(
+            resolve("0", &tenant, Some(&hq)),
+            DialPlanStep::Operator {
+                target: CallTarget::Extension("100".into()),
+                from: OperatorFrom::Location
+            }
+        );
+        assert_eq!(
+            resolve("0", &tenant, Some(&branch)),
+            DialPlanStep::Operator {
+                target: CallTarget::Queue("reception".into()),
+                from: OperatorFrom::Tenant
+            }
+        );
+        assert_eq!(
+            resolve("0", &TenantDialPlan::default(), None),
+            DialPlanStep::Unchanged
+        );
+        // The outside prefix at its location only.
+        assert_eq!(
+            resolve("915125550100", &tenant, Some(&hq)),
+            DialPlanStep::Outside {
+                number: "15125550100".into()
+            }
+        );
+        assert_eq!(
+            resolve("915125550100", &tenant, Some(&branch)),
+            DialPlanStep::Unchanged
+        );
+        assert_eq!(resolve("9", &tenant, Some(&hq)), DialPlanStep::Unchanged);
+        assert_eq!(resolve("101", &tenant, Some(&hq)), DialPlanStep::Unchanged);
+    }
+
+    #[test]
+    fn plans_are_checked() {
+        assert!(LocationDialPlan {
+            extension_length: Some(7),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(LocationDialPlan {
+            outside_prefix: Some("0".into()),
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(TenantDialPlan {
+            numbering: Numbering::Location,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(TenantDialPlan::default().validate().is_ok());
+    }
+}

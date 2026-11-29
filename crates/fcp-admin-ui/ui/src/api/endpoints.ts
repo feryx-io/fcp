@@ -1,6 +1,7 @@
 import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
+  DialPlansView, TenantDialPlanView, LocationDialPlanView, DialPlanPreview,
   DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   ParkingLot, ParkingLotRequest, ParkedCall,
@@ -1614,6 +1615,19 @@ export const backups = {
   tenantMissing: () => apiClient.getAll<LostFile>('/backups/missing'),
   tenantRestore: (point: string, items: { class: string; item: string }[]) =>
     apiClient.post<TenantRestoreOutcome>('/backups/restore-files', { point, items }),
+}
+
+// Dial plans (docs/LOCATION_DIAL_PLANS.md): the tenant's and each location's.
+export const dialPlan = {
+  get: () => apiClient.get<DialPlansView>('/dial-plan'),
+  put: (body: TenantDialPlanView) => apiClient.put<TenantDialPlanView>('/dial-plan', body),
+  putLocation: (id: string, body: LocationDialPlanView) =>
+    apiClient.put<LocationDialPlanView>(`/locations/${encodeURIComponent(id)}/dial-plan`, body),
+  preview: (dial: string, fromLocation?: string) => {
+    const q = new URLSearchParams({ dial })
+    if (fromLocation) q.set('from_location', fromLocation)
+    return apiClient.get<DialPlanPreview>(`/dial-plan/preview?${q}`)
+  },
 }
 
 // Storage (docs/STORAGE_MONITORING.md): every node's disks, the database,

@@ -71,6 +71,7 @@ pub async fn initialize_storage(config: &StorageSection) -> Result<StorageResult
         )
             as Arc<dyn fcp_core::recording::CallRecordingStore>)
         .with_encryption_store(storage.clone() as Arc<dyn fcp_core::encryption::EncryptionStore>)
+        .with_dial_plan_store(storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>)
         // A recording's size, for the tenant's storage (docs/STORAGE_MONITORING.md T3).
         .with_storage_usage_store(
             storage.clone() as Arc<dyn fcp_core::storage_usage::StorageUsageStore>

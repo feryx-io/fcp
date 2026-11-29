@@ -288,6 +288,20 @@ pub async fn create_extension(
 
     extension.set_enabled(req.enabled);
 
+    // The length its location (else the tenant) sets
+    // (docs/LOCATION_DIAL_PLANS.md L1).
+    if let Some(len) =
+        crate::v1::dial_plan::required_length(storage, &tenant.0, extension.location_id.as_ref())
+            .await?
+    {
+        if extension.number.len() != len as usize {
+            return Err(ApiError::BadRequest(format!(
+                "Extensions here are {len} digits; {} is not",
+                extension.number
+            )));
+        }
+    }
+
     // A number something else answers is refused, never replaced
     // (docs/LOCATION_DIAL_PLANS.md L0); the insert refuses one taken
     // between the check and the write.

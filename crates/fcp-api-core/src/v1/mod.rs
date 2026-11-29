@@ -20,6 +20,7 @@ pub mod dashboard;
 pub mod debug;
 pub mod device_captures;
 pub mod devices;
+pub mod dial_plan;
 pub mod emergency;
 pub mod emergency_networks;
 pub mod encryption;
@@ -496,6 +497,13 @@ pub fn router() -> Router<ApiState> {
             post(backups::restore_volume_files),
         )
         .route("/system/backups/capabilities", get(backups::capabilities))
+        // docs/LOCATION_DIAL_PLANS.md L1.
+        .route("/dial-plan", get(dial_plan::get).put(dial_plan::put))
+        .route("/dial-plan/preview", get(dial_plan::preview))
+        .route(
+            "/locations/:id/dial-plan",
+            axum::routing::put(dial_plan::put_location),
+        )
         // docs/STORAGE_MONITORING.md T3.
         .route("/system/storage/tenants", get(storage::tenants))
         .route("/storage", get(storage::own))

@@ -5622,6 +5622,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dial-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /dial-plan — the tenant's plan and every location's. */
+        get: operations["dial_plan_get"];
+        /** PUT /dial-plan — the tenant's plan. */
+        put: operations["dial_plan_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/{id}/dial-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** PUT /locations/{id}/dial-plan — a location's plan. */
+        put: operations["dial_plan_put_location"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dial-plan/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /dial-plan/preview — what `dial` reaches for a caller at
+         *     `from_location`.
+         */
+        get: operations["dial_plan_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/storage/tenants": {
         parameters: {
             query?: never;
@@ -10072,6 +10127,23 @@ export interface components {
             /** Format: date-time */
             validated_at?: string | null;
         };
+        /** @description What a string reaches by the dial plan. */
+        DialPlanPreview: {
+            /**
+             * @description `operator`, `outside`, or `unchanged` (the call path decides as
+             *     before: an extension, a number, a feature code…).
+             */
+            reaches: string;
+            /** @description The operator's target, or the outside number. */
+            target?: string | null;
+            /** @description Why, in a sentence. */
+            why: string;
+        };
+        /** @description The tenant's and every location's dial plans. */
+        DialPlansView: {
+            tenant: components["schemas"]["TenantDialPlanView"];
+            locations: components["schemas"]["LocationPlanEntry"][];
+        };
         /** @description Dialog information response. */
         DialogInfo: {
             call_id: string;
@@ -10956,6 +11028,19 @@ export interface components {
              */
             total: number;
             total_exact: boolean;
+        };
+        /** @description A location's dial plan, as the API shows it. */
+        LocationDialPlanView: {
+            /** Format: int32 */
+            extension_length?: number | null;
+            operator?: string | null;
+            site_code?: string | null;
+            outside_prefix?: string | null;
+        };
+        LocationPlanEntry: {
+            location_id: string;
+            name: string;
+            plan: components["schemas"]["LocationDialPlanView"];
         };
         /** @description Location response. */
         LocationResponse: {
@@ -17138,6 +17223,16 @@ export interface components {
              * @description Days an uploaded capture is kept (1 to 365), unless a hold keeps it.
              */
             capture_keep_days?: number;
+        };
+        /** @description The tenant's dial plan, as the API shows it. */
+        TenantDialPlanView: {
+            /** @description `tenant` (unique across the tenant) or `location` (site codes, L2). */
+            numbering: string;
+            site_prefix?: string | null;
+            /** @description A call target (`ext:100`, `queue:reception`, `user:<id>`, …). */
+            operator?: string | null;
+            /** Format: int32 */
+            default_extension_length?: number | null;
         };
         /** @description What a tenant's people see of each other through `/me/directory`. */
         TenantDirectory: {
@@ -31825,6 +31920,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreCapabilities"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dial_plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DialPlansView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dial_plan_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantDialPlanView"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantDialPlanView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dial_plan_put_location: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The location */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationDialPlanView"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationDialPlanView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dial_plan_preview: {
+        parameters: {
+            query: {
+                /** @description What is dialed. */
+                dial: string;
+                /** @description The caller's location; none for a caller placed nowhere. */
+                from_location?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DialPlanPreview"];
                 };
             };
             /** @description An error */

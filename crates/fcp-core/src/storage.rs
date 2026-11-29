@@ -3771,6 +3771,7 @@ pub struct DynStorage {
     speech_account_store: Option<Arc<dyn crate::speech::SpeechAccountStore>>,
     speech_usage_store: Option<Arc<dyn crate::speech::SpeechUsageStore>>,
     backup_store: Option<Arc<dyn crate::backup::BackupStore>>,
+    dial_plan_store: Option<Arc<dyn crate::dial_plan::DialPlanStore>>,
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
@@ -3866,6 +3867,7 @@ impl DynStorage {
             speech_account_store: None,
             speech_usage_store: None,
             backup_store: None,
+            dial_plan_store: None,
             storage_usage_store: None,
             sign_in_security_store: None,
             contact_store: None,
@@ -3970,6 +3972,7 @@ impl DynStorage {
             speech_account_store: None,
             speech_usage_store: None,
             backup_store: None,
+            dial_plan_store: None,
             storage_usage_store: None,
             sign_in_security_store: None,
             contact_store: None,
@@ -4436,6 +4439,16 @@ impl DynStorage {
     }
 
     /// Backup destinations and runs (`docs/SCHEDULED_BACKUPS.md`).
+    pub fn with_dial_plan_store(mut self, store: Arc<dyn crate::dial_plan::DialPlanStore>) -> Self {
+        self.dial_plan_store = Some(store);
+        self
+    }
+
+    /// Dial plans (`docs/LOCATION_DIAL_PLANS.md`).
+    pub fn dial_plan_store(&self) -> Option<&Arc<dyn crate::dial_plan::DialPlanStore>> {
+        self.dial_plan_store.as_ref()
+    }
+
     pub fn with_storage_usage_store(
         mut self,
         store: Arc<dyn crate::storage_usage::StorageUsageStore>,

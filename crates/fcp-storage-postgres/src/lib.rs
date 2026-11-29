@@ -39,6 +39,7 @@ pub mod config;
 mod contact;
 mod deletion;
 mod device_capture;
+mod dial_plan;
 pub mod emergency;
 pub mod encryption;
 pub mod flow_trace;

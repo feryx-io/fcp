@@ -4171,3 +4171,96 @@ async fn a_calls_log_lines_name_its_tenant() {
     );
     stack.finish().await;
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L1: 0 rings the caller's location's
+/// operator, else the tenant's. Alice, at head office, reaches Bob, its
+/// operator; Dave, at a branch with none, reaches Carol, the tenant's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zero_rings_the_callers_locations_operator_else_the_tenants() {
+    use fcp_core::dial_plan::{DialPlanStore, LocationDialPlan, TenantDialPlan};
+    use fcp_core::storage::ExtensionStore;
+    let stack = stack_or_skip!();
+    let tenant = stack.seed.tenant_id;
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let carol = stack.seed.user("carol", "carol-pw", "1003").await;
+    let dave = stack.seed.user("dave", "dave-pw", "1004").await;
+    let storage = stack.seed.storage();
+    let (hq, branch) = (fcp_core::LocationId::new(), fcp_core::LocationId::new());
+    for (user, place) in [(&alice, hq), (&dave, branch)] {
+        let mut ext = storage
+            .get_extension_by_number(&tenant, &user.extension)
+            .await
+            .unwrap()
+            .expect("the extension");
+        ext.location_id = Some(place);
+        storage.put_extension(ext).await.unwrap();
+    }
+    storage
+        .put_tenant_dial_plan(
+            &tenant,
+            &TenantDialPlan {
+                operator: Some(fcp_core::CallTarget::Extension(carol.extension.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    storage
+        .put_location_dial_plan(
+            &tenant,
+            &hq,
+            &LocationDialPlan {
+                operator: Some(fcp_core::CallTarget::Extension(bob.extension.clone())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let phones = [
+        stack.phone(&alice).await,
+        stack.phone(&bob).await,
+        stack.phone(&carol).await,
+        stack.phone(&dave).await,
+    ];
+    for p in &phones {
+        assert_eq!(p.register().await.unwrap(), 200);
+    }
+    let [alice_phone, bob_phone, carol_phone, dave_phone] = phones;
+
+    for (caller, operator, other, who) in [
+        (
+            &alice_phone,
+            &bob_phone,
+            &carol_phone,
+            "head office's operator",
+        ),
+        (
+            &dave_phone,
+            &carol_phone,
+            &bob_phone,
+            "the tenant's operator",
+        ),
+    ] {
+        let call = caller.call("0").await.unwrap();
+        let answered = operator
+            .incoming(SOON)
+            .await
+            .unwrap_or_else(|| panic!("{who} rings"))
+            .answer()
+            .await
+            .unwrap();
+        call.answered(SOON).await.unwrap();
+        assert!(
+            other
+                .incoming(std::time::Duration::from_millis(300))
+                .await
+                .is_none(),
+            "only {who} rings"
+        );
+        assert_eq!(call.hangup().await.unwrap(), 200);
+        assert!(answered.ended(SOON).await);
+    }
+    stack.finish().await;
+}

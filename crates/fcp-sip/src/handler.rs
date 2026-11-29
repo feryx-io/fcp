@@ -4399,6 +4399,15 @@ impl SipMessageHandler {
             }
         }
 
+        // The dial plan (docs/LOCATION_DIAL_PLANS.md L1): 0 to the caller's
+        // location's operator (else the tenant's), a location's outside
+        // prefix stripped. Boxed, as parking is.
+        if let Some(done) =
+            Box::pin(self.dial_plan_step(request, handle, &call_id, tenant_id)).await
+        {
+            return done;
+        }
+
         // Check if a conference handler wants this call (before flow routing)
         if let Some(conf_handler) = &self.conference_handler {
             if conf_handler.can_handle(request, peer).await {
@@ -14624,6 +14633,71 @@ impl SipMessageHandler {
             );
         }
         None
+    }
+
+    /// What the tenant's and the caller's location's dial plans make of
+    /// the dialed string (`docs/LOCATION_DIAL_PLANS.md` L1): `None` when
+    /// they say nothing and the call path goes on as before.
+    async fn dial_plan_step(
+        &self,
+        request: &sip_core::Request,
+        handle: &ServerTransactionHandle,
+        call_id: &fcp_b2bua_core::CallId,
+        tenant_id: fcp_core::TenantId,
+    ) -> Option<Result<()>> {
+        let store = self.storage.as_ref()?.dial_plan_store()?.clone();
+        let dialed = user_of_uri(&request.start_line().uri().to_string())?;
+        // Only what a dial plan can act on: 0, or an outside number behind
+        // a prefix, longer than any extension. Every other call costs no
+        // read here.
+        if !dialed.chars().all(|c| c.is_ascii_digit())
+            || (dialed != "0" && dialed.len() <= self.b2bua_config.max_extension_digits as usize)
+        {
+            return None;
+        }
+        let plan = match store.get_tenant_dial_plan(&tenant_id).await {
+            Ok(plan) => plan,
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "The tenant's dial plan could not be read");
+                return None;
+            }
+        };
+        let caller = extract_from_uri(request)
+            .ok()
+            .and_then(|u| u.user().map(str::to_string));
+        let location = match caller {
+            Some(name) => self.caller_location(&tenant_id, request, &name).await,
+            None => None,
+        };
+        let location_plan = match &location {
+            Some(id) => store.get_location_dial_plan(&tenant_id, id).await.ok(),
+            None => None,
+        };
+        let step = fcp_core::dial_plan::resolve(&dialed, &plan, location_plan.as_ref());
+        let (target, reason) = match step {
+            fcp_core::dial_plan::DialPlanStep::Unchanged => return None,
+            fcp_core::dial_plan::DialPlanStep::Operator { target, from } => {
+                info!(call_id = %call_id, ?target, ?from, "0: the operator");
+                (target, "operator")
+            }
+            fcp_core::dial_plan::DialPlanStep::Outside { number } => {
+                let number =
+                    normalize_dialed_number(&number, self.b2bua_config.max_extension_digits);
+                info!(call_id = %call_id, number = %number, "An outside call past the location's prefix");
+                (fcp_core::CallTarget::Number(number), "outside_prefix")
+            }
+        };
+        let a_leg = Arc::new(handle.clone());
+        self.apply_treatment(
+            request,
+            &a_leg,
+            *call_id,
+            fcp_core::Treatment::Forward { target },
+            Some(&dialed),
+            reason,
+        )
+        .await;
+        Some(Ok(()))
     }
 
     /// The line key a phone is rung with for the call (`X-FCP-Line`): only

@@ -762,6 +762,11 @@ export type GroupMember = S['GroupMemberResponse']
 
 export type ScheduleRequest = S['ScheduleRequest']
 
+// Dial plans (docs/LOCATION_DIAL_PLANS.md)
+export type DialPlansView = S['DialPlansView']
+export type TenantDialPlanView = S['TenantDialPlanView']
+export type LocationDialPlanView = S['LocationDialPlanView']
+export type DialPlanPreview = S['DialPlanPreview']
 // Storage (docs/STORAGE_MONITORING.md)
 export type DiskView = S['DiskView']
 export type DatabaseView = S['DatabaseView']
