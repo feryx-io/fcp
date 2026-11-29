@@ -217,6 +217,8 @@ fn short_error(e: &reqwest::Error) -> String {
 /// Writes this process's [`ServiceRecord`] until shut down.
 /// Ticks between measuring a beacon's disks: about a minute.
 const DISK_EVERY: u64 = 12;
+/// Where a beacon finds the node's SIP block table.
+type AuthBlocksFn = fn() -> Option<Arc<dyn fcp_core::sign_in_security::AuthBlockControl>>;
 
 pub struct ServiceBeacon {
     identity: ServiceIdentity,
@@ -227,6 +229,9 @@ pub struct ServiceBeacon {
     /// (`docs/STORAGE_MONITORING.md` T1).
     disk_dirs: Vec<(String, std::path::PathBuf)>,
     disks: Vec<fcp_core::service_health::DiskUsage>,
+    /// The node's SIP block table, kept in step with the cluster's
+    /// (`crate::auth_blocks`).
+    auth_blocks: Option<AuthBlocksFn>,
     health: ServiceHealth,
     interval: Duration,
     ttl: u64,
@@ -241,6 +246,7 @@ impl ServiceBeacon {
             draining: None,
             disk_dirs: Vec::new(),
             disks: Vec::new(),
+            auth_blocks: None,
             health: ServiceHealth::new(),
             interval: Duration::from_secs(SERVICE_INTERVAL_SECS),
             ttl: SERVICE_TTL_SECS,
@@ -275,6 +281,19 @@ impl ServiceBeacon {
                 .map(|(k, p)| (k.into(), p.into()))
                 .filter(|(_, p)| !p.as_os_str().is_empty()),
         );
+        self
+    }
+
+    /// Keep this node's SIP block table in step with the cluster's on each
+    /// tick: the platform's limits and rules, every node's blocks
+    /// (`docs/SIGN_IN_SECURITY.md`).
+    /// `control` is asked each tick, so a table installed after the beacon
+    /// starts (or replaced) is the one kept.
+    pub fn auth_blocks(
+        mut self,
+        control: fn() -> Option<Arc<dyn fcp_core::sign_in_security::AuthBlockControl>>,
+    ) -> Self {
+        self.auth_blocks = Some(control);
         self
     }
 
@@ -331,6 +350,7 @@ impl ServiceBeacon {
         );
         let mut tick = tokio::time::interval(self.interval);
         let mut disk_round: u64 = 0;
+        let mut auth_sync = crate::auth_blocks::SyncState::default();
         loop {
             let stopping = tokio::select! {
                 _ = tick.tick() => false,
@@ -417,6 +437,27 @@ impl ServiceBeacon {
                     .await
                     {
                         crate::logging::set_level(level.as_deref());
+                    }
+                }
+                if let Some(control) = self
+                    .auth_blocks
+                    .filter(|_| !stopping)
+                    .and_then(|control| control())
+                {
+                    match tokio::time::timeout(
+                        CHECK_TIMEOUT,
+                        crate::auth_blocks::sync(
+                            s,
+                            &self.identity.id,
+                            control.as_ref(),
+                            &mut auth_sync,
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => debug!(error = %e, "Sign-in security: no sync this round"),
+                        Err(_) => debug!("Sign-in security: no sync this round (no answer)"),
                     }
                 }
             }

@@ -643,3 +643,90 @@ async fn a_location_in_use_is_not_deleted() {
     assert_eq!(after.status, StatusCode::NOT_FOUND, "{}", after.text);
     app.finish().await;
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L0: a number something in the tenant
+/// already answers is refused (409), never replaced — an extension's, a
+/// queue's, a meeting room's or a user's own — and another tenant's
+/// numbers are not counted.
+#[tokio::test]
+async fn a_taken_number_is_refused_not_replaced() {
+    let app = require_app!();
+    let alice = app.create_user("alice", None).await;
+    let bob = app.create_user("bob", None).await;
+    let ext = |n: &str, who: &str| json!({ "number": n, "target": { "type": "user", "id": who } });
+
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/extensions",
+            Some(ext("2101", &alice)),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    // The same number for Bob: refused, and Alice's kept.
+    let again = app
+        .admin(Method::POST, "/api/v1/extensions", Some(ext("2101", &bob)))
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    assert!(
+        again.text.contains("2101 is an extension"),
+        "{}",
+        again.text
+    );
+    let kept = app
+        .admin(Method::GET, "/api/v1/extensions/2101", None)
+        .await;
+    assert_eq!(kept.json["target"]["id"], alice.as_str(), "{}", kept.text);
+
+    // A queue's or a meeting room's number is not an extension's either way.
+    let queue = app
+        .admin(
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({ "name": "sales", "extension": "2101", "strategy": "longest_idle" })),
+        )
+        .await;
+    assert_eq!(queue.status, StatusCode::CONFLICT, "{}", queue.text);
+    let queue = app
+        .admin(
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({ "name": "sales", "extension": "2700", "strategy": "longest_idle" })),
+        )
+        .await;
+    assert_eq!(queue.status, StatusCode::CREATED, "{}", queue.text);
+    let on_queue = app
+        .admin(Method::POST, "/api/v1/extensions", Some(ext("2700", &bob)))
+        .await;
+    assert_eq!(on_queue.status, StatusCode::CONFLICT, "{}", on_queue.text);
+    assert!(on_queue.text.contains("queue"), "{}", on_queue.text);
+    let room = app
+        .admin(
+            Method::POST,
+            "/api/v1/conferences/meetings",
+            Some(json!({ "room_number": "2700", "name": "Room 2700" })),
+        )
+        .await;
+    assert_eq!(room.status, StatusCode::CONFLICT, "{}", room.text);
+
+    // A user's own extension field: the same rule, theirs excepted.
+    let bob_takes = app
+        .admin(
+            Method::PUT,
+            "/api/v1/users/bob",
+            Some(json!({ "extension": "2700" })),
+        )
+        .await;
+    assert_eq!(bob_takes.status, StatusCode::CONFLICT, "{}", bob_takes.text);
+
+    // Another tenant may have every one of these numbers.
+    let theirs = app
+        .admin_in(
+            app.tenant_b,
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({ "name": "sales", "extension": "2101", "strategy": "longest_idle" })),
+        )
+        .await;
+    assert_eq!(theirs.status, StatusCode::CREATED, "{}", theirs.text);
+}

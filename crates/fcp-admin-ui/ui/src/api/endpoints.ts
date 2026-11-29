@@ -2,6 +2,7 @@ import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
   DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels,
+  SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -1624,4 +1625,28 @@ export const storage = {
   database: () => apiClient.get<DatabaseView>('/system/storage/database'),
   tenants: () => apiClient.getAll<TenantStorageView>('/system/storage/tenants'),
   own: () => apiClient.get<OwnStorageView>('/storage'),
+}
+
+// Sign-in security (docs/SIGN_IN_SECURITY.md): the platform's limits, the SIP
+// sources blocked across the cluster, their history, allow/deny rules, and
+// locked web accounts.
+export const signInSecurity = {
+  get: () => apiClient.get<SignInSecuritySettings>('/system/sign-in-security'),
+  put: (body: SignInSecuritySettings) => apiClient.put<SignInSecuritySettings>('/system/sign-in-security', body),
+  blocked: () => apiClient.getAll<SipBlockView>('/system/sign-in-security/blocked'),
+  unblock: (source: string) =>
+    apiClient.delete<void>(`/system/sign-in-security/blocked/${encodeURIComponent(source)}`),
+  history: (source?: string, cursor?: string) => {
+    const q = new URLSearchParams({ limit: '50' })
+    if (source) q.set('source', source)
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<SipBlockView>(`/system/sign-in-security/history?${q}`)
+  },
+  rules: () => apiClient.getAll<SourceRuleView>('/system/sign-in-security/rules'),
+  createRule: (body: SourceRuleRequest) => apiClient.post<SourceRuleView>('/system/sign-in-security/rules', body),
+  removeRule: (id: string) => apiClient.delete<void>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`),
+  lockedAccounts: () => apiClient.getAll<LockedAccount>('/system/sign-in-security/locked-accounts'),
+  /** Unlock a locked account in its own tenant. */
+  unlock: (tenantId: string, username: string) =>
+    apiClient.post<unknown>(`/users/${encodeURIComponent(username)}/unlock`, undefined, tenantHeader(tenantId)),
 }

@@ -13,4 +13,5 @@ services:
       - admin-data:/data/admin
       - call-manager-data:/data/call-manager
       - link-data:/data/link
+      - prompts:/data/prompts
       - /var/run/docker.sock:/var/run/docker.sock
