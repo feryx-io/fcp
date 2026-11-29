@@ -4093,6 +4093,46 @@ impl ExtensionStore for PostgresStorage {
         Ok(())
     }
 
+    async fn insert_extension(&self, extension: Extension) -> Result<bool> {
+        let id = extension.id.to_string();
+        let tenant_id = extension.tenant_id.to_string();
+        let (target_type, target_id) = match &extension.target {
+            ExtensionTarget::User(user_id) => ("user", user_id.to_string()),
+            ExtensionTarget::PhoneNumber(num_id) => ("phone_number", num_id.to_string()),
+            ExtensionTarget::Device(dev_id) => ("device", dev_id.to_string()),
+            ExtensionTarget::Service(svc_id) => ("service", svc_id.to_string()),
+        };
+        let created_at = system_time_to_datetime(extension.created_at);
+        let updated_at = system_time_to_datetime(extension.updated_at);
+        let location_id = extension.location_id.map(|id| id.to_string());
+
+        let made = sqlx::query(
+            "INSERT INTO extensions (
+                id, number, target_type, target_id, tenant_id, description, location_id, enabled,
+                created_at, updated_at
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT(tenant_id, number) DO NOTHING",
+        )
+        .bind(&id)
+        .bind(&extension.number)
+        .bind(target_type)
+        .bind(&target_id)
+        .bind(&tenant_id)
+        .bind(&extension.description)
+        .bind(&location_id)
+        .bind(extension.enabled)
+        .bind(created_at)
+        .bind(updated_at)
+        .execute(self.writes())
+        .await?
+        .rows_affected()
+            == 1;
+
+        debug!(id = %extension.id, number = %extension.number, made, "Extension inserted");
+        Ok(made)
+    }
+
     async fn delete_extension(&self, id: &ExtensionId) -> Result<()> {
         sqlx::query("DELETE FROM extensions WHERE id = $1")
             .bind(id.to_string())

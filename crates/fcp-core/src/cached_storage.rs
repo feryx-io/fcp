@@ -416,6 +416,12 @@ impl ExtensionStore for CachedExtensionStore {
         Ok(())
     }
 
+    async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {
+        let made = self.inner.insert_extension(extension).await?;
+        self.cache.clear();
+        Ok(made)
+    }
+
     async fn delete_extension(&self, id: &crate::ExtensionId) -> Result<()> {
         self.inner.delete_extension(id).await?;
         self.cache.clear();

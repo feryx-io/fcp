@@ -114,6 +114,10 @@ services:
       - ./configs/fcp-admin.toml:/app/fcp-admin.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - admin-data:/app/data
+      # Prompts uploaded and spoken in the admin and the system prompts the
+      # call manager speaks: one volume at one path, since a prompt's row names
+      # its file by path and every node that plays it opens that path.
+      - prompts:/app/data/prompts
       # The mailboxes' greetings and messages, shared with the voicemail
       # server and the call manager.
       - voicemail-data:/var/lib/fcp/voicemail
@@ -231,6 +235,7 @@ services:
       - ./configs/fcp-call-manager.toml:/app/fcp-call-manager.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - call-manager-data:/app/data
+      - prompts:/app/data/prompts
       # The voicemail server's messages, which *98 here plays and deletes.
       - voicemail-data:/var/lib/fcp/voicemail
     environment:
@@ -275,6 +280,7 @@ services:
       - fcp-certs:/var/lib/fcp/certs:ro
       - conference-recordings:/var/fcp/conference/recordings
       - conference-cdr-spool:/var/lib/fcp/cdr-spool
+      - prompts:/app/data/prompts:ro
       - ./configs/announcements:/var/fcp/conference/announcements:ro
     environment:
       <<: *otlp
@@ -421,6 +427,7 @@ services:
       - conference-cdr-spool:/data/conference-cdr-spool:ro
       - media-recordings:/data/media-recordings:ro
       - media-prompts:/data/media-prompts:ro
+      - prompts:/data/prompts:ro
     environment:
       <<: *otlp
       RUST_LOG: info
@@ -453,6 +460,7 @@ services:
     volumes:
       - ./configs/fcp-ivr.toml:/app/fcp-ivr.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
+      - prompts:/app/data/prompts:ro
     environment:
       <<: *otlp
       RUST_LOG: info
@@ -491,6 +499,7 @@ services:
       - ./configs/fcp-voicemail-server.toml:/app/fcp-voicemail-server.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - voicemail-data:/var/lib/fcp/voicemail
+      - prompts:/app/data/prompts:ro
     environment:
       <<: *otlp
       RUST_LOG: info
@@ -855,6 +864,7 @@ volumes:
   conference-cdr-spool:
   media-recordings:
   media-prompts:
+  prompts:
   backup-data:
   prometheus-data:
   grafana-data:

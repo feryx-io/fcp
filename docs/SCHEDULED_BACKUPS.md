@@ -508,10 +508,15 @@ is the one dangerous power in the design.
       - The admin's routes in
         `lost_files_are_put_back_and_a_tenant_reaches_only_its_own`, and
         `e2e/backups.spec.ts`.
-    - **Not proved:** the stack restored end to end in containers (a
-      populated compose stack, a destination it can reach, a call placed
-      after). That belongs with the nightly stack test, which runs the
-      images.
+    - **Proved end to end (v0.25.683):** the nightly's stack job switches
+      restores on and runs `compose_live.rs`'s
+      `the_whole_system_is_restored_from_the_admin` on the populated
+      stack: a directory destination and a backup through the admin, a
+      user made after it, the whole system restored to that point through
+      the admin (followed across the admin's own restart), the user gone,
+      the old database kept as `<db>_before_<stamp>`, every service
+      healthy, the prompt opened by every node that plays it, and a call
+      carried; then restores off again.
     - **Needs:** the database user may create, rename and drop databases
       (compose's `fcp` is the superuser).
 
@@ -565,8 +570,16 @@ is the one dangerous power in the design.
       refused, secrets write-only and kept, Check now, overdue, metrics.
     - `a_destination_is_overdue_a_day_and_two_hours_on`.
     - `e2e/backups.spec.ts`: a directory made and checked.
-  - **Left:** the cron expression (`schedule.cron` is still read by
-    nothing).
+  - **Cron (v0.25.680):** `schedule.cron`, five fields (`min hour dom
+    month dow`) in UTC read by `croner` 4 (`fcp_core::backup::parse_cron`),
+    runs in place of the daily time when set: due once its next time after
+    the last scheduled run has come (`schedule_due`), overdue `CRON_GRACE`
+    (two hours) past its first time after the last good backup, the same
+    26 hours a daily backup has. Checked when saved (a bad expression, or
+    seconds or years, is 400); `schedule.next_at` on each destination and
+    `next_backup_at` on a tenant's `/backups`; the page's Cron field.
+    Proved by `a_cron_schedule_is_due_at_its_times_and_overdue_past_them`,
+    the destinations API test and `e2e/backups.spec.ts`.
 - **B5: sites.** The site's own service, and runs up the link.
 
   **Done (v0.25.676):**
@@ -589,7 +602,9 @@ is the one dangerous power in the design.
       site storage now with the backup store).
     - The cloud's `/api/v1/sites/{id}` shows them as `backups`, and the
       platform's Backups page lists each site's destinations, with
-      overdue in red.
+      overdue in red: every tenant's sites by their tenant (from
+      `/cluster/sites`, v0.25.682; it listed only the picked tenant's
+      before).
     - A site's own `system.backup_*` events go up with the site's other
       events.
   - **Proved by:** `fcp-link/tests/backups.rs`: an overdue destination in
