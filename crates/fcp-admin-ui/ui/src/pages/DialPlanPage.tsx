@@ -1,7 +1,8 @@
 /**
  * Dial plan (docs/LOCATION_DIAL_PLANS.md L1): the tenant's operator and
  * default extension length, each location's length, operator on 0, site
- * code and outside prefix, and "Try a number".
+ * code and outside prefix, the hybrid site that serves it (L4), and "Try a
+ * number".
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { dialPlan } from '@/api/endpoints'
+import { dialPlan, sites as sitesApi } from '@/api/endpoints'
 import type { DialPlanPreview, LocationDialPlanView, TenantDialPlanView } from '@/types'
 import { TenantScope } from '@/components/TenantSelector'
 
@@ -84,13 +85,16 @@ function TenantCard({ plan }: { plan: TenantDialPlanView }) {
   )
 }
 
-function LocationRow({ id, name, plan }: { id: string; name: string; plan: LocationDialPlanView }) {
+type SiteChoice = { id: string; name: string }
+
+function LocationRow({ id, name, plan, sites }: { id: string; name: string; plan: LocationDialPlanView; sites: SiteChoice[] }) {
   const queryClient = useQueryClient()
   const [d, setD] = useState({
     length: plan.extension_length?.toString() ?? '',
     operator: plan.operator ?? '',
     site: plan.site_code ?? '',
     outside: plan.outside_prefix ?? '',
+    served: plan.served_by_site ?? 'cloud',
   })
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -99,11 +103,13 @@ function LocationRow({ id, name, plan }: { id: string; name: string; plan: Locat
       operator: plan.operator ?? '',
       site: plan.site_code ?? '',
       outside: plan.outside_prefix ?? '',
+      served: plan.served_by_site ?? 'cloud',
     })
   }, [plan])
   const save = useMutation({
     mutationFn: () => dialPlan.putLocation(id, {
       extension_length: num(d.length), operator: str(d.operator), site_code: str(d.site), outside_prefix: str(d.outside),
+      served_by_site: d.served === 'cloud' ? null : d.served,
     }),
     onSuccess: () => { setError(null); queryClient.invalidateQueries({ queryKey: ['dial-plan'] }) },
     onError: (e) => setError((e as Error).message),
@@ -115,6 +121,15 @@ function LocationRow({ id, name, plan }: { id: string; name: string; plan: Locat
       <TableCell><Input aria-label={`${name} operator`} className="font-mono" value={d.operator} onChange={(e) => setD({ ...d, operator: e.target.value })} /></TableCell>
       <TableCell><Input aria-label={`${name} site code`} className="w-20" value={d.site} onChange={(e) => setD({ ...d, site: e.target.value })} /></TableCell>
       <TableCell><Input aria-label={`${name} outside prefix`} className="w-16" value={d.outside} onChange={(e) => setD({ ...d, outside: e.target.value })} /></TableCell>
+      <TableCell>
+        <Select value={d.served} onValueChange={(v) => setD({ ...d, served: v })}>
+          <SelectTrigger aria-label={`${name} served by`} className="w-40"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="cloud">The cloud</SelectItem>
+            {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </TableCell>
       <TableCell><Button size="sm" variant="outline" aria-label={`Save ${name}`} onClick={() => save.mutate()}>Save</Button></TableCell>
     </TableRow>
   )
@@ -165,6 +180,9 @@ function TryCard({ locations }: { locations: { location_id: string; name: string
 
 export function DialPlanPage() {
   const plans = useQuery({ queryKey: ['dial-plan'], queryFn: dialPlan.get })
+  // The tenant's hybrid sites, any of which may serve a location (L4).
+  const siteList = useQuery({ queryKey: ['sites'], queryFn: () => sitesApi.list(), retry: false })
+  const siteChoices: SiteChoice[] = (siteList.data ?? []).map((s) => ({ id: s.id, name: s.name }))
   const d = plans.data
   return (
     <div className="space-y-6">
@@ -189,11 +207,11 @@ export function DialPlanPage() {
                     <TableHeader>
                       <TableRow>
                         <TableHead>Location</TableHead><TableHead>Length</TableHead><TableHead>Operator</TableHead>
-                        <TableHead>Site code</TableHead><TableHead>Outside prefix</TableHead><TableHead />
+                        <TableHead>Site code</TableHead><TableHead>Outside prefix</TableHead><TableHead>Served by</TableHead><TableHead />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {d.locations.map((l) => <LocationRow key={l.location_id} id={l.location_id} name={l.name} plan={l.plan} />)}
+                      {d.locations.map((l) => <LocationRow key={l.location_id} id={l.location_id} name={l.name} plan={l.plan} sites={siteChoices} />)}
                     </TableBody>
                   </Table>
                 )}

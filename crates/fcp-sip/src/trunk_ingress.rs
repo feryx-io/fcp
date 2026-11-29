@@ -129,6 +129,17 @@ pub trait InboundTrunks: Send + Sync {
     fn site(&self) -> Option<fcp_core::SiteId> {
         None
     }
+
+    /// Whether this node is the cloud's edge, holding sites' links (the
+    /// SBC): it routes, and leaves dial plans to the call managers.
+    fn is_cloud_edge(&self) -> bool {
+        false
+    }
+
+    /// At a site, the site's end of its link: the trunk up to the cloud.
+    fn link_to_cloud(&self) -> Option<Arc<Trunk>> {
+        None
+    }
 }
 
 /// Which trunk a call arrived on, and so whose call it is (§7).

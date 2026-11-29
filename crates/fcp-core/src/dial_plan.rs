@@ -49,6 +49,12 @@ pub struct LocationDialPlan {
     /// Stripped before an outside call is routed, e.g. 9.
     #[serde(default)]
     pub outside_prefix: Option<String>,
+    /// The hybrid site whose stack serves the location's phones (L4);
+    /// unset, the cloud. An extension here is rung where it is served: a
+    /// site sends the call up its link, the cloud's SBC down the serving
+    /// site's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_by_site: Option<crate::SiteId>,
 }
 
 fn digits(s: &str) -> bool {

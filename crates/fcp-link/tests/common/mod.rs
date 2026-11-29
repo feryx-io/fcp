@@ -382,6 +382,73 @@ format = "compact"
     })
 }
 
+impl Cloud {
+    /// Another site of the tenant's, enrolled by a link of its own keeping
+    /// `site_database_url`: its id and its link.
+    pub async fn another_site(&self, name: &str, site_database_url: &str) -> (String, Service) {
+        let (code, site) = admin(
+            self.http,
+            "POST",
+            "/api/v1/sites",
+            Some(&self.tenant_id),
+            Some(&serde_json::json!({ "name": name }).to_string()),
+        )
+        .await;
+        assert_eq!(code, 201, "{site}");
+        let site_id = site["id"].as_str().unwrap().to_string();
+        let token = site["enrollment_token"].as_str().unwrap();
+        let health = free_port();
+        let state = self.dir.path().join(format!("{name}-link-state"));
+        let link_config = format!(
+            r#"[service]
+node_id = "{name}-link"
+
+[link]
+cloud_url = "https://127.0.0.1:{enroll}"
+link_url = "https://127.0.0.1:{link}"
+enrollment_token = "{token}"
+state_dir = "{state}"
+cloud_ca = "{ca}"
+heartbeat_interval_secs = 1
+request_timeout_secs = 3
+
+[site]
+feed_wait_secs = 5
+ship_interval_secs = 1
+database_url = "{site_database_url}"
+
+[health]
+bind_address = "127.0.0.1:{health}"
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+            enroll = self.enroll_port,
+            link = self.link_port,
+            state = toml_path(&state),
+            ca = toml_path(&self.ca.ca_path),
+        );
+        let link = Service::start_with(
+            "fcp-link (another site)",
+            env!("CARGO_BIN_EXE_fcp-link"),
+            &link_config,
+            &loopback(health, "/health"),
+            &[],
+        )
+        .await;
+        until(
+            "the other site never enrolled with its link up",
+            self.http,
+            &format!("/api/v1/sites/{site_id}"),
+            Some(&self.tenant_id),
+            |s| s["status"] == "enrolled" && s["link_up"] == true,
+        )
+        .await;
+        (site_id, link)
+    }
+}
+
 /// What the stub events server saw: one entry per POST, with its headers.
 #[derive(Debug, Clone)]
 pub struct Posted {

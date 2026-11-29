@@ -62,6 +62,9 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // The platform's sign-in limits and rules come from the cloud
     // (docs/SIGN_IN_SECURITY.md S4); lifting a block is the site's own.
     "system/sign-in-security",
+    // The tenant's dial plan (docs/LOCATION_DIAL_PLANS.md L4); a location's
+    // is under `locations`.
+    "dial-plan",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced
@@ -138,6 +141,11 @@ mod tests {
         assert_eq!(synced_resource("schedules"), Some("schedules"));
         // A site's lots are the cloud's; the calls parked in them its own.
         assert_eq!(synced_resource("parking/lots/lot-1"), Some("parking/lots"));
+        assert_eq!(synced_resource("dial-plan"), Some("dial-plan"));
+        assert_eq!(
+            synced_resource("locations/loc-1/dial-plan"),
+            Some("locations")
+        );
         assert_eq!(synced_resource("parking/calls/4320/retrieve"), None);
         assert_eq!(synced_resource("speech/settings"), Some("speech/settings"));
         assert_eq!(

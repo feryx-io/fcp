@@ -380,7 +380,13 @@ async fn run() -> Result<()> {
             .await
             .context("Failed to initialize PostgreSQL storage for CDR")?;
         let pg_storage = Arc::new(pg_storage);
-        let storage = Arc::new(fcp_core::DynStorage::from_all_in_one(pg_storage.clone()));
+        // Dial plans, so an extension served at a site goes down its
+        // link (docs/LOCATION_DIAL_PLANS.md L4).
+        let storage = Arc::new(
+            fcp_core::DynStorage::from_all_in_one(pg_storage.clone()).with_dial_plan_store(
+                pg_storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>,
+            ),
+        );
         info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
         (
             Some(storage),

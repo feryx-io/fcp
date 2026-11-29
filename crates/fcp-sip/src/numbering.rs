@@ -66,6 +66,20 @@ pub async fn location_plans(
     }
 }
 
+/// The site that serves `location` (L4), else the cloud (`None`).
+pub async fn served_by(
+    storage: &DynStorage,
+    tenant: &TenantId,
+    location: Option<&LocationId>,
+) -> Option<fcp_core::SiteId> {
+    let location = location?;
+    location_plans(storage, tenant)
+        .await
+        .into_iter()
+        .find(|(id, _)| id == location)
+        .and_then(|(_, plan)| plan.served_by_site)
+}
+
 /// Whether the tenant numbers by location.
 pub async fn by_location(storage: &DynStorage, tenant: &TenantId) -> bool {
     tenant_plan(storage, tenant).await.numbering == Numbering::Location

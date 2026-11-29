@@ -63,6 +63,10 @@ pub struct LocationDialPlanView {
     pub operator: Option<String>,
     pub site_code: Option<String>,
     pub outside_prefix: Option<String>,
+    /// The hybrid site whose stack serves the location's phones
+    /// (`docs/LOCATION_DIAL_PLANS.md` L4); unset, the cloud.
+    #[serde(default)]
+    pub served_by_site: Option<String>,
 }
 
 /// The tenant's and every location's dial plans.
@@ -98,6 +102,7 @@ fn location_view(p: LocationDialPlan) -> LocationDialPlanView {
         operator: p.operator.as_ref().map(CallTarget::as_string),
         site_code: p.site_code,
         outside_prefix: p.outside_prefix,
+        served_by_site: p.served_by_site.map(|s| s.to_string()),
     }
 }
 
@@ -290,6 +295,32 @@ async fn location_of(
     }
 }
 
+/// The tenant's own site `id`, which may serve a location.
+async fn served_by(
+    state: &ApiState,
+    tenant: &fcp_core::TenantId,
+    id: &str,
+) -> Result<fcp_core::SiteId, ApiError> {
+    use fcp_core::site::SiteStore;
+    let site: fcp_core::SiteId = id
+        .parse()
+        .map_err(|_| ApiError::BadRequest(format!("served_by_site: {id} is no site id")))?;
+    let storage = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("no storage".into()))?;
+    match storage
+        .get_site(&site)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+    {
+        Some(s) if s.tenant_id == *tenant => Ok(site),
+        _ => Err(ApiError::BadRequest(format!(
+            "served_by_site: {id} is not one of the tenant's sites"
+        ))),
+    }
+}
+
 /// PUT /locations/{id}/dial-plan — a location's plan.
 #[utoipa::path(
     put,
@@ -318,6 +349,10 @@ pub async fn put_location(
         operator: target("operator", req.operator)?,
         site_code: blank(req.site_code),
         outside_prefix: blank(req.outside_prefix),
+        served_by_site: match blank(req.served_by_site) {
+            Some(site) => Some(served_by(&state, &tenant.0, &site).await?),
+            None => None,
+        },
     };
     plan.validate().map_err(ApiError::BadRequest)?;
     let store = store(&state)?;

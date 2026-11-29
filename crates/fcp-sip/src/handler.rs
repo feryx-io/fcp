@@ -2646,7 +2646,7 @@ impl SipMessageHandler {
         let trunks = self.inbound_trunks.as_ref()?;
         let storage = self.storage.as_ref()?;
         if !is_e164_number(normalized_aor) {
-            return None;
+            return self.extension_to_site(call_id, normalized_aor).await;
         }
         let number = normalized_aor
             .strip_prefix("sip:")
@@ -2669,9 +2669,23 @@ impl SipMessageHandler {
                 "number {number} is at site {site}, which has no link trunk here"
             )));
         };
+        self.down_site_link(call_id, normalized_aor, number, site, &peer)
+            .await
+    }
+
+    /// The binding a call for `user` takes down `site`'s link, whose
+    /// cloud end is `peer`: the site's registration here.
+    async fn down_site_link(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        normalized_aor: &str,
+        number: &str,
+        site: fcp_core::SiteId,
+        peer: &Arc<fcp_core::Trunk>,
+    ) -> Option<std::result::Result<Vec<sip_registrar::Binding>, String>> {
         let Some(bound) = self.link_peers.for_trunk(&peer.key(), &self.flow_registry) else {
             return Some(Err(format!(
-                "number {number} is at site {site}, which is not registered"
+                "{number} is at site {site}, which is not registered"
             )));
         };
         let contact = format!("<sip:{number}@{};transport=tls>", bound.peer);
@@ -2703,6 +2717,149 @@ impl SipMessageHandler {
         self.latch_leg(call_id, fcp_media::backend::Leg::B, bound.peer.ip())
             .await;
         Some(Ok(vec![binding]))
+    }
+
+    /// Whether `ext` is rung by another stack than this node's
+    /// (`docs/LOCATION_DIAL_PLANS.md` L4): at a site, any extension its
+    /// location is not served here; at the cloud, one served by a site this
+    /// node reaches down a link.
+    async fn served_elsewhere(
+        &self,
+        storage: &fcp_core::DynStorage,
+        ext: &fcp_core::Extension,
+    ) -> bool {
+        let Some(trunks) = self.inbound_trunks.as_ref() else {
+            return false;
+        };
+        let served =
+            crate::numbering::served_by(storage, &ext.tenant_id, ext.location_id.as_ref()).await;
+        let here = trunks.site();
+        match (here, served) {
+            (h, s) if h == s => false,
+            (Some(_), _) => true,
+            (None, Some(site)) => trunks.link_peer_for_site(site).is_some(),
+            (None, None) => false,
+        }
+    }
+
+    /// An extension rung where its location is served
+    /// (`docs/LOCATION_DIAL_PLANS.md` L4): at a site, one served
+    /// elsewhere goes up the site's link to the cloud; at the cloud's SBC,
+    /// one served by a site goes down that site's link. `None` when it is
+    /// served here, or by the cloud at a node of the cloud's, or when this
+    /// node reaches no site (a call manager of the cloud's rings what it
+    /// has, as before).
+    async fn extension_to_site(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        normalized_aor: &str,
+    ) -> Option<std::result::Result<Vec<sip_registrar::Binding>, String>> {
+        let trunks = self.inbound_trunks.as_ref()?;
+        let storage = self.storage.as_ref()?;
+        let user = normalized_aor
+            .strip_prefix("sip:")
+            .or_else(|| normalized_aor.strip_prefix("sips:"))
+            .unwrap_or(normalized_aor)
+            .split(['@', ';'])
+            .next()?;
+        if user.is_empty() || !user.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let call = self.call_manager.get_call(call_id)?;
+        let tenant = call.tenant_id;
+        // Numbering by location, read from where the caller is.
+        let from = match call.original_invite.as_ref() {
+            Some(invite) if crate::numbering::by_location(storage, &tenant).await => {
+                match extract_from_uri(invite)
+                    .ok()
+                    .and_then(|u| u.user().map(str::to_string))
+                {
+                    Some(caller) => self.caller_location(&tenant, invite, &caller).await,
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        let ext = crate::numbering::extension_at(storage, &tenant, from.as_ref(), user).await?;
+        let served = crate::numbering::served_by(storage, &tenant, ext.location_id.as_ref()).await;
+        let here = trunks.site();
+        if served == here {
+            if !trunks.is_cloud_edge() {
+                return None;
+            }
+            // The cloud's edge rings no phone: an extension the cloud
+            // serves goes on to the call manager behind it.
+            return match self.trunk_bindings(call_id, normalized_aor).await {
+                TrunkBindings::Routed(bindings) => {
+                    info!(call_id = %call_id, extension = %user, "An extension the cloud serves: on to its call manager");
+                    Some(Ok(bindings))
+                }
+                TrunkBindings::Unavailable | TrunkBindings::NoRoute => Some(Err(format!(
+                    "extension {user} is the cloud's and no call manager is reached from here"
+                ))),
+            };
+        }
+        // What the far end dials: a string no other location shares.
+        let plan = crate::numbering::tenant_plan(storage, &tenant).await;
+        let plans = crate::numbering::location_plans(storage, &tenant).await;
+        let sent = crate::numbering::dial_string(
+            &plan,
+            &plans,
+            None,
+            &ext.number,
+            ext.location_id.as_ref(),
+        )
+        .unwrap_or_else(|| user.to_string());
+        let user = sent.as_str();
+        match here {
+            Some(here) => {
+                let Some(link) = trunks.link_to_cloud() else {
+                    return Some(Err(format!(
+                        "extension {user} is served elsewhere and site {here} has no link"
+                    )));
+                };
+                let host = link.hosts.first()?.clone();
+                let transport = match link.transport.protocol {
+                    fcp_core::transport::TransportType::Udp => String::new(),
+                    other => format!(";transport={}", other.as_str()),
+                };
+                let host = match (host.contains(':'), link.transport.port) {
+                    (false, Some(port)) => format!("{host}:{port}"),
+                    _ => host,
+                };
+                let binding = match sip_registrar::Binding::new(
+                    SmolStr::new(normalized_aor),
+                    SmolStr::new(format!("<sip:{user}@{host}{transport}>")),
+                    Duration::from_secs(3600),
+                ) {
+                    Ok(binding) => binding,
+                    Err(e) => return Some(Err(format!("the link's address is not usable: {e}"))),
+                };
+                info!(
+                    call_id = %call_id,
+                    extension = %user,
+                    served_by = ?served,
+                    "An extension served elsewhere: up the site's link"
+                );
+                let _ = self.call_manager.update_call(call_id, |call| {
+                    call.trunk_name = Some(link.name.clone());
+                    call.trunk_id = Some(link.trunk_id());
+                });
+                Some(Ok(vec![binding]))
+            }
+            None => {
+                let site = served?;
+                let peer = trunks.link_peer_for_site(site)?;
+                if call.link_site == Some(site) {
+                    return Some(Err(format!(
+                        "extension {user} is served at site {site}, which sent it here"
+                    )));
+                }
+                info!(call_id = %call_id, extension = %user, site_id = %site, "An extension served at a site: down its link");
+                self.down_site_link(call_id, normalized_aor, user, site, &peer)
+                    .await
+            }
+        }
     }
 
     /// Learn one leg's RTP address from its first packet from `source`,
@@ -14705,6 +14862,15 @@ impl SipMessageHandler {
         call_id: &fcp_b2bua_core::CallId,
         tenant_id: fcp_core::TenantId,
     ) -> Option<Result<()>> {
+        // The cloud's edge routes; the call manager behind it applies the
+        // dial plan (L4).
+        if self
+            .inbound_trunks
+            .as_ref()
+            .is_some_and(|t| t.is_cloud_edge())
+        {
+            return None;
+        }
         let store = self.storage.as_ref()?.dial_plan_store()?.clone();
         let dialed = user_of_uri(&request.start_line().uri().to_string())?;
         if !dialed.chars().all(|c| c.is_ascii_digit()) {
@@ -14896,6 +15062,10 @@ impl SipMessageHandler {
         caller_location: Option<&fcp_core::LocationId>,
     ) -> Option<Result<()>> {
         let storage = self.storage.as_ref()?;
+        // Served by another site (L4): the call path sends it there.
+        if self.served_elsewhere(storage, row).await {
+            return None;
+        }
         let destination = match &row.target {
             fcp_core::ExtensionTarget::User(id) => storage
                 .get_user_by_id(id)
