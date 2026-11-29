@@ -1428,6 +1428,8 @@ fn process_event_for_state(
                 | SystemEvent::BackupCompleted { .. }
                 | SystemEvent::BackupFailed { .. }
                 | SystemEvent::BackupOverdue { .. }
+                | SystemEvent::StorageLow { .. }
+                | SystemEvent::StorageRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. } => {
                     // Delivered to the tenant's webhooks and live views.
                 }

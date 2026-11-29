@@ -154,7 +154,17 @@ async fn main() -> Result<()> {
     let mut beacon = fcp_cluster::ServiceBeacon::new(
         fcp_cluster::ServiceIdentity::new(&config.service.node_id, "jobs")
             .http(config.health.bind_address),
-    );
+    )
+    // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+    .disks([(
+        "cdr_archive.work_dir",
+        config
+            .cdr_archive
+            .work_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    )]);
     let queue = Arc::clone(&state.queue);
     beacon = beacon.load(move || {
         let queue = Arc::clone(&queue);

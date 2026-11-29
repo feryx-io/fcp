@@ -41,6 +41,95 @@ pub struct CheckResult {
     pub since: u64,
 }
 
+/// One filesystem a service writes to, as it measured it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DiskUsage {
+    /// Where it is mounted, when the node could tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount: Option<String>,
+    /// The filesystem's device number on its host, to group by.
+    pub device: u64,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    /// What an unprivileged writer may still use.
+    pub free_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_inodes: Option<u64>,
+    /// The directories on it, as `key=path` (`recording_dir=/app/data/recordings`).
+    #[serde(default)]
+    pub dirs: Vec<String>,
+}
+
+impl DiskUsage {
+    /// How full it is, 0–100 (of what a writer can use: used and free).
+    pub fn used_percent(&self) -> u64 {
+        let usable = self.used_bytes + self.free_bytes;
+        if usable == 0 {
+            return 0;
+        }
+        (self.used_bytes * 100).div_ceil(usable)
+    }
+}
+
+/// How full a disk is against the levels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum DiskLevel {
+    Ok,
+    Warning,
+    Critical,
+}
+
+/// When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`
+/// §2): either its used share or its free bytes past the line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct StorageLevels {
+    pub warning_percent: u64,
+    pub warning_free_bytes: u64,
+    pub critical_percent: u64,
+    pub critical_free_bytes: u64,
+}
+
+impl Default for StorageLevels {
+    fn default() -> Self {
+        Self {
+            warning_percent: 80,
+            warning_free_bytes: 10 * 1024 * 1024 * 1024,
+            critical_percent: 90,
+            critical_free_bytes: 2 * 1024 * 1024 * 1024,
+        }
+    }
+}
+
+impl StorageLevels {
+    pub fn level(&self, disk: &DiskUsage) -> DiskLevel {
+        let pct = disk.used_percent();
+        if pct >= self.critical_percent || disk.free_bytes < self.critical_free_bytes {
+            DiskLevel::Critical
+        } else if pct >= self.warning_percent || disk.free_bytes < self.warning_free_bytes {
+            DiskLevel::Warning
+        } else {
+            DiskLevel::Ok
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=100).contains(&self.warning_percent) || !(1..=100).contains(&self.critical_percent)
+        {
+            return Err("percentages are 1 to 100".into());
+        }
+        if self.critical_percent < self.warning_percent
+            || self.critical_free_bytes > self.warning_free_bytes
+        {
+            return Err("critical is at or past warning".into());
+        }
+        Ok(())
+    }
+}
+
 /// What one running process says about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -73,6 +162,10 @@ pub struct ServiceRecord {
     /// Numbers the kind has: `calls`, `rooms`, `sessions`, `jobs_queued`, …
     #[serde(default)]
     pub load: BTreeMap<String, u64>,
+    /// The filesystems under the directories it writes
+    /// (`docs/STORAGE_MONITORING.md` T1), one per device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<DiskUsage>,
     /// When this record was written (Unix seconds).
     pub beat_at: u64,
 }
@@ -176,5 +269,40 @@ mod tests {
         h.record("tts", false, Ok(()), 30);
         assert!(h.ready() && !h.degraded());
         assert_eq!(h.checks()[0].error, None);
+    }
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+
+    fn disk(used_gb: u64, free_gb: u64) -> DiskUsage {
+        let g = 1024 * 1024 * 1024;
+        DiskUsage {
+            mount: Some("/".into()),
+            device: 1,
+            total_bytes: (used_gb + free_gb) * g,
+            used_bytes: used_gb * g,
+            free_bytes: free_gb * g,
+            free_inodes: None,
+            dirs: vec![],
+        }
+    }
+
+    #[test]
+    fn a_disk_is_a_warning_or_critical_by_share_or_free_bytes() {
+        let levels = StorageLevels::default();
+        assert_eq!(levels.level(&disk(50, 450)), DiskLevel::Ok);
+        assert_eq!(levels.level(&disk(410, 90)), DiskLevel::Warning, "82 %");
+        assert_eq!(levels.level(&disk(460, 40)), DiskLevel::Critical, "92 %");
+        // A small disk: under 10 GB free is a warning, under 2 GB critical.
+        assert_eq!(levels.level(&disk(10, 8)), DiskLevel::Warning);
+        assert_eq!(levels.level(&disk(5, 1)), DiskLevel::Critical);
+        assert!(levels.validate().is_ok());
+        let backwards = StorageLevels {
+            critical_percent: 70,
+            ..StorageLevels::default()
+        };
+        assert!(backwards.validate().is_err());
     }
 }

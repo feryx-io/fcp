@@ -734,6 +734,10 @@ mod tests {
             if path.starts_with("/cluster/")
                 || path.starts_with("/system/services")
                 || path.starts_with("/logs")
+                // Disks, levels, the database and sites' storage are the
+                // admin's too (docs/STORAGE_MONITORING.md); a tenant's
+                // storage is this crate's.
+                || (path.starts_with("/system/storage/") && *path != "/system/storage/tenants")
             {
                 continue; // fcp-admin's, documented there
             }

@@ -760,6 +760,11 @@ async fn main() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            ("recordings_dir", config.voicemail.recordings_dir.clone()),
+            ("greetings_dir", config.voicemail.greetings_dir.clone()),
+        ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))

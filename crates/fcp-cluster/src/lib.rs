@@ -13,6 +13,7 @@ pub mod auth_blocks;
 pub mod call_leases;
 pub mod call_registry;
 pub mod conference_registry;
+pub mod disks;
 pub mod line_appearances;
 pub mod logging;
 pub mod membership;

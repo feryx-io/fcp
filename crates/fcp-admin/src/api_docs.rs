@@ -131,6 +131,8 @@ mod tests {
             "/api/v1/system/services",
             "/api/v1/system/services/summary",
             "/api/v1/system/services/{id}",
+            "/api/v1/system/storage/disks",
+            "/api/v1/system/storage/levels",
             "/api/v1/logs",
             "/api/v1/logs/export",
             "/api/v1/logs/levels",

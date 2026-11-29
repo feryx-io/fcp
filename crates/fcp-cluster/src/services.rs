@@ -215,6 +215,8 @@ fn short_error(e: &reqwest::Error) -> String {
 }
 
 /// Writes this process's [`ServiceRecord`] until shut down.
+/// Ticks between measuring a beacon's disks: about a minute.
+const DISK_EVERY: u64 = 12;
 /// Where a beacon finds the node's SIP block table.
 type AuthBlocksFn = fn() -> Option<Arc<dyn fcp_core::sign_in_security::AuthBlockControl>>;
 
@@ -223,6 +225,10 @@ pub struct ServiceBeacon {
     checks: Vec<Check>,
     load: Option<LoadFn>,
     draining: Option<DrainingFn>,
+    /// The directories it writes, by config key, measured for its disks
+    /// (`docs/STORAGE_MONITORING.md` T1).
+    disk_dirs: Vec<(String, std::path::PathBuf)>,
+    disks: Vec<fcp_core::service_health::DiskUsage>,
     /// The node's SIP block table, kept in step with the cluster's
     /// (`crate::auth_blocks`).
     auth_blocks: Option<AuthBlocksFn>,
@@ -238,6 +244,8 @@ impl ServiceBeacon {
             checks: Vec::new(),
             load: None,
             draining: None,
+            disk_dirs: Vec::new(),
+            disks: Vec::new(),
             auth_blocks: None,
             health: ServiceHealth::new(),
             interval: Duration::from_secs(SERVICE_INTERVAL_SECS),
@@ -256,6 +264,23 @@ impl ServiceBeacon {
         Fut: Future<Output = BTreeMap<String, u64>> + Send + 'static,
     {
         self.load = Some(Arc::new(move || Box::pin(f())));
+        self
+    }
+
+    /// The directories this service writes, by their config keys: their
+    /// filesystems are measured about once a minute and shown with the
+    /// record (`docs/STORAGE_MONITORING.md` T1). Empty ones are skipped.
+    pub fn disks<I, K, P>(mut self, dirs: I) -> Self
+    where
+        I: IntoIterator<Item = (K, P)>,
+        K: Into<String>,
+        P: Into<std::path::PathBuf>,
+    {
+        self.disk_dirs.extend(
+            dirs.into_iter()
+                .map(|(k, p)| (k.into(), p.into()))
+                .filter(|(_, p)| !p.as_os_str().is_empty()),
+        );
         self
     }
 
@@ -310,7 +335,7 @@ impl ServiceBeacon {
     }
 
     async fn run(
-        self,
+        mut self,
         config: fcp_storage_redis::RedisConfig,
         mut shutdown: watch::Receiver<bool>,
     ) {
@@ -324,6 +349,7 @@ impl ServiceBeacon {
             "Service beacon starting"
         );
         let mut tick = tokio::time::interval(self.interval);
+        let mut disk_round: u64 = 0;
         let mut auth_sync = crate::auth_blocks::SyncState::default();
         loop {
             let stopping = tokio::select! {
@@ -331,6 +357,36 @@ impl ServiceBeacon {
                 _ = shutdown.changed() => true,
             };
 
+            if !stopping && !self.disk_dirs.is_empty() && disk_round.is_multiple_of(DISK_EVERY) {
+                let dirs = self.disk_dirs.clone();
+                if let Ok(disks) =
+                    tokio::task::spawn_blocking(move || crate::disks::measure(&dirs)).await
+                {
+                    // Reported, never taking the node out of `/ready` (Q5).
+                    let levels = fcp_core::service_health::StorageLevels::default();
+                    let full: Vec<String> = disks
+                        .iter()
+                        .filter(|d| {
+                            levels.level(d) == fcp_core::service_health::DiskLevel::Critical
+                        })
+                        .map(|d| {
+                            format!(
+                                "{} is {} % full",
+                                d.mount.as_deref().unwrap_or("a disk"),
+                                d.used_percent()
+                            )
+                        })
+                        .collect();
+                    let outcome = if full.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(full.join("; "))
+                    };
+                    self.health.record("disk", false, outcome, unix_now());
+                    self.disks = disks;
+                }
+            }
+            disk_round += 1;
             if !stopping {
                 self.run_checks().await;
                 if let Some(load) = &self.load {
@@ -456,6 +512,7 @@ impl ServiceBeacon {
             state,
             checks: self.health.checks(),
             load: self.health.load(),
+            disks: self.disks.clone(),
             beat_at: unix_now(),
         }
     }

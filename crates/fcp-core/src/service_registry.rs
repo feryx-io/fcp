@@ -46,4 +46,30 @@ pub trait ServiceInstanceStore: Send + Sync {
     /// Forget every record down since before `before`; how many.
     async fn forget_service_instances_down_before(&self, before: SystemTime)
         -> anyhow::Result<u64>;
+
+    /// The platform's storage levels (`docs/STORAGE_MONITORING.md` T1);
+    /// the defaults where none are kept.
+    async fn storage_levels(&self) -> anyhow::Result<crate::service_health::StorageLevels> {
+        Ok(Default::default())
+    }
+    async fn put_storage_levels(
+        &self,
+        _levels: &crate::service_health::StorageLevels,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("this store keeps no storage levels")
+    }
+    /// The level last told for one disk (`<site>/<host>/<device>`).
+    async fn storage_noticed(
+        &self,
+        _disk: &str,
+    ) -> anyhow::Result<Option<crate::service_health::DiskLevel>> {
+        Ok(None)
+    }
+    async fn note_storage(
+        &self,
+        _disk: &str,
+        _level: crate::service_health::DiskLevel,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
 }

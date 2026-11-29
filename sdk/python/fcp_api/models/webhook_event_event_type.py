@@ -141,6 +141,8 @@ class WebhookEventEventType(StrEnum):
     SYSTEM_SITE_LINK_CHANGED = "system.site_link_changed"
     SYSTEM_STARTED = "system.started"
     SYSTEM_STOPPING = "system.stopping"
+    SYSTEM_STORAGE_LOW = "system.storage_low"
+    SYSTEM_STORAGE_RECOVERED = "system.storage_recovered"
     SYSTEM_VERSION_SKEW = "system.version_skew"
     TRUNK_HEALTH_CHANGED = "trunk.health_changed"
     TRUNK_REGISTERED = "trunk.registered"
