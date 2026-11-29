@@ -837,3 +837,108 @@ async fn dial_plans_are_kept_checked_and_previewed() {
         .await;
     assert_eq!(plain.json["reaches"], "unchanged", "{}", plain.text);
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L2: switching to numbering by location
+/// needs a site prefix and a site code everywhere; then two locations may
+/// each have a 101 (a tenant-wide 101 or another at the same location may
+/// not); the preview follows site codes; and the switch back is refused
+/// while a number is at two locations.
+#[tokio::test]
+async fn numbering_by_location_lets_each_location_have_its_own_numbers() {
+    let app = require_app!();
+    let alice = app.create_user("alice", None).await;
+    let hq = app.create_location(app.tenant_a, "HQ").await;
+    let branch = app.create_location(app.tenant_a, "Branch").await;
+    let put = |body: serde_json::Value| app.admin(Method::PUT, "/api/v1/dial-plan", Some(body));
+
+    let no_prefix = put(json!({ "numbering": "location" })).await;
+    assert_eq!(
+        no_prefix.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        no_prefix.text
+    );
+    let no_codes = put(json!({ "numbering": "location", "site_prefix": "8" })).await;
+    assert_eq!(no_codes.status, StatusCode::CONFLICT, "{}", no_codes.text);
+    assert!(
+        no_codes.text.contains("HQ") && no_codes.text.contains("Branch"),
+        "{}",
+        no_codes.text
+    );
+    for (at, code) in [(&hq, "23"), (&branch, "4")] {
+        let res = app
+            .admin(
+                Method::PUT,
+                &format!("/api/v1/locations/{at}/dial-plan"),
+                Some(json!({ "site_code": code })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    }
+    let on = put(json!({ "numbering": "location", "site_prefix": "8" })).await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.text);
+    let cleared = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/locations/{hq}/dial-plan"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(
+        cleared.status,
+        StatusCode::BAD_REQUEST,
+        "a site code stays: {}",
+        cleared.text
+    );
+
+    let ext = |n: &str, at: Option<&str>| {
+        let mut body = json!({ "number": n, "target": { "type": "user", "id": alice } });
+        if let Some(at) = at {
+            body["location_id"] = json!(at);
+        }
+        body
+    };
+    let make = |body: serde_json::Value| app.admin(Method::POST, "/api/v1/extensions", Some(body));
+    assert_eq!(
+        make(ext("101", Some(&hq))).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        make(ext("101", Some(&branch))).await.status,
+        StatusCode::CREATED
+    );
+    for (body, why) in [
+        (ext("101", Some(&hq)), "another 101 at HQ"),
+        (ext("101", None), "a tenant-wide 101"),
+        (ext("812", Some(&hq)), "the site prefix"),
+    ] {
+        let res = make(body).await;
+        assert_eq!(res.status, StatusCode::CONFLICT, "{why}: {}", res.text);
+    }
+
+    let app = &app;
+    let preview = |dial: &str, from: &str| {
+        let path = format!("/api/v1/dial-plan/preview?dial={dial}&from_location={from}");
+        async move { app.admin(Method::GET, &path, None).await }
+    };
+    let here = preview("101", &hq).await;
+    assert_eq!(here.json["reaches"], "extension", "{}", here.text);
+    assert!(
+        here.json["why"].as_str().unwrap().contains("HQ"),
+        "{}",
+        here.text
+    );
+    let there = preview("84101", &hq).await;
+    assert_eq!(there.json["reaches"], "extension", "{}", there.text);
+    assert!(
+        there.json["why"].as_str().unwrap().contains("Branch"),
+        "{}",
+        there.text
+    );
+    let none = preview("84999", &hq).await;
+    assert_eq!(none.json["reaches"], "nothing", "{}", none.text);
+
+    let back = put(json!({ "numbering": "tenant" })).await;
+    assert_eq!(back.status, StatusCode::CONFLICT, "{}", back.text);
+    assert!(back.text.contains("101"), "{}", back.text);
+}

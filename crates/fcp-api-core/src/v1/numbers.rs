@@ -29,15 +29,55 @@ pub(crate) async fn taken(
     numbers: &[String],
     owner: Owner<'_>,
 ) -> Result<Option<String>, ApiError> {
+    taken_at(storage, tenant, numbers, owner, None).await
+}
+
+/// [`taken`] for numbers at `location`: in a tenant numbering by location
+/// (`docs/LOCATION_DIAL_PLANS.md` L2) another location's extension is no
+/// clash, but one with no location (the tenant's own), a lot, a queue, a
+/// meeting room, a site code's start or 0 is.
+pub(crate) async fn taken_at(
+    storage: &fcp_core::DynStorage,
+    tenant: &TenantId,
+    numbers: &[String],
+    owner: Owner<'_>,
+    location: Option<&fcp_core::LocationId>,
+) -> Result<Option<String>, ApiError> {
     if numbers.is_empty() {
         return Ok(None);
     }
     let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
     let has = |n: &str| numbers.iter().any(|m| m == n);
+    let plan = match storage.dial_plan_store() {
+        Some(store) => store.get_tenant_dial_plan(tenant).await.map_err(internal)?,
+        None => Default::default(),
+    };
+    let by_location = plan.numbering == fcp_core::dial_plan::Numbering::Location;
+    if let Some(n) = numbers.iter().find(|n| {
+        n.as_str() == "0"
+            || (by_location
+                && plan
+                    .site_prefix
+                    .as_deref()
+                    .is_some_and(|p| n.starts_with(p)))
+    }) {
+        return Ok(Some(if n == "0" {
+            "0 is the operator".to_string()
+        } else {
+            format!("{n} starts with the site prefix, which dials another location")
+        }));
+    }
 
     for ext in storage.list_extensions(tenant).await.map_err(internal)? {
         if !has(&ext.number) {
             continue;
+        }
+        if by_location {
+            if let (Some(here), Some(theirs)) = (location, ext.location_id.as_ref()) {
+                if here != theirs {
+                    continue;
+                }
+            }
         }
         if let Owner::User(user) = owner {
             if ext.target == ExtensionTarget::User(*user) {
@@ -79,6 +119,20 @@ pub(crate) async fn taken(
         }
     }
     Ok(None)
+}
+
+/// [`taken_at`] as a 409.
+pub(crate) async fn ensure_free_at(
+    storage: &fcp_core::DynStorage,
+    tenant: &TenantId,
+    numbers: &[String],
+    owner: Owner<'_>,
+    location: Option<&fcp_core::LocationId>,
+) -> Result<(), ApiError> {
+    match taken_at(storage, tenant, numbers, owner, location).await? {
+        Some(why) => Err(ApiError::Conflict(format!("{why} already"))),
+        None => Ok(()),
+    }
 }
 
 /// [`taken`] as a 409.

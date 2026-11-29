@@ -25,8 +25,11 @@ class DialPlanPreview:
     """ What a string reaches by the dial plan.
 
         Attributes:
-            reaches (str): `operator`, `outside`, or `unchanged` (the call path decides as
-                before: an extension, a number, a feature code…).
+            reaches (str): `operator`, `outside`, `extension` (numbering by location: the
+                extension found, by site code or at the caller's location),
+                `nothing` (numbering by location: no such extension where it was
+                looked for), or `unchanged` (the call path decides as before: an
+                extension, a number, a feature code…).
             why (str): Why, in a sentence.
             target (None | str | Unset): The operator's target, or the outside number.
      """

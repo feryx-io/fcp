@@ -305,11 +305,12 @@ pub async fn create_extension(
     // A number something else answers is refused, never replaced
     // (docs/LOCATION_DIAL_PLANS.md L0); the insert refuses one taken
     // between the check and the write.
-    crate::v1::numbers::ensure_free(
+    crate::v1::numbers::ensure_free_at(
         storage,
         &tenant.0,
         std::slice::from_ref(&extension.number),
         crate::v1::numbers::Owner::NewExtension,
+        extension.location_id.as_ref(),
     )
     .await?;
     let made = storage

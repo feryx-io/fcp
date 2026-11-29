@@ -57,15 +57,15 @@ fn digits(s: &str) -> bool {
 
 impl TenantDialPlan {
     pub fn validate(&self) -> Result<(), String> {
-        if self.numbering == Numbering::Location {
-            return Err(
-                "numbering by location is not available yet; it arrives with site codes".into(),
-            );
-        }
         if let Some(p) = &self.site_prefix {
-            if !digits(p) || p.len() > 2 {
-                return Err("site_prefix is one or two digits".into());
+            if !digits(p) || p.len() > 2 || p.starts_with('0') {
+                return Err("site_prefix is one or two digits, not starting with 0".into());
             }
+        }
+        if self.numbering == Numbering::Location && self.site_prefix.is_none() {
+            return Err(
+                "numbering by location needs a site_prefix: the digit that starts another location's site code".into(),
+            );
         }
         if let Some(n) = self.default_extension_length {
             if !(2..=6).contains(&n) {
@@ -159,6 +159,24 @@ pub fn resolve(
     DialPlanStep::Unchanged
 }
 
+/// In `location` numbering, the location a site prefix and site code name
+/// and the extension after them (`8` `23` `101` → (HQ, `101`)). Site codes
+/// are prefix-free, so at most one matches.
+pub fn by_site_code<'a>(
+    dialed: &'a str,
+    tenant: &TenantDialPlan,
+    locations: &[(crate::LocationId, LocationDialPlan)],
+) -> Option<(crate::LocationId, &'a str)> {
+    if tenant.numbering != Numbering::Location {
+        return None;
+    }
+    let rest = dialed.strip_prefix(tenant.site_prefix.as_deref()?)?;
+    locations.iter().find_map(|(id, plan)| {
+        let ext = rest.strip_prefix(plan.site_code.as_deref()?)?;
+        digits(ext).then_some((*id, ext))
+    })
+}
+
 /// Where dial plans are kept.
 #[async_trait::async_trait]
 pub trait DialPlanStore: Send + Sync {
@@ -239,6 +257,41 @@ mod tests {
     }
 
     #[test]
+    fn a_site_code_names_its_location() {
+        let tenant = TenantDialPlan {
+            numbering: Numbering::Location,
+            site_prefix: Some("8".into()),
+            ..Default::default()
+        };
+        let (a, b) = (crate::LocationId::new(), crate::LocationId::new());
+        let plans = vec![
+            (
+                a,
+                LocationDialPlan {
+                    site_code: Some("23".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                b,
+                LocationDialPlan {
+                    site_code: Some("4".into()),
+                    ..Default::default()
+                },
+            ),
+        ];
+        assert_eq!(by_site_code("823101", &tenant, &plans), Some((a, "101")));
+        assert_eq!(by_site_code("841001", &tenant, &plans), Some((b, "1001")));
+        assert_eq!(by_site_code("823", &tenant, &plans), None);
+        assert_eq!(by_site_code("101", &tenant, &plans), None);
+        let unique = TenantDialPlan {
+            numbering: Numbering::Tenant,
+            ..tenant
+        };
+        assert_eq!(by_site_code("823101", &unique, &plans), None);
+    }
+
+    #[test]
     fn plans_are_checked() {
         assert!(LocationDialPlan {
             extension_length: Some(7),
@@ -258,6 +311,13 @@ mod tests {
         }
         .validate()
         .is_err());
+        assert!(TenantDialPlan {
+            numbering: Numbering::Location,
+            site_prefix: Some("8".into()),
+            ..Default::default()
+        }
+        .validate()
+        .is_ok());
         assert!(TenantDialPlan::default().validate().is_ok());
     }
 }

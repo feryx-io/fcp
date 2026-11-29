@@ -4018,13 +4018,41 @@ impl ExtensionStore for PostgresStorage {
             "SELECT id, number, target_type, target_id, tenant_id, description, location_id, enabled,
                     created_at, updated_at
              FROM extensions
-             WHERE tenant_id = $1 AND number = $2",
+             WHERE tenant_id = $1 AND number = $2
+             ORDER BY location_id IS NOT NULL, created_at
+             LIMIT 1",
         )
         .bind(tenant_id.to_string())
         .bind(number)
         .fetch_optional(self.reads())
         .await?;
 
+        match row {
+            Some(row) => Ok(Some(row_to_extension(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn get_extension_at(
+        &self,
+        tenant_id: &TenantId,
+        location: Option<&fcp_core::LocationId>,
+        number: &str,
+    ) -> Result<Option<Extension>> {
+        let row = sqlx::query(
+            "SELECT id, number, target_type, target_id, tenant_id, description, location_id, enabled,
+                    created_at, updated_at
+             FROM extensions
+             WHERE tenant_id = $1 AND number = $2
+               AND (location_id = $3 OR location_id IS NULL)
+             ORDER BY location_id IS NULL
+             LIMIT 1",
+        )
+        .bind(tenant_id.to_string())
+        .bind(number)
+        .bind(location.map(|l| l.to_string()))
+        .fetch_optional(self.reads())
+        .await?;
         match row {
             Some(row) => Ok(Some(row_to_extension(row)?)),
             None => Ok(None),
@@ -4064,19 +4092,15 @@ impl ExtensionStore for PostgresStorage {
         let updated_at = system_time_to_datetime(extension.updated_at);
         let location_id = extension.location_id.map(|id| id.to_string());
 
-        sqlx::query(
-            "INSERT INTO extensions (
-                id, number, target_type, target_id, tenant_id, description, location_id, enabled,
-                created_at, updated_at
-             )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT(tenant_id, number) DO UPDATE SET
-                 target_type = EXCLUDED.target_type,
-                 target_id = EXCLUDED.target_id,
-                 description = EXCLUDED.description,
-                 location_id = EXCLUDED.location_id,
-                 enabled = EXCLUDED.enabled,
-                 updated_at = EXCLUDED.updated_at",
+        // The row by its id, renumbered or moved as it is now; a row not
+        // stored yet is inserted, or — its number already taken in its
+        // scope — written over that one, as a put always was
+        // (`docs/LOCATION_DIAL_PLANS.md` L2).
+        let updated = sqlx::query(
+            "UPDATE extensions SET
+                 number = $2, target_type = $3, target_id = $4, description = $6,
+                 location_id = $7, enabled = $8, updated_at = $10
+             WHERE id = $1 AND tenant_id = $5",
         )
         .bind(&id)
         .bind(&extension.number)
@@ -4089,7 +4113,35 @@ impl ExtensionStore for PostgresStorage {
         .bind(created_at)
         .bind(updated_at)
         .execute(self.writes())
-        .await?;
+        .await?
+        .rows_affected();
+        if updated == 0 {
+            sqlx::query(
+                "INSERT INTO extensions (
+                    id, number, target_type, target_id, tenant_id, description, location_id, enabled,
+                    created_at, updated_at
+                 )
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                 ON CONFLICT(tenant_id, (COALESCE(location_id, '')), number) DO UPDATE SET
+                     target_type = EXCLUDED.target_type,
+                     target_id = EXCLUDED.target_id,
+                     description = EXCLUDED.description,
+                     enabled = EXCLUDED.enabled,
+                     updated_at = EXCLUDED.updated_at",
+            )
+            .bind(&id)
+            .bind(&extension.number)
+            .bind(target_type)
+            .bind(&target_id)
+            .bind(&tenant_id)
+            .bind(&extension.description)
+            .bind(&location_id)
+            .bind(extension.enabled)
+            .bind(created_at)
+            .bind(updated_at)
+            .execute(self.writes())
+            .await?;
+        }
 
         debug!(id = %extension.id, number = %extension.number, "Extension stored");
         Ok(())
@@ -4114,7 +4166,7 @@ impl ExtensionStore for PostgresStorage {
                 created_at, updated_at
              )
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT(tenant_id, number) DO NOTHING",
+             ON CONFLICT(tenant_id, (COALESCE(location_id, '')), number) DO NOTHING",
         )
         .bind(&id)
         .bind(&extension.number)

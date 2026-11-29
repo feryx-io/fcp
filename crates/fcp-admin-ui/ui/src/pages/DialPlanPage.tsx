@@ -21,16 +21,21 @@ const str = (v: string) => (v.trim() === '' ? null : v.trim())
 
 function TenantCard({ plan }: { plan: TenantDialPlanView }) {
   const queryClient = useQueryClient()
+  const [numbering, setNumbering] = useState(plan.numbering || 'tenant')
+  const [prefix, setPrefix] = useState(plan.site_prefix ?? '')
   const [operator, setOperator] = useState(plan.operator ?? '')
   const [length, setLength] = useState(plan.default_extension_length?.toString() ?? '')
   const [note, setNote] = useState<string | null>(null)
-  // Read again when the plan is: kept in place, so a note stays shown.
   useEffect(() => {
+    setNumbering(plan.numbering || 'tenant')
+    setPrefix(plan.site_prefix ?? '')
     setOperator(plan.operator ?? '')
     setLength(plan.default_extension_length?.toString() ?? '')
   }, [plan])
   const save = useMutation({
-    mutationFn: () => dialPlan.put({ ...plan, operator: str(operator), default_extension_length: num(length) }),
+    mutationFn: () => dialPlan.put({
+      numbering, site_prefix: str(prefix), operator: str(operator), default_extension_length: num(length),
+    }),
     onSuccess: () => { setNote('Saved.'); queryClient.invalidateQueries({ queryKey: ['dial-plan'] }) },
     onError: (e) => setNote((e as Error).message),
   })
@@ -38,10 +43,29 @@ function TenantCard({ plan }: { plan: TenantDialPlanView }) {
     <Card>
       <CardHeader>
         <CardTitle>The tenant</CardTitle>
-        <CardDescription>Extensions are unique across the tenant. 0 rings a location's operator, else this one.</CardDescription>
+        <CardDescription>
+          {numbering === 'location'
+            ? "Each location numbers its own extensions; another location is dialed by the site prefix, its site code and the extension."
+            : 'Extensions are unique across the tenant.'}{' '}
+          0 rings a location's operator, else this one.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="dp-numbering">Numbering</Label>
+            <Select value={numbering} onValueChange={setNumbering}>
+              <SelectTrigger id="dp-numbering"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="tenant">Unique across the tenant</SelectItem>
+                <SelectItem value="location">By location, with site codes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="dp-prefix">Site prefix</Label>
+            <Input id="dp-prefix" inputMode="numeric" placeholder={numbering === 'location' ? 'e.g. 8' : 'Only by location'} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+          </div>
           <div className="space-y-1">
             <Label htmlFor="dp-operator">Operator</Label>
             <Input id="dp-operator" className="font-mono" placeholder="queue:reception or ext:100" value={operator} onChange={(e) => setOperator(e.target.value)} />
