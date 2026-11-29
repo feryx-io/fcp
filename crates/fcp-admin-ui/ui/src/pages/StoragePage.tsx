@@ -217,6 +217,38 @@ function TenantsCard() {
   )
 }
 
+/** Each site's database, as its link last said (T5); its disks are above. */
+function SitesCard() {
+  const sites = useQuery({ queryKey: ['storage', 'sites'], queryFn: storage.sites })
+  const list = sites.data ?? []
+  if (list.length === 0) return null
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Sites</CardTitle>
+        <CardDescription>Each site's database, as its link last said. A site's disks are with the disks above.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow><TableHead>Site</TableHead><TableHead>Database</TableHead><TableHead>Largest table</TableHead><TableHead>As of</TableHead></TableRow>
+          </TableHeader>
+          <TableBody>
+            {list.map((s) => (
+              <TableRow key={s.site_id}>
+                <TableCell>{s.site_name}</TableCell>
+                <TableCell>{formatBytes(s.size_bytes)}</TableCell>
+                <TableCell className="font-mono text-xs">{s.tables[0] ? `${s.tables[0].name} (${formatBytes(s.tables[0].bytes)})` : ''}</TableCell>
+                <TableCell>{formatDateTime(s.at)}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  )
+}
+
 /** A tenant administrator's own storage. */
 function OwnStorage() {
   const own = useQuery({ queryKey: ['storage', 'own'], queryFn: storage.own })
@@ -271,6 +303,7 @@ export function StoragePage() {
           <DisksCard />
           <LevelsCard />
           <DatabaseCard />
+          <SitesCard />
           <TenantsCard />
         </>
       ) : (

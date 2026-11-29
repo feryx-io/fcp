@@ -118,6 +118,8 @@ pub struct Link {
     logs_redis: Option<fcp_storage_redis::RedisStorage>,
     logs: Mutex<Option<Arc<crate::logs::LogForwarder>>>,
     requests: Mutex<Option<Arc<crate::requests::Requester>>>,
+    /// The site's database size, read at most hourly (T5).
+    database: Mutex<Option<(std::time::Instant, fcp_core::service_health::DatabaseSize)>>,
 }
 
 fn secs(t: SystemTime) -> u64 {
@@ -200,6 +202,7 @@ impl Link {
             events: Mutex::new(None),
             logs_redis,
             logs: Mutex::new(None),
+            database: Mutex::new(None),
             requests: Mutex::new(None),
         })
     }
@@ -667,6 +670,36 @@ impl Link {
             services: self.services().await,
             parked: self.parked().await,
             backups: self.backups().await,
+            storage: self.database().await,
+        }
+    }
+
+    /// The site's database size and largest tables, read at most hourly
+    /// (`docs/STORAGE_MONITORING.md` T5).
+    async fn database(&self) -> Option<fcp_core::service_health::DatabaseSize> {
+        {
+            let held = self.database.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, size)) = held.as_ref() {
+                if at.elapsed() < Duration::from_secs(3600) {
+                    return Some(size.clone());
+                }
+            }
+        }
+        let store = self
+            .stores
+            .as_ref()
+            .and_then(|s| s.storage.storage_usage_store().cloned())?;
+        match store.database_size(20).await {
+            Ok(Some(size)) => {
+                *self.database.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((std::time::Instant::now(), size.clone()));
+                Some(size)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                warn!(error = %e, "Could not read the site's database size");
+                None
+            }
         }
     }
 

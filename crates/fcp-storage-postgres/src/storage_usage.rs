@@ -188,4 +188,11 @@ impl StorageUsageStore for PostgresStorage {
         }
         Ok(())
     }
+
+    async fn database_size(
+        &self,
+        largest: usize,
+    ) -> anyhow::Result<Option<fcp_core::service_health::DatabaseSize>> {
+        fcp_core::service_registry::ServiceInstanceStore::database_size(self, largest).await
+    }
 }

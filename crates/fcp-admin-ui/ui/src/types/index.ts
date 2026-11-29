@@ -768,6 +768,7 @@ export type DatabaseView = S['DatabaseView']
 export type TenantStorageView = S['TenantStorageView']
 export type OwnStorageView = S['OwnStorageView']
 export type StorageLevels = S['StorageLevels']
+export type SiteDatabaseView = S['SiteDatabaseView']
 
 // Sign-in security (docs/SIGN_IN_SECURITY.md)
 export type SignInSecuritySettings = S['SignInSecuritySettings']

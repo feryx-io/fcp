@@ -7941,6 +7941,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_sites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs": {
         parameters: {
             query?: never;
@@ -13902,6 +13918,26 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SiteDatabaseView: {
+            data: {
+                site_id: string;
+                site_name: string;
+                tenant_id: string;
+                /** @description When the site measured it, RFC 3339. */
+                at: string;
+                /** Format: int64 */
+                size_bytes: number;
+                tables: components["schemas"]["TableSize"][];
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SiteResponse: {
             data: {
                 id: string;
@@ -16180,6 +16216,17 @@ export interface components {
             transport: string;
             raw_message: string;
             node_id?: string | null;
+        };
+        /** @description A site's database, as its link last said (T5). */
+        SiteDatabaseView: {
+            site_id: string;
+            site_name: string;
+            tenant_id: string;
+            /** @description When the site measured it, RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+            tables: components["schemas"]["TableSize"][];
         };
         /** @description One node of the site, as its link last reported it. */
         SiteNode: {
@@ -37105,6 +37152,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatabaseView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_sites: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each site's database, as its link last said */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiteDatabaseView"];
                 };
             };
             /** @description An error */

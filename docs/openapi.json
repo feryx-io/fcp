@@ -25444,6 +25444,55 @@
         }
       }
     },
+    "/api/v1/system/storage/sites": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_sites",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Each site's database, as its link last said",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiteDatabaseView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -43894,6 +43943,72 @@
           }
         }
       },
+      "Page_SiteDatabaseView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A site's database, as its link last said (T5).",
+              "required": [
+                "site_id",
+                "site_name",
+                "tenant_id",
+                "at",
+                "size_bytes",
+                "tables"
+              ],
+              "properties": {
+                "site_id": {
+                  "type": "string"
+                },
+                "site_name": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "description": "When the site measured it, RFC 3339."
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "tables": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableSize"
+                  }
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SiteResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -50344,6 +50459,44 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SiteDatabaseView": {
+        "type": "object",
+        "description": "A site's database, as its link last said (T5).",
+        "required": [
+          "site_id",
+          "site_name",
+          "tenant_id",
+          "at",
+          "size_bytes",
+          "tables"
+        ],
+        "properties": {
+          "site_id": {
+            "type": "string"
+          },
+          "site_name": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When the site measured it, RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableSize"
+            }
           }
         }
       },
