@@ -297,6 +297,7 @@ pub async fn unblock(
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct HistoryQuery {
     /// One address's blocks.
     pub source: Option<String>,

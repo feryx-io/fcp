@@ -82,6 +82,7 @@ fn views(rows: Vec<KindUsage>) -> Vec<TenantStorageView> {
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TenantsQuery {
     /// `total` (largest first, the default) or `tenant`.
     pub sort: Option<String>,

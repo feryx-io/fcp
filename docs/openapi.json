@@ -18334,7 +18334,7 @@
         "parameters": [
           {
             "name": "dial",
-            "in": "path",
+            "in": "query",
             "description": "What is dialed.",
             "required": true,
             "schema": {
@@ -18343,14 +18343,11 @@
           },
           {
             "name": "from_location",
-            "in": "path",
+            "in": "query",
             "description": "The caller's location; none for a caller placed nowhere.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -18388,37 +18385,28 @@
         "parameters": [
           {
             "name": "sort",
-            "in": "path",
+            "in": "query",
             "description": "`total` (largest first, the default) or `tenant`.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "limit",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "minimum": 0
             }
           },
           {
             "name": "cursor",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
@@ -18642,37 +18630,28 @@
         "parameters": [
           {
             "name": "source",
-            "in": "path",
+            "in": "query",
             "description": "One address's blocks.",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "name": "limit",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "minimum": 0
             }
           },
           {
             "name": "cursor",
-            "in": "path",
-            "required": true,
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],
