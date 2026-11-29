@@ -109,8 +109,8 @@ export function ExtensionsPage() {
   })
 
   const updateMutation = useMutation({
-    mutationFn: ({ number, data }: { number: string; data: UpdateExtensionRequest }) =>
-      extensions.update(number, data),
+    mutationFn: ({ number, data, locationId }: { number: string; data: UpdateExtensionRequest; locationId?: string | null }) =>
+      extensions.update(number, data, locationId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['extensions'] })
       setEditItem(null)
@@ -118,7 +118,8 @@ export function ExtensionsPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: extensions.delete,
+    mutationFn: ({ number, locationId }: { number: string; locationId?: string | null }) =>
+      extensions.delete(number, locationId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['extensions'] }),
   })
 
@@ -207,7 +208,7 @@ export function ExtensionsPage() {
               className="text-destructive"
               onClick={() => {
                 if (confirm(`Delete extension "${row.original.number}"?`)) {
-                  deleteMutation.mutate(row.original.number)
+                  deleteMutation.mutate({ number: row.original.number, locationId: row.original.location_id })
                 }
               }}
             >
@@ -259,7 +260,7 @@ export function ExtensionsPage() {
     if (data.target_type && data.target_id) {
       updateData.target = { type: data.target_type as UpdateExtensionRequest['target'] extends undefined ? never : NonNullable<UpdateExtensionRequest['target']>['type'], id: data.target_id }
     }
-    updateMutation.mutate({ number: editItem.number, data: updateData })
+    updateMutation.mutate({ number: editItem.number, data: updateData, locationId: editItem.location_id })
   }
 
   const locationName = (id?: string | null) => {
@@ -779,7 +780,7 @@ function BulkImportDialog({
               description: row.data.description?.trim() || undefined,
               location_id: row.data.location_id?.trim() || undefined,
             }
-            await extensions.update(number, updateData)
+            await extensions.update(number, updateData, row.data.location_id?.trim() || undefined)
             updated++
             setUpdatedCount(updated)
             setRows((prev) => prev.map((r, idx) => idx === i ? { ...r, status: 'success', apiError: 'Updated' } : r))

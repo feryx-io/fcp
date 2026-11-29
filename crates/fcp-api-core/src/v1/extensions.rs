@@ -2,7 +2,7 @@
 
 use crate::{error::ApiError, state::ApiState};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     Json,
@@ -222,13 +222,69 @@ pub async fn list_extensions(
     )?))
 }
 
+/// Which location's extension a route by number means
+/// (`docs/LOCATION_DIAL_PLANS.md` L3): numbering by location, a number may
+/// be at several.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct At {
+    /// The extension's location; unset, the tenant's own (no location), or
+    /// the one extension with the number.
+    #[serde(default)]
+    pub location_id: Option<String>,
+}
+
+/// The extension a route by number names: at `at.location_id` when given;
+/// else the tenant's own with the number, else the only one. Two or more
+/// at locations, and none of the tenant's own, is a 409 naming them.
+async fn find(
+    storage: &fcp_core::DynStorage,
+    tenant: &TenantId,
+    number: &str,
+    at: &At,
+) -> Result<Extension, ApiError> {
+    let not_found = || ApiError::NotFound(format!("Extension {} not found", number));
+    let internal = |e: anyhow::Error| ApiError::Internal(format!("Failed to get extension: {e}"));
+    if let Some(location) = at.location_id.as_deref().filter(|l| !l.is_empty()) {
+        let location = LocationId::from_str(location)
+            .map_err(|e| ApiError::BadRequest(format!("Invalid location ID: {e}")))?;
+        return storage
+            .get_extension_at(tenant, Some(&location), number)
+            .await
+            .map_err(internal)?
+            .filter(|e| e.location_id == Some(location))
+            .ok_or_else(not_found);
+    }
+    let rows: Vec<Extension> = storage
+        .list_extensions(tenant)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .filter(|e| e.number == number)
+        .collect();
+    if let Some(own) = rows.iter().find(|e| e.location_id.is_none()) {
+        return Ok(own.clone());
+    }
+    match rows.len() {
+        0 => Err(not_found()),
+        1 => Ok(rows.into_iter().next().expect("one")),
+        _ => Err(ApiError::Conflict(format!(
+            "Extension {number} is at more than one location ({}): give location_id",
+            rows.iter()
+                .filter_map(|e| e.location_id.map(|l| l.to_string()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
 /// Get extension by number.
 #[utoipa::path(
     get,
     path = "/api/v1/extensions/{number}",
     tag = "extensions",
     operation_id = "extensions_get_extension",
-    params(("number" = String, Path)),
+    params(("number" = String, Path), At),
     responses(
         (status = 200, description = "OK", body = ExtensionResponse),
         (status = "default", description = "An error", body = crate::error::ErrorResponse),
@@ -237,17 +293,14 @@ pub async fn list_extensions(
 pub async fn get_extension(
     State(state): State<ApiState>,
     Path(number): Path<String>,
+    Query(at): Query<At>,
     tenant: crate::auth::TenantContext,
 ) -> Result<Json<ExtensionResponse>, ApiError> {
     let storage = require_storage!(state);
 
     let tenant_id = tenant.0;
 
-    let extension = storage
-        .get_extension_by_number(&tenant_id, &number)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to get extension: {}", e)))?
-        .ok_or_else(|| ApiError::NotFound(format!("Extension {} not found", number)))?;
+    let extension = find(storage, &tenant_id, &number, &at).await?;
 
     Ok(Json(extension.into()))
 }
@@ -352,7 +405,7 @@ pub async fn create_extension(
     path = "/api/v1/extensions/{number}",
     tag = "extensions",
     operation_id = "extensions_update_extension",
-    params(("number" = String, Path)),
+    params(("number" = String, Path), At),
     request_body = UpdateExtensionRequest,
     responses(
         (status = 200, description = "OK", body = ExtensionResponse),
@@ -362,6 +415,7 @@ pub async fn create_extension(
 pub async fn update_extension(
     State(state): State<ApiState>,
     Path(number): Path<String>,
+    Query(at): Query<At>,
     tenant: crate::auth::TenantContext,
     Json(req): Json<UpdateExtensionRequest>,
 ) -> Result<Json<ExtensionResponse>, ApiError> {
@@ -370,11 +424,7 @@ pub async fn update_extension(
     let tenant_id = tenant.0;
 
     // Get existing extension
-    let mut extension = storage
-        .get_extension_by_number(&tenant_id, &number)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to get extension: {}", e)))?
-        .ok_or_else(|| ApiError::NotFound(format!("Extension {} not found", number)))?;
+    let mut extension = find(storage, &tenant_id, &number, &at).await?;
 
     // Update fields if provided
     if let Some(target_resp) = req.target {
@@ -390,7 +440,29 @@ pub async fn update_extension(
     }
 
     if let Some(location) = req.location_id {
-        extension.location_id = location_for(storage, &tenant_id, &location).await?;
+        let moved = location_for(storage, &tenant_id, &location).await?;
+        if moved != extension.location_id {
+            // Numbering by location, the number must be free where it
+            // goes (docs/LOCATION_DIAL_PLANS.md L3); across the tenant it
+            // already is.
+            let clash = storage
+                .list_extensions(&tenant_id)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?
+                .into_iter()
+                .any(|e| {
+                    e.id != extension.id
+                        && e.number == extension.number
+                        && (moved.is_none() || e.location_id.is_none() || e.location_id == moved)
+                });
+            if clash {
+                return Err(ApiError::Conflict(format!(
+                    "{} is an extension there already",
+                    extension.number
+                )));
+            }
+        }
+        extension.location_id = moved;
     }
 
     if let Some(enabled) = req.enabled {
@@ -431,7 +503,7 @@ pub async fn update_extension(
     path = "/api/v1/extensions/{number}",
     tag = "extensions",
     operation_id = "extensions_delete_extension",
-    params(("number" = String, Path)),
+    params(("number" = String, Path), At),
     responses(
         (status = 204, description = "Done"),
         (status = "default", description = "An error", body = crate::error::ErrorResponse),
@@ -440,6 +512,7 @@ pub async fn update_extension(
 pub async fn delete_extension(
     State(state): State<ApiState>,
     Path(number): Path<String>,
+    Query(at): Query<At>,
     tenant: crate::auth::TenantContext,
 ) -> Result<impl IntoResponse, ApiError> {
     let storage = require_storage!(state);
@@ -447,11 +520,7 @@ pub async fn delete_extension(
     let tenant_id = tenant.0;
 
     // Get the extension to find its ID
-    let extension = storage
-        .get_extension_by_number(&tenant_id, &number)
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to get extension: {}", e)))?
-        .ok_or_else(|| ApiError::NotFound(format!("Extension {} not found", number)))?;
+    let extension = find(storage, &tenant_id, &number, &at).await?;
 
     // Delete by ID
     storage

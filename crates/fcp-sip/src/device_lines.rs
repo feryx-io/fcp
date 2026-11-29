@@ -4,9 +4,7 @@
 //! that tells an app of it, and the registrar that lets the device be it.
 
 use fcp_core::calling::CallingStore;
-use fcp_core::storage::{
-    CredentialStore, ExtensionStore, LineBindingStore, PhoneNumberStore, TenantStore, User,
-};
+use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, TenantStore, User};
 use fcp_core::{Device, DeviceLine, DynStorage, ExtensionTarget, LineKind, TenantId, UserId};
 use std::collections::HashMap;
 
@@ -113,18 +111,25 @@ async fn resolve_one(
         }
         LineKind::Extension => {
             let owner = owner.ok_or("a device with no owner holds no extension")?;
-            let ext = storage
-                .get_extension_by_number(tenant, value)
+            // Numbering by location, the number is read at the device's
+            // location (else its owner's), and the line registers by a
+            // name no other location shares: its site code form
+            // (`docs/LOCATION_DIAL_PLANS.md` L3).
+            let at = match device.location_id {
+                Some(at) => Some(at),
+                None => crate::numbering::location_of_user(storage, &owner.id).await,
+            };
+            let ext = crate::numbering::extension_at(storage, tenant, at.as_ref(), value)
                 .await
-                .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("{value} is no extension"))?;
             if ext.target != ExtensionTarget::User(owner.id) {
                 return Err(format!("{value} is not {}'s extension", owner.username));
             }
+            let aor = extension_aor(storage, &ext).await;
             Ok((
-                format!("extension:{value}"),
-                value.to_string(),
-                fcp_core::device::default_line_label(value, Some(&display(owner))),
+                extension_key(&ext),
+                aor,
+                fcp_core::device::default_line_label(&ext.number, Some(&display(owner))),
                 false,
                 0,
                 false,
@@ -288,6 +293,35 @@ pub async fn acts_for(
     false
 }
 
+/// An extension line's key: `extension:<number>`, or — at a location,
+/// where a number may repeat — `extension:<location>:<number>`.
+pub fn extension_key(ext: &fcp_core::Extension) -> String {
+    match &ext.location_id {
+        Some(at) => format!("extension:{at}:{}", ext.number),
+        None => format!("extension:{}", ext.number),
+    }
+}
+
+/// The address an extension line registers at: its number, or — numbering
+/// by location, at a location — the site prefix, the site code and the
+/// number, which no other location shares.
+async fn extension_aor(storage: &DynStorage, ext: &fcp_core::Extension) -> String {
+    let plan = crate::numbering::tenant_plan(storage, &ext.tenant_id).await;
+    if plan.numbering != fcp_core::dial_plan::Numbering::Location || ext.location_id.is_none() {
+        return ext.number.clone();
+    }
+    let plans = crate::numbering::location_plans(storage, &ext.tenant_id).await;
+    crate::numbering::dial_string(&plan, &plans, None, &ext.number, ext.location_id.as_ref())
+        .unwrap_or_else(|| ext.number.clone())
+}
+
+/// Whether `ext` is the user's own extension (their `extension` field at
+/// their location): their own line, not another.
+fn own_number(user: &User, ext: &fcp_core::Extension, at: Option<&fcp_core::LocationId>) -> bool {
+    user.extension.as_deref() == Some(ext.number.as_str())
+        && (ext.location_id.is_none() || ext.location_id.as_ref() == at)
+}
+
 /// The header naming which of a device's lines a call rings it for
 /// (`docs/DEVICE_LINES.md` §3): a line's key, as `/me/softphone` gives it.
 pub const LINE_HEADER: &str = "X-FCP-Line";
@@ -324,17 +358,20 @@ pub async fn line_of_call(
             d.split(['@', ';', '>']).next().unwrap_or(d).to_string()
         })
         .filter(|d| !d.is_empty());
-    match dialed {
-        Some(d)
-            if user.extension.as_deref() != Some(d.as_str())
-                && !d.eq_ignore_ascii_case(&user.username)
-                && !d.eq_ignore_ascii_case(user.sip_name())
-                && matches!(
-                    storage.get_extension_by_number(tenant, &d).await,
-                    Ok(Some(ext)) if ext.target == ExtensionTarget::User(user.id)
-                ) =>
+    let Some(d) = dialed.filter(|d| {
+        !d.eq_ignore_ascii_case(&user.username) && !d.eq_ignore_ascii_case(user.sip_name())
+    }) else {
+        return Some("own".to_string());
+    };
+    // Numbering by location, read at the user's location: a number the
+    // caller dialed by its site code is the same line.
+    let at = crate::numbering::location_of_user(storage, &user.id).await;
+    match crate::numbering::extension_at(storage, tenant, at.as_ref(), &d).await {
+        Some(ext)
+            if ext.target == ExtensionTarget::User(user.id)
+                && !own_number(&user, &ext, at.as_ref()) =>
         {
-            Some(format!("extension:{d}"))
+            Some(extension_key(&ext))
         }
         _ => Some("own".to_string()),
     }

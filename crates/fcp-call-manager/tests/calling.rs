@@ -4748,3 +4748,130 @@ async fn video_is_on_unless_a_tenant_or_class_says_not() {
     );
     stack.finish().await;
 }
+
+/// `docs/LOCATION_DIAL_PLANS.md` L3: numbering by location, a number a user
+/// stores or transfers to is read where *they* are, not where the caller
+/// is. Head office and the branch each have a 101. Bob, at the branch,
+/// forwards to 101 and transfers to 101: both reach the branch's, though
+/// Alice, who called him across by site code, is at head office.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forward_and_a_transfer_read_the_number_where_the_user_is() {
+    use fcp_core::dial_plan::{DialPlanStore, LocationDialPlan, Numbering, TenantDialPlan};
+    use fcp_core::storage::{ExtensionStore, SiteLocationStore};
+    let stack = stack_or_skip!();
+    let tenant = stack.seed.tenant_id;
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let carol = stack.seed.user("carol", "carol-pw", "1003").await;
+    let erin = stack.seed.user("erin", "erin-pw", "1005").await;
+    let storage = stack.seed.storage();
+    let mut places = Vec::new();
+    for (name, code) in [("Head office", "23"), ("Branch", "4")] {
+        let loc = fcp_core::SiteLocation::new(name.to_string(), tenant);
+        storage.put_location(loc.clone()).await.unwrap();
+        storage
+            .put_location_dial_plan(
+                &tenant,
+                &loc.id,
+                &LocationDialPlan {
+                    site_code: Some(code.into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        places.push(loc.id);
+    }
+    let (hq, branch) = (places[0], places[1]);
+    // Alice and Carol at head office, Bob and Erin at the branch; Carol is
+    // head office's 101, Erin the branch's.
+    for (user, place, also) in [
+        (&alice, hq, None),
+        (&carol, hq, Some("101")),
+        (&bob, branch, None),
+        (&erin, branch, Some("101")),
+    ] {
+        let mut ext = storage
+            .get_extension_by_number(&tenant, &user.extension)
+            .await
+            .unwrap()
+            .unwrap();
+        ext.location_id = Some(place);
+        storage.put_extension(ext.clone()).await.unwrap();
+        if let Some(number) = also {
+            let mut other = fcp_core::Extension::new(number.into(), ext.target, tenant).unwrap();
+            other.location_id = Some(place);
+            assert!(storage.insert_extension(other).await.unwrap());
+        }
+    }
+    storage
+        .put_tenant_dial_plan(
+            &tenant,
+            &TenantDialPlan {
+                numbering: Numbering::Location,
+                site_prefix: Some("8".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let alice_phone = stack.phone(&alice).await;
+    let bob_phone = stack.phone(&bob).await;
+    let carol_phone = stack.phone(&carol).await;
+    let erin_phone = stack.phone(&erin).await;
+    async fn quiet(phone: &Phone) -> bool {
+        phone.incoming(Duration::from_millis(300)).await.is_none()
+    }
+
+    // Bob forwards everything to 101: the branch's rings.
+    stack
+        .calling(&bob, |s| {
+            s.forward_all = Some(CallTarget::Extension("101".into()))
+        })
+        .await;
+    let call = alice_phone.call("841002").await.unwrap();
+    let Some(at_erin) = erin_phone.incoming(SOON).await else {
+        stack
+            .fail(
+                "the branch's 101 did not ring for Bob's forward",
+                &alice_phone,
+            )
+            .await;
+    };
+    assert!(quiet(&carol_phone).await, "head office's 101 rang");
+    assert!(quiet(&bob_phone).await, "Bob rang through his forward");
+    let erin_call = at_erin.answer().await.unwrap();
+    call.answered(SOON).await.expect("answered");
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    assert!(erin_call.ended(SOON).await);
+    stack.calling(&bob, |_| {}).await;
+
+    // Alice calls Bob again; Bob transfers her to 101: the branch's.
+    let call = alice_phone.call("841002").await.unwrap();
+    let Some(at_bob) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob did not ring", &alice_phone).await;
+    };
+    let bob_call = at_bob.answer().await.unwrap();
+    call.answered(SOON).await.expect("answered");
+    assert_eq!(
+        bob_call
+            .refer(&format!("sip:101@{}", stack.sip))
+            .await
+            .unwrap(),
+        202
+    );
+    let Some(at_erin) = erin_phone.incoming(SOON).await else {
+        stack
+            .fail(
+                "the branch's 101 did not ring for Bob's transfer",
+                &bob_phone,
+            )
+            .await;
+    };
+    assert!(quiet(&carol_phone).await, "head office's 101 rang");
+    let erin_call = at_erin.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    call.hangup().await.unwrap();
+    assert!(erin_call.ended(SOON).await);
+    stack.finish().await;
+}

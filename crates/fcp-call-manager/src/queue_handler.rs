@@ -236,6 +236,15 @@ impl QueueCallHandler {
             .await
         {
             Ok(Some(user)) => Some(user),
+            // Numbering by location a bare number may be at several
+            // locations: only a site code form or a tenant-wide number
+            // names one (docs/LOCATION_DIAL_PLANS.md L3).
+            _ if fcp_sip::numbering::by_location(&self.storage, tenant_id).await => {
+                match fcp_sip::numbering::user_at(&self.storage, tenant_id, None, extension).await {
+                    Some(id) => self.storage.get_user_by_id(&id).await.ok().flatten(),
+                    None => None,
+                }
+            }
             _ => self
                 .storage
                 .list_users_in_tenant(tenant_id, &Default::default())
@@ -2650,9 +2659,24 @@ impl fcp_sip::queue::QueueHandler for QueueCallHandler {
             }
             _ => Vec::new(),
         };
+        // Numbering by location, a queue names a location's agent by the
+        // site code form of their extension, never by a bare number
+        // another location may share.
+        let by_location = fcp_sip::numbering::by_location(&self.storage, tenant_id).await;
+        let presence_names = match &user {
+            Some(user) if by_location => {
+                fcp_sip::numbering::presence_names(&self.storage, user, None).await
+            }
+            _ => Vec::new(),
+        };
         let names: Vec<&str> = std::iter::once(extension)
             .chain(user.iter().map(|u| u.username.as_str()))
-            .chain(user.iter().filter_map(|u| u.extension.as_deref()))
+            .chain(
+                user.iter()
+                    .filter(|_| !by_location)
+                    .filter_map(|u| u.extension.as_deref()),
+            )
+            .chain(presence_names.iter().map(String::as_str))
             .collect();
         let queue_names: Vec<String> = queues
             .iter()

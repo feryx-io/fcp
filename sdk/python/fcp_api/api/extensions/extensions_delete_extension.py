@@ -9,23 +9,33 @@ from ...types import Response, UNSET
 from ... import errors
 
 from ...models.error_response import ErrorResponse
+from ...types import UNSET, Unset
 from typing import cast
 
 
 
 def _get_kwargs(
     number: str,
+    *,
+    location_id: str | Unset = UNSET,
 
 ) -> dict[str, Any]:
     
 
     
 
-    
+    params: dict[str, Any] = {}
+
+    params["location_id"] = location_id
+
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
 
     _kwargs: dict[str, Any] = {
         "method": "delete",
         "url": "/api/v1/extensions/{number}".format(number=quote(str(number), safe=""),),
+        "params": params,
     }
 
 
@@ -59,12 +69,14 @@ def sync_detailed(
     number: str,
     *,
     client: AuthenticatedClient | Client,
+    location_id: str | Unset = UNSET,
 
 ) -> Response[Any | ErrorResponse]:
     """ Delete extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -77,6 +89,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         number=number,
+location_id=location_id,
 
     )
 
@@ -90,12 +103,14 @@ def sync(
     number: str,
     *,
     client: AuthenticatedClient | Client,
+    location_id: str | Unset = UNSET,
 
 ) -> Any | ErrorResponse | None:
     """ Delete extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -109,6 +124,7 @@ def sync(
     return sync_detailed(
         number=number,
 client=client,
+location_id=location_id,
 
     ).parsed
 
@@ -116,12 +132,14 @@ async def asyncio_detailed(
     number: str,
     *,
     client: AuthenticatedClient | Client,
+    location_id: str | Unset = UNSET,
 
 ) -> Response[Any | ErrorResponse]:
     """ Delete extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -134,6 +152,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         number=number,
+location_id=location_id,
 
     )
 
@@ -147,12 +166,14 @@ async def asyncio(
     number: str,
     *,
     client: AuthenticatedClient | Client,
+    location_id: str | Unset = UNSET,
 
 ) -> Any | ErrorResponse | None:
     """ Delete extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -166,5 +187,6 @@ async def asyncio(
     return (await asyncio_detailed(
         number=number,
 client=client,
+location_id=location_id,
 
     )).parsed

@@ -9891,6 +9891,16 @@ export interface components {
             username?: string | null;
             display_name?: string | null;
             extension?: string | null;
+            /**
+             * @description What the signed-in user dials to reach them: the extension, or — in
+             *     a tenant numbering by location, at another location — the site
+             *     prefix, its site code and the extension
+             *     (`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to
+             *     dial, or its location has no site code.
+             */
+            dial?: string | null;
+            /** @description The extension's location's name, numbering by location. */
+            location?: string | null;
             email?: string | null;
             department?: string | null;
             job_title?: string | null;
@@ -11894,6 +11904,16 @@ export interface components {
                 username?: string | null;
                 display_name?: string | null;
                 extension?: string | null;
+                /**
+                 * @description What the signed-in user dials to reach them: the extension, or — in
+                 *     a tenant numbering by location, at another location — the site
+                 *     prefix, its site code and the extension
+                 *     (`docs/LOCATION_DIAL_PLANS.md` L3). Unset when there is nothing to
+                 *     dial, or its location has no site code.
+                 */
+                dial?: string | null;
+                /** @description The extension's location's name, numbering by location. */
+                location?: string | null;
                 email?: string | null;
                 department?: string | null;
                 job_title?: string | null;
@@ -26571,7 +26591,13 @@ export interface operations {
     };
     extensions_get_extension: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The extension's location; unset, the tenant's own (no location), or
+                 *     the one extension with the number.
+                 */
+                location_id?: string;
+            };
             header?: never;
             path: {
                 number: string;
@@ -26602,7 +26628,13 @@ export interface operations {
     };
     extensions_delete_extension: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The extension's location; unset, the tenant's own (no location), or
+                 *     the one extension with the number.
+                 */
+                location_id?: string;
+            };
             header?: never;
             path: {
                 number: string;
@@ -26631,7 +26663,13 @@ export interface operations {
     };
     extensions_update_extension: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The extension's location; unset, the tenant's own (no location), or
+                 *     the one extension with the number.
+                 */
+                location_id?: string;
+            };
             header?: never;
             path: {
                 number: string;

@@ -561,6 +561,7 @@ async fn create_user(
         &user.tenant_id,
         &user.id,
         user.extension.as_deref(),
+        user.location_id.as_ref(),
     )
     .await?;
     user.scim_managed = true;
@@ -743,6 +744,7 @@ async fn replace_with(
         &user.tenant_id,
         &user.id,
         user.extension.as_deref(),
+        user.location_id.as_ref(),
     )
     .await?;
     match (d.active, user.is_suspended()) {

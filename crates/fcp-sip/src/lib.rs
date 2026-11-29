@@ -44,6 +44,7 @@ pub mod metrics;
 pub mod mwi;
 pub mod mwi_subscriptions;
 pub mod nat;
+pub mod numbering;
 pub mod own_leg;
 pub mod person_presence;
 pub mod presence;

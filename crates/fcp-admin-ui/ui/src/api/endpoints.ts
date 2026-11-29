@@ -267,13 +267,22 @@ export const tenants = {
 }
 
 // Extensions
+function extensionPath(number: string, locationId?: string | null): string {
+  const path = `/extensions/${encodeURIComponent(number)}`
+  return locationId ? `${path}?location_id=${encodeURIComponent(locationId)}` : path
+}
+
 export const extensions = {
   list: () => apiClient.getAll<Extension>('/extensions'),
-  get: (number: string) => apiClient.get<Extension>(`/extensions/${encodeURIComponent(number)}`),
+  // A number may be at several locations when the tenant numbers by
+  // location: `locationId` names which (docs/LOCATION_DIAL_PLANS.md L3).
+  get: (number: string, locationId?: string | null) =>
+    apiClient.get<Extension>(extensionPath(number, locationId)),
   create: (data: CreateExtensionRequest) => apiClient.post<Extension>('/extensions', data),
-  update: (number: string, data: UpdateExtensionRequest) =>
-    apiClient.patch<Extension>(`/extensions/${encodeURIComponent(number)}`, data),
-  delete: (number: string) => apiClient.delete<void>(`/extensions/${encodeURIComponent(number)}`),
+  update: (number: string, data: UpdateExtensionRequest, locationId?: string | null) =>
+    apiClient.patch<Extension>(extensionPath(number, locationId), data),
+  delete: (number: string, locationId?: string | null) =>
+    apiClient.delete<void>(extensionPath(number, locationId)),
 }
 
 // Devices

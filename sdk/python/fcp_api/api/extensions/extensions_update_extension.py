@@ -11,6 +11,7 @@ from ... import errors
 from ...models.error_response import ErrorResponse
 from ...models.extension_response import ExtensionResponse
 from ...models.update_extension_request import UpdateExtensionRequest
+from ...types import UNSET, Unset
 from typing import cast
 
 
@@ -19,6 +20,7 @@ def _get_kwargs(
     number: str,
     *,
     body: UpdateExtensionRequest,
+    location_id: str | Unset = UNSET,
 
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
@@ -26,11 +28,18 @@ def _get_kwargs(
 
     
 
-    
+    params: dict[str, Any] = {}
+
+    params["location_id"] = location_id
+
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
 
     _kwargs: dict[str, Any] = {
         "method": "patch",
         "url": "/api/v1/extensions/{number}".format(number=quote(str(number), safe=""),),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -72,12 +81,14 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: UpdateExtensionRequest,
+    location_id: str | Unset = UNSET,
 
 ) -> Response[ErrorResponse | ExtensionResponse]:
     """ Update extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
         body (UpdateExtensionRequest): Update extension request.
 
     Raises:
@@ -92,6 +103,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         number=number,
 body=body,
+location_id=location_id,
 
     )
 
@@ -106,12 +118,14 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: UpdateExtensionRequest,
+    location_id: str | Unset = UNSET,
 
 ) -> ErrorResponse | ExtensionResponse | None:
     """ Update extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
         body (UpdateExtensionRequest): Update extension request.
 
     Raises:
@@ -127,6 +141,7 @@ def sync(
         number=number,
 client=client,
 body=body,
+location_id=location_id,
 
     ).parsed
 
@@ -135,12 +150,14 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: UpdateExtensionRequest,
+    location_id: str | Unset = UNSET,
 
 ) -> Response[ErrorResponse | ExtensionResponse]:
     """ Update extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
         body (UpdateExtensionRequest): Update extension request.
 
     Raises:
@@ -155,6 +172,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         number=number,
 body=body,
+location_id=location_id,
 
     )
 
@@ -169,12 +187,14 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: UpdateExtensionRequest,
+    location_id: str | Unset = UNSET,
 
 ) -> ErrorResponse | ExtensionResponse | None:
     """ Update extension.
 
     Args:
         number (str):
+        location_id (str | Unset):
         body (UpdateExtensionRequest): Update extension request.
 
     Raises:
@@ -190,5 +210,6 @@ async def asyncio(
         number=number,
 client=client,
 body=body,
+location_id=location_id,
 
     )).parsed

@@ -368,6 +368,18 @@ async fn transfer(
     Path(id): Path<String>,
     Json(body): Json<Body>,
 ) -> Response {
+    // Numbering by location, a number is read from where the party
+    // dropped is (docs/LOCATION_DIAL_PLANS.md L3).
+    let dialed = match (
+        call(&state, &id, &body),
+        party(&body),
+        body.target.as_deref(),
+    ) {
+        (Ok((call_id, handler)), Ok(party), Some(target)) => {
+            Some(handler.transfer_target_for(&call_id, party, target).await)
+        }
+        _ => None,
+    };
     answer((|| {
         let (call_id, handler) = call(&state, &id, &body)?;
         let party = party(&body)?;
@@ -375,7 +387,7 @@ async fn transfer(
             .target
             .as_deref()
             .ok_or_else(|| CallControlError::bad_request("a transfer needs a `target`"))?;
-        handler.transfer_call(&call_id, party, target)?;
+        handler.transfer_call(&call_id, party, dialed.as_deref().unwrap_or(target))?;
         Ok((
             StatusCode::ACCEPTED,
             serde_json::json!({
