@@ -181,6 +181,13 @@ pub struct B2buaConfig {
     /// up when the node finishes draining. Default: true.
     #[serde(default = "default_true")]
     pub conference_migration: bool,
+
+    /// The cloud's edge (its SBC) as a SIP URI, at a call manager of the
+    /// cloud's (`docs/LOCATION_DIAL_PLANS.md` L4): a number or extension a
+    /// hybrid site serves is sent there, which holds the sites' links.
+    /// Unset, such a call is rung here, where nothing answers it.
+    #[serde(default)]
+    pub cloud_edge_uri: Option<String>,
 }
 
 pub fn default_webinar_stage_share() -> u8 {
@@ -204,6 +211,7 @@ impl Default for B2buaConfig {
             conference_node_capacity: 0,
             conference_webinar_stage_share: default_webinar_stage_share(),
             conference_migration: true,
+            cloud_edge_uri: None,
         }
     }
 }
@@ -297,6 +305,7 @@ mod tests {
             conference_node_capacity: 0,
             conference_webinar_stage_share: default_webinar_stage_share(),
             conference_migration: true,
+            cloud_edge_uri: None,
         };
         let session = B2buaSession::with_config(call_id, config.clone());
         assert_eq!(session.call_id, call_id);
@@ -347,6 +356,7 @@ mod tests {
             conference_node_capacity: 0,
             conference_webinar_stage_share: default_webinar_stage_share(),
             conference_migration: true,
+            cloud_edge_uri: None,
         };
         let json = serde_json::to_string(&cfg).unwrap();
         let deserialized: B2buaConfig = serde_json::from_str(&json).unwrap();

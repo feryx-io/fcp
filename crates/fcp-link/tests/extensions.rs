@@ -285,14 +285,19 @@ async fn extensions_ring_where_their_location_is_served() {
     let cloud_cm = Service::start_with(
         "fcp-call-manager (cloud)",
         bins::path("fcp-call-manager", "fcp-call-manager"),
-        &call_manager_toml(
-            "cloud-cm",
-            cloud_sip,
-            cloud_http,
-            cloud.db.url(),
-            &dir,
-            allocate_rtp_range(60),
-            None,
+        // The cloud's edge holds the sites' links: what a site serves is
+        // sent there.
+        &format!(
+            "{}\n[b2bua]\ncloud_edge_uri = \"sip:127.0.0.1:{sbc_sip}\"\n",
+            call_manager_toml(
+                "cloud-cm",
+                cloud_sip,
+                cloud_http,
+                cloud.db.url(),
+                &dir,
+                allocate_rtp_range(60),
+                None,
+            )
         ),
         &loopback(cloud_http, "/health"),
         &[],
@@ -329,6 +334,11 @@ priority = 1
 weight = 100
 register = false
 max_concurrent_calls = 0
+
+# The cloud's call manager names the tenant and caller of what it sends
+# for a site to answer.
+[core.e911]
+trusted_edges = ["127.0.0.0/8"]
 "#,
         cert = toml_path(&sbc_cert.cert_path),
         key = toml_path(&sbc_cert.key_path),
@@ -484,6 +494,41 @@ max_concurrent_calls = 0
         nodes,
         carol_leg.ended(SOON).await,
         "Bob's hangup reaches Carol"
+    );
+
+    // Head office to site A: the cloud's call manager sends it to the edge,
+    // which sends it down A's link.
+    let call = carol.call("1001").await.unwrap();
+    let Some(ringing) = alice.incoming(SOON).await else {
+        nodes
+            .fail("Alice at site A never rang for Carol's 1001")
+            .await;
+    };
+    let alice_leg = ringing.answer().await.unwrap();
+    if let Err(e) = call.answered(SOON).await {
+        nodes
+            .fail(&format!("Carol's call to Alice was not answered: {e}"))
+            .await;
+    }
+    call.media().play_tone(880.0, 4000);
+    alice_leg.media().play_tone(440.0, 4000);
+    check!(
+        nodes,
+        alice_leg.media().heard(880, SOON).await,
+        "Alice hears Carol from the cloud (received {} packets)",
+        alice_leg.media().packets_received()
+    );
+    check!(
+        nodes,
+        call.media().heard(440, SOON).await,
+        "Carol hears Alice at the site (received {} packets)",
+        call.media().packets_received()
+    );
+    call.hangup().await.unwrap();
+    check!(
+        nodes,
+        alice_leg.ended(SOON).await,
+        "Carol's hangup reaches Alice"
     );
 
     // Site B's call manager gone: its extensions answer 480.

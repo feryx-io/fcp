@@ -2664,6 +2664,13 @@ impl SipMessageHandler {
         if trunks.site() == Some(site) {
             return None;
         }
+        // A node of the cloud's behind its edge: the edge holds the links.
+        if !trunks.is_cloud_edge() {
+            if let Some(edge) = self.edge_binding(call_id, normalized_aor, number) {
+                info!(call_id = %call_id, number = %number, site_id = %site, "A number at a site: to the cloud's edge");
+                return Some(edge);
+            }
+        }
         let Some(peer) = trunks.link_peer_for_site(site) else {
             return Some(Err(format!(
                 "number {number} is at site {site}, which has no link trunk here"
@@ -2737,9 +2744,45 @@ impl SipMessageHandler {
         match (here, served) {
             (h, s) if h == s => false,
             (Some(_), _) => true,
-            (None, Some(site)) => trunks.link_peer_for_site(site).is_some(),
+            (None, Some(site)) => {
+                if trunks.is_cloud_edge() {
+                    trunks.link_peer_for_site(site).is_some()
+                } else {
+                    self.b2bua_config.cloud_edge_uri.is_some()
+                }
+            }
             (None, None) => false,
         }
+    }
+
+    /// The binding a call for `user` takes to the cloud's edge
+    /// (`[b2bua] cloud_edge_uri`), from a call manager of the cloud's, for
+    /// a site to answer; the call is marked so its leg names its tenant
+    /// and caller. `None` when no edge is configured.
+    fn edge_binding(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        normalized_aor: &str,
+        user: &str,
+    ) -> Option<std::result::Result<Vec<sip_registrar::Binding>, String>> {
+        let edge = self.b2bua_config.cloud_edge_uri.as_deref()?;
+        let host = edge
+            .strip_prefix("sip:")
+            .or_else(|| edge.strip_prefix("sips:"))
+            .unwrap_or(edge);
+        let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+        let binding = match sip_registrar::Binding::new(
+            SmolStr::new(normalized_aor),
+            SmolStr::new(format!("<sip:{user}@{host}>")),
+            Duration::from_secs(3600),
+        ) {
+            Ok(binding) => binding,
+            Err(e) => return Some(Err(format!("the cloud's edge is not a usable URI: {e}"))),
+        };
+        let _ = self
+            .call_manager
+            .update_call(call_id, |call| call.to_cloud_edge = true);
+        Some(Ok(vec![binding]))
     }
 
     /// An extension rung where its location is served
@@ -2849,6 +2892,15 @@ impl SipMessageHandler {
             }
             None => {
                 let site = served?;
+                // A node of the cloud's behind its edge: the edge holds the
+                // links (L4).
+                if !trunks.is_cloud_edge() {
+                    let edge = self.edge_binding(call_id, normalized_aor, user);
+                    if edge.is_some() {
+                        info!(call_id = %call_id, extension = %user, site_id = %site, "An extension served at a site: to the cloud's edge");
+                    }
+                    return edge;
+                }
                 let peer = trunks.link_peer_for_site(site)?;
                 if call.link_site == Some(site) {
                     return Some(Err(format!(
@@ -8158,6 +8210,32 @@ impl SipMessageHandler {
                 Some(headers)
             }
             _ => emergency_headers,
+        };
+
+        // A call sent to the cloud's edge for a site names its tenant and
+        // caller, which the edge believes from its trusted edges (L4).
+        let emergency_headers = match self
+            .call_manager
+            .get_call(&call_id)
+            .filter(|c| c.to_cloud_edge && c.link_site.is_none())
+        {
+            Some(call) => {
+                let mut headers = emergency_headers.unwrap_or_default();
+                let caller = extract_from_uri(request)
+                    .ok()
+                    .and_then(|u| u.user().map(str::to_string))
+                    .unwrap_or_else(|| "anonymous".to_string());
+                let _ = headers.push(
+                    SmolStr::new(fcp_core::CALLER_TENANT_HEADER),
+                    SmolStr::new(call.tenant_id.to_string()),
+                );
+                let _ = headers.push(
+                    SmolStr::new(fcp_core::CALLER_USER_HEADER),
+                    SmolStr::new(caller),
+                );
+                Some(headers)
+            }
+            None => emergency_headers,
         };
 
         // A call that came up a site's link is the site's tenant's own; the
