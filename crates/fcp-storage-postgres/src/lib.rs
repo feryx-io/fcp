@@ -57,6 +57,7 @@ pub mod questions;
 pub mod recording;
 pub mod rtmp;
 mod service_registry;
+mod sign_in_security;
 pub mod sip_trace;
 pub mod sittings;
 mod speech;

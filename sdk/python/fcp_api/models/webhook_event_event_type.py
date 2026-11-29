@@ -137,6 +137,7 @@ class WebhookEventEventType(StrEnum):
     SYSTEM_NODE_LEFT = "system.node_left"
     SYSTEM_SERVICE_DOWN = "system.service_down"
     SYSTEM_SERVICE_UP = "system.service_up"
+    SYSTEM_SIP_SOURCE_BLOCKED = "system.sip_source_blocked"
     SYSTEM_SITE_LINK_CHANGED = "system.site_link_changed"
     SYSTEM_STARTED = "system.started"
     SYSTEM_STOPPING = "system.stopping"

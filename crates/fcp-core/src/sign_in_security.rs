@@ -181,3 +181,99 @@ mod tests {
         ));
     }
 }
+
+/// How the web and API lock an account that keeps failing sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct WebLockoutSettings {
+    pub max_failed_attempts: u32,
+    pub lockout_secs: u64,
+}
+
+impl Default for WebLockoutSettings {
+    fn default() -> Self {
+        Self {
+            max_failed_attempts: 5,
+            lockout_secs: 1800,
+        }
+    }
+}
+
+impl WebLockoutSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=100).contains(&self.max_failed_attempts) {
+            return Err("max_failed_attempts is 1 to 100".into());
+        }
+        if !(60..=604_800).contains(&self.lockout_secs) {
+            return Err("lockout_secs is 60 to 604800 (a week)".into());
+        }
+        Ok(())
+    }
+}
+
+/// The platform's sign-in security: one row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignInSecuritySettings {
+    pub sip: SipBlockSettings,
+    pub web: WebLockoutSettings,
+}
+
+/// An allow or deny rule as kept: who made it and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRule {
+    pub id: uuid::Uuid,
+    pub rule: SourceRule,
+    pub note: Option<String>,
+    pub created_by: Option<String>,
+    /// Unix seconds.
+    pub created_at: u64,
+}
+
+/// A block as the admin recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedBlock {
+    pub id: i64,
+    pub record: BlockRecord,
+    pub site_id: Option<String>,
+    /// Unix seconds, when someone lifted it early.
+    pub unblocked_at: Option<u64>,
+    pub unblocked_by: Option<String>,
+}
+
+/// Where the settings, rules and history are kept (Postgres).
+#[async_trait::async_trait]
+pub trait SignInSecurityStore: Send + Sync {
+    async fn get_sign_in_security(&self) -> anyhow::Result<Option<SignInSecuritySettings>>;
+    async fn put_sign_in_security(
+        &self,
+        settings: &SignInSecuritySettings,
+        by: Option<&str>,
+    ) -> anyhow::Result<()>;
+
+    async fn list_source_rules(&self) -> anyhow::Result<Vec<StoredRule>>;
+    async fn put_source_rule(&self, rule: &StoredRule) -> anyhow::Result<()>;
+    async fn delete_source_rule(&self, id: &uuid::Uuid) -> anyhow::Result<bool>;
+
+    /// Record a block from the stream, by its stream id: `false` when that
+    /// entry was recorded already (by this admin or another).
+    async fn record_block(
+        &self,
+        stream_id: &str,
+        record: &BlockRecord,
+        site_id: Option<&str>,
+    ) -> anyhow::Result<bool>;
+    /// The last stream id recorded, to read on from.
+    async fn last_recorded_stream_id(&self) -> anyhow::Result<Option<String>>;
+    /// Blocks newest first, optionally one source's, before `before_id`.
+    async fn list_blocks(
+        &self,
+        source: Option<&str>,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<RecordedBlock>>;
+    /// Mark a source's running blocks as lifted by `by`.
+    async fn mark_unblocked(&self, source: &str, by: Option<&str>) -> anyhow::Result<u64>;
+    /// Forget blocks made before `before` (unix seconds).
+    async fn sweep_blocks(&self, before: u64) -> anyhow::Result<u64>;
+}
