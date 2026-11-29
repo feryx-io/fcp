@@ -199,6 +199,10 @@ pub struct HeartbeatResponse {
     pub ok: bool,
     pub heartbeat_interval_secs: u64,
     pub protocol: u32,
+    /// The platform's sign-in limits and rules, for the site's nodes
+    /// (`docs/SIGN_IN_SECURITY.md` S4); none where none are stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sign_in_security: Option<fcp_core::sign_in_security::SignInSecurityDown>,
 }
 
 /// One error shape for the link: a status and a sentence.
@@ -464,10 +468,28 @@ async fn heartbeat(
             warn!(site_id = %site.id, error = %e, "Could not keep the site's services");
         }
     }
+    // The platform's sign-in security, as stored (docs/SIGN_IN_SECURITY.md S4).
+    let sign_in_security = match state.storage.sign_in_security_store() {
+        Some(store) => match (
+            store.get_sign_in_security().await,
+            store.list_source_rules().await,
+        ) {
+            (Ok(Some(settings)), Ok(rules)) => {
+                Some(fcp_core::sign_in_security::SignInSecurityDown { settings, rules })
+            }
+            (Ok(None), _) => None,
+            (Err(e), _) | (_, Err(e)) => {
+                warn!(error = %e, "Could not read sign-in security for a site");
+                None
+            }
+        },
+        None => None,
+    };
     Ok(Json(HeartbeatResponse {
         ok: true,
         heartbeat_interval_secs: state.config.heartbeat_interval_secs,
         protocol: LINK_PROTOCOL,
+        sign_in_security,
     }))
 }
 
@@ -795,6 +817,27 @@ async fn records(
                         true
                     }
                     _ => false,
+                }
+            }
+            // A block the site's nodes made (docs/SIGN_IN_SECURITY.md S4):
+            // kept under the site's id, once per stream entry.
+            "sip_auth_blocks" => {
+                let row: fcp_core::sign_in_security::BlockRecord =
+                    serde_json::from_value(put.object)
+                        .map_err(|e| bad_row(&put.table, &put.id, e))?;
+                match storage.sign_in_security_store() {
+                    Some(store) => {
+                        let site_id = site.id.to_string();
+                        store
+                            .record_block(
+                                &format!("site:{site_id}:{}", put.id),
+                                &row,
+                                Some(&site_id),
+                            )
+                            .await?;
+                        true
+                    }
+                    None => false,
                 }
             }
             _ => false,

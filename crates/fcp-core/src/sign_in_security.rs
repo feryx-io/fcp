@@ -276,4 +276,22 @@ pub trait SignInSecurityStore: Send + Sync {
     async fn mark_unblocked(&self, source: &str, by: Option<&str>) -> anyhow::Result<u64>;
     /// Forget blocks made before `before` (unix seconds).
     async fn sweep_blocks(&self, before: u64) -> anyhow::Result<u64>;
+
+    /// Replace every rule with these (a site, from its cloud).
+    async fn replace_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()>;
+    /// This deployment's own blocks recorded since `after` (a `ship_seq`),
+    /// oldest first, with their stream ids: what a site's link ships up.
+    async fn blocks_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, String, BlockRecord)>>;
+}
+
+/// What a site's link is told of the platform's sign-in security with each
+/// heartbeat (`docs/SIGN_IN_SECURITY.md` S4): the settings and the rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInSecurityDown {
+    pub settings: SignInSecuritySettings,
+    pub rules: Vec<StoredRule>,
 }
