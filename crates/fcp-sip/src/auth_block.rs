@@ -91,12 +91,27 @@ struct Window {
     realm: Option<String>,
 }
 
+/// One source's blocks within the repeat window, this node's and the
+/// shared ones it has heard of (`docs/SIGN_IN_SECURITY.md` §2.1).
+#[derive(Default)]
+struct Strikes {
+    /// When each block was noted, unix seconds, oldest first.
+    at: Vec<u64>,
+    /// The end of the latest block noted, so a shared block heard again on
+    /// every tick (or this node's own, echoed back) counts once.
+    last_until: u64,
+}
+
 /// One process's counts and blocks.
 pub struct AuthBlock {
     enabled: AtomicBool,
     max_failures: AtomicU32,
     window_secs: AtomicU64,
     block_secs: AtomicU64,
+    /// The settings escalation reads (`repeat_window_secs`, `escalate`).
+    settings: RwLock<SipBlockSettings>,
+    /// Earlier blocks per source, for escalation.
+    strikes: DashMap<IpAddr, Strikes>,
     /// Failures in the current window, per source.
     failures: DashMap<IpAddr, Window>,
     /// Blocked sources — this node's and, shared, every node's — and when
@@ -118,6 +133,8 @@ impl AuthBlock {
             max_failures: AtomicU32::new(1),
             window_secs: AtomicU64::new(60),
             block_secs: AtomicU64::new(DEFAULT_AUTH_BLOCK_SECS),
+            settings: RwLock::new(settings.clone()),
+            strikes: DashMap::new(),
             failures: DashMap::new(),
             blocked: DashMap::new(),
             pending: Mutex::new(Vec::new()),
@@ -130,6 +147,7 @@ impl AuthBlock {
     }
 
     fn apply(&self, s: &SipBlockSettings) {
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = s.clone();
         self.enabled.store(s.enabled, Ordering::Relaxed);
         self.max_failures
             .store(s.max_failures.max(1), Ordering::Relaxed);
@@ -139,6 +157,37 @@ impl AuthBlock {
             s.block_secs.clamp(1, MAX_AUTH_BLOCK_SECS),
             Ordering::Relaxed,
         );
+    }
+
+    /// Note a block of `ip` ending at `until` (unix seconds) and return how
+    /// many came before it within the repeat window; a block already noted
+    /// (the same end, or an earlier one) is not counted again.
+    fn strike(&self, ip: IpAddr, wall: u64, until: u64, keep: u64) -> Option<u32> {
+        if self.strikes.len() >= MAX_TRACKED && !self.strikes.contains_key(&ip) {
+            self.strikes
+                .retain(|_, s| s.at.last().is_some_and(|t| wall.saturating_sub(*t) < keep));
+            if self.strikes.len() >= MAX_TRACKED {
+                return None;
+            }
+        }
+        let mut entry = self.strikes.entry(ip).or_default();
+        entry.at.retain(|t| wall.saturating_sub(*t) < keep);
+        if until <= entry.last_until {
+            return None;
+        }
+        let before = entry.at.len() as u32;
+        entry.at.push(wall);
+        entry.last_until = until;
+        Some(before)
+    }
+
+    /// How many blocks of `ip` this node knows of within the repeat window.
+    fn repeats(&self, ip: IpAddr, wall: u64, keep: u64) -> u32 {
+        self.strikes.get(&ip).map_or(0, |s| {
+            s.at.iter()
+                .filter(|t| wall.saturating_sub(**t) < keep)
+                .count() as u32
+        })
     }
 
     fn window(&self) -> Duration {
@@ -175,7 +224,7 @@ impl AuthBlock {
     ) -> bool {
         let ip = unmap(ip);
         if !self.enabled()
-            || self.blocked.contains_key(&ip)
+            || self.is_blocked(ip, now)
             || crate::ingress::is_exempt(ip)
             || self.rule_for(ip).is_some()
         {
@@ -221,11 +270,28 @@ impl AuthBlock {
         if count < self.max_failures.load(Ordering::Relaxed) {
             return false;
         }
-        let block = Duration::from_secs(self.block_secs.load(Ordering::Relaxed));
+        // A source blocked before within the window is blocked for longer:
+        // a scanner that comes back as each block ends gets a fraction of
+        // the tries it would.
+        let settings = self
+            .settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let at = unix(SystemTime::now());
+        let keep = settings.repeat_window_secs;
+        let repeat = self.repeats(ip, at, keep);
+        let block = Duration::from_secs(
+            SipBlockSettings {
+                block_secs: self.block_secs.load(Ordering::Relaxed),
+                ..settings
+            }
+            .block_secs_for(repeat),
+        );
+        self.strike(ip, at, at + block.as_secs(), keep);
         self.failures.remove(&ip);
         self.blocked.insert(ip, now + block);
         self.blocks_total.fetch_add(1, Ordering::Relaxed);
-        let at = unix(SystemTime::now());
         {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             if pending.len() >= MAX_PENDING {
@@ -239,12 +305,14 @@ impl AuthBlock {
                 realm: realm.clone(),
                 at,
                 until: at + block.as_secs(),
+                repeat,
             });
         }
         warn!(
             source = %ip,
             failures = count,
             block_secs = block.as_secs(),
+            repeat,
             usernames = ?usernames,
             "Blocking a source: it failed SIP authentication too often; \
              nothing from it is read until the block ends"
@@ -337,10 +405,17 @@ impl AuthBlockControl for AuthBlock {
     fn set_shared(&self, blocked: &[(IpAddr, u64)]) {
         let now = Instant::now();
         let wall = unix(SystemTime::now());
+        let keep = self
+            .settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .repeat_window_secs;
         for (ip, until) in blocked {
             if *until <= wall || crate::ingress::is_exempt(*ip) {
                 continue;
             }
+            // Another node's block counts toward this node's next one.
+            self.strike(unmap(*ip), wall, *until, keep);
             let end = now + Duration::from_secs(until - wall);
             let mut entry = self.blocked.entry(unmap(*ip)).or_insert(end);
             if *entry < end {
@@ -352,6 +427,8 @@ impl AuthBlockControl for AuthBlock {
     fn unblock(&self, source: IpAddr) {
         let ip = unmap(source);
         self.failures.remove(&ip);
+        // Lifted by someone who trusts it: its next block starts over.
+        self.strikes.remove(&ip);
         if self.blocked.remove(&ip).is_some() {
             info!(source = %ip, "A source's authentication block was lifted by hand");
         }
@@ -359,6 +436,15 @@ impl AuthBlockControl for AuthBlock {
 
     fn set_rules(&self, rules: &[SourceRule]) {
         *self.rules.write().unwrap_or_else(|e| e.into_inner()) = rules.to_vec();
+    }
+}
+
+#[cfg(test)]
+impl AuthBlock {
+    /// Lift a block without forgetting the source's earlier blocks, as its
+    /// end does.
+    fn unblock_for_test(&self, ip: IpAddr) {
+        self.blocked.remove(&unmap(ip));
     }
 }
 
@@ -510,7 +596,77 @@ mod tests {
             window_secs: 60,
             block_secs,
             cluster_wide: true,
+            ..SipBlockSettings::default()
         })
+    }
+
+    #[test]
+    fn a_source_blocked_again_is_blocked_twice_as_long() {
+        let guard = table(2, 100);
+        let t0 = Instant::now();
+        let scanner = ip("198.51.100.40");
+        guard.note_failure(scanner, None, None, t0);
+        assert!(guard.note_failure(scanner, None, None, t0));
+        assert!(!guard.is_blocked(scanner, t0 + Duration::from_secs(100)));
+        // Back as soon as the block ends: the second block is 200 s.
+        let t1 = t0 + Duration::from_secs(101);
+        guard.note_failure(scanner, None, None, t1);
+        assert!(guard.note_failure(scanner, None, None, t1));
+        assert!(guard.is_blocked(scanner, t1 + Duration::from_secs(199)));
+        assert!(!guard.is_blocked(scanner, t1 + Duration::from_secs(200)));
+        // And the third 400 s.
+        let t2 = t1 + Duration::from_secs(201);
+        guard.note_failure(scanner, None, None, t2);
+        assert!(guard.note_failure(scanner, None, None, t2));
+        assert!(guard.is_blocked(scanner, t2 + Duration::from_secs(399)));
+        let made = guard.take_new_blocks();
+        assert_eq!(
+            made.iter()
+                .map(|b| (b.repeat, b.until - b.at))
+                .collect::<Vec<_>>(),
+            vec![(0, 100), (1, 200), (2, 400)]
+        );
+    }
+
+    #[test]
+    fn without_escalation_every_block_is_the_same() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_failures: 1,
+            block_secs: 100,
+            escalate: false,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        let scanner = ip("198.51.100.41");
+        assert!(guard.note_failure(scanner, None, None, t0));
+        let t1 = t0 + Duration::from_secs(101);
+        assert!(guard.note_failure(scanner, None, None, t1));
+        assert!(!guard.is_blocked(scanner, t1 + Duration::from_secs(100)));
+        let made = guard.take_new_blocks();
+        assert_eq!(made[1].repeat, 1, "still counted as a repeat");
+        assert_eq!(made[1].until - made[1].at, 100);
+    }
+
+    #[test]
+    fn another_nodes_block_counts_once_toward_the_next() {
+        let guard = table(1, 100);
+        let scanner = ip("198.51.100.42");
+        let wall = unix(SystemTime::now());
+        // Heard on every tick while it runs: one block.
+        guard.set_shared(&[(scanner, wall + 50)]);
+        guard.set_shared(&[(scanner, wall + 50)]);
+        guard.unblock_for_test(scanner);
+        let t0 = Instant::now();
+        assert!(guard.note_failure(scanner, None, None, t0));
+        let made = guard.take_new_blocks();
+        assert_eq!(made[0].repeat, 1);
+        assert_eq!(made[0].until - made[0].at, 200);
+        // This node's own block, echoed back by the shared set, is not
+        // counted again.
+        guard.set_shared(&[(scanner, made[0].until)]);
+        guard.unblock_for_test(scanner);
+        assert!(guard.note_failure(scanner, None, None, t0));
+        assert_eq!(guard.take_new_blocks()[0].repeat, 2);
     }
 
     #[test]
@@ -583,6 +739,7 @@ mod tests {
             window_secs: 30,
             block_secs: 60,
             cluster_wide: true,
+            ..SipBlockSettings::default()
         });
         assert!(guard.is_blocked(scanner, t0), "a change keeps the blocks");
         let other = ip("198.51.100.21");

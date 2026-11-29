@@ -1430,7 +1430,8 @@ fn process_event_for_state(
                 | SystemEvent::BackupOverdue { .. }
                 | SystemEvent::StorageLow { .. }
                 | SystemEvent::StorageRecovered { .. }
-                | SystemEvent::SipSourceBlocked { .. } => {
+                | SystemEvent::SipSourceBlocked { .. }
+                | SystemEvent::SipSourceDenied { .. } => {
                     // Delivered to the tenant's webhooks and live views.
                 }
                 SystemEvent::NodeJoined { node_id, .. } => {

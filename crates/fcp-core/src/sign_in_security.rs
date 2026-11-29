@@ -12,6 +12,26 @@ use std::time::SystemTime;
 pub const WINDOW_SECS: std::ops::RangeInclusive<u64> = 10..=3600;
 /// The shortest and longest block.
 pub const BLOCK_SECS: std::ops::RangeInclusive<u64> = 60..=86_400;
+/// The shortest and longest time a source's earlier blocks are remembered
+/// for escalation: an hour to a week.
+pub const REPEAT_WINDOW_SECS: std::ops::RangeInclusive<u64> = 3600..=604_800;
+/// The shortest and longest automatic deny: an hour to 90 days.
+pub const DENY_SECS: std::ops::RangeInclusive<u64> = 3600..=7_776_000;
+/// Who an automatic deny rule names as its maker.
+pub const AUTOMATIC_RULE_MAKER: &str = "sign-in security";
+
+fn default_repeat_window_secs() -> u64 {
+    86_400
+}
+fn default_true() -> bool {
+    true
+}
+fn default_deny_after_blocks() -> u32 {
+    3
+}
+fn default_deny_secs() -> u64 {
+    604_800
+}
 
 /// How a node blocks a source that keeps failing SIP authentication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +45,20 @@ pub struct SipBlockSettings {
     pub block_secs: u64,
     /// A block made on any node applies on every node.
     pub cluster_wide: bool,
+    /// How long a source's blocks are remembered: a block made within this
+    /// of earlier ones is a repeat.
+    #[serde(default = "default_repeat_window_secs")]
+    pub repeat_window_secs: u64,
+    /// Each repeat within the window doubles the block, up to a day.
+    #[serde(default = "default_true")]
+    pub escalate: bool,
+    /// A source blocked this many times within the window is given a deny
+    /// rule by the admin; 0 never.
+    #[serde(default = "default_deny_after_blocks")]
+    pub deny_after_blocks: u32,
+    /// How long an automatic deny rule lasts.
+    #[serde(default = "default_deny_secs")]
+    pub deny_secs: u64,
 }
 
 impl Default for SipBlockSettings {
@@ -35,6 +69,10 @@ impl Default for SipBlockSettings {
             window_secs: 60,
             block_secs: 900,
             cluster_wide: true,
+            repeat_window_secs: default_repeat_window_secs(),
+            escalate: true,
+            deny_after_blocks: default_deny_after_blocks(),
+            deny_secs: default_deny_secs(),
         }
     }
 }
@@ -48,8 +86,27 @@ impl SipBlockSettings {
             max_failures: max_failures.max(1),
             window_secs: 60,
             block_secs: block_secs.clamp(1, *BLOCK_SECS.end()),
-            cluster_wide: true,
+            ..Self::default()
         }
+    }
+
+    /// How long a block lasts when `repeat` blocks of the same source came
+    /// before it within the window: doubled for each when escalating, never
+    /// past a day, and never shorter than the setting.
+    pub fn block_secs_for(&self, repeat: u32) -> u64 {
+        let base = self.block_secs.clamp(1, *BLOCK_SECS.end());
+        if !self.escalate || repeat == 0 {
+            return base;
+        }
+        base.saturating_mul(1u64 << repeat.min(32))
+            .min(*BLOCK_SECS.end())
+            .max(base)
+    }
+
+    /// Whether `blocks` within the window (this one included) earn the
+    /// source a deny rule.
+    pub fn denies_after(&self, blocks: u32) -> bool {
+        self.deny_after_blocks > 0 && blocks >= self.deny_after_blocks
     }
 
     /// Whether the settings are ones a node can use.
@@ -69,6 +126,23 @@ impl SipBlockSettings {
                 "block_secs is {} to {}",
                 BLOCK_SECS.start(),
                 BLOCK_SECS.end()
+            ));
+        }
+        if !REPEAT_WINDOW_SECS.contains(&self.repeat_window_secs) {
+            return Err(format!(
+                "repeat_window_secs is {} to {}",
+                REPEAT_WINDOW_SECS.start(),
+                REPEAT_WINDOW_SECS.end()
+            ));
+        }
+        if self.deny_after_blocks == 1 || self.deny_after_blocks > 100 {
+            return Err("deny_after_blocks is 0 (never) or 2 to 100".into());
+        }
+        if !DENY_SECS.contains(&self.deny_secs) {
+            return Err(format!(
+                "deny_secs is {} to {}",
+                DENY_SECS.start(),
+                DENY_SECS.end()
             ));
         }
         Ok(())
@@ -120,6 +194,10 @@ pub struct BlockRecord {
     /// When it was made and when it ends, unix seconds.
     pub at: u64,
     pub until: u64,
+    /// How many blocks of this source the node knew of within the repeat
+    /// window before this one (0 for a first block).
+    #[serde(default)]
+    pub repeat: u32,
 }
 
 /// Unix seconds of `t` (the epoch for anything before it).
@@ -163,6 +241,38 @@ mod tests {
             ..SipBlockSettings::default()
         };
         assert!(long.validate().is_err());
+        let once = SipBlockSettings {
+            deny_after_blocks: 1,
+            ..SipBlockSettings::default()
+        };
+        assert!(once.validate().is_err());
+        // A row stored before escalation reads with its defaults.
+        let old: SipBlockSettings = serde_json::from_str(
+            r#"{"enabled":true,"max_failures":20,"window_secs":60,"block_secs":900,"cluster_wide":true}"#,
+        )
+        .unwrap();
+        assert_eq!(old, SipBlockSettings::default());
+    }
+
+    #[test]
+    fn a_repeat_block_doubles_up_to_a_day() {
+        let s = SipBlockSettings::default();
+        assert_eq!(s.block_secs_for(0), 900);
+        assert_eq!(s.block_secs_for(1), 1800);
+        assert_eq!(s.block_secs_for(2), 3600);
+        assert_eq!(s.block_secs_for(7), 86_400);
+        assert_eq!(s.block_secs_for(40), 86_400);
+        let flat = SipBlockSettings {
+            escalate: false,
+            ..s.clone()
+        };
+        assert_eq!(flat.block_secs_for(5), 900);
+        assert!(!s.denies_after(2) && s.denies_after(3));
+        let never = SipBlockSettings {
+            deny_after_blocks: 0,
+            ..s
+        };
+        assert!(!never.denies_after(50));
     }
 
     #[test]

@@ -35,6 +35,7 @@ impl Node {
             realm: Some("fcp.local".into()),
             at,
             until: at + until_in,
+            repeat: 0,
         });
     }
     fn refuses(&self, source: &str) -> bool {

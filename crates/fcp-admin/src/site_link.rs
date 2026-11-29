@@ -828,13 +828,24 @@ async fn records(
                 match storage.sign_in_security_store() {
                     Some(store) => {
                         let site_id = site.id.to_string();
-                        store
+                        let made = store
                             .record_block(
                                 &format!("site:{site_id}:{}", put.id),
                                 &row,
                                 Some(&site_id),
                             )
                             .await?;
+                        // Blocked again and again at the site: denied
+                        // everywhere, handed out by the recorder's loop.
+                        if made {
+                            crate::sign_in_security::deny_if_repeated(
+                                store.as_ref(),
+                                state.events.as_ref(),
+                                &row,
+                                Some(&site_id),
+                            )
+                            .await;
+                        }
                         true
                     }
                     None => false,

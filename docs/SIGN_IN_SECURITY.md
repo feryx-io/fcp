@@ -55,6 +55,10 @@ page lists who is locked.
 | `sip.window_secs` | 60 | now a setting, 10–3600 |
 | `sip.block_secs` | 900 | 60–86 400 |
 | `sip.cluster_wide` | on | a block anywhere is a block everywhere (Q1) |
+| `sip.repeat_window_secs` | 86 400 | how long a source's blocks are remembered, 1 h–7 days (§2.1) |
+| `sip.escalate` | on | each repeat within the window doubles the block, up to a day |
+| `sip.deny_after_blocks` | 3 | blocks within the window that earn a deny rule; 0 never, else 2–100 |
+| `sip.deny_secs` | 604 800 | how long that rule lasts, 1 h–90 days |
 | `web.max_failed_attempts` | 5 | |
 | `web.lockout_secs` | 1800 | |
 
@@ -124,6 +128,43 @@ A site's blocks stay at the site. Its admin records them in the site's
 `sip_auth_blocks`, and the link ships them up as it ships CDRs, so the cloud shows
 them with `site_id`. Rules are synced down too. A site cannot change either; its
 admin's page shows them read-only, as other synced resources are.
+
+### 2.1 Sources that come back (v0.25.700)
+
+D8's first day with the page showed why a fixed block is not enough: a
+scanner came back within a minute of every block's end, 20 more guesses each
+time, all day. Each block is now longer than the last, and a source that keeps
+coming back is denied.
+
+- **Escalation, at the node.** Each node remembers, per source, the blocks it
+  made and the shared blocks it heard of through `auth_block:blocked`, for
+  `repeat_window_secs`. A block of a source with `n` earlier blocks in the window
+  lasts `block_secs × 2ⁿ`, never more than a day (`SipBlockSettings::block_secs_for`):
+  900 s, then 30 min, 1 h, 2 h … A shared block is counted once by its end
+  time, so hearing it on every tick, or a node's own block coming back from the
+  set, is not a second one. A node that restarts starts its count again; the
+  deny below does not depend on it.
+- **`repeat` on every block:** the earlier blocks the node counted, kept in
+  `sip_auth_blocks.repeat` (migration 172), shipped up from sites, and shown on
+  the page, the API's `BlockView` and `system.sip_source_blocked`.
+- **The deny, at the admin.** As the admin records a block it counts the
+  source's blocks in the history within the window, newest first, stopping at
+  one lifted by hand (`fcp_api_core::v1::sign_in_security::deny_if_repeated`).
+  At `deny_after_blocks` it writes a deny rule for the address alone, expiring
+  after `deny_secs`, made by `sign-in security`, with a note naming the count and
+  the usernames tried. It hands the rules to every node and says
+  `system.sip_source_denied` (source, rule, blocks, when it ends, the site).
+  Nothing is made when a rule already names the source: denied already, or
+  allowed by someone who meant it. Blocks a site ships up are counted the same
+  way, and the rule reaches the site with the rest. A site's own admin never
+  makes one (its rules are the cloud's).
+- **Lifting a block by hand** forgets the source's count on every node, and
+  the deny's count stops at it, so a source someone trusted starts again.
+- **A rule from any block.** Each row in Blocked now and History has
+  **Create rule**, which fills the rule form with the source, `deny` and a note
+  naming the node and usernames, to be widened to a network or changed to allow
+  before it is added. A row whose source a rule names shows **Denied** or
+  **Allowed** instead (`BlockView.rule`).
 
 ## 3. The API
 

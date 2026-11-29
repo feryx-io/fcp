@@ -956,6 +956,28 @@ pub enum SystemEvent {
         usernames: Vec<String>,
         /// When the block ends, RFC 3339.
         until: String,
+        /// Blocks of this source the node knew of within the repeat window
+        /// before this one; each doubles the block when escalating.
+        #[serde(default)]
+        repeat: u32,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A SIP source blocked again and again was given a deny rule by the
+    /// admin (`docs/SIGN_IN_SECURITY.md` §2.1): said once, when the rule is
+    /// made.
+    SipSourceDenied {
+        source: String,
+        /// The rule made, `siprule-<uuid>`.
+        rule_id: String,
+        /// The blocks within the repeat window that earned it.
+        blocks: u32,
+        /// When the rule ends, RFC 3339.
+        expires_at: String,
+        /// The site whose nodes blocked it, when it was a site's.
+        #[serde(default)]
+        site_id: Option<String>,
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
@@ -2326,6 +2348,7 @@ impl PlatformEvent {
         "system.storage_low",
         "system.storage_recovered",
         "system.sip_source_blocked",
+        "system.sip_source_denied",
         "device.firmware_behind",
         "device.push_failed",
         "user.created",
@@ -2507,6 +2530,7 @@ impl PlatformEvent {
                 SystemEvent::StorageLow { .. } => "system.storage_low",
                 SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
+                SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
             },
@@ -2794,7 +2818,8 @@ impl PlatformEvent {
                 | SystemEvent::BackupOverdue { .. }
                 | SystemEvent::StorageLow { .. }
                 | SystemEvent::StorageRecovered { .. }
-                | SystemEvent::SipSourceBlocked { .. } => None,
+                | SystemEvent::SipSourceBlocked { .. }
+                | SystemEvent::SipSourceDenied { .. } => None,
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
@@ -3072,6 +3097,7 @@ impl SystemEvent {
             | SystemEvent::StorageLow { timestamp, .. }
             | SystemEvent::StorageRecovered { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
+            | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
             | SystemEvent::DevicePushFailed { timestamp, .. } => *timestamp,
         }

@@ -108,6 +108,68 @@ pub async fn publish_all(state: &ApiState) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// A source blocked `settings.deny_after_blocks` times within the repeat
+/// window is given a deny rule for `deny_secs` (`docs/SIGN_IN_SECURITY.md`
+/// §2.1), unless a rule names it already. Asked by the admin as it records
+/// each block (`block`, just recorded); the blocks counted are the history's,
+/// every node's and every site's, back to the window's start or the last
+/// one lifted by hand. Returns the rule made and the blocks counted; the
+/// caller hands the rules to the nodes.
+pub async fn deny_if_repeated(
+    store: &dyn SignInSecurityStore,
+    settings: &SipBlockSettings,
+    block: &fcp_core::sign_in_security::BlockRecord,
+) -> anyhow::Result<Option<(StoredRule, u32)>> {
+    if settings.deny_after_blocks == 0 {
+        return Ok(None);
+    }
+    let since = block.at.saturating_sub(settings.repeat_window_secs);
+    let source = block.source.to_string();
+    let recent = store
+        .list_blocks(Some(&source), None, settings.deny_after_blocks as i64)
+        .await?;
+    let blocks = recent
+        .iter()
+        .take_while(|b| b.record.at >= since && b.unblocked_at.is_none())
+        .count() as u32;
+    if !settings.denies_after(blocks) {
+        return Ok(None);
+    }
+    let now = SystemTime::now();
+    let rules = store.list_source_rules().await?;
+    if rules.iter().any(|r| r.rule.matches(block.source, now)) {
+        // Denied already, or allowed by someone who meant it.
+        return Ok(None);
+    }
+    let made = unix(now);
+    let hours = settings.repeat_window_secs / 3600;
+    let rule = StoredRule {
+        id: uuid::Uuid::new_v4(),
+        rule: SourceRule {
+            network: ipnetwork::IpNetwork::from(block.source),
+            action: RuleAction::Deny,
+            expires_at: Some(made + settings.deny_secs),
+        },
+        note: Some(
+            format!(
+                "Automatic: blocked {blocks} times within {hours} h (usernames tried: {})",
+                if block.usernames.is_empty() {
+                    "none given".to_string()
+                } else {
+                    block.usernames.join(", ")
+                }
+            )
+            .chars()
+            .take(500)
+            .collect(),
+        ),
+        created_by: Some(fcp_core::sign_in_security::AUTOMATIC_RULE_MAKER.to_string()),
+        created_at: made,
+    };
+    store.put_source_rule(&rule).await?;
+    Ok(Some((rule, blocks)))
+}
+
 // ── Settings ───────────────────────────────────────────────────────────────
 
 /// GET /system/sign-in-security
@@ -186,6 +248,50 @@ pub struct BlockView {
     pub secs_left: Option<u64>,
     pub unblocked_at: Option<String>,
     pub unblocked_by: Option<String>,
+    /// Blocks of this source within the repeat window before this one; each
+    /// doubled the block when escalating.
+    pub repeat: u32,
+    /// The allow or deny rule naming this source now, if there is one: a
+    /// deny before an allow.
+    pub rule: Option<RuleCover>,
+}
+
+/// A rule that names a block's source.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RuleCover {
+    /// `siprule-<uuid>`.
+    pub id: String,
+    pub network: String,
+    pub action: RuleAction,
+}
+
+/// The rule in force that names `source`, a deny before an allow.
+fn cover(rules: &[StoredRule], source: &str, now: SystemTime) -> Option<RuleCover> {
+    let ip: IpAddr = source.parse().ok()?;
+    let mut matching = rules.iter().filter(|r| r.rule.matches(ip, now));
+    let mut found = None;
+    for r in matching.by_ref() {
+        let hit = RuleCover {
+            id: format!("siprule-{}", r.id),
+            network: r.rule.network.to_string(),
+            action: r.rule.action,
+        };
+        if r.rule.action == RuleAction::Deny {
+            return Some(hit);
+        }
+        found.get_or_insert(hit);
+    }
+    found
+}
+
+/// Fill in each view's covering rule.
+async fn with_rules(state: &ApiState, views: &mut [BlockView]) -> Result<(), ApiError> {
+    let rules = store(state)?.list_source_rules().await.map_err(internal)?;
+    let now = SystemTime::now();
+    for v in views {
+        v.rule = cover(&rules, &v.source, now);
+    }
+    Ok(())
 }
 
 fn view(b: fcp_core::sign_in_security::RecordedBlock, now: u64) -> BlockView {
@@ -202,6 +308,8 @@ fn view(b: fcp_core::sign_in_security::RecordedBlock, now: u64) -> BlockView {
         secs_left: (b.unblocked_at.is_none() && b.record.until > now).then(|| b.record.until - now),
         unblocked_at: b.unblocked_at.map(rfc3339),
         unblocked_by: b.unblocked_by,
+        repeat: b.record.repeat,
+        rule: None,
     }
 }
 
@@ -255,10 +363,13 @@ pub async fn blocked(
                     secs_left: Some(until.saturating_sub(now)),
                     unblocked_at: None,
                     unblocked_by: None,
+                    repeat: 0,
+                    rule: None,
                 },
             });
         }
     }
+    with_rules(&state, &mut views).await?;
     crate::page::paginate(views, &page, crate::page::Order::Ascending, |v| {
         v.source.clone()
     })
@@ -345,7 +456,8 @@ pub async fn history(
     let more = rows.len() > limit;
     rows.truncate(limit);
     let now = unix(SystemTime::now());
-    let data: Vec<BlockView> = rows.into_iter().map(|b| view(b, now)).collect();
+    let mut data: Vec<BlockView> = rows.into_iter().map(|b| view(b, now)).collect();
+    with_rules(&state, &mut data).await?;
     let next_cursor = more.then(|| data.last().map(|v| v.id.clone())).flatten();
     Ok(Json(Page {
         data,

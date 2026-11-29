@@ -559,6 +559,7 @@ from .routing_rule_response import RoutingRuleResponse
 from .rtmp_destination_request import RtmpDestinationRequest
 from .rtmp_destination_response import RtmpDestinationResponse
 from .rule_action import RuleAction
+from .rule_cover import RuleCover
 from .rule_request import RuleRequest
 from .rule_view import RuleView
 from .run_view import RunView
@@ -1319,6 +1320,7 @@ __all__ = (
     "RtmpDestinationRequest",
     "RtmpDestinationResponse",
     "RuleAction",
+    "RuleCover",
     "RuleRequest",
     "RuleView",
     "RunView",

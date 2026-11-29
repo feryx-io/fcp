@@ -11,6 +11,8 @@ from ..types import UNSET, Unset
 from ..types import UNSET, Unset
 from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.rule_cover import RuleCover
 
 
 
@@ -30,6 +32,8 @@ class BlockView:
             source (str):
             usernames (list[str]): The distinct usernames tried, most recent last.
             until (str):
+            repeat (int): Blocks of this source within the repeat window before this one; each
+                doubled the block when escalating.
             node (None | str | Unset): The node that made it (its service id), when recorded.
             site_id (None | str | Unset):
             failures (int | None | Unset):
@@ -38,12 +42,14 @@ class BlockView:
             secs_left (int | None | Unset): Seconds left, for a block running now.
             unblocked_at (None | str | Unset):
             unblocked_by (None | str | Unset):
+            rule (None | RuleCover | Unset):
      """
 
     id: str
     source: str
     usernames: list[str]
     until: str
+    repeat: int
     node: None | str | Unset = UNSET
     site_id: None | str | Unset = UNSET
     failures: int | None | Unset = UNSET
@@ -52,6 +58,7 @@ class BlockView:
     secs_left: int | None | Unset = UNSET
     unblocked_at: None | str | Unset = UNSET
     unblocked_by: None | str | Unset = UNSET
+    rule: None | RuleCover | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -59,6 +66,7 @@ class BlockView:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.rule_cover import RuleCover # noqa: PLC0415
         id = self.id
 
         source = self.source
@@ -68,6 +76,8 @@ class BlockView:
 
 
         until = self.until
+
+        repeat = self.repeat
 
         node: None | str | Unset
         if isinstance(self.node, Unset):
@@ -117,6 +127,14 @@ class BlockView:
         else:
             unblocked_by = self.unblocked_by
 
+        rule: dict[str, Any] | None | Unset
+        if isinstance(self.rule, Unset):
+            rule = UNSET
+        elif isinstance(self.rule, RuleCover):
+            rule = self.rule.to_dict()
+        else:
+            rule = self.rule
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -125,6 +143,7 @@ class BlockView:
             "source": source,
             "usernames": usernames,
             "until": until,
+            "repeat": repeat,
         })
         if node is not UNSET:
             field_dict["node"] = node
@@ -142,6 +161,8 @@ class BlockView:
             field_dict["unblocked_at"] = unblocked_at
         if unblocked_by is not UNSET:
             field_dict["unblocked_by"] = unblocked_by
+        if rule is not UNSET:
+            field_dict["rule"] = rule
 
         return field_dict
 
@@ -149,6 +170,7 @@ class BlockView:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.rule_cover import RuleCover # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -158,6 +180,8 @@ class BlockView:
 
 
         until = d.pop("until")
+
+        repeat = d.pop("repeat")
 
         def _parse_node(data: object) -> None | str | Unset:
             if data is None:
@@ -239,11 +263,32 @@ class BlockView:
         unblocked_by = _parse_unblocked_by(d.pop("unblocked_by", UNSET))
 
 
+        def _parse_rule(data: object) -> None | RuleCover | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                rule_type_0 = RuleCover.from_dict(data)
+
+
+
+                return rule_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | RuleCover | Unset, data)
+
+        rule = _parse_rule(d.pop("rule", UNSET))
+
+
         block_view = cls(
             id=id,
             source=source,
             usernames=usernames,
             until=until,
+            repeat=repeat,
             node=node,
             site_id=site_id,
             failures=failures,
@@ -252,6 +297,7 @@ class BlockView:
             secs_left=secs_left,
             unblocked_at=unblocked_at,
             unblocked_by=unblocked_by,
+            rule=rule,
         )
 
 

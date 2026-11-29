@@ -1560,7 +1560,9 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
     // Changed: kept, handed to the nodes; nonsense refused.
     let settings = json!({
         "sip": { "enabled": true, "max_failures": 8, "window_secs": 120,
-                 "block_secs": 3600, "cluster_wide": true },
+                 "block_secs": 3600, "cluster_wide": true,
+                 "repeat_window_secs": 43200, "escalate": false,
+                 "deny_after_blocks": 4, "deny_secs": 86400 },
         "web": { "max_failed_attempts": 2, "lockout_secs": 600 },
     });
     let put = app
@@ -1576,6 +1578,26 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         .admin(Method::GET, "/api/v1/system/sign-in-security", None)
         .await;
     assert_eq!(got.json, settings, "{}", got.text);
+    // A client that knows nothing of escalation gets its defaults.
+    let older = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/sign-in-security",
+            Some(json!({
+                "sip": { "enabled": true, "max_failures": 8, "window_secs": 120,
+                         "block_secs": 3600, "cluster_wide": true },
+                "web": { "max_failed_attempts": 2, "lockout_secs": 600 },
+            })),
+        )
+        .await;
+    assert_eq!(older.json["sip"]["deny_after_blocks"], 3, "{}", older.text);
+    assert_eq!(older.json["sip"]["escalate"], true);
+    app.admin(
+        Method::PUT,
+        "/api/v1/system/sign-in-security",
+        Some(settings.clone()),
+    )
+    .await;
     let mut bad = settings.clone();
     bad["sip"]["window_secs"] = json!(5);
     let bad = app
@@ -1673,6 +1695,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
             realm: Some("fcp.local".into()),
             at: now - 10 + n as u64,
             until: now + 3600,
+            repeat: 0,
         };
         assert!(store
             .record_block(&format!("{}-0", 1000 + n), &record, None)
@@ -1741,6 +1764,87 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         )
         .await;
     assert_eq!(one.json.as_array().unwrap().len(), 1, "{}", one.text);
+
+    // Blocked three times within the window: a deny rule, once (§2.1).
+    let settings = fcp_core::sign_in_security::SipBlockSettings::default();
+    let deny = fcp_api_core::v1::sign_in_security::deny_if_repeated;
+    let mut made = Vec::new();
+    for repeat in 0..4u32 {
+        let record = BlockRecord {
+            source: "203.0.113.9".parse().unwrap(),
+            node: "cm-docker-01".into(),
+            failures: 20,
+            usernames: vec!["1001".into(), "default".into()],
+            realm: None,
+            at: now - 3000 + 1000 * repeat as u64,
+            until: now + 900,
+            repeat,
+        };
+        assert!(store
+            .record_block(&format!("{}-0", 2000 + repeat), &record, None)
+            .await
+            .unwrap());
+        made.push(deny(store, &settings, &record).await.unwrap());
+    }
+    assert!(made[0].is_none() && made[1].is_none(), "{made:?}");
+    let (rule, blocks) = made[2].clone().expect("the third block denies");
+    assert_eq!(blocks, 3);
+    assert!(
+        made[3].is_none(),
+        "a source denied already is left as it is"
+    );
+    assert_eq!(rule.rule.network.to_string(), "203.0.113.9/32");
+    assert_eq!(
+        rule.created_by.as_deref(),
+        Some(fcp_core::sign_in_security::AUTOMATIC_RULE_MAKER)
+    );
+    assert!(rule.note.as_deref().unwrap().contains("1001, default"));
+    let ends = rule.rule.expires_at.unwrap();
+    assert!(ends.abs_diff(now + settings.deny_secs) < 60, "{ends}");
+    let theirs = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/history?source=203.0.113.9",
+            None,
+        )
+        .await;
+    assert_eq!(theirs.json[0]["repeat"], 3, "{}", theirs.text);
+    assert_eq!(theirs.json[0]["rule"]["action"], "deny", "{}", theirs.text);
+    assert_eq!(theirs.json[0]["rule"]["id"], format!("siprule-{}", rule.id));
+    // A block lifted by hand starts the count again.
+    for n in 0..2u64 {
+        let record = BlockRecord {
+            source: "198.51.100.7".parse().unwrap(),
+            node: "cm-docker-01".into(),
+            failures: 20,
+            usernames: Vec::new(),
+            realm: None,
+            at: now + n,
+            until: now + 900,
+            repeat: 1 + n as u32,
+        };
+        store
+            .record_block(&format!("{}-0", 3000 + n), &record, None)
+            .await
+            .unwrap();
+        assert!(deny(store, &settings, &record).await.unwrap().is_none());
+    }
+    // Off, never.
+    let never = fcp_core::sign_in_security::SipBlockSettings {
+        deny_after_blocks: 0,
+        ..settings
+    };
+    let record = BlockRecord {
+        source: "192.0.2.1".parse().unwrap(),
+        node: "cm-docker-01".into(),
+        failures: 20,
+        usernames: Vec::new(),
+        realm: None,
+        at: now,
+        until: now + 900,
+        repeat: 5,
+    };
+    assert!(deny(store, &never, &record).await.unwrap().is_none());
 
     // Not a tenant administrator's.
     app.create_user_with_role("signinta", "tenant_admin").await;

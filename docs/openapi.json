@@ -27269,7 +27269,8 @@
           "id",
           "source",
           "usernames",
-          "until"
+          "until",
+          "repeat"
         ],
         "properties": {
           "id": {
@@ -27341,6 +27342,23 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "repeat": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Blocks of this source within the repeat window before this one; each\ndoubled the block when escalating.",
+            "minimum": 0
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RuleCover",
+                "description": "The allow or deny rule naming this source now, if there is one: a\ndeny before an allow."
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }
@@ -37280,7 +37298,8 @@
                 "id",
                 "source",
                 "usernames",
-                "until"
+                "until",
+                "repeat"
               ],
               "properties": {
                 "id": {
@@ -37352,6 +37371,23 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "repeat": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Blocks of this source within the repeat window before this one; each\ndoubled the block when escalating.",
+                  "minimum": 0
+                },
+                "rule": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/RuleCover",
+                      "description": "The allow or deny rule naming this source now, if there is one: a\ndeny before an allow."
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 }
               }
@@ -49909,6 +49945,27 @@
           "deny"
         ]
       },
+      "RuleCover": {
+        "type": "object",
+        "description": "A rule that names a block's source.",
+        "required": [
+          "id",
+          "network",
+          "action"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`siprule-<uuid>`."
+          },
+          "network": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          }
+        }
+      },
       "RuleRequest": {
         "type": "object",
         "description": "A rule as made or changed.",
@@ -50710,6 +50767,28 @@
           "cluster_wide": {
             "type": "boolean",
             "description": "A block made on any node applies on every node."
+          },
+          "repeat_window_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a source's blocks are remembered: a block made within this\nof earlier ones is a repeat.",
+            "minimum": 0
+          },
+          "escalate": {
+            "type": "boolean",
+            "description": "Each repeat within the window doubles the block, up to a day."
+          },
+          "deny_after_blocks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A source blocked this many times within the window is given a deny\nrule by the admin; 0 never.",
+            "minimum": 0
+          },
+          "deny_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long an automatic deny rule lasts.",
+            "minimum": 0
           }
         }
       },
@@ -57727,6 +57806,7 @@
               "system.storage_low",
               "system.storage_recovered",
               "system.sip_source_blocked",
+              "system.sip_source_denied",
               "device.firmware_behind",
               "device.push_failed",
               "user.created",
