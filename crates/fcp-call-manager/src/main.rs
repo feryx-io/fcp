@@ -258,6 +258,22 @@ async fn run() -> Result<()> {
         storage::apply_cached_stores(dyn_storage, cache_ttl);
     let dyn_storage = cached_storage;
 
+    // The sizes of this node's recordings made before they were kept
+    // (docs/STORAGE_MONITORING.md T3): this node can see the files.
+    if let Some(usage) = dyn_storage.storage_usage_store().cloned() {
+        let node = config.service.node_id.clone();
+        tokio::spawn(async move {
+            match fcp_core::storage_usage::fill_sizes(usage.as_ref(), Some(&node), 5000).await {
+                Ok(0) => {}
+                Ok(n) => info!(
+                    filled = n,
+                    "Recording sizes filled for the tenants' storage"
+                ),
+                Err(e) => warn!(error = %e, "Recording sizes not filled"),
+            }
+        });
+    }
+
     // 4b3. Create event bus early (needed by cluster membership and registrar)
     let event_bus = Arc::new(InMemoryEventBus::new());
 
@@ -1899,6 +1915,39 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            ("recording_dir", config.media.recording_dir.clone()),
+            ("prompts_dir", config.media.prompts_dir.clone()),
+            ("tts_cache_dir", config.media.tts_cache_dir.clone()),
+            (
+                "voicemail_recordings_dir",
+                config
+                    .media
+                    .voicemail_recordings_dir
+                    .clone()
+                    .unwrap_or_default(),
+            ),
+            (
+                "voicemail_greetings_dir",
+                config
+                    .media
+                    .voicemail_greetings_dir
+                    .clone()
+                    .unwrap_or_default(),
+            ),
+            (
+                "cdr.spool_dir",
+                config
+                    .cdr
+                    .spool_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        ])
+        // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
+        .auth_blocks(fcp_sip::auth_block::control)
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))

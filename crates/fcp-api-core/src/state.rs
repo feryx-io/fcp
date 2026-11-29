@@ -127,6 +127,11 @@ pub struct ApiState {
 
     /// Security policy for login protection (lockout, password expiration)
     pub security_policy: SecurityPolicy,
+    /// The platform's web lockout as stored (`docs/SIGN_IN_SECURITY.md`),
+    /// over `security_policy`'s when set; kept current by the admin.
+    pub web_lockout: Arc<std::sync::RwLock<Option<fcp_core::sign_in_security::WebLockoutSettings>>>,
+    /// Where sign-in security reaches every node (the admin's Redis).
+    pub sign_in_hub: Option<Arc<dyn crate::v1::sign_in_security::SignInSecurityHub>>,
 
     /// TTS service for synthesizing prompt audio (optional)
     pub tts_service: Option<Arc<fcp_media::tts::TtsService>>,
@@ -286,6 +291,8 @@ impl ApiState {
             profile_pictures_dir: None,
             prompts_dir: None,
             security_policy: SecurityPolicy::default(),
+            web_lockout: Arc::new(std::sync::RwLock::new(None)),
+            sign_in_hub: None,
             tts_service: None,
             stt_service: None,
             encryption: None,
@@ -409,6 +416,31 @@ impl ApiState {
     }
 
     /// Set the security policy for login protection.
+    /// The lockout policy in force: the platform's stored one over the
+    /// configured.
+    pub fn policy(&self) -> SecurityPolicy {
+        let mut policy = self.security_policy.clone();
+        if let Some(web) = self
+            .web_lockout
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            policy.max_failed_attempts = web.max_failed_attempts;
+            policy.lockout_duration_secs = web.lockout_secs;
+        }
+        policy
+    }
+
+    /// Reach every node's sign-in security through this.
+    pub fn with_sign_in_hub(
+        mut self,
+        hub: Arc<dyn crate::v1::sign_in_security::SignInSecurityHub>,
+    ) -> Self {
+        self.sign_in_hub = Some(hub);
+        self
+    }
+
     pub fn with_security_policy(mut self, policy: SecurityPolicy) -> Self {
         self.security_policy = policy;
         self

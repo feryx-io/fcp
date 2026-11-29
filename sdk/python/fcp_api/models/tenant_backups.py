@@ -27,11 +27,14 @@ class TenantBackups:
         Attributes:
             times_of_day (list[str]): When the platform backs up each day, `HH:MM` UTC.
             restores_available (bool): Whether lost files can be put back here now.
+            next_backup_at (None | str | Unset): When the next scheduled backup of any destination is due (RFC 3339),
+                whether by a daily time or a cron expression; unset with none.
             last_good_backup_at (None | str | Unset): When the last good backup finished, RFC 3339.
      """
 
     times_of_day: list[str]
     restores_available: bool
+    next_backup_at: None | str | Unset = UNSET
     last_good_backup_at: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -46,6 +49,12 @@ class TenantBackups:
 
         restores_available = self.restores_available
 
+        next_backup_at: None | str | Unset
+        if isinstance(self.next_backup_at, Unset):
+            next_backup_at = UNSET
+        else:
+            next_backup_at = self.next_backup_at
+
         last_good_backup_at: None | str | Unset
         if isinstance(self.last_good_backup_at, Unset):
             last_good_backup_at = UNSET
@@ -59,6 +68,8 @@ class TenantBackups:
             "times_of_day": times_of_day,
             "restores_available": restores_available,
         })
+        if next_backup_at is not UNSET:
+            field_dict["next_backup_at"] = next_backup_at
         if last_good_backup_at is not UNSET:
             field_dict["last_good_backup_at"] = last_good_backup_at
 
@@ -74,6 +85,16 @@ class TenantBackups:
 
         restores_available = d.pop("restores_available")
 
+        def _parse_next_backup_at(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        next_backup_at = _parse_next_backup_at(d.pop("next_backup_at", UNSET))
+
+
         def _parse_last_good_backup_at(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -87,6 +108,7 @@ class TenantBackups:
         tenant_backups = cls(
             times_of_day=times_of_day,
             restores_available=restores_available,
+            next_backup_at=next_backup_at,
             last_good_backup_at=last_good_backup_at,
         )
 

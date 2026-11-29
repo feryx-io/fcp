@@ -82,6 +82,12 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         .with_speech_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechSettingsStore>)
         .with_speech_account_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechAccountStore>)
         .with_speech_usage_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechUsageStore>)
+        .with_storage_usage_store(
+            storage.clone() as Arc<dyn fcp_core::storage_usage::StorageUsageStore>
+        )
+        .with_sign_in_security_store(
+            storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
+        )
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)
         .with_presence_status_store(
             storage.clone() as Arc<dyn fcp_core::presence_status::PresenceStatusStore>

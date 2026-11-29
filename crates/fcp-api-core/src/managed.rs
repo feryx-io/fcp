@@ -59,6 +59,9 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // `site_speech_caps`; a site sets none of its own.
     "speech/caps",
     "system/speech/caps",
+    // The platform's sign-in limits and rules come from the cloud
+    // (docs/SIGN_IN_SECURITY.md S4); lifting a block is the site's own.
+    "system/sign-in-security",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced
@@ -71,6 +74,10 @@ pub fn synced_resource(path: &str) -> Option<&'static str> {
         .find(|r| path == *r || path.starts_with(&format!("{r}/")))?;
     // Actions on a trunk or a queue's agents are the site's own.
     if (resource == "trunks" || resource == "speech/accounts") && path.ends_with("/test") {
+        return None;
+    }
+    if resource == "system/sign-in-security" && path.starts_with("system/sign-in-security/blocked")
+    {
         return None;
     }
     Some(resource)
@@ -133,6 +140,19 @@ mod tests {
         assert_eq!(synced_resource("parking/lots/lot-1"), Some("parking/lots"));
         assert_eq!(synced_resource("parking/calls/4320/retrieve"), None);
         assert_eq!(synced_resource("speech/settings"), Some("speech/settings"));
+        assert_eq!(
+            synced_resource("system/sign-in-security"),
+            Some("system/sign-in-security")
+        );
+        assert_eq!(
+            synced_resource("system/sign-in-security/rules/siprule-1"),
+            Some("system/sign-in-security")
+        );
+        assert_eq!(
+            synced_resource("system/sign-in-security/blocked/192.0.2.1"),
+            None,
+            "a site lifts its own blocks"
+        );
         assert_eq!(
             synced_resource("speech/accounts/speech-1"),
             Some("speech/accounts")

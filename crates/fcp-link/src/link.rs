@@ -47,6 +47,10 @@ struct HeartbeatResponse {
     #[allow(dead_code)]
     ok: bool,
     heartbeat_interval_secs: u64,
+    /// The platform's sign-in limits and rules (`docs/SIGN_IN_SECURITY.md`
+    /// S4), kept in the site's database for its admin to hand its nodes.
+    #[serde(default)]
+    sign_in_security: Option<fcp_core::sign_in_security::SignInSecurityDown>,
 }
 
 /// What `/status` shows.
@@ -114,6 +118,8 @@ pub struct Link {
     logs_redis: Option<fcp_storage_redis::RedisStorage>,
     logs: Mutex<Option<Arc<crate::logs::LogForwarder>>>,
     requests: Mutex<Option<Arc<crate::requests::Requester>>>,
+    /// The site's database size, read at most hourly (T5).
+    database: Mutex<Option<(std::time::Instant, fcp_core::service_health::DatabaseSize)>>,
 }
 
 fn secs(t: SystemTime) -> u64 {
@@ -196,6 +202,7 @@ impl Link {
             events: Mutex::new(None),
             logs_redis,
             logs: Mutex::new(None),
+            database: Mutex::new(None),
             requests: Mutex::new(None),
         })
     }
@@ -663,6 +670,79 @@ impl Link {
             services: self.services().await,
             parked: self.parked().await,
             backups: self.backups().await,
+            storage: self.database().await,
+        }
+    }
+
+    /// The site's database size and largest tables, read at most hourly
+    /// (`docs/STORAGE_MONITORING.md` T5).
+    async fn database(&self) -> Option<fcp_core::service_health::DatabaseSize> {
+        {
+            let held = self.database.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, size)) = held.as_ref() {
+                if at.elapsed() < Duration::from_secs(3600) {
+                    return Some(size.clone());
+                }
+            }
+        }
+        let store = self
+            .stores
+            .as_ref()
+            .and_then(|s| s.storage.storage_usage_store().cloned())?;
+        match store.database_size(20).await {
+            Ok(Some(size)) => {
+                *self.database.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((std::time::Instant::now(), size.clone()));
+                Some(size)
+            }
+            Ok(None) => None,
+            Err(e) => {
+                warn!(error = %e, "Could not read the site's database size");
+                None
+            }
+        }
+    }
+
+    /// Keep the cloud's sign-in limits and rules in the site's database
+    /// when they differ from what it has; the site's admin hands them to
+    /// its nodes (`docs/SIGN_IN_SECURITY.md` S4).
+    async fn keep_sign_in_security(&self, down: &fcp_core::sign_in_security::SignInSecurityDown) {
+        let Some(store) = self
+            .stores
+            .as_ref()
+            .and_then(|s| s.storage.sign_in_security_store().cloned())
+        else {
+            return;
+        };
+        let held = match (
+            store.get_sign_in_security().await,
+            store.list_source_rules().await,
+        ) {
+            (Ok(settings), Ok(rules)) => (settings, rules),
+            (Err(e), _) | (_, Err(e)) => {
+                warn!(error = %e, "Could not read the site's sign-in security");
+                return;
+            }
+        };
+        if held.0.as_ref() != Some(&down.settings) {
+            if let Err(e) = store
+                .put_sign_in_security(&down.settings, Some("cloud"))
+                .await
+            {
+                warn!(error = %e, "Could not keep the cloud's sign-in limits");
+                return;
+            }
+            info!("Sign-in limits taken from the cloud");
+        }
+        if held.1 != down.rules {
+            if let Err(e) = store.replace_source_rules(&down.rules).await {
+                warn!(error = %e, "Could not keep the cloud's sign-in rules");
+                return;
+            }
+            info!(
+                rules = down.rules.len(),
+                "Sign-in rules taken from the cloud"
+            );
         }
     }
 
@@ -823,6 +903,9 @@ impl Link {
             anyhow::bail!("the cloud refused the heartbeat: {status} {body}");
         }
         let answer: HeartbeatResponse = response.json().await.context("reading the answer")?;
+        if let Some(down) = &answer.sign_in_security {
+            self.keep_sign_in_security(down).await;
+        }
         let interval = Duration::from_secs(answer.heartbeat_interval_secs.max(1));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.last_ok = Some(SystemTime::now());

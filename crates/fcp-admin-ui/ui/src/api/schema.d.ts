@@ -5677,6 +5677,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/storage/tenants — every tenant's storage by kind, as last
+         *     counted (hourly). Platform administrators.
+         */
+        get: operations["storage_tenants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /storage — the tenant's own storage by kind, with its history. */
+        get: operations["storage_own"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/sign-in-security */
+        get: operations["sign_in_security_get"];
+        /**
+         * PUT /system/sign-in-security — every node takes the SIP limits within a
+         *     few seconds, keeping its blocks; the web lockout applies to the next
+         *     sign-in.
+         */
+        put: operations["sign_in_security_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/blocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/blocked — the sources refused now on every
+         *     node, each with what its block's record says.
+         */
+        get: operations["sign_in_security_blocked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/blocked/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE /system/sign-in-security/blocked/{source} — lifted on every node. */
+        delete: operations["sign_in_security_unblock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/history — past and running blocks, newest
+         *     first, kept 90 days.
+         */
+        get: operations["sign_in_security_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/sign-in-security/rules */
+        get: operations["sign_in_security_rules"];
+        put?: never;
+        /** POST /system/sign-in-security/rules */
+        post: operations["sign_in_security_create_rule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** PUT /system/sign-in-security/rules/{id} */
+        put: operations["sign_in_security_update_rule"];
+        post?: never;
+        /** DELETE /system/sign-in-security/rules/{id} */
+        delete: operations["sign_in_security_delete_rule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/locked-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/locked-accounts — every tenant's accounts
+         *     locked now; `POST /users/{username}/unlock` lifts one.
+         */
+        get: operations["sign_in_security_locked_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/backups/destinations/{id}/snapshots/{run}/restore-system": {
         parameters: {
             query?: never;
@@ -7776,6 +7948,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/disks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_disks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_get_levels"];
+        put: operations["storage_put_levels"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage/database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_database"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storage_sites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/logs": {
         parameters: {
             query?: never;
@@ -8287,6 +8523,32 @@ export interface components {
             usage: components["schemas"]["UsageResponse"];
             resource_counts: components["schemas"]["ResourceCounts"];
             balance?: components["schemas"]["BalanceResponse"] | null;
+        };
+        /** @description A block, now or in the history. */
+        BlockView: {
+            /**
+             * @description `sipblk-<n>` for a recorded block; the address for one not recorded
+             *     yet.
+             */
+            id: string;
+            source: string;
+            /** @description The node that made it (its service id), when recorded. */
+            node?: string | null;
+            site_id?: string | null;
+            /** Format: int32 */
+            failures?: number | null;
+            /** @description The distinct usernames tried, most recent last. */
+            usernames: string[];
+            realm?: string | null;
+            blocked_at?: string | null;
+            until: string;
+            /**
+             * Format: int64
+             * @description Seconds left, for a block running now.
+             */
+            secs_left?: number | null;
+            unblocked_at?: string | null;
+            unblocked_by?: string | null;
         };
         /** @description An uploaded file. */
         BrandAssetResponse: {
@@ -9585,6 +9847,27 @@ export interface components {
          * @enum {string}
          */
         DataClass: "cdr" | "call_recording" | "conference_recording" | "voicemail" | "sip_trace" | "flow_trace" | "audit_event" | "device_capture" | "conference_chat" | "webinar_question" | "webinar_registrant";
+        DatabaseSample: {
+            /** @description RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /** @description The database now, and how it has grown (T2). */
+        DatabaseView: {
+            /** @description When measured, RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+            tables: components["schemas"]["TableSize"][];
+            /** @description Hourly samples over the last 90 days, oldest first. */
+            samples: components["schemas"]["DatabaseSample"][];
+            /**
+             * Format: int64
+             * @description Bytes a day, over the samples of the last week; none without two.
+             */
+            growth_bytes_per_day?: number | null;
+        };
         DeadLetterReport: {
             /** @description Whether this host reached the dead letters. */
             reached: boolean;
@@ -9933,6 +10216,57 @@ export interface components {
         DiscoveredProvider: {
             id: string;
             name: string;
+        };
+        /**
+         * @description How full a disk is against the levels.
+         * @enum {string}
+         */
+        DiskLevel: "ok" | "warning" | "critical";
+        /** @description One filesystem a service writes to, as it measured it. */
+        DiskUsage: {
+            /** @description Where it is mounted, when the node could tell. */
+            mount?: string | null;
+            /**
+             * Format: int64
+             * @description The filesystem's device number on its host, to group by.
+             */
+            device: number;
+            /** Format: int64 */
+            total_bytes: number;
+            /** Format: int64 */
+            used_bytes: number;
+            /**
+             * Format: int64
+             * @description What an unprivileged writer may still use.
+             */
+            free_bytes: number;
+            /** Format: int64 */
+            free_inodes?: number | null;
+            /** @description The directories on it, as `key=path` (`recording_dir=/app/data/recordings`). */
+            dirs?: string[];
+        };
+        /** @description One filesystem on one host, with every service that writes to it. */
+        DiskView: {
+            /** @description `<site>/<host>/<device>`. */
+            id: string;
+            site_id?: string | null;
+            host: string;
+            mount?: string | null;
+            /** Format: int64 */
+            total_bytes: number;
+            /** Format: int64 */
+            used_bytes: number;
+            /** Format: int64 */
+            free_bytes: number;
+            /** Format: int64 */
+            used_percent: number;
+            /** Format: int64 */
+            free_inodes?: number | null;
+            level: components["schemas"]["DiskLevel"];
+            /** @description The services writing to it, by id. */
+            services: string[];
+            /** @description Their directories on it, `key=path`. */
+            dirs: string[];
         };
         /**
          * @description What a download needs when the snapshot holds no master key and this
@@ -10586,6 +10920,18 @@ export interface components {
             last_exported_at?: string | null;
             last_exported_by?: string | null;
         };
+        /** @description One kind of a tenant's files. */
+        KindView: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            files: number;
+            /**
+             * Format: int64
+             * @description Files whose size is not known yet; never counted as nothing.
+             */
+            unknown_files: number;
+        };
         LcrRouteResponse: {
             id: string;
             tenant_id: string;
@@ -10753,6 +11099,16 @@ export interface components {
             validated: boolean;
             /** Format: date-time */
             validated_at?: string | null;
+        };
+        /** @description An account locked for failing web sign-in. */
+        LockedAccount: {
+            user_id: string;
+            username: string;
+            tenant_id: string;
+            /** Format: int32 */
+            failed_attempts: number;
+            /** @description RFC 3339. */
+            locked_until: string;
         };
         /** @description A service's level, as set from here for now. */
         LogLevel: {
@@ -11299,6 +11655,16 @@ export interface components {
             label: string;
             state: components["schemas"]["StatusState"];
         };
+        /** @description A tenant's own storage and its daily history. */
+        OwnStorageView: {
+            /** Format: int64 */
+            total_bytes: number;
+            kinds: {
+                [key: string]: components["schemas"]["KindView"];
+            };
+            /** @description Daily totals over the last 90 days, oldest first. */
+            history: components["schemas"]["StorageDay"][];
+        };
         /** @description A page of a list. */
         Page_AgentResponse: {
             data: {
@@ -11442,6 +11808,41 @@ export interface components {
                 external_ref?: string | null;
                 /** Format: date-time */
                 created_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_BlockView: {
+            data: {
+                /**
+                 * @description `sipblk-<n>` for a recorded block; the address for one not recorded
+                 *     yet.
+                 */
+                id: string;
+                source: string;
+                /** @description The node that made it (its service id), when recorded. */
+                node?: string | null;
+                site_id?: string | null;
+                /** Format: int32 */
+                failures?: number | null;
+                /** @description The distinct usernames tried, most recent last. */
+                usernames: string[];
+                realm?: string | null;
+                blocked_at?: string | null;
+                until: string;
+                /**
+                 * Format: int64
+                 * @description Seconds left, for a block running now.
+                 */
+                secs_left?: number | null;
+                unblocked_at?: string | null;
+                unblocked_by?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -11910,6 +12311,38 @@ export interface components {
                 presence_note?: string | null;
                 /** @description A user shown away because their apps say they are idle. */
                 presence_idle?: boolean;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_DiskView: {
+            data: {
+                /** @description `<site>/<host>/<device>`. */
+                id: string;
+                site_id?: string | null;
+                host: string;
+                mount?: string | null;
+                /** Format: int64 */
+                total_bytes: number;
+                /** Format: int64 */
+                used_bytes: number;
+                /** Format: int64 */
+                free_bytes: number;
+                /** Format: int64 */
+                used_percent: number;
+                /** Format: int64 */
+                free_inodes?: number | null;
+                level: components["schemas"]["DiskLevel"];
+                /** @description The services writing to it, by id. */
+                services: string[];
+                /** @description Their directories on it, `key=path`. */
+                dirs: string[];
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -12402,6 +12835,25 @@ export interface components {
                 created_at: string;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_LockedAccount: {
+            data: {
+                user_id: string;
+                username: string;
+                tenant_id: string;
+                /** Format: int32 */
+                failed_attempts: number;
+                /** @description RFC 3339. */
+                locked_until: string;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -13408,6 +13860,30 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_RuleView: {
+            data: {
+                /** @description `siprule-<uuid>`. */
+                id: string;
+                /** @description An address or a network (CIDR). */
+                network: string;
+                action: components["schemas"]["RuleAction"];
+                note?: string | null;
+                created_by?: string | null;
+                created_at: string;
+                /** @description RFC 3339; none is permanent. */
+                expires_at?: string | null;
+                /** @description Whether it applies now. */
+                active: boolean;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_RunView: {
             data: {
                 /** @description `bkr-<uuid>`. */
@@ -13492,6 +13968,8 @@ export interface components {
                 load: {
                     [key: string]: number;
                 };
+                /** @description The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1). */
+                disks: components["schemas"]["DiskUsage"][];
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -13518,6 +13996,26 @@ export interface components {
                 /** @description `logout`, `admin`, `expired` or `replaced`. */
                 ended_by?: string | null;
                 active: boolean;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SiteDatabaseView: {
+            data: {
+                site_id: string;
+                site_name: string;
+                tenant_id: string;
+                /** @description When the site measured it, RFC 3339. */
+                at: string;
+                /** Format: int64 */
+                size_bytes: number;
+                tables: components["schemas"]["TableSize"][];
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -13945,6 +14443,28 @@ export interface components {
                  *     (`docs/PROVISIONING.md` §3).
                  */
                 provisioning: components["schemas"]["TenantProvisioning"];
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_TenantStorageView: {
+            data: {
+                tenant_id: string;
+                /** Format: int64 */
+                total_bytes: number;
+                /**
+                 * @description By kind: recordings, voicemail, conference_recordings, prompts,
+                 *     captures, exports.
+                 */
+                kinds: {
+                    [key: string]: components["schemas"]["KindView"];
+                };
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -15472,6 +15992,34 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
         };
+        /**
+         * @description What an allow or deny rule does.
+         * @enum {string}
+         */
+        RuleAction: "allow" | "deny";
+        /** @description A rule as made or changed. */
+        RuleRequest: {
+            network: string;
+            action: components["schemas"]["RuleAction"];
+            note?: string | null;
+            /** @description RFC 3339; none is permanent. */
+            expires_at?: string | null;
+        };
+        /** @description An allow or deny rule. */
+        RuleView: {
+            /** @description `siprule-<uuid>`. */
+            id: string;
+            /** @description An address or a network (CIDR). */
+            network: string;
+            action: components["schemas"]["RuleAction"];
+            note?: string | null;
+            created_by?: string | null;
+            created_at: string;
+            /** @description RFC 3339; none is permanent. */
+            expires_at?: string | null;
+            /** @description Whether it applies now. */
+            active: boolean;
+        };
         /** @description A run of a destination. */
         RunView: {
             /** @description `bkr-<uuid>`. */
@@ -15567,6 +16115,16 @@ export interface components {
         ScheduleView: {
             /** @description A daily backup at `HH:MM`, UTC; unset, none is scheduled. */
             time_of_day?: string | null;
+            /**
+             * @description A cron expression, five fields (`min hour dom month dow`) in UTC,
+             *     run in place of `time_of_day` when set.
+             */
+            cron?: string | null;
+            /**
+             * @description When the next scheduled backup is due (RFC 3339); unset when none
+             *     is scheduled. Ignored in a request.
+             */
+            next_at?: string | null;
         };
         SealRequest: {
             /** @description The credential to seal, in plaintext. */
@@ -15624,6 +16182,8 @@ export interface components {
             load: {
                 [key: string]: number;
             };
+            /** @description The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1). */
+            disks: components["schemas"]["DiskUsage"][];
         };
         /** @description Every service in one number each, for the dashboard. */
         ServicesSummary: {
@@ -15690,6 +16250,11 @@ export interface components {
          * @enum {string}
          */
         Shown: "available" | "away" | "busy" | "dnd" | "ringing" | "on_call" | "offline";
+        /** @description The platform's sign-in security: one row. */
+        SignInSecuritySettings: {
+            sip: components["schemas"]["SipBlockSettings"];
+            web: components["schemas"]["WebLockoutSettings"];
+        };
         SignupRequest: {
             company_name: string;
             username: string;
@@ -15701,6 +16266,22 @@ export interface components {
             tenant_id: string;
             tenant_name: string;
             username: string;
+        };
+        /** @description How a node blocks a source that keeps failing SIP authentication. */
+        SipBlockSettings: {
+            /** @description Off: nothing is counted or blocked (deny rules still refuse). */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Failures from one source within `window_secs` that block it.
+             */
+            max_failures: number;
+            /** Format: int64 */
+            window_secs: number;
+            /** Format: int64 */
+            block_secs: number;
+            /** @description A block made on any node applies on every node. */
+            cluster_wide: boolean;
         };
         /** @description Response for SIP trace messages for a call. */
         SipTraceListResponse: {
@@ -15723,6 +16304,17 @@ export interface components {
             transport: string;
             raw_message: string;
             node_id?: string | null;
+        };
+        /** @description A site's database, as its link last said (T5). */
+        SiteDatabaseView: {
+            site_id: string;
+            site_name: string;
+            tenant_id: string;
+            /** @description When the site measured it, RFC 3339. */
+            at: string;
+            /** Format: int64 */
+            size_bytes: number;
+            tables: components["schemas"]["TableSize"][];
         };
         /** @description One node of the site, as its link last reported it. */
         SiteNode: {
@@ -16280,6 +16872,26 @@ export interface components {
          * @enum {string}
          */
         StatusState: "available" | "away" | "busy" | "dnd";
+        StorageDay: {
+            /** @description The day's start, RFC 3339. */
+            day: string;
+            /** Format: int64 */
+            bytes: number;
+        };
+        /**
+         * @description When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`
+         *     §2): either its used share or its free bytes past the line.
+         */
+        StorageLevels: {
+            /** Format: int64 */
+            warning_percent: number;
+            /** Format: int64 */
+            warning_free_bytes: number;
+            /** Format: int64 */
+            critical_percent: number;
+            /** Format: int64 */
+            critical_free_bytes: number;
+        };
         /** @description `POST …/stream/links` body. */
         StreamLinkRequest: {
             /**
@@ -16443,6 +17055,21 @@ export interface components {
             key_file?: string | null;
             passphrase?: string | null;
         };
+        /** @description One table's share of the database (`docs/STORAGE_MONITORING.md` T2). */
+        TableSize: {
+            /** @description A partitioned table's partitions are summed under it. */
+            name: string;
+            /**
+             * Format: int64
+             * @description With its indexes and TOAST.
+             */
+            bytes: number;
+            /**
+             * Format: int64
+             * @description Postgres's estimate.
+             */
+            rows: number;
+        };
         /**
          * @description A destination's target to keep; a secret left out on a change keeps the
          *     one kept.
@@ -16542,6 +17169,11 @@ export interface components {
         TenantBackups: {
             /** @description When the platform backs up each day, `HH:MM` UTC. */
             times_of_day: string[];
+            /**
+             * @description When the next scheduled backup of any destination is due (RFC 3339),
+             *     whether by a daily time or a cron expression; unset with none.
+             */
+            next_backup_at?: string | null;
             /** @description When the last good backup finished, RFC 3339. */
             last_good_backup_at?: string | null;
             /** @description Whether lost files can be put back here now. */
@@ -16750,6 +17382,19 @@ export interface components {
              *     refresh (`docs/SOFTPHONE.md` §2.3); absent, 90.
              */
             app_session_days?: number | null;
+        };
+        /** @description A tenant's storage, by kind. */
+        TenantStorageView: {
+            tenant_id: string;
+            /** Format: int64 */
+            total_bytes: number;
+            /**
+             * @description By kind: recordings, voicemail, conference_recordings, prompts,
+             *     captures, exports.
+             */
+            kinds: {
+                [key: string]: components["schemas"]["KindView"];
+            };
         };
         /**
          * @description A tenant's word on video: calls carry it unless the tenant, or a
@@ -17915,6 +18560,13 @@ export interface components {
             /** Format: int64 */
             expires_in_secs: number;
         };
+        /** @description How the web and API lock an account that keeps failing sign-in. */
+        WebLockoutSettings: {
+            /** Format: int32 */
+            max_failed_attempts: number;
+            /** Format: int64 */
+            lockout_secs: number;
+        };
         /** @description What one delivery attempt came to. */
         WebhookDeliveryOutcome: {
             /** @description The receiver answered 2xx. */
@@ -17957,7 +18609,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "device.firmware_behind" | "device.push_failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "device.firmware_behind" | "device.push_failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -31416,6 +32068,390 @@ export interface operations {
             };
         };
     };
+    storage_tenants: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `total` (largest first, the default) or `tenant`. */
+                sort: string | null;
+                limit: number | null;
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TenantStorageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnStorageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSecuritySettings"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInSecuritySettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInSecuritySettings"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_blocked: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BlockView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_unblock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The blocked address */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lifted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description One address's blocks. */
+                source: string | null;
+                limit: number | null;
+                cursor: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BlockView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_rules: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_RuleView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_create_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_update_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_delete_rule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The rule */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_locked_accounts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LockedAccount"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     backups_restore_system: {
         parameters: {
             query?: never;
@@ -36226,6 +37262,161 @@ export interface operations {
                 content?: never;
             };
             /** @description An error; 409 for a service that is up */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_disks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every node's and site's disks, by host and filesystem */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DiskView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_get_levels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description When a disk is a warning and when critical */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageLevels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_put_levels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageLevels"];
+            };
+        };
+        responses: {
+            /** @description Kept */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageLevels"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_database: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The database's size, largest tables and growth */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatabaseView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    storage_sites: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Each site's database, as its link last said */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiteDatabaseView"];
+                };
+            };
+            /** @description An error */
             default: {
                 headers: {
                     [name: string]: unknown;

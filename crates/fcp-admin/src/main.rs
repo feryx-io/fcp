@@ -50,6 +50,7 @@ mod firmware_s3;
 mod logs;
 mod route_preview;
 mod services;
+mod sign_in_security;
 mod site_files;
 mod site_link;
 mod storage;
@@ -834,6 +835,8 @@ async fn main() -> Result<()> {
     // Apps' captures removed when they expire, and their files, once an
     // hour (docs/CALL_DIAGNOSTICS.md §3).
     fcp_api_core::v1::device_captures::spawn_sweep(api_state.clone());
+    // Each tenant's storage, counted hourly (docs/STORAGE_MONITORING.md T3).
+    fcp_api_core::v1::storage::spawn_count(api_state.clone());
 
     // SAML providers' metadata fetched again from its URL once a day, so a
     // rotated certificate is followed (docs/SSO.md §8).
@@ -842,6 +845,7 @@ async fn main() -> Result<()> {
     // Initialize cluster reader (optional — only when Redis is configured)
     let mut trunk_reports: Option<std::sync::Arc<dyn fcp_api_core::TrunkNodeReports>> = None;
     let mut rate_counter: Option<std::sync::Arc<dyn fcp_api_core::rate_limit::RateCounter>> = None;
+    let mut sign_in_redis: Option<fcp_storage_redis::RedisStorage> = None;
     let cluster_reader = if let Some(ref redis_url) = config.cluster.redis_url {
         match fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
             url: redis_url.clone(),
@@ -860,6 +864,9 @@ async fn main() -> Result<()> {
                 // API tokens' request counts, shared by every admin node
                 // on this Redis.
                 rate_counter = Some(std::sync::Arc::new(RedisRateCounter(redis_storage.clone())));
+                // Sign-in security reaches every node through it
+                // (docs/SIGN_IN_SECURITY.md).
+                sign_in_redis = Some(redis_storage.clone());
                 let reader = fcp_cluster::ClusterReader::new(redis_storage, 15);
                 info!(redis_url = %redis_url, "Cluster monitoring enabled via Redis");
                 Some(std::sync::Arc::new(reader))
@@ -880,6 +887,33 @@ async fn main() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "admin")
                 .http(config.api.bind_address),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            (
+                "prompts_dir",
+                config.prompts_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "profile_pictures_dir",
+                config.profile_pictures_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "voicemail_recordings_dir",
+                config.voicemail_recordings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "voicemail_greetings_dir",
+                config.voicemail_greetings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "call_recordings_dir",
+                config.call_recordings_dir.clone().unwrap_or_default(),
+            ),
+            (
+                "compliance.exports_dir",
+                config.compliance.exports_dir.clone(),
+            ),
+        ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&storage) as Arc<dyn fcp_core::storage::TenantStore>
         ));
@@ -919,6 +953,8 @@ async fn main() -> Result<()> {
             config.service.node_id.clone(),
             std::time::Duration::from_secs(config.services.forget_after_days * 86_400),
         );
+        // Every disk against the storage levels (docs/STORAGE_MONITORING.md T1).
+        Arc::clone(&registry).spawn_storage_watch();
         registry
     });
     let api_state = match &services_registry {
@@ -947,6 +983,26 @@ async fn main() -> Result<()> {
         Some(counter) => api_state.with_rate_counter(counter),
         None => api_state,
     };
+    let api_state = match &sign_in_redis {
+        Some(redis) => api_state.with_sign_in_hub(std::sync::Arc::new(sign_in_security::RedisHub(
+            redis.clone(),
+        ))),
+        None => api_state,
+    };
+    // The stored settings and rules to every node, and each block recorded;
+    // without Redis, the stored web lockout still applies.
+    match sign_in_redis {
+        Some(redis) => sign_in_security::spawn(
+            api_state.clone(),
+            redis,
+            Arc::clone(&api_state.event_bus) as Arc<dyn fcp_events::EventPublisher>,
+        ),
+        None => {
+            if let Err(e) = fcp_api_core::v1::sign_in_security::publish_all(&api_state).await {
+                warn!(error = ?e, "Sign-in security: the stored settings could not be read");
+            }
+        }
+    }
 
     // A route preview is asked of a live call manager
     // (`docs/TENANT_TRUNKS.md` §12, phase 6d).

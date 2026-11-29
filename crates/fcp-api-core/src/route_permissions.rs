@@ -247,6 +247,34 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(SystemConfig),
     ),
     (GET, "/system/backups/capabilities", Needs(SystemConfig)),
+    (GET, "/system/storage/tenants", Needs(SystemViewLogs)),
+    (GET, "/storage", Needs(StorageRead)),
+    (GET, "/system/sign-in-security", Needs(SystemConfig)),
+    (PUT, "/system/sign-in-security", Needs(SystemConfig)),
+    (GET, "/system/sign-in-security/blocked", Needs(SystemConfig)),
+    (
+        DELETE,
+        "/system/sign-in-security/blocked/:source",
+        Needs(SystemConfig),
+    ),
+    (GET, "/system/sign-in-security/history", Needs(SystemConfig)),
+    (GET, "/system/sign-in-security/rules", Needs(SystemConfig)),
+    (POST, "/system/sign-in-security/rules", Needs(SystemConfig)),
+    (
+        PUT,
+        "/system/sign-in-security/rules/:id",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/sign-in-security/rules/:id",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/locked-accounts",
+        Needs(SystemConfig),
+    ),
     (
         POST,
         "/system/backups/destinations/:id/snapshots/:run/restore-system",
@@ -970,6 +998,11 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/system/services/summary", Needs(SystemViewLogs)),
     (GET, "/system/services/:id", Needs(SystemViewLogs)),
     (DELETE, "/system/services/:id", Needs(SystemConfig)),
+    (GET, "/system/storage/disks", Needs(SystemViewLogs)),
+    (GET, "/system/storage/levels", Needs(SystemViewLogs)),
+    (PUT, "/system/storage/levels", Needs(SystemConfig)),
+    (GET, "/system/storage/database", Needs(SystemViewLogs)),
+    (GET, "/system/storage/sites", Needs(SystemViewLogs)),
 ];
 
 /// The gate for a route, by method and path template relative to

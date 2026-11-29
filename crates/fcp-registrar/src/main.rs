@@ -203,6 +203,8 @@ async fn main() -> Result<()> {
                 .http(config.http.bind_address)
                 .sip(&config.sip.udp_bind),
         )
+        // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
+        .auth_blocks(fcp_sip::auth_block::control)
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))
@@ -529,6 +531,8 @@ async fn status_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::
         "draining": state.drain.is_draining(),
         "registrations_held": state.drain.carrying().await,
         "replica": state.replica.json(),
+        // docs/SIGN_IN_SECURITY.md: this node's blocks (with every node's shared).
+        "auth_block": fcp_sip::auth_block::json(),
     }))
 }
 

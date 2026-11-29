@@ -368,6 +368,8 @@ pub struct ServiceView {
     pub public_url: Option<String>,
     pub checks: Vec<ServiceCheckView>,
     pub load: BTreeMap<String, u64>,
+    /// The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
+    pub disks: Vec<fcp_core::service_health::DiskUsage>,
 }
 
 /// Every service in one number each, for the dashboard.
@@ -426,6 +428,14 @@ where
             "/system/services/:id",
             get(get_service).delete(forget_service),
         )
+        // docs/STORAGE_MONITORING.md T1.
+        .route("/system/storage/disks", get(storage_disks))
+        .route(
+            "/system/storage/levels",
+            get(get_storage_levels).put(put_storage_levels),
+        )
+        .route("/system/storage/database", get(storage_database))
+        .route("/system/storage/sites", get(storage_sites))
         .layer(Extension(state))
 }
 
@@ -514,6 +524,7 @@ fn view(i: ServiceInstance, site_name: Option<String>, unknown: bool) -> Service
                     .collect()
             })
             .unwrap_or_default(),
+        disks: record.as_ref().map(|r| r.disks.clone()).unwrap_or_default(),
         load: record.map(|r| r.load).unwrap_or_default(),
     }
 }
@@ -650,7 +661,17 @@ async fn forget_service(
 
 /// The services routes' part of the contract (`crate::api_docs`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(list_services, summary, get_service, forget_service))]
+#[openapi(paths(
+    list_services,
+    summary,
+    get_service,
+    forget_service,
+    storage_disks,
+    get_storage_levels,
+    put_storage_levels,
+    storage_database,
+    storage_sites
+))]
 pub struct ServicesDoc;
 
 // ── Metrics ───────────────────────────────────────────────────────────
@@ -692,6 +713,24 @@ impl fcp_api_core::MetricsSource for ServiceRegistry {
                 ));
             }
         }
+        out.push_str(
+            "# HELP fcp_disk_bytes A filesystem a service writes to, by node and mount (docs/STORAGE_MONITORING.md)\n",
+        );
+        out.push_str("# TYPE fcp_disk_bytes gauge\n");
+        for d in disks_of(&instances) {
+            for (kind, value) in [
+                ("total", d.total_bytes),
+                ("used", d.used_bytes),
+                ("free", d.free_bytes),
+            ] {
+                out.push_str(&format!(
+                    "fcp_disk_bytes{{host=\"{}\",site=\"{}\",mount=\"{}\",kind=\"{kind}\"}} {value}\n",
+                    label(&d.host),
+                    label(d.site_id.as_deref().unwrap_or("")),
+                    label(d.mount.as_deref().unwrap_or("")),
+                ));
+            }
+        }
         out
     }
 }
@@ -722,6 +761,7 @@ mod tests {
             state,
             checks: Vec::new(),
             load: BTreeMap::new(),
+            disks: Vec::new(),
             beat_at: 0,
         }
     }
@@ -800,4 +840,535 @@ mod tests {
             .iter()
             .all(|(i, _)| i.site_id.as_deref() == Some("site-1")));
     }
+}
+
+// ── Storage (docs/STORAGE_MONITORING.md T1) ─────────────────────────────────
+
+/// One filesystem on one host, with every service that writes to it.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DiskView {
+    /// `<site>/<host>/<device>`.
+    pub id: String,
+    pub site_id: Option<String>,
+    pub host: String,
+    pub mount: Option<String>,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub free_bytes: u64,
+    pub used_percent: u64,
+    pub free_inodes: Option<u64>,
+    pub level: fcp_core::service_health::DiskLevel,
+    /// The services writing to it, by id.
+    pub services: Vec<String>,
+    /// Their directories on it, `key=path`.
+    pub dirs: Vec<String>,
+}
+
+/// Every running service's disks, one per (site, host, device).
+fn disks_of(instances: &[ServiceInstance]) -> Vec<DiskView> {
+    let levels = fcp_core::service_health::StorageLevels::default();
+    let mut out: BTreeMap<String, DiskView> = BTreeMap::new();
+    for i in instances.iter().filter(|i| i.up) {
+        let Ok(record) = serde_json::from_value::<ServiceRecord>(i.last.clone()) else {
+            continue;
+        };
+        for d in &record.disks {
+            let id = format!(
+                "{}/{}/{}",
+                i.site_id.as_deref().unwrap_or(""),
+                record.host,
+                d.device
+            );
+            let view = out.entry(id.clone()).or_insert_with(|| DiskView {
+                id,
+                site_id: i.site_id.clone(),
+                host: record.host.clone(),
+                mount: d.mount.clone(),
+                total_bytes: d.total_bytes,
+                used_bytes: d.used_bytes,
+                free_bytes: d.free_bytes,
+                used_percent: d.used_percent(),
+                free_inodes: d.free_inodes,
+                level: levels.level(d),
+                services: Vec::new(),
+                dirs: Vec::new(),
+            });
+            if !view.services.contains(&i.id) {
+                view.services.push(i.id.clone());
+            }
+            for dir in &d.dirs {
+                if !view.dirs.contains(dir) {
+                    view.dirs.push(dir.clone());
+                }
+            }
+        }
+    }
+    out.into_values().collect()
+}
+
+impl ServiceRegistry {
+    /// Every disk against the stored levels: a rise past warning or
+    /// critical told once as `system.storage_low`, a fall back below
+    /// warning once as `system.storage_recovered`.
+    pub async fn watch_storage(&self) -> anyhow::Result<Vec<DiskView>> {
+        use fcp_core::service_health::DiskLevel;
+        let levels = self.store.storage_levels().await?;
+        let instances = self.store.list_service_instances().await?;
+        let mut disks = disks_of(&instances);
+        for d in &mut disks {
+            let usage = fcp_core::service_health::DiskUsage {
+                mount: d.mount.clone(),
+                device: 0,
+                total_bytes: d.total_bytes,
+                used_bytes: d.used_bytes,
+                free_bytes: d.free_bytes,
+                free_inodes: d.free_inodes,
+                dirs: Vec::new(),
+            };
+            d.level = levels.level(&usage);
+            let told = self
+                .store
+                .storage_noticed(&d.id)
+                .await?
+                .unwrap_or(DiskLevel::Ok);
+            if d.level == told {
+                continue;
+            }
+            let service_id = d.services.first().cloned().unwrap_or_default();
+            if d.level > told {
+                warn!(disk = %d.id, mount = ?d.mount, level = ?d.level, used = d.used_percent, "Storage: a disk is filling");
+                let _ = self
+                    .events
+                    .publish(PlatformEvent::System(SystemEvent::StorageLow {
+                        service_id,
+                        host: d.host.clone(),
+                        site_id: d.site_id.clone(),
+                        mount: d.mount.clone(),
+                        level: if d.level == DiskLevel::Critical {
+                            "critical"
+                        } else {
+                            "warning"
+                        }
+                        .to_string(),
+                        used_percent: d.used_percent,
+                        free_bytes: d.free_bytes,
+                        timestamp: SystemTime::now(),
+                    }))
+                    .await;
+            } else if d.level == DiskLevel::Ok {
+                info!(disk = %d.id, "Storage: a disk is back below the warning level");
+                let _ = self
+                    .events
+                    .publish(PlatformEvent::System(SystemEvent::StorageRecovered {
+                        service_id,
+                        host: d.host.clone(),
+                        site_id: d.site_id.clone(),
+                        mount: d.mount.clone(),
+                        used_percent: d.used_percent,
+                        free_bytes: d.free_bytes,
+                        timestamp: SystemTime::now(),
+                    }))
+                    .await;
+            }
+            self.store.note_storage(&d.id, d.level).await?;
+        }
+        Ok(disks)
+    }
+
+    /// The database's size and largest tables, kept 90 days (T2).
+    pub async fn sample_database(&self) -> anyhow::Result<()> {
+        let Some(sample) = self.store.database_size(LARGEST_TABLES).await? else {
+            return Ok(());
+        };
+        let keep = sample.at.saturating_sub(90 * 86_400);
+        self.store.record_database_size(&sample, keep).await
+    }
+
+    /// Watch the disks once a minute.
+    pub fn spawn_storage_watch(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            let mut sampled = SystemTime::UNIX_EPOCH;
+            loop {
+                tick.tick().await;
+                if let Err(e) = self.watch_storage().await {
+                    warn!(error = %e, "Storage: the disks were not watched this round");
+                }
+                // The database, hourly (T2).
+                if sampled.elapsed().unwrap_or_default() >= Duration::from_secs(3600) {
+                    match self.sample_database().await {
+                        Ok(()) => sampled = SystemTime::now(),
+                        Err(e) => warn!(error = %e, "Storage: the database was not sampled"),
+                    }
+                }
+            }
+        })
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/disks",
+    tag = "storage",
+    operation_id = "storage_disks",
+    params(PageQuery),
+    responses(
+        (status = 200, description = "Every node's and site's disks, by host and filesystem", body = Page<DiskView>),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn storage_disks(
+    Extension(state): Extension<ServicesApiState>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Page<DiskView>>, ApiError> {
+    let registry = registry(&state)?;
+    let levels = registry
+        .store
+        .storage_levels()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let instances = registry
+        .store
+        .list_service_instances()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let disks: Vec<DiskView> = disks_of(&instances)
+        .into_iter()
+        .map(|mut d| {
+            d.level = levels.level(&fcp_core::service_health::DiskUsage {
+                mount: None,
+                device: 0,
+                total_bytes: d.total_bytes,
+                used_bytes: d.used_bytes,
+                free_bytes: d.free_bytes,
+                free_inodes: None,
+                dirs: Vec::new(),
+            });
+            d
+        })
+        .collect();
+    Ok(Json(fcp_api_core::page::paginate(
+        disks,
+        &page,
+        Order::Ascending,
+        |d| d.id.clone(),
+    )?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/levels",
+    tag = "storage",
+    operation_id = "storage_get_levels",
+    responses(
+        (status = 200, description = "When a disk is a warning and when critical", body = fcp_core::service_health::StorageLevels),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn get_storage_levels(
+    Extension(state): Extension<ServicesApiState>,
+) -> Result<Json<fcp_core::service_health::StorageLevels>, ApiError> {
+    registry(&state)?
+        .store
+        .storage_levels()
+        .await
+        .map(Json)
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/storage/levels",
+    tag = "storage",
+    operation_id = "storage_put_levels",
+    request_body = fcp_core::service_health::StorageLevels,
+    responses(
+        (status = 200, description = "Kept", body = fcp_core::service_health::StorageLevels),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn put_storage_levels(
+    Extension(state): Extension<ServicesApiState>,
+    Json(levels): Json<fcp_core::service_health::StorageLevels>,
+) -> Result<Json<fcp_core::service_health::StorageLevels>, ApiError> {
+    levels.validate().map_err(ApiError::BadRequest)?;
+    registry(&state)?
+        .store
+        .put_storage_levels(&levels)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(Json(levels))
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use fcp_core::service_health::{DiskLevel, DiskUsage};
+    use std::sync::Mutex;
+
+    /// Instances and notices in memory.
+    #[derive(Default)]
+    struct Mem {
+        instances: Mutex<Vec<ServiceInstance>>,
+        notices: Mutex<HashMap<String, DiskLevel>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ServiceInstanceStore for Mem {
+        async fn list_service_instances(&self) -> anyhow::Result<Vec<ServiceInstance>> {
+            Ok(self.instances.lock().unwrap().clone())
+        }
+        async fn put_service_instance(&self, i: &ServiceInstance) -> anyhow::Result<()> {
+            let mut all = self.instances.lock().unwrap();
+            all.retain(|x| x.id != i.id);
+            all.push(i.clone());
+            Ok(())
+        }
+        async fn delete_service_instance(&self, _: Option<&str>, _: &str) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+        async fn forget_service_instances_down_before(&self, _: SystemTime) -> anyhow::Result<u64> {
+            Ok(0)
+        }
+        async fn storage_noticed(&self, disk: &str) -> anyhow::Result<Option<DiskLevel>> {
+            Ok(self.notices.lock().unwrap().get(disk).copied())
+        }
+        async fn note_storage(&self, disk: &str, level: DiskLevel) -> anyhow::Result<()> {
+            self.notices.lock().unwrap().insert(disk.to_string(), level);
+            Ok(())
+        }
+    }
+
+    /// What was published.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl EventPublisher for Told {
+        async fn publish(&self, event: PlatformEvent) -> anyhow::Result<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(event.event_type_name().to_string());
+            Ok(())
+        }
+    }
+
+    fn with_disk(store: &Mem, id: &str, used_gb: u64, free_gb: u64) {
+        let g = 1024 * 1024 * 1024;
+        let record = ServiceRecord {
+            id: id.into(),
+            kind: "call_manager".into(),
+            host: "docker-01".into(),
+            version: "1".into(),
+            started_at: 0,
+            region: None,
+            member: false,
+            http_address: None,
+            sip_address: None,
+            public_url: None,
+            state: ServiceState::Serving,
+            checks: vec![],
+            load: BTreeMap::new(),
+            disks: vec![DiskUsage {
+                mount: Some("/app/data".into()),
+                device: 2049,
+                total_bytes: (used_gb + free_gb) * g,
+                used_bytes: used_gb * g,
+                free_bytes: free_gb * g,
+                free_inodes: None,
+                dirs: vec!["recording_dir=/app/data/recordings".into()],
+            }],
+            beat_at: 0,
+        };
+        let now = SystemTime::now();
+        let i = ServiceInstance {
+            id: id.into(),
+            site_id: None,
+            kind: "call_manager".into(),
+            host: "docker-01".into(),
+            version: "1".into(),
+            first_seen: now,
+            last_seen: now,
+            up: true,
+            down_since: None,
+            stopped: false,
+            last: serde_json::to_value(&record).unwrap(),
+        };
+        let mut all = store.instances.lock().unwrap();
+        all.retain(|x| x.id != id);
+        all.push(i);
+    }
+
+    #[tokio::test]
+    async fn a_filling_disk_is_told_once_per_rise_and_once_when_it_recovers() {
+        let store = Arc::new(Mem::default());
+        let told = Arc::new(Told::default());
+        let registry = ServiceRegistry::new(
+            Arc::clone(&store) as Arc<dyn ServiceInstanceStore>,
+            Arc::clone(&told) as Arc<dyn EventPublisher>,
+        );
+        // Two services on one disk: one disk.
+        with_disk(&store, "cm-1", 50, 450);
+        with_disk(&store, "vm-1", 50, 450);
+        let disks = registry.watch_storage().await.unwrap();
+        assert_eq!(disks.len(), 1, "{disks:?}");
+        assert_eq!(disks[0].services.len(), 2);
+        assert!(told.0.lock().unwrap().is_empty());
+
+        // 82 %: a warning, said once.
+        with_disk(&store, "cm-1", 410, 90);
+        with_disk(&store, "vm-1", 410, 90);
+        registry.watch_storage().await.unwrap();
+        registry.watch_storage().await.unwrap();
+        assert_eq!(*told.0.lock().unwrap(), vec!["system.storage_low"]);
+        // 95 %: critical, said again.
+        with_disk(&store, "cm-1", 475, 25);
+        with_disk(&store, "vm-1", 475, 25);
+        let disks = registry.watch_storage().await.unwrap();
+        assert_eq!(disks[0].level, DiskLevel::Critical);
+        assert_eq!(told.0.lock().unwrap().len(), 2);
+        // Space freed: recovered, once.
+        with_disk(&store, "cm-1", 50, 450);
+        with_disk(&store, "vm-1", 50, 450);
+        registry.watch_storage().await.unwrap();
+        registry.watch_storage().await.unwrap();
+        assert_eq!(
+            *told.0.lock().unwrap(),
+            vec![
+                "system.storage_low",
+                "system.storage_low",
+                "system.storage_recovered"
+            ]
+        );
+    }
+}
+
+/// Tables listed with the database's size.
+const LARGEST_TABLES: usize = 20;
+
+/// The database now, and how it has grown (T2).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DatabaseView {
+    /// When measured, RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+    pub tables: Vec<fcp_core::service_health::TableSize>,
+    /// Hourly samples over the last 90 days, oldest first.
+    pub samples: Vec<DatabaseSample>,
+    /// Bytes a day, over the samples of the last week; none without two.
+    pub growth_bytes_per_day: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DatabaseSample {
+    /// RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/database",
+    tag = "storage",
+    operation_id = "storage_database",
+    responses(
+        (status = 200, description = "The database's size, largest tables and growth", body = DatabaseView),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn storage_database(
+    Extension(state): Extension<ServicesApiState>,
+) -> Result<Json<DatabaseView>, ApiError> {
+    let registry = registry(&state)?;
+    let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
+    let now = registry
+        .store
+        .database_size(LARGEST_TABLES)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ApiError::ServiceUnavailable("This store cannot tell its size".into()))?;
+    let samples = registry
+        .store
+        .database_sizes_since(now.at.saturating_sub(90 * 86_400))
+        .await
+        .map_err(internal)?;
+    let week: Vec<&(u64, u64)> = samples
+        .iter()
+        .filter(|(at, _)| *at + 7 * 86_400 >= now.at)
+        .collect();
+    let growth_bytes_per_day = match (week.first(), week.last()) {
+        (Some((a, sa)), Some((b, sb))) if b > a => {
+            Some(((*sb as i128 - *sa as i128) * 86_400 / (*b - *a) as i128) as i64)
+        }
+        _ => None,
+    };
+    Ok(Json(DatabaseView {
+        at: fcp_api_core::time::format_system_time(at(now.at)),
+        size_bytes: now.size_bytes,
+        tables: now.tables,
+        samples: samples
+            .into_iter()
+            .map(|(t, size)| DatabaseSample {
+                at: fcp_api_core::time::format_system_time(at(t)),
+                size_bytes: size,
+            })
+            .collect(),
+        growth_bytes_per_day,
+    }))
+}
+
+/// A site's database, as its link last said (T5).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SiteDatabaseView {
+    pub site_id: String,
+    pub site_name: String,
+    pub tenant_id: String,
+    /// When the site measured it, RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+    pub tables: Vec<fcp_core::service_health::TableSize>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/sites",
+    tag = "storage",
+    operation_id = "storage_sites",
+    params(PageQuery),
+    responses(
+        (status = 200, description = "Each site's database, as its link last said", body = Page<SiteDatabaseView>),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn storage_sites(
+    Extension(state): Extension<ServicesApiState>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Page<SiteDatabaseView>>, ApiError> {
+    use fcp_core::SiteStore;
+    let sites = state
+        .storage
+        .list_all_sites()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to read sites: {e}")))?;
+    let list: Vec<SiteDatabaseView> = sites
+        .into_iter()
+        .filter_map(|s| {
+            let db = s.last_heartbeat.as_ref()?.storage.clone()?;
+            Some(SiteDatabaseView {
+                site_id: s.id.to_string(),
+                site_name: s.name.clone(),
+                tenant_id: s.tenant_id.to_string(),
+                at: fcp_api_core::time::format_system_time(at(db.at)),
+                size_bytes: db.size_bytes,
+                tables: db.tables,
+            })
+        })
+        .collect();
+    Ok(Json(fcp_api_core::page::paginate(
+        list,
+        &page,
+        Order::Ascending,
+        |v| v.site_id.clone(),
+    )?))
 }

@@ -89,6 +89,14 @@ pub enum TargetView {
 pub struct ScheduleView {
     /// A daily backup at `HH:MM`, UTC; unset, none is scheduled.
     pub time_of_day: Option<String>,
+    /// A cron expression, five fields (`min hour dom month dow`) in UTC,
+    /// run in place of `time_of_day` when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    /// When the next scheduled backup is due (RFC 3339); unset when none
+    /// is scheduled. Ignored in a request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, utoipa::ToSchema)]
@@ -220,6 +228,10 @@ fn view(d: &BackupDestination, watch: &Watch) -> DestinationView {
         has_password: d.password.as_deref().is_some_and(|p| !p.is_empty()),
         schedule: ScheduleView {
             time_of_day: d.schedule.daily_at.clone(),
+            cron: d.schedule.cron.clone(),
+            next_at: fcp_core::backup::schedule_next(&d.schedule, SystemTime::now())
+                .filter(|_| d.enabled)
+                .map(crate::time::format_system_time),
         },
         keep: RetentionView {
             daily: d.keep.daily,
@@ -487,14 +499,24 @@ fn destination_from(
             BackupTarget::Rclone { remote, config }
         }
     };
-    let daily_at = req
+    let (time_of_day, cron) = req
         .schedule
-        .and_then(|s| s.time_of_day)
-        .map(|d| d.trim().to_string())
-        .filter(|d| !d.is_empty());
+        .map(|s| (s.time_of_day, s.cron))
+        .unwrap_or_default();
+    let trimmed = |v: Option<String>| v.map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+    let daily_at = trimmed(time_of_day);
     if let Some(d) = &daily_at {
         if chrono::NaiveTime::parse_from_str(d, "%H:%M").is_err() {
             return Err(ApiError::BadRequest("time_of_day is HH:MM (UTC)".into()));
+        }
+    }
+    let cron = trimmed(cron);
+    if let Some(c) = &cron {
+        fcp_core::backup::parse_cron(c).map_err(ApiError::BadRequest)?;
+        if fcp_core::backup::cron_next(c, SystemTime::now()).is_none() {
+            return Err(ApiError::BadRequest(format!(
+                "the cron expression {c:?} names no time to come"
+            )));
         }
     }
     let keep = req
@@ -539,10 +561,7 @@ fn destination_from(
             name,
             target,
             password: Some(password),
-            schedule: BackupSchedule {
-                daily_at,
-                cron: None,
-            },
+            schedule: BackupSchedule { daily_at, cron },
             keep,
             include_key: req.include_key,
             enabled: req.enabled,
@@ -1516,6 +1535,10 @@ pub async fn restore_volume_files(
 pub struct TenantBackups {
     /// When the platform backs up each day, `HH:MM` UTC.
     pub times_of_day: Vec<String>,
+    /// When the next scheduled backup of any destination is due (RFC 3339),
+    /// whether by a daily time or a cron expression; unset with none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_backup_at: Option<String>,
     /// When the last good backup finished, RFC 3339.
     pub last_good_backup_at: Option<String>,
     /// Whether lost files can be put back here now.
@@ -1547,11 +1570,18 @@ pub async fn tenant_status(
     let dests = store.list_backup_destinations().await.map_err(internal)?;
     let mut times_of_day: Vec<String> = dests
         .iter()
-        .filter(|d| d.enabled)
+        .filter(|d| d.enabled && d.schedule.cron.is_none())
         .filter_map(|d| d.schedule.daily_at.clone())
         .collect();
     times_of_day.sort();
     times_of_day.dedup();
+    let now = SystemTime::now();
+    let next_backup_at = dests
+        .iter()
+        .filter(|d| d.enabled)
+        .filter_map(|d| fcp_core::backup::schedule_next(&d.schedule, now))
+        .min()
+        .map(crate::time::format_system_time);
     let runs = store.list_backup_runs(None, 200).await.map_err(internal)?;
     let last = runs
         .iter()
@@ -1560,6 +1590,7 @@ pub async fn tenant_status(
         .max();
     Ok(Json(TenantBackups {
         times_of_day,
+        next_backup_at,
         last_good_backup_at: last.map(crate::time::format_system_time),
         restores_available: capabilities_of(&state).await.file_restores,
     }))

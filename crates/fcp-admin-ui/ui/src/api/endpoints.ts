@@ -2,6 +2,8 @@ import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
   DialPlansView, TenantDialPlanView, LocationDialPlanView, DialPlanPreview,
+  DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
+  SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -1626,4 +1628,40 @@ export const dialPlan = {
     if (fromLocation) q.set('from_location', fromLocation)
     return apiClient.get<DialPlanPreview>(`/dial-plan/preview?${q}`)
   },
+}
+
+// Storage (docs/STORAGE_MONITORING.md): every node's disks, the database,
+// each tenant's usage by kind, and a tenant's own.
+export const storage = {
+  disks: () => apiClient.getAll<DiskView>('/system/storage/disks'),
+  levels: () => apiClient.get<StorageLevels>('/system/storage/levels'),
+  putLevels: (body: StorageLevels) => apiClient.put<StorageLevels>('/system/storage/levels', body),
+  database: () => apiClient.get<DatabaseView>('/system/storage/database'),
+  tenants: () => apiClient.getAll<TenantStorageView>('/system/storage/tenants'),
+  sites: () => apiClient.getAll<SiteDatabaseView>('/system/storage/sites'),
+  own: () => apiClient.get<OwnStorageView>('/storage'),
+}
+
+// Sign-in security (docs/SIGN_IN_SECURITY.md): the platform's limits, the SIP
+// sources blocked across the cluster, their history, allow/deny rules, and
+// locked web accounts.
+export const signInSecurity = {
+  get: () => apiClient.get<SignInSecuritySettings>('/system/sign-in-security'),
+  put: (body: SignInSecuritySettings) => apiClient.put<SignInSecuritySettings>('/system/sign-in-security', body),
+  blocked: () => apiClient.getAll<SipBlockView>('/system/sign-in-security/blocked'),
+  unblock: (source: string) =>
+    apiClient.delete<void>(`/system/sign-in-security/blocked/${encodeURIComponent(source)}`),
+  history: (source?: string, cursor?: string) => {
+    const q = new URLSearchParams({ limit: '50' })
+    if (source) q.set('source', source)
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<SipBlockView>(`/system/sign-in-security/history?${q}`)
+  },
+  rules: () => apiClient.getAll<SourceRuleView>('/system/sign-in-security/rules'),
+  createRule: (body: SourceRuleRequest) => apiClient.post<SourceRuleView>('/system/sign-in-security/rules', body),
+  removeRule: (id: string) => apiClient.delete<void>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`),
+  lockedAccounts: () => apiClient.getAll<LockedAccount>('/system/sign-in-security/locked-accounts'),
+  /** Unlock a locked account in its own tenant. */
+  unlock: (tenantId: string, username: string) =>
+    apiClient.post<unknown>(`/users/${encodeURIComponent(username)}/unlock`, undefined, tenantHeader(tenantId)),
 }

@@ -327,6 +327,7 @@ impl BackupStore for PostgresStorage {
             Option<String>,
             bool,
             bool,
+            Option<String>,
             DateTime<Utc>,
             Option<DateTime<Utc>>,
             Option<String>,
@@ -335,7 +336,7 @@ impl BackupStore for PostgresStorage {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT d.id, d.name, d.target->>'type', d.enabled,
                     (COALESCE(d.schedule->>'daily_at', '') <> '' OR COALESCE(d.schedule->>'cron', '') <> ''),
-                    d.created_at,
+                    NULLIF(d.schedule->>'cron', ''), d.created_at,
                     (SELECT max(r.finished_at) FROM backup_runs r
                       WHERE r.destination_id = d.id AND r.kind = 'backup' AND r.state = 'succeeded'),
                     last.state, last.requested_at
@@ -354,7 +355,7 @@ impl BackupStore for PostgresStorage {
         Ok(rows
             .into_iter()
             .map(
-                |(id, name, kind, enabled, scheduled, created, success, state, at)| {
+                |(id, name, kind, enabled, scheduled, cron, created, success, state, at)| {
                     fcp_core::backup::BackupStatus {
                         destination_id: format!("bkd-{id}"),
                         name,
@@ -363,6 +364,7 @@ impl BackupStore for PostgresStorage {
                         scheduled,
                         overdue: fcp_core::backup::overdue_from(
                             enabled && scheduled,
+                            cron.as_deref(),
                             created.into(),
                             success.map(Into::into),
                             now,

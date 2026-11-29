@@ -909,6 +909,57 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A disk a service writes to rose past a storage level
+    /// (`docs/STORAGE_MONITORING.md` T1): said once per rise.
+    StorageLow {
+        /// The service that reported it, and where it runs.
+        service_id: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        #[serde(default)]
+        mount: Option<String>,
+        /// `warning` or `critical`.
+        level: String,
+        used_percent: u64,
+        free_bytes: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A disk fell back below the warning level.
+    StorageRecovered {
+        service_id: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        #[serde(default)]
+        mount: Option<String>,
+        used_percent: u64,
+        free_bytes: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A SIP source was blocked for failing authentication too often
+    /// (`docs/SIGN_IN_SECURITY.md`): said once per block, by the admin
+    /// that recorded it.
+    SipSourceBlocked {
+        source: String,
+        /// The node that blocked it (its service id).
+        node: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        failures: u32,
+        /// The distinct usernames tried, most recent last.
+        #[serde(default)]
+        usernames: Vec<String>,
+        /// When the block ends, RFC 3339.
+        until: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A service stopped saying it is there (`docs/SERVICES.md` §2). Said
     /// once, by the admin, when its beacon expired; never while Redis
     /// itself cannot be read.
@@ -2272,6 +2323,9 @@ impl PlatformEvent {
         "system.backup_completed",
         "system.backup_failed",
         "system.backup_overdue",
+        "system.storage_low",
+        "system.storage_recovered",
+        "system.sip_source_blocked",
         "device.firmware_behind",
         "device.push_failed",
         "user.created",
@@ -2450,6 +2504,9 @@ impl PlatformEvent {
                 SystemEvent::BackupCompleted { .. } => "system.backup_completed",
                 SystemEvent::BackupFailed { .. } => "system.backup_failed",
                 SystemEvent::BackupOverdue { .. } => "system.backup_overdue",
+                SystemEvent::StorageLow { .. } => "system.storage_low",
+                SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
+                SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
             },
@@ -2734,7 +2791,10 @@ impl PlatformEvent {
                 | SystemEvent::ServiceDown { .. }
                 | SystemEvent::BackupCompleted { .. }
                 | SystemEvent::BackupFailed { .. }
-                | SystemEvent::BackupOverdue { .. } => None,
+                | SystemEvent::BackupOverdue { .. }
+                | SystemEvent::StorageLow { .. }
+                | SystemEvent::StorageRecovered { .. }
+                | SystemEvent::SipSourceBlocked { .. } => None,
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
@@ -3009,6 +3069,9 @@ impl SystemEvent {
             | SystemEvent::BackupCompleted { timestamp, .. }
             | SystemEvent::BackupFailed { timestamp, .. }
             | SystemEvent::BackupOverdue { timestamp, .. }
+            | SystemEvent::StorageLow { timestamp, .. }
+            | SystemEvent::StorageRecovered { timestamp, .. }
+            | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
             | SystemEvent::DevicePushFailed { timestamp, .. } => *timestamp,
         }
