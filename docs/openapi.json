@@ -25216,6 +25216,123 @@
         }
       }
     },
+    "/api/v1/system/storage/disks": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_disks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every node's and site's disks, by host and filesystem",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DiskView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage/levels": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_get_levels",
+        "responses": {
+          "200": {
+            "description": "When a disk is a warning and when critical",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageLevels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_put_levels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageLevels"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageLevels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -32120,6 +32237,152 @@
           }
         }
       },
+      "DiskLevel": {
+        "type": "string",
+        "description": "How full a disk is against the levels.",
+        "enum": [
+          "ok",
+          "warning",
+          "critical"
+        ]
+      },
+      "DiskUsage": {
+        "type": "object",
+        "description": "One filesystem a service writes to, as it measured it.",
+        "required": [
+          "device",
+          "total_bytes",
+          "used_bytes",
+          "free_bytes"
+        ],
+        "properties": {
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is mounted, when the node could tell."
+          },
+          "device": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The filesystem's device number on its host, to group by.",
+            "minimum": 0
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What an unprivileged writer may still use.",
+            "minimum": 0
+          },
+          "free_inodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The directories on it, as `key=path` (`recording_dir=/app/data/recordings`)."
+          }
+        }
+      },
+      "DiskView": {
+        "type": "object",
+        "description": "One filesystem on one host, with every service that writes to it.",
+        "required": [
+          "id",
+          "host",
+          "total_bytes",
+          "used_bytes",
+          "free_bytes",
+          "used_percent",
+          "level",
+          "services",
+          "dirs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`<site>/<host>/<device>`."
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_inodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "level": {
+            "$ref": "#/components/schemas/DiskLevel"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The services writing to it, by id."
+          },
+          "dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Their directories on it, `key=path`."
+          }
+        }
+      },
       "DownloadRequest": {
         "type": "object",
         "description": "What a download needs when the snapshot holds no master key and this\nsystem's is another: the key file downloaded from this page, and its\npassphrase.",
@@ -38018,6 +38281,115 @@
           }
         }
       },
+      "Page_DiskView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One filesystem on one host, with every service that writes to it.",
+              "required": [
+                "id",
+                "host",
+                "total_bytes",
+                "used_bytes",
+                "free_bytes",
+                "used_percent",
+                "level",
+                "services",
+                "dirs"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`<site>/<host>/<device>`."
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "host": {
+                  "type": "string"
+                },
+                "mount": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "total_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "used_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "free_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "used_percent": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "free_inodes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "level": {
+                  "$ref": "#/components/schemas/DiskLevel"
+                },
+                "services": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The services writing to it, by id."
+                },
+                "dirs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Their directories on it, `key=path`."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_EmergencyCallResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -43075,7 +43447,8 @@
                 "last_seen",
                 "member",
                 "checks",
-                "load"
+                "load",
+                "disks"
               ],
               "properties": {
                 "id": {
@@ -43174,6 +43547,13 @@
                   "propertyNames": {
                     "type": "string"
                   }
+                },
+                "disks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DiskUsage"
+                  },
+                  "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
                 }
               }
             }
@@ -49222,7 +49602,8 @@
           "last_seen",
           "member",
           "checks",
-          "load"
+          "load",
+          "disks"
         ],
         "properties": {
           "id": {
@@ -49321,6 +49702,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskUsage"
+            },
+            "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
           }
         }
       },
@@ -50961,6 +51349,38 @@
           "busy",
           "dnd"
         ]
+      },
+      "StorageLevels": {
+        "type": "object",
+        "description": "When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`\n§2): either its used share or its free bytes past the line.",
+        "required": [
+          "warning_percent",
+          "warning_free_bytes",
+          "critical_percent",
+          "critical_free_bytes"
+        ],
+        "properties": {
+          "warning_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "warning_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "critical_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "critical_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "StreamLinkRequest": {
         "type": "object",
@@ -56426,6 +56846,8 @@
               "system.backup_completed",
               "system.backup_failed",
               "system.backup_overdue",
+              "system.storage_low",
+              "system.storage_recovered",
               "system.sip_source_blocked",
               "device.firmware_behind",
               "device.push_failed",

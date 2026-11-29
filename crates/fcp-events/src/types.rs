@@ -2506,10 +2506,6 @@ impl PlatformEvent {
                 SystemEvent::BackupOverdue { .. } => "system.backup_overdue",
                 SystemEvent::StorageLow { .. } => "system.storage_low",
                 SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
-        #[serde(with = "system_time_serde")]
-        timestamp: SystemTime,
-    },
-
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
