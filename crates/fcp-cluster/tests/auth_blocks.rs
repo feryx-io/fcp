@@ -36,6 +36,7 @@ impl Node {
             at,
             until: at + until_in,
             repeat: 0,
+            reason: Default::default(),
         });
     }
     fn refuses(&self, source: &str) -> bool {

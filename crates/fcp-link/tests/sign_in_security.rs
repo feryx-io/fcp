@@ -86,6 +86,7 @@ async fn limits_and_rules_go_down_and_blocks_come_up() {
         at: now,
         until: now + 1800,
         repeat: 0,
+        reason: Default::default(),
     };
     assert!(site
         .record_block("1700000000000-0", &block, None)

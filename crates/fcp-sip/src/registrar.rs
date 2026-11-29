@@ -1328,6 +1328,7 @@ impl FcpRegistrar {
                 if !has_auth {
                     // No auth header - send challenge (not a failure, just initial challenge)
                     debug!("No Authorization header, sending 401 challenge");
+                    authenticator.note_challenged(request, source_address.map(|a| a.ip()));
                     return match authenticator.challenge(request) {
                         Ok(response) => response,
                         Err(e) => {

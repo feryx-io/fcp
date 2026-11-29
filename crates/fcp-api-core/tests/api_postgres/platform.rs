@@ -1562,7 +1562,8 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         "sip": { "enabled": true, "max_failures": 8, "window_secs": 120,
                  "block_secs": 3600, "cluster_wide": true,
                  "repeat_window_secs": 43200, "escalate": false,
-                 "deny_after_blocks": 4, "deny_secs": 86400 },
+                 "deny_after_blocks": 4, "deny_secs": 86400,
+                 "max_unanswered": 50, "unanswered_window_secs": 300 },
         "web": { "max_failed_attempts": 2, "lockout_secs": 600 },
     });
     let put = app
@@ -1696,6 +1697,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
             at: now - 10 + n as u64,
             until: now + 3600,
             repeat: 0,
+            reason: Default::default(),
         };
         assert!(store
             .record_block(&format!("{}-0", 1000 + n), &record, None)
@@ -1779,6 +1781,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
             at: now - 3000 + 1000 * repeat as u64,
             until: now + 900,
             repeat,
+            reason: fcp_core::sign_in_security::BlockReason::Unanswered,
         };
         assert!(store
             .record_block(&format!("{}-0", 2000 + repeat), &record, None)
@@ -1809,6 +1812,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         )
         .await;
     assert_eq!(theirs.json[0]["repeat"], 3, "{}", theirs.text);
+    assert_eq!(theirs.json[0]["reason"], "unanswered", "{}", theirs.text);
     assert_eq!(theirs.json[0]["rule"]["action"], "deny", "{}", theirs.text);
     assert_eq!(theirs.json[0]["rule"]["id"], format!("siprule-{}", rule.id));
     // A block lifted by hand starts the count again.
@@ -1822,6 +1826,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
             at: now + n,
             until: now + 900,
             repeat: 1 + n as u32,
+            reason: Default::default(),
         };
         store
             .record_block(&format!("{}-0", 3000 + n), &record, None)
@@ -1843,6 +1848,7 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         at: now,
         until: now + 900,
         repeat: 5,
+        reason: Default::default(),
     };
     assert!(deny(store, &never, &record).await.unwrap().is_none());
 

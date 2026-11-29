@@ -59,6 +59,8 @@ page lists who is locked.
 | `sip.escalate` | on | each repeat within the window doubles the block, up to a day |
 | `sip.deny_after_blocks` | 3 | blocks within the window that earn a deny rule; 0 never, else 2–100 |
 | `sip.deny_secs` | 604 800 | how long that rule lasts, 1 h–90 days |
+| `sip.max_unanswered` | 30 | challenges a source never answers that block it; 0 off (§2.2) |
+| `sip.unanswered_window_secs` | 600 | counted over, 1–60 min |
 | `web.max_failed_attempts` | 5 | |
 | `web.lockout_secs` | 1800 | |
 
@@ -165,6 +167,32 @@ coming back is denied.
   naming the node and usernames, to be widened to a network or changed to allow
   before it is added. A row whose source a rule names shows **Denied** or
   **Allowed** instead (`BlockView.rule`).
+
+### 2.2 Sources that never answer (v0.25.701)
+
+Only wrong credentials on a nonce this node issued were counted, so a scanner
+that sends INVITEs with no credentials, and never answers the 401, was never
+blocked: on D8 one address sent 828 in three hours, about five a minute, each
+challenged and dropped.
+
+- **What counts as unanswered:** a request challenged because it proves
+  nothing, either no credentials at all (an INVITE through
+  `Ha1Authenticator::authenticate_at`, a REGISTER or SUBSCRIBE through
+  `note_challenged`) or wrong ones on a nonce this node never issued.
+- **What clears it:** any sign-in from the address. A phone's first REGISTER or
+  INVITE is always challenged and answered within a second, so its count never
+  builds; an office behind one NAT address signs in all day.
+- **The block:** `max_unanswered` (30) within `unanswered_window_secs` (10
+  minutes) blocks the source the same way failures do: escalated, shared,
+  recorded and denied after repeats. It is recorded with `reason = unanswered`
+  (`sip_auth_blocks.reason`, migration 172), and the usernames are the From
+  users it gave. The page shows the count as "unanswered".
+- **The trade-off, agreed 2026-11-29:** unlike a wrong answer to our nonce, an
+  unanswered challenge proves nothing about who sent it. Someone forging UDP
+  packets from an office's address could get that office blocked. An allow
+  rule for the address prevents it, and TCP and TLS cannot be forged.
+- Sources exempt from the per-source rate (trunks, trusted edges, other nodes)
+  are never counted, as for failures.
 
 ## 3. The API
 

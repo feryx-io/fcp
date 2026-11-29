@@ -74,6 +74,10 @@ pub struct Ha1Authenticator<S: Ha1CredentialStore> {
     /// Where a counted failure goes: the process's blocks, or a test's
     /// list.
     on_failure: fn(IpAddr, Option<&str>, Option<&str>),
+    /// Where a challenge left unanswered goes, and a sign-in that clears
+    /// them (`crate::auth_block`, §2.2).
+    on_unanswered: fn(IpAddr, Option<&str>),
+    on_signed_in: fn(IpAddr),
 }
 
 impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
@@ -93,6 +97,8 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             nonces: NonceManager::new(nonce_ttl).with_max_request_age(nonce_ttl),
             check_uri: true,
             on_failure: crate::auth_block::note_failure,
+            on_unanswered: crate::auth_block::note_unanswered,
+            on_signed_in: crate::auth_block::note_signed_in,
         }
     }
 
@@ -244,6 +250,15 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             .await
     }
 
+    /// A request from `source` that is challenged without its credentials
+    /// being looked at (a REGISTER or SUBSCRIBE with none): counted as
+    /// unanswered until the source signs in (`crate::auth_block`, §2.2).
+    pub fn note_challenged(&self, request: &Request, source: Option<IpAddr>) {
+        if let Some(source) = source {
+            (self.on_unanswered)(source, from_user(request).as_deref());
+        }
+    }
+
     /// Wrong credentials from `source`: counted toward blocking it only
     /// when they answer a challenge this node issued and that is still
     /// live, which proves the source received it (`crate::auth_block`).
@@ -257,6 +272,10 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
         if let Some(source) = source {
             if self.nonces.verify(nonce) {
                 (self.on_failure)(source, Some(username), Some(realm));
+            } else {
+                // Not an answer to anything we sent: a challenge it has not
+                // answered.
+                (self.on_unanswered)(source, Some(username));
             }
         }
         AuthOutcome::Failed
@@ -273,6 +292,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             .get_smol("Authorization")
             .or_else(|| request.headers().get_smol("Proxy-Authorization"))
         else {
+            self.note_challenged(request, source);
             return AuthOutcome::Failed;
         };
 
@@ -377,6 +397,9 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
                     "A digest signed for another Request-URI: accepted, digest_uri_check is off"
                 );
             }
+            if let Some(source) = source {
+                (self.on_signed_in)(source);
+            }
             AuthOutcome::Authenticated {
                 username: username.to_string(),
             }
@@ -400,6 +423,19 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
             .map(char::from)
             .collect()
     }
+}
+
+/// The user part of a request's From, the name a scanner tried.
+fn from_user(request: &Request) -> Option<String> {
+    let from = request.headers().get("From")?;
+    let start = from
+        .find("sip:")
+        .map(|i| i + 4)
+        .or_else(|| from.find("sips:").map(|i| i + 5))?;
+    let rest = &from[start..];
+    let end = rest.find('@')?;
+    let user = &rest[..end];
+    (!user.is_empty()).then(|| user.to_string())
 }
 
 /// Whether the `uri` a digest was computed over names the request's
@@ -822,6 +858,83 @@ mod tests {
             );
         }
         assert_eq!(counted(scanner), 2);
+    }
+
+    /// A request that proves nothing is a challenge left unanswered until
+    /// its source signs in (§2.2): no credentials, or a nonce from
+    /// nowhere; a sign-in clears the source.
+    #[tokio::test]
+    async fn challenges_that_prove_nothing_count_as_unanswered_until_a_sign_in() {
+        static SEEN: std::sync::Mutex<Vec<(IpAddr, Option<String>, bool)>> =
+            std::sync::Mutex::new(Vec::new());
+        fn unanswered(ip: IpAddr, user: Option<&str>) {
+            SEEN.lock()
+                .unwrap()
+                .push((ip, user.map(str::to_string), false));
+        }
+        fn signed_in(ip: IpAddr) {
+            SEEN.lock().unwrap().push((ip, None, true));
+        }
+        let seen = |ip: IpAddr| -> Vec<(Option<String>, bool)> {
+            SEEN.lock()
+                .unwrap()
+                .iter()
+                .filter(|(i, ..)| *i == ip)
+                .map(|(_, u, s)| (u.clone(), *s))
+                .collect()
+        };
+        let mut auth = authenticator();
+        auth.on_unanswered = unanswered;
+        auth.on_signed_in = signed_in;
+        auth.on_failure = |_, _, _| {};
+
+        let probe = sip_parse::parse_request(&bytes::Bytes::from_static(
+            b"INVITE sip:0097250@fcp.local SIP/2.0\r\n\
+              Via: SIP/2.0/UDP 10.0.0.9:5060;branch=z9hG4bK1\r\n\
+              From: \"100\" <sip:100@fcp.local>;tag=1\r\n\
+              To: <sip:0097250@fcp.local>\r\n\
+              Call-ID: probe@10.0.0.9\r\n\
+              CSeq: 1 INVITE\r\n\
+              Content-Length: 0\r\n\r\n",
+        ))
+        .unwrap();
+        let scanner: IpAddr = "192.0.2.71".parse().unwrap();
+        assert_eq!(
+            auth.authenticate_at(&probe, Some(scanner)).await,
+            AuthOutcome::Failed
+        );
+        // Wrong credentials on a nonce from nowhere.
+        let mut wrong = Ha1Authenticator::new(
+            "fcp.local".to_string(),
+            OneUser {
+                username: "alice".to_string(),
+                ha1: ha1("alice", "fcp.local", "something-else"),
+            },
+        );
+        wrong.on_unanswered = unanswered;
+        wrong.on_signed_in = signed_in;
+        wrong.on_failure = |_, _, _| {};
+        let invented = register("invented", Some("00000001"), "sip:alice@10.0.0.9");
+        wrong.authenticate_at(&invented, Some(scanner)).await;
+        assert_eq!(
+            seen(scanner),
+            vec![(Some("100".into()), false), (Some("alice".into()), false)]
+        );
+
+        // A phone: challenged, then signs in.
+        let phone: IpAddr = "192.0.2.72".parse().unwrap();
+        auth.note_challenged(&invented, Some(phone));
+        let seed = register("unused", Some("00000001"), "sip:alice@10.0.0.9");
+        let fresh = issued_nonce(&auth, &seed);
+        let request = register(&fresh, Some("00000001"), "sip:alice@10.0.0.9");
+        assert!(matches!(
+            auth.authenticate_at(&request, Some(phone)).await,
+            AuthOutcome::Authenticated { .. }
+        ));
+        assert_eq!(
+            seen(phone),
+            vec![(Some("alice".into()), false), (None, true)]
+        );
     }
 
     #[tokio::test]

@@ -251,6 +251,9 @@ pub struct BlockView {
     /// Blocks of this source within the repeat window before this one; each
     /// doubled the block when escalating.
     pub repeat: u32,
+    /// Why it was blocked: wrong credentials, or challenges it never
+    /// answered (`failures` then counts those).
+    pub reason: fcp_core::sign_in_security::BlockReason,
     /// The allow or deny rule naming this source now, if there is one: a
     /// deny before an allow.
     pub rule: Option<RuleCover>,
@@ -309,6 +312,7 @@ fn view(b: fcp_core::sign_in_security::RecordedBlock, now: u64) -> BlockView {
         unblocked_at: b.unblocked_at.map(rfc3339),
         unblocked_by: b.unblocked_by,
         repeat: b.record.repeat,
+        reason: b.record.reason,
         rule: None,
     }
 }
@@ -364,6 +368,7 @@ pub async fn blocked(
                     unblocked_at: None,
                     unblocked_by: None,
                     repeat: 0,
+                    reason: Default::default(),
                     rule: None,
                 },
             });

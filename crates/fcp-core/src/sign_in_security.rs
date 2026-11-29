@@ -32,6 +32,14 @@ fn default_deny_after_blocks() -> u32 {
 fn default_deny_secs() -> u64 {
     604_800
 }
+fn default_max_unanswered() -> u32 {
+    30
+}
+fn default_unanswered_window_secs() -> u64 {
+    600
+}
+/// The shortest and longest window unanswered challenges are counted over.
+pub const UNANSWERED_WINDOW_SECS: std::ops::RangeInclusive<u64> = 60..=3600;
 
 /// How a node blocks a source that keeps failing SIP authentication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +67,14 @@ pub struct SipBlockSettings {
     /// How long an automatic deny rule lasts.
     #[serde(default = "default_deny_secs")]
     pub deny_secs: u64,
+    /// Challenges a source leaves unanswered within
+    /// `unanswered_window_secs` that block it (§2.2): requests with no
+    /// credentials, or with a nonce this node never issued, from a source
+    /// that has not signed in since. 0 is off.
+    #[serde(default = "default_max_unanswered")]
+    pub max_unanswered: u32,
+    #[serde(default = "default_unanswered_window_secs")]
+    pub unanswered_window_secs: u64,
 }
 
 impl Default for SipBlockSettings {
@@ -73,6 +89,8 @@ impl Default for SipBlockSettings {
             escalate: true,
             deny_after_blocks: default_deny_after_blocks(),
             deny_secs: default_deny_secs(),
+            max_unanswered: default_max_unanswered(),
+            unanswered_window_secs: default_unanswered_window_secs(),
         }
     }
 }
@@ -138,6 +156,16 @@ impl SipBlockSettings {
         if self.deny_after_blocks == 1 || self.deny_after_blocks > 100 {
             return Err("deny_after_blocks is 0 (never) or 2 to 100".into());
         }
+        if self.max_unanswered > 10_000 {
+            return Err("max_unanswered is 0 (off) to 10000".into());
+        }
+        if !UNANSWERED_WINDOW_SECS.contains(&self.unanswered_window_secs) {
+            return Err(format!(
+                "unanswered_window_secs is {} to {}",
+                UNANSWERED_WINDOW_SECS.start(),
+                UNANSWERED_WINDOW_SECS.end()
+            ));
+        }
         if !DENY_SECS.contains(&self.deny_secs) {
             return Err(format!(
                 "deny_secs is {} to {}",
@@ -178,6 +206,34 @@ impl SourceRule {
     }
 }
 
+/// Why a node blocked a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum BlockReason {
+    /// Wrong credentials, answering a challenge this node issued.
+    #[default]
+    WrongCredentials,
+    /// Challenges it never answered: a scanner probing without a password.
+    Unanswered,
+}
+
+impl BlockReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BlockReason::WrongCredentials => "wrong_credentials",
+            BlockReason::Unanswered => "unanswered",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "unanswered" => BlockReason::Unanswered,
+            _ => BlockReason::WrongCredentials,
+        }
+    }
+}
+
 /// A block one node made, as every node and the admin hear of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockRecord {
@@ -198,6 +254,8 @@ pub struct BlockRecord {
     /// window before this one (0 for a first block).
     #[serde(default)]
     pub repeat: u32,
+    #[serde(default)]
+    pub reason: BlockReason,
 }
 
 /// Unix seconds of `t` (the epoch for anything before it).

@@ -8524,6 +8524,11 @@ export interface components {
             resource_counts: components["schemas"]["ResourceCounts"];
             balance?: components["schemas"]["BalanceResponse"] | null;
         };
+        /**
+         * @description Why a node blocked a source.
+         * @enum {string}
+         */
+        BlockReason: "wrong_credentials" | "unanswered";
         /** @description A block, now or in the history. */
         BlockView: {
             /**
@@ -8555,6 +8560,11 @@ export interface components {
              *     doubled the block when escalating.
              */
             repeat: number;
+            /**
+             * @description Why it was blocked: wrong credentials, or challenges it never
+             *     answered (`failures` then counts those).
+             */
+            reason: components["schemas"]["BlockReason"];
             rule?: components["schemas"]["RuleCover"] | null;
         };
         /** @description An uploaded file. */
@@ -11872,6 +11882,11 @@ export interface components {
                  *     doubled the block when escalating.
                  */
                 repeat: number;
+                /**
+                 * @description Why it was blocked: wrong credentials, or challenges it never
+                 *     answered (`failures` then counts those).
+                 */
+                reason: components["schemas"]["BlockReason"];
                 rule?: components["schemas"]["RuleCover"] | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
@@ -16348,6 +16363,16 @@ export interface components {
              * @description How long an automatic deny rule lasts.
              */
             deny_secs?: number;
+            /**
+             * Format: int32
+             * @description Challenges a source leaves unanswered within
+             *     `unanswered_window_secs` that block it (§2.2): requests with no
+             *     credentials, or with a nonce this node never issued, from a source
+             *     that has not signed in since. 0 is off.
+             */
+            max_unanswered?: number;
+            /** Format: int64 */
+            unanswered_window_secs?: number;
         };
         /** @description Response for SIP trace messages for a call. */
         SipTraceListResponse: {

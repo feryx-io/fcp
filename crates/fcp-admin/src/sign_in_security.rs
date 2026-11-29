@@ -116,6 +116,7 @@ async fn record(
                 usernames: block.usernames.clone(),
                 until,
                 repeat: block.repeat,
+                reason: block.reason.as_str().to_string(),
                 timestamp: SystemTime::now(),
             }))
             .await;
@@ -124,6 +125,7 @@ async fn record(
             node = %block.node,
             failures = block.failures,
             repeat = block.repeat,
+            reason = block.reason.as_str(),
             "Sign-in security: a block recorded"
         );
         if state.managed_by.is_none()

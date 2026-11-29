@@ -37,6 +37,7 @@ from .balance_response import BalanceResponse
 from .balance_transaction_kind import BalanceTransactionKind
 from .balance_transaction_response import BalanceTransactionResponse
 from .billing_summary_response import BillingSummaryResponse
+from .block_reason import BlockReason
 from .block_view import BlockView
 from .brand_asset_response import BrandAssetResponse
 from .brand_colors import BrandColors
@@ -797,6 +798,7 @@ __all__ = (
     "BalanceTransactionKind",
     "BalanceTransactionResponse",
     "BillingSummaryResponse",
+    "BlockReason",
     "BlockView",
     "BrandAssetResponse",
     "BrandColors",

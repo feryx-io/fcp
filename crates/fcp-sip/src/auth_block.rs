@@ -33,7 +33,7 @@
 
 use dashmap::DashMap;
 use fcp_core::sign_in_security::{
-    unix, AuthBlockControl, BlockRecord, RuleAction, SipBlockSettings, SourceRule,
+    unix, AuthBlockControl, BlockReason, BlockRecord, RuleAction, SipBlockSettings, SourceRule,
 };
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -114,6 +114,8 @@ pub struct AuthBlock {
     strikes: DashMap<IpAddr, Strikes>,
     /// Failures in the current window, per source.
     failures: DashMap<IpAddr, Window>,
+    /// Challenges left unanswered in the current window, per source.
+    unanswered: DashMap<IpAddr, Window>,
     /// Blocked sources — this node's and, shared, every node's — and when
     /// each block ends.
     blocked: DashMap<IpAddr, Instant>,
@@ -136,6 +138,7 @@ impl AuthBlock {
             settings: RwLock::new(settings.clone()),
             strikes: DashMap::new(),
             failures: DashMap::new(),
+            unanswered: DashMap::new(),
             blocked: DashMap::new(),
             pending: Mutex::new(Vec::new()),
             rules: RwLock::new(Vec::new()),
@@ -222,6 +225,32 @@ impl AuthBlock {
         realm: Option<&str>,
         now: Instant,
     ) -> bool {
+        self.note(BlockReason::WrongCredentials, ip, username, realm, now)
+    }
+
+    /// Record a challenge `ip` was sent for a request that proved nothing:
+    /// no credentials, or a nonce this node never issued (§2.2). A source
+    /// that signs in has its count cleared ([`Self::note_signed_in`]), so
+    /// only one that never answers reaches `max_unanswered`; `true` when this
+    /// one blocked it.
+    pub fn note_unanswered(&self, ip: IpAddr, username: Option<&str>, now: Instant) -> bool {
+        self.note(BlockReason::Unanswered, ip, username, None, now)
+    }
+
+    /// `ip` proved a password: whatever it left unanswered was a phone's
+    /// first request, not a probe.
+    pub fn note_signed_in(&self, ip: IpAddr) {
+        self.unanswered.remove(&unmap(ip));
+    }
+
+    fn note(
+        &self,
+        reason: BlockReason,
+        ip: IpAddr,
+        username: Option<&str>,
+        realm: Option<&str>,
+        now: Instant,
+    ) -> bool {
         let ip = unmap(ip);
         if !self.enabled()
             || self.is_blocked(ip, now)
@@ -230,16 +259,32 @@ impl AuthBlock {
         {
             return false;
         }
-        let window = self.window();
-        if self.failures.len() >= MAX_TRACKED {
-            self.failures
-                .retain(|_, w| now.duration_since(w.since) < window);
-            if self.failures.len() >= MAX_TRACKED && !self.failures.contains_key(&ip) {
+        let (counts, window, max) = match reason {
+            BlockReason::WrongCredentials => (
+                &self.failures,
+                self.window(),
+                self.max_failures.load(Ordering::Relaxed),
+            ),
+            BlockReason::Unanswered => {
+                let s = self.settings.read().unwrap_or_else(|e| e.into_inner());
+                if s.max_unanswered == 0 {
+                    return false;
+                }
+                (
+                    &self.unanswered,
+                    Duration::from_secs(s.unanswered_window_secs.max(1)),
+                    s.max_unanswered,
+                )
+            }
+        };
+        if counts.len() >= MAX_TRACKED {
+            counts.retain(|_, w| now.duration_since(w.since) < window);
+            if counts.len() >= MAX_TRACKED && !counts.contains_key(&ip) {
                 return false;
             }
         }
         let (count, usernames, realm) = {
-            let mut entry = self.failures.entry(ip).or_insert_with(|| Window {
+            let mut entry = counts.entry(ip).or_insert_with(|| Window {
                 since: now,
                 count: 0,
                 usernames: Vec::new(),
@@ -267,7 +312,7 @@ impl AuthBlock {
             }
             (entry.count, entry.usernames.clone(), entry.realm.clone())
         };
-        if count < self.max_failures.load(Ordering::Relaxed) {
+        if count < max {
             return false;
         }
         // A source blocked before within the window is blocked for longer:
@@ -290,6 +335,7 @@ impl AuthBlock {
         );
         self.strike(ip, at, at + block.as_secs(), keep);
         self.failures.remove(&ip);
+        self.unanswered.remove(&ip);
         self.blocked.insert(ip, now + block);
         self.blocks_total.fetch_add(1, Ordering::Relaxed);
         {
@@ -306,17 +352,29 @@ impl AuthBlock {
                 at,
                 until: at + block.as_secs(),
                 repeat,
+                reason,
             });
         }
-        warn!(
-            source = %ip,
-            failures = count,
-            block_secs = block.as_secs(),
-            repeat,
-            usernames = ?usernames,
-            "Blocking a source: it failed SIP authentication too often; \
-             nothing from it is read until the block ends"
-        );
+        match reason {
+            BlockReason::WrongCredentials => warn!(
+                source = %ip,
+                failures = count,
+                block_secs = block.as_secs(),
+                repeat,
+                usernames = ?usernames,
+                "Blocking a source: it failed SIP authentication too often; \
+                 nothing from it is read until the block ends"
+            ),
+            BlockReason::Unanswered => warn!(
+                source = %ip,
+                unanswered = count,
+                block_secs = block.as_secs(),
+                repeat,
+                usernames = ?usernames,
+                "Blocking a source: it was challenged again and again and never \
+                 signed in; nothing from it is read until the block ends"
+            ),
+        }
         true
     }
 
@@ -427,6 +485,7 @@ impl AuthBlockControl for AuthBlock {
     fn unblock(&self, source: IpAddr) {
         let ip = unmap(source);
         self.failures.remove(&ip);
+        self.unanswered.remove(&ip);
         // Lifted by someone who trusts it: its next block starts over.
         self.strikes.remove(&ip);
         if self.blocked.remove(&ip).is_some() {
@@ -488,6 +547,21 @@ pub fn control() -> Option<Arc<dyn AuthBlockControl>> {
 pub fn note_failure(source: IpAddr, username: Option<&str>, realm: Option<&str>) {
     if let Some(guard) = installed() {
         guard.note_failure(source, username, realm, Instant::now());
+    }
+}
+
+/// Record a challenge `source` was sent for a request that proved nothing
+/// (§2.2), for `username` when the request named one.
+pub fn note_unanswered(source: IpAddr, username: Option<&str>) {
+    if let Some(guard) = installed() {
+        guard.note_unanswered(source, username, Instant::now());
+    }
+}
+
+/// `source` proved a password: its unanswered challenges are forgotten.
+pub fn note_signed_in(source: IpAddr) {
+    if let Some(guard) = installed() {
+        guard.note_signed_in(source);
     }
 }
 
@@ -626,6 +700,46 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(0, 100), (1, 200), (2, 400)]
         );
+    }
+
+    #[test]
+    fn a_source_that_never_answers_its_challenges_is_blocked() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_unanswered: 3,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        // A phone: challenged, signs in, challenged again — never blocked.
+        let phone = ip("203.0.113.30");
+        for n in 0..10u64 {
+            assert!(!guard.note_unanswered(phone, Some("alice"), t0 + Duration::from_secs(n)));
+            guard.note_signed_in(phone);
+        }
+        assert!(!guard.is_blocked(phone, t0 + Duration::from_secs(10)));
+        // A scanner probing without a password.
+        let scanner = ip("198.51.100.43");
+        assert!(!guard.note_unanswered(scanner, Some("100"), t0));
+        assert!(!guard.note_unanswered(scanner, Some("100"), t0));
+        assert!(guard.note_unanswered(scanner, Some("101"), t0));
+        assert!(guard.is_blocked(scanner, t0));
+        let made = guard.take_new_blocks();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].reason, BlockReason::Unanswered);
+        assert_eq!(made[0].failures, 3);
+        assert_eq!(made[0].usernames, vec!["100", "101"]);
+        // Spread wider than the window (ten minutes): never.
+        let slow = ip("198.51.100.44");
+        for n in 0..10u64 {
+            assert!(!guard.note_unanswered(slow, None, t0 + Duration::from_secs(400 * n)));
+        }
+        // Off.
+        let off = AuthBlock::new(&SipBlockSettings {
+            max_unanswered: 0,
+            ..SipBlockSettings::default()
+        });
+        for _ in 0..100 {
+            assert!(!off.note_unanswered(scanner, None, t0));
+        }
     }
 
     #[test]

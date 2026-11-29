@@ -85,6 +85,12 @@ function SettingsCard() {
             <Field id="sip-window" label="Within (seconds)" value={draft.sip.window_secs} onChange={(n) => sip({ window_secs: n })} hint="10 to 3600" />
             <Field id="sip-block" label="Blocked for (seconds)" value={draft.sip.block_secs} onChange={(n) => sip({ block_secs: n })} hint="60 to 86400" />
           </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field id="sip-unanswered" label="Unanswered challenges" value={draft.sip.max_unanswered ?? 30}
+              onChange={(n) => sip({ max_unanswered: n })} hint="0 off: a source challenged this often that never signs in" />
+            <Field id="sip-unanswered-window" label="Within (minutes)" value={Math.round((draft.sip.unanswered_window_secs ?? 600) / 60)}
+              onChange={(n) => sip({ unanswered_window_secs: n * 60 })} hint="1 to 60" />
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <Switch checked={draft.sip.escalate ?? true} onCheckedChange={(v) => sip({ escalate: v })} aria-label="Double the block for a source that comes back" />
             Double the block each time a source comes back (up to a day)
@@ -129,6 +135,12 @@ function RuleCell({ block, onCreate }: { block: SipBlockView; onCreate: (d: Omit
   )
 }
 
+/** How many, and of what: wrong passwords, or challenges never answered. */
+const Count = ({ block }: { block: SipBlockView }) =>
+  block.failures == null ? <>—</> : (
+    <>{block.failures}{block.reason === 'unanswered' && <span className="text-muted-foreground"> unanswered</span>}</>
+  )
+
 const Repeat = ({ n }: { n: number }) =>
   n > 0 ? <Badge variant="outline" className="ml-2" title="Blocks of this source before this one, within the window">repeat {n}</Badge> : null
 
@@ -167,7 +179,7 @@ function BlockedCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'
                   <TableRow key={b.source}>
                     <TableCell className="font-mono text-xs">{b.source}</TableCell>
                     <TableCell>{b.node ?? '—'}{b.site_id && <Badge variant="outline" className="ml-2">site</Badge>}</TableCell>
-                    <TableCell>{b.failures ?? '—'}<Repeat n={b.repeat} /></TableCell>
+                    <TableCell><Count block={b} /><Repeat n={b.repeat} /></TableCell>
                     <TableCell className="font-mono text-xs">{b.usernames.join(', ') || '—'}</TableCell>
                     <TableCell>{left(b.secs_left)}</TableCell>
                     <TableCell className="flex gap-2">
@@ -339,7 +351,7 @@ function HistoryCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'
                     <TableCell>{b.blocked_at ? formatDateTime(b.blocked_at) : ''}</TableCell>
                     <TableCell className="font-mono text-xs">{b.source}</TableCell>
                     <TableCell>{b.node ?? ''}</TableCell>
-                    <TableCell>{b.failures ?? ''}<Repeat n={b.repeat} /></TableCell>
+                    <TableCell><Count block={b} /><Repeat n={b.repeat} /></TableCell>
                     <TableCell className="font-mono text-xs">{b.usernames.join(', ')}</TableCell>
                     <TableCell>
                       {b.unblocked_at

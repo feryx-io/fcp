@@ -960,6 +960,10 @@ pub enum SystemEvent {
         /// before this one; each doubles the block when escalating.
         #[serde(default)]
         repeat: u32,
+        /// `wrong_credentials`, or `unanswered` for challenges it never
+        /// answered (`failures` then counts those).
+        #[serde(default = "wrong_credentials")]
+        reason: String,
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
@@ -3102,6 +3106,10 @@ impl SystemEvent {
             | SystemEvent::DevicePushFailed { timestamp, .. } => *timestamp,
         }
     }
+}
+
+fn wrong_credentials() -> String {
+    "wrong_credentials".into()
 }
 
 impl VoicemailEvent {

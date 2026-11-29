@@ -27262,6 +27262,14 @@
           }
         }
       },
+      "BlockReason": {
+        "type": "string",
+        "description": "Why a node blocked a source.",
+        "enum": [
+          "wrong_credentials",
+          "unanswered"
+        ]
+      },
       "BlockView": {
         "type": "object",
         "description": "A block, now or in the history.",
@@ -27270,7 +27278,8 @@
           "source",
           "usernames",
           "until",
-          "repeat"
+          "repeat",
+          "reason"
         ],
         "properties": {
           "id": {
@@ -27349,6 +27358,10 @@
             "format": "int32",
             "description": "Blocks of this source within the repeat window before this one; each\ndoubled the block when escalating.",
             "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BlockReason",
+            "description": "Why it was blocked: wrong credentials, or challenges it never\nanswered (`failures` then counts those)."
           },
           "rule": {
             "oneOf": [
@@ -37299,7 +37312,8 @@
                 "source",
                 "usernames",
                 "until",
-                "repeat"
+                "repeat",
+                "reason"
               ],
               "properties": {
                 "id": {
@@ -37378,6 +37392,10 @@
                   "format": "int32",
                   "description": "Blocks of this source within the repeat window before this one; each\ndoubled the block when escalating.",
                   "minimum": 0
+                },
+                "reason": {
+                  "$ref": "#/components/schemas/BlockReason",
+                  "description": "Why it was blocked: wrong credentials, or challenges it never\nanswered (`failures` then counts those)."
                 },
                 "rule": {
                   "oneOf": [
@@ -50788,6 +50806,17 @@
             "type": "integer",
             "format": "int64",
             "description": "How long an automatic deny rule lasts.",
+            "minimum": 0
+          },
+          "max_unanswered": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Challenges a source leaves unanswered within\n`unanswered_window_secs` that block it (§2.2): requests with no\ncredentials, or with a nonce this node never issued, from a source\nthat has not signed in since. 0 is off.",
+            "minimum": 0
+          },
+          "unanswered_window_secs": {
+            "type": "integer",
+            "format": "int64",
             "minimum": 0
           }
         }

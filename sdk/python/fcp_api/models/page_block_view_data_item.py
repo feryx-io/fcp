@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.block_reason import BlockReason
 from ..types import UNSET, Unset
 from typing import cast
 
@@ -34,6 +35,7 @@ class PageBlockViewDataItem:
             until (str):
             repeat (int): Blocks of this source within the repeat window before this one; each
                 doubled the block when escalating.
+            reason (BlockReason): Why a node blocked a source.
             node (None | str | Unset): The node that made it (its service id), when recorded.
             site_id (None | str | Unset):
             failures (int | None | Unset):
@@ -50,6 +52,7 @@ class PageBlockViewDataItem:
     usernames: list[str]
     until: str
     repeat: int
+    reason: BlockReason
     node: None | str | Unset = UNSET
     site_id: None | str | Unset = UNSET
     failures: int | None | Unset = UNSET
@@ -78,6 +81,8 @@ class PageBlockViewDataItem:
         until = self.until
 
         repeat = self.repeat
+
+        reason = self.reason.value
 
         node: None | str | Unset
         if isinstance(self.node, Unset):
@@ -144,6 +149,7 @@ class PageBlockViewDataItem:
             "usernames": usernames,
             "until": until,
             "repeat": repeat,
+            "reason": reason,
         })
         if node is not UNSET:
             field_dict["node"] = node
@@ -182,6 +188,11 @@ class PageBlockViewDataItem:
         until = d.pop("until")
 
         repeat = d.pop("repeat")
+
+        reason = BlockReason(d.pop("reason"))
+
+
+
 
         def _parse_node(data: object) -> None | str | Unset:
             if data is None:
@@ -289,6 +300,7 @@ class PageBlockViewDataItem:
             usernames=usernames,
             until=until,
             repeat=repeat,
+            reason=reason,
             node=node,
             site_id=site_id,
             failures=failures,
