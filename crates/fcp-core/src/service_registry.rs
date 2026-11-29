@@ -72,4 +72,25 @@ pub trait ServiceInstanceStore: Send + Sync {
     ) -> anyhow::Result<()> {
         Ok(())
     }
+
+    /// The database's size and its `largest` tables now (T2); `None` where
+    /// this store cannot tell.
+    async fn database_size(
+        &self,
+        _largest: usize,
+    ) -> anyhow::Result<Option<crate::service_health::DatabaseSize>> {
+        Ok(None)
+    }
+    /// Keep a sample, and forget those before `forget_before` (unix s).
+    async fn record_database_size(
+        &self,
+        _sample: &crate::service_health::DatabaseSize,
+        _forget_before: u64,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// The samples since `since` (unix s), oldest first, sizes only.
+    async fn database_sizes_since(&self, _since: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        Ok(Vec::new())
+    }
 }

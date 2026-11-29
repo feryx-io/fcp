@@ -25324,6 +25324,36 @@
         }
       }
     },
+    "/api/v1/system/storage/database": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_database",
+        "responses": {
+          "200": {
+            "description": "The database's size, largest tables and growth",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -31217,6 +31247,66 @@
           "webinar_question",
           "webinar_registrant"
         ]
+      },
+      "DatabaseSample": {
+        "type": "object",
+        "required": [
+          "at",
+          "size_bytes"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DatabaseView": {
+        "type": "object",
+        "description": "The database now, and how it has grown (T2).",
+        "required": [
+          "at",
+          "size_bytes",
+          "tables",
+          "samples"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When measured, RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableSize"
+            }
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseSample"
+            },
+            "description": "Hourly samples over the last 90 days, oldest first."
+          },
+          "growth_bytes_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes a day, over the samples of the last week; none without two."
+          }
+        }
       },
       "DeadLetterReport": {
         "type": "object",
@@ -51905,6 +51995,33 @@
           }
         },
         "additionalProperties": false
+      },
+      "TableSize": {
+        "type": "object",
+        "description": "One table's share of the database (`docs/STORAGE_MONITORING.md` T2).",
+        "required": [
+          "name",
+          "bytes",
+          "rows"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A partitioned table's partitions are summed under it."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With its indexes and TOAST.",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Postgres's estimate.",
+            "minimum": 0
+          }
+        }
       },
       "TargetRequest": {
         "oneOf": [

@@ -145,4 +145,90 @@ impl ServiceInstanceStore for PostgresStorage {
         .await?;
         Ok(())
     }
+
+    async fn database_size(
+        &self,
+        largest: usize,
+    ) -> anyhow::Result<Option<fcp_core::service_health::DatabaseSize>> {
+        let size: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
+            .fetch_one(self.writes())
+            .await?;
+        // Ordinary and partitioned tables, a partition's size summed under
+        // its root (CDRs by month).
+        let rows = sqlx::query(
+            "WITH RECURSIVE tree AS (
+                 SELECT c.oid AS root, c.oid AS rel
+                   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')
+                    AND NOT c.relispartition
+                 UNION ALL
+                 SELECT tree.root, i.inhrelid FROM tree JOIN pg_inherits i ON i.inhparent = tree.rel
+             )
+             SELECT r.relname AS name,
+                    SUM(pg_total_relation_size(tree.rel))::bigint AS bytes,
+                    SUM(GREATEST(c.reltuples, 0))::bigint AS rows
+               FROM tree
+               JOIN pg_class r ON r.oid = tree.root
+               JOIN pg_class c ON c.oid = tree.rel
+              GROUP BY r.relname
+              ORDER BY bytes DESC
+              LIMIT $1",
+        )
+        .bind(largest as i64)
+        .fetch_all(self.writes())
+        .await?;
+        let tables = rows
+            .into_iter()
+            .map(|row| {
+                Ok(fcp_core::service_health::TableSize {
+                    name: row.try_get("name")?,
+                    bytes: row.try_get::<i64, _>("bytes")?.max(0) as u64,
+                    rows: row.try_get::<i64, _>("rows")?.max(0) as u64,
+                })
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok(Some(fcp_core::service_health::DatabaseSize {
+            at: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            size_bytes: size.max(0) as u64,
+            tables,
+        }))
+    }
+
+    async fn record_database_size(
+        &self,
+        sample: &fcp_core::service_health::DatabaseSize,
+        forget_before: u64,
+    ) -> anyhow::Result<()> {
+        let at = |s: u64| DateTime::<Utc>::from_timestamp(s as i64, 0).unwrap_or_else(Utc::now);
+        sqlx::query(
+            "INSERT INTO storage_samples (at, size_bytes, tables) VALUES ($1, $2, $3)
+             ON CONFLICT (at) DO NOTHING",
+        )
+        .bind(at(sample.at))
+        .bind(sample.size_bytes as i64)
+        .bind(serde_json::to_value(&sample.tables)?)
+        .execute(self.writes())
+        .await?;
+        sqlx::query("DELETE FROM storage_samples WHERE at < $1")
+            .bind(at(forget_before))
+            .execute(self.writes())
+            .await?;
+        Ok(())
+    }
+
+    async fn database_sizes_since(&self, since: u64) -> anyhow::Result<Vec<(u64, u64)>> {
+        let since = DateTime::<Utc>::from_timestamp(since as i64, 0).unwrap_or_else(Utc::now);
+        let rows: Vec<(DateTime<Utc>, i64)> =
+            sqlx::query_as("SELECT at, size_bytes FROM storage_samples WHERE at >= $1 ORDER BY at")
+                .bind(since)
+                .fetch_all(self.reads())
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(at, size)| (at.timestamp().max(0) as u64, size.max(0) as u64))
+            .collect())
+    }
 }

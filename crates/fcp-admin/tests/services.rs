@@ -220,6 +220,32 @@ format = "compact"
         "critical before warning"
     );
 
+    // The database (T2): its size, its largest tables with partitions
+    // under their parent, and the sample taken at start.
+    let (code, db_now) = get(http, "/api/v1/system/storage/database", TOKEN).await;
+    assert_eq!(code, 200, "{db_now}");
+    assert!(
+        db_now["size_bytes"].as_u64().is_some_and(|b| b > 0),
+        "{db_now}"
+    );
+    let tables = db_now["tables"].as_array().unwrap();
+    assert!(!tables.is_empty() && tables.len() <= 20, "{db_now}");
+    assert!(
+        !tables
+            .iter()
+            .any(|t| t["name"].as_str().unwrap_or("").starts_with("cdrs_")),
+        "CDR partitions are summed under cdrs: {db_now}"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let (_, db_now) = get(http, "/api/v1/system/storage/database", TOKEN).await;
+        if db_now["samples"].as_array().is_some_and(|s| !s.is_empty()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no sample: {db_now}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
     // A voicemail server is seen, with its checks and load.
     beat(&redis, &record("vm-1", ServiceState::Degraded), 8).await;
     let vm = until(http, "vm-1", "seen", state_is("degraded")).await;

@@ -995,6 +995,7 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/system/storage/disks", Needs(SystemViewLogs)),
     (GET, "/system/storage/levels", Needs(SystemViewLogs)),
     (PUT, "/system/storage/levels", Needs(SystemConfig)),
+    (GET, "/system/storage/database", Needs(SystemViewLogs)),
 ];
 
 /// The gate for a route, by method and path template relative to

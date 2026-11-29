@@ -434,6 +434,7 @@ where
             "/system/storage/levels",
             get(get_storage_levels).put(put_storage_levels),
         )
+        .route("/system/storage/database", get(storage_database))
         .layer(Extension(state))
 }
 
@@ -666,7 +667,8 @@ async fn forget_service(
     forget_service,
     storage_disks,
     get_storage_levels,
-    put_storage_levels
+    put_storage_levels,
+    storage_database
 ))]
 pub struct ServicesDoc;
 
@@ -971,14 +973,31 @@ impl ServiceRegistry {
         Ok(disks)
     }
 
+    /// The database's size and largest tables, kept 90 days (T2).
+    pub async fn sample_database(&self) -> anyhow::Result<()> {
+        let Some(sample) = self.store.database_size(LARGEST_TABLES).await? else {
+            return Ok(());
+        };
+        let keep = sample.at.saturating_sub(90 * 86_400);
+        self.store.record_database_size(&sample, keep).await
+    }
+
     /// Watch the disks once a minute.
     pub fn spawn_storage_watch(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
+            let mut sampled = SystemTime::UNIX_EPOCH;
             loop {
                 tick.tick().await;
                 if let Err(e) = self.watch_storage().await {
                     warn!(error = %e, "Storage: the disks were not watched this round");
+                }
+                // The database, hourly (T2).
+                if sampled.elapsed().unwrap_or_default() >= Duration::from_secs(3600) {
+                    match self.sample_database().await {
+                        Ok(()) => sampled = SystemTime::now(),
+                        Err(e) => warn!(error = %e, "Storage: the database was not sampled"),
+                    }
                 }
             }
         })
@@ -1221,4 +1240,78 @@ mod storage_tests {
             ]
         );
     }
+}
+
+/// Tables listed with the database's size.
+const LARGEST_TABLES: usize = 20;
+
+/// The database now, and how it has grown (T2).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DatabaseView {
+    /// When measured, RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+    pub tables: Vec<fcp_core::service_health::TableSize>,
+    /// Hourly samples over the last 90 days, oldest first.
+    pub samples: Vec<DatabaseSample>,
+    /// Bytes a day, over the samples of the last week; none without two.
+    pub growth_bytes_per_day: Option<i64>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct DatabaseSample {
+    /// RFC 3339.
+    pub at: String,
+    pub size_bytes: u64,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/storage/database",
+    tag = "storage",
+    operation_id = "storage_database",
+    responses(
+        (status = 200, description = "The database's size, largest tables and growth", body = DatabaseView),
+        (status = "default", description = "An error", body = fcp_api_core::error::ErrorResponse),
+    ),
+)]
+async fn storage_database(
+    Extension(state): Extension<ServicesApiState>,
+) -> Result<Json<DatabaseView>, ApiError> {
+    let registry = registry(&state)?;
+    let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
+    let now = registry
+        .store
+        .database_size(LARGEST_TABLES)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ApiError::ServiceUnavailable("This store cannot tell its size".into()))?;
+    let samples = registry
+        .store
+        .database_sizes_since(now.at.saturating_sub(90 * 86_400))
+        .await
+        .map_err(internal)?;
+    let week: Vec<&(u64, u64)> = samples
+        .iter()
+        .filter(|(at, _)| *at + 7 * 86_400 >= now.at)
+        .collect();
+    let growth_bytes_per_day = match (week.first(), week.last()) {
+        (Some((a, sa)), Some((b, sb))) if b > a => {
+            Some(((*sb as i128 - *sa as i128) * 86_400 / (*b - *a) as i128) as i64)
+        }
+        _ => None,
+    };
+    Ok(Json(DatabaseView {
+        at: fcp_api_core::time::format_system_time(at(now.at)),
+        size_bytes: now.size_bytes,
+        tables: now.tables,
+        samples: samples
+            .into_iter()
+            .map(|(t, size)| DatabaseSample {
+                at: fcp_api_core::time::format_system_time(at(t)),
+                size_bytes: size,
+            })
+            .collect(),
+        growth_bytes_per_day,
+    }))
 }
