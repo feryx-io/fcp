@@ -218,7 +218,11 @@ caller's. This is the bulk of the work, in phases L2–L3.
   A to the branch's extension at site B, site B to head office, head
   office to site A, audio both ways; with site B's call manager gone its
   extensions answer 480. The Dial Plan page has "Served by".
-- **Left.** A1 (Anvil's dialer and directory showing site codes).
+- **A1 (Anvil v0.2.111, anvil #119).** The directory and transfer picker
+  show another location's people by the number `/me/directory` says to
+  dial (the site code form) with their location; the keypad suggests and
+  matches it; with no dial string a location's person is dialed by name.
+  All phases done.
 
 ## 5. Questions
 
