@@ -218,6 +218,7 @@ impl Default for SbcConfig {
                 conference_webinar_stage_share:
                     fcp_b2bua_core::session::default_webinar_stage_share(),
                 conference_migration: true,
+                cloud_edge_uri: None,
             },
             admission: AdmissionConfig::default(),
             rate_limit: RateLimitPolicyConfig::default(),

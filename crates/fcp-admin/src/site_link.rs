@@ -1364,6 +1364,14 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("site_speech_caps", &c.row_id(), &c)?);
         }
     }
+    // Dial plans (docs/LOCATION_DIAL_PLANS.md L4), after the locations.
+    if let Some(store) = storage.dial_plan_store() {
+        let plan = store.get_tenant_dial_plan(tenant).await?;
+        items.push(item("tenant_dial_plans", tenant, &plan)?);
+        for (location, plan) in store.list_location_dial_plans(tenant).await? {
+            items.push(item("location_dial_plans", &location, &plan)?);
+        }
+    }
     Ok(items)
 }
 
@@ -1408,6 +1416,24 @@ async fn object_now(
         },
         "parking_lots" => match storage.parking_lot_store() {
             Some(store) => same_tenant!(store.get_parking_lot(tenant, id).await?),
+            None => None,
+        },
+        // A plan is the tenant's by its row (L4): a location's is read only
+        // among the tenant's own.
+        "tenant_dial_plans" => match (storage.dial_plan_store(), id.parse::<TenantId>()) {
+            (Some(store), Ok(t)) if t == *tenant => Some(serde_json::to_value(
+                store.get_tenant_dial_plan(tenant).await?,
+            )?),
+            _ => None,
+        },
+        "location_dial_plans" => match storage.dial_plan_store() {
+            Some(store) => store
+                .list_location_dial_plans(tenant)
+                .await?
+                .into_iter()
+                .find(|(location, _)| location.to_string() == id)
+                .map(|(_, plan)| serde_json::to_value(plan))
+                .transpose()?,
             None => None,
         },
         "classes_of_service" => match id.parse() {

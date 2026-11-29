@@ -312,6 +312,16 @@ loopback; forge-media v2026.09.26 classifies a packet by its exact
 address first, then lets a named-address latch claim the first packet
 from its address.
 
+**Extensions across (v0.25.698, `docs/LOCATION_DIAL_PLANS.md` L4).** A
+location's dial plan says whose stack serves it (`served_by`: the cloud
+or a site; unset, wherever the call is, as before). A site sends an
+extension it does not serve up its link; the SBC sends one a site serves
+down that site's link, and one the cloud serves to its call manager; a
+call manager of the cloud's sends what a site serves — extension or
+number — to the SBC named by `[b2bua] cloud_edge_uri`, with the caller's
+tenant and name, which the SBC believes from `[core.e911] trusted_edges`.
+Before this, a cloud phone's call to a site's number had no way there.
+
 **Left for later.** A site binds at one SBC: a carrier's call landing
 on another SBC of the cloud's finds no binding (an SBC-to-SBC hop, or
 the binding published to the cluster). A site's calls are recognised

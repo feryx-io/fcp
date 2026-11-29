@@ -66,6 +66,31 @@ pub async fn location_plans(
     }
 }
 
+/// Which site serves `location` (L4), as seen from `here` (this node's
+/// site, `None` at the cloud): its site, or `None` for the cloud. A
+/// location that names nobody is served wherever the call is — `here`.
+pub async fn served_by(
+    storage: &DynStorage,
+    tenant: &TenantId,
+    location: Option<&LocationId>,
+    here: Option<fcp_core::SiteId>,
+) -> Option<fcp_core::SiteId> {
+    use fcp_core::dial_plan::ServedBy;
+    let Some(location) = location else {
+        return here;
+    };
+    match location_plans(storage, tenant)
+        .await
+        .into_iter()
+        .find(|(id, _)| id == location)
+        .and_then(|(_, plan)| plan.served_by)
+    {
+        Some(ServedBy::Site(site)) => Some(site),
+        Some(ServedBy::Cloud) => None,
+        None => here,
+    }
+}
+
 /// Whether the tenant numbers by location.
 pub async fn by_location(storage: &DynStorage, tenant: &TenantId) -> bool {
     tenant_plan(storage, tenant).await.numbering == Numbering::Location

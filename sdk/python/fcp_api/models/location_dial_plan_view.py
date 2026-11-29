@@ -29,12 +29,16 @@ class LocationDialPlanView:
             operator (None | str | Unset):
             site_code (None | str | Unset):
             outside_prefix (None | str | Unset):
+            served_by (None | str | Unset): Whose stack serves the location's phones
+                (`docs/LOCATION_DIAL_PLANS.md` L4): `cloud`, or one of the tenant's
+                site ids; unset, wherever the call is.
      """
 
     extension_length: int | None | Unset = UNSET
     operator: None | str | Unset = UNSET
     site_code: None | str | Unset = UNSET
     outside_prefix: None | str | Unset = UNSET
+    served_by: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -66,6 +70,12 @@ class LocationDialPlanView:
         else:
             outside_prefix = self.outside_prefix
 
+        served_by: None | str | Unset
+        if isinstance(self.served_by, Unset):
+            served_by = UNSET
+        else:
+            served_by = self.served_by
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -79,6 +89,8 @@ class LocationDialPlanView:
             field_dict["site_code"] = site_code
         if outside_prefix is not UNSET:
             field_dict["outside_prefix"] = outside_prefix
+        if served_by is not UNSET:
+            field_dict["served_by"] = served_by
 
         return field_dict
 
@@ -127,11 +139,22 @@ class LocationDialPlanView:
         outside_prefix = _parse_outside_prefix(d.pop("outside_prefix", UNSET))
 
 
+        def _parse_served_by(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        served_by = _parse_served_by(d.pop("served_by", UNSET))
+
+
         location_dial_plan_view = cls(
             extension_length=extension_length,
             operator=operator,
             site_code=site_code,
             outside_prefix=outside_prefix,
+            served_by=served_by,
         )
 
 

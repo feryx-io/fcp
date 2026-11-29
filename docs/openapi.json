@@ -35099,6 +35099,13 @@
               "string",
               "null"
             ]
+          },
+          "served_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose stack serves the location's phones\n(`docs/LOCATION_DIAL_PLANS.md` L4): `cloud`, or one of the tenant's\nsite ids; unset, wherever the call is."
           }
         }
       },

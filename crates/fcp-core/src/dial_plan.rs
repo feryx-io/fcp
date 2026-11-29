@@ -33,6 +33,15 @@ pub struct TenantDialPlan {
     pub default_extension_length: Option<u8>,
 }
 
+/// Whose stack serves a location's phones (`docs/LOCATION_DIAL_PLANS.md`
+/// L4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServedBy {
+    Cloud,
+    Site(crate::SiteId),
+}
+
 /// A location's dial plan.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LocationDialPlan {
@@ -49,6 +58,12 @@ pub struct LocationDialPlan {
     /// Stripped before an outside call is routed, e.g. 9.
     #[serde(default)]
     pub outside_prefix: Option<String>,
+    /// Whose stack serves the location's phones (L4): the cloud's or a
+    /// hybrid site's, and an extension here is rung there — a site sends
+    /// the call up its link, the cloud's SBC down the serving site's.
+    /// Unset, wherever the call is, as before L4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_by: Option<ServedBy>,
 }
 
 fn digits(s: &str) -> bool {

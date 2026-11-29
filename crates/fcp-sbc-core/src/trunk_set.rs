@@ -573,6 +573,16 @@ impl fcp_sip::trunk_ingress::InboundTrunks for TrunkSet {
         TrunkSet::site(self)
     }
 
+    fn is_cloud_edge(&self) -> bool {
+        self.link_peers_only
+    }
+
+    fn link_to_cloud(&self) -> Option<Arc<Trunk>> {
+        self.all()
+            .into_iter()
+            .find(|t| t.enabled && t.is_link_to_cloud())
+    }
+
     fn inbound_from(&self, source: IpAddr) -> Vec<Arc<Trunk>> {
         TrunkSet::inbound_from(self, source)
     }

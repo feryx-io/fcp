@@ -99,6 +99,10 @@ bind_address = "0.0.0.0:8084"
 conference_server_uri = "sip:conference@127.0.0.1:5074"
 # And unanswered calls, to voicemail.
 voicemail_server_uri = "sip:voicemail@127.0.0.1:5072"
+# What a hybrid site serves — a number or an extension of a location whose
+# phones are at a site — goes to the SBC on this host, which holds the
+# sites' links (docs/LOCATION_DIAL_PLANS.md L4).
+cloud_edge_uri = "sip:127.0.0.1:5078"
 
 # No [routing] rules file: the YAML routing store knows only the users the
 # file lists and refuses every other caller, and the tenants' routing

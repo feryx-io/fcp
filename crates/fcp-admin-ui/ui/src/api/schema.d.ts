@@ -11049,6 +11049,12 @@ export interface components {
             operator?: string | null;
             site_code?: string | null;
             outside_prefix?: string | null;
+            /**
+             * @description Whose stack serves the location's phones
+             *     (`docs/LOCATION_DIAL_PLANS.md` L4): `cloud`, or one of the tenant's
+             *     site ids; unset, wherever the call is.
+             */
+            served_by?: string | null;
         };
         LocationPlanEntry: {
             location_id: string;

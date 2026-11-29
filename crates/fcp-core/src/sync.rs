@@ -69,6 +69,10 @@ pub const SYNC_TABLES: &[&str] = &[
     // provider and the month's speech by where it was spoken; the link keeps
     // what was spoken elsewhere beside the site's own.
     "site_speech_caps",
+    // Dial plans (docs/LOCATION_DIAL_PLANS.md L4): the tenant's and each
+    // location's, which site serves it among them.
+    "tenant_dial_plans",
+    "location_dial_plans",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

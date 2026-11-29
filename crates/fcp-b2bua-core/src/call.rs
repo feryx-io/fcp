@@ -497,6 +497,10 @@ pub struct Call {
     /// that site's tenant's own, placed by a phone the site authenticated
     /// (`docs/HYBRID_CONTROL_PLANE.md` §3.6), and not a carrier's.
     pub link_site: Option<fcp_core::SiteId>,
+    /// Sent to the cloud's edge for a site to answer
+    /// (`docs/LOCATION_DIAL_PLANS.md` L4): the leg names its tenant and
+    /// caller, which the edge believes from its trusted edges.
+    pub to_cloud_edge: bool,
 
     /// Where a tenant's `route_to_trunk` rule confined this call: when it
     /// goes out to a carrier, only this trunk or trunk group may carry it
@@ -718,6 +722,7 @@ impl Call {
             dtmf_carriage: None,
             arrived_on_trunk: None,
             link_site: None,
+            to_cloud_edge: false,
             trunk_target: None,
             flow_id: None,
             flow_current_node: None,
@@ -841,6 +846,7 @@ impl Call {
             dtmf_carriage: None,
             arrived_on_trunk: None,
             link_site: None,
+            to_cloud_edge: false,
             trunk_target: None,
             flow_id: None,
             flow_current_node: None,
