@@ -207,6 +207,7 @@ async fn test_hunt_group_extension_resolved() {
         "5000".to_string(),
         HuntGroupConfig {
             name: "Sales".to_string(),
+            tenant: None,
             strategy: RingStrategy::Sequential,
             members: vec!["1001".to_string(), "1002".to_string(), "1003".to_string()],
             ring_timeout: 20,

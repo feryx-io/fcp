@@ -31,6 +31,11 @@ impl HuntGroup {
         }
     }
 
+    /// The tenant whose callers reach it; `None` is the default tenant.
+    pub fn tenant(&self) -> Option<fcp_core::TenantId> {
+        self.config.tenant
+    }
+
     /// Resolve the ring strategy into a concrete plan.
     pub fn resolve(&self) -> HuntGroupPlan {
         match self.config.strategy {
@@ -171,6 +176,7 @@ mod tests {
     fn test_config(strategy: RingStrategy) -> HuntGroupConfig {
         HuntGroupConfig {
             name: "Test".to_string(),
+            tenant: None,
             strategy,
             members: vec!["1001".to_string(), "1002".to_string(), "1003".to_string()],
             ring_timeout: 20,

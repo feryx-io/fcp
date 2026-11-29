@@ -348,6 +348,9 @@ async fn metrics_snapshot(State(state): State<Arc<HealthState>>) -> impl IntoRes
     }
 
     buf.push_str(&state.replica.prometheus(""));
+    // The sources blocked here, its own and the cluster's
+    // (docs/SIGN_IN_SECURITY.md).
+    buf.push_str(&fcp_sip::auth_block::prometheus("service=\"sbc\""));
 
     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], buf)
 }

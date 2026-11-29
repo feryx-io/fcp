@@ -912,6 +912,8 @@ async fn run() -> Result<()> {
                 ))
                 .sip(fcp_cluster::advertised_address(bind_addr, Some(&local_ip))),
         )
+        // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
+        .auth_blocks(fcp_sip::auth_block::control)
         .load(move || {
             let drain = Arc::clone(&load);
             async move {

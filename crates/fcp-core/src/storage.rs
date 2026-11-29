@@ -2042,6 +2042,21 @@ pub trait ExtensionStore: Send + Sync {
     /// Create or update an extension
     async fn put_extension(&self, extension: crate::Extension) -> Result<()>;
 
+    /// Create an extension only if its number is free in its tenant:
+    /// `false`, and nothing written, when another already has it. A
+    /// backend overrides this to make the check and the write one step.
+    async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {
+        if self
+            .get_extension_by_number(&extension.tenant_id, &extension.number)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        self.put_extension(extension).await?;
+        Ok(true)
+    }
+
     /// Delete an extension by ID
     async fn delete_extension(&self, id: &crate::ExtensionId) -> Result<()>;
 }
@@ -3757,6 +3772,7 @@ pub struct DynStorage {
     speech_usage_store: Option<Arc<dyn crate::speech::SpeechUsageStore>>,
     backup_store: Option<Arc<dyn crate::backup::BackupStore>>,
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
+    sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
     parking_lot_store: Option<Arc<dyn crate::parking::ParkingLotStore>>,
@@ -3851,6 +3867,7 @@ impl DynStorage {
             speech_usage_store: None,
             backup_store: None,
             storage_usage_store: None,
+            sign_in_security_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -3954,6 +3971,7 @@ impl DynStorage {
             speech_usage_store: None,
             backup_store: None,
             storage_usage_store: None,
+            sign_in_security_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -4429,6 +4447,21 @@ impl DynStorage {
     /// Each tenant's storage by kind (`docs/STORAGE_MONITORING.md` T3).
     pub fn storage_usage_store(&self) -> Option<&Arc<dyn crate::storage_usage::StorageUsageStore>> {
         self.storage_usage_store.as_ref()
+    }
+
+    pub fn with_sign_in_security_store(
+        mut self,
+        store: Arc<dyn crate::sign_in_security::SignInSecurityStore>,
+    ) -> Self {
+        self.sign_in_security_store = Some(store);
+        self
+    }
+
+    /// Sign-in security's settings, rules and history (`docs/SIGN_IN_SECURITY.md`).
+    pub fn sign_in_security_store(
+        &self,
+    ) -> Option<&Arc<dyn crate::sign_in_security::SignInSecurityStore>> {
+        self.sign_in_security_store.as_ref()
     }
 
     pub fn with_backup_store(mut self, store: Arc<dyn crate::backup::BackupStore>) -> Self {
@@ -5033,6 +5066,10 @@ impl ExtensionStore for DynStorage {
 
     async fn put_extension(&self, extension: crate::Extension) -> Result<()> {
         self.extension_store.put_extension(extension).await
+    }
+
+    async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {
+        self.extension_store.insert_extension(extension).await
     }
 
     async fn delete_extension(&self, id: &crate::ExtensionId) -> Result<()> {
