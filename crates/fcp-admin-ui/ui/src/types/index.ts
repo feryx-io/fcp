@@ -761,3 +761,10 @@ export type GroupRequest = S['GroupRequest']
 export type GroupMember = S['GroupMemberResponse']
 
 export type ScheduleRequest = S['ScheduleRequest']
+
+// Sign-in security (docs/SIGN_IN_SECURITY.md)
+export type SignInSecuritySettings = S['SignInSecuritySettings']
+export type SipBlockView = S['BlockView']
+export type SourceRuleView = S['RuleView']
+export type SourceRuleRequest = S['RuleRequest']
+export type LockedAccount = S['LockedAccount']

@@ -199,15 +199,16 @@ retry (up to 35 s after a refusal).
 
 ## 6. Keeping it
 
-Everything the site holds is in eight volumes of the project `site`
+Everything the site holds is in nine volumes of the project `site`
 (`docker volume ls --filter label=com.docker.compose.project=site`):
 
 | Volume | Holds | Re-derivable? |
 |---|---|---|
 | `postgres-data` | The site's database: the configuration copy, its users' sealed credentials, and the records not yet shipped. | The configuration, from a fresh snapshot; the records, no. |
 | `fcp-certs` | The site's CA and certificate, and `master.key`, which every secret in the database is sealed under. | No. Without the key the database's secrets cannot be opened and no service starts. |
-| `call-manager-data` | Recordings, voicemail, prompts, the CDR spool. | No. |
-| `admin-data` | Exports. | Mostly. |
+| `call-manager-data` | Recordings, voicemail, the CDR spool. | No. |
+| `prompts` | Prompts uploaded and spoken in the site's admin, and the system prompts the call manager speaks, shared by both at `/app/data/prompts`. | Uploads, no; system prompts, yes. |
+| `admin-data` | Exports, profile pictures. | Mostly. |
 | `link-data` | The link's key, certificate and the site's secret from enrollment; the sync and ship cursors. | With a new enrollment token from the cloud. |
 | `redis-data` | Registrations, the event stream. | Yes. |
 | `backup-data` | `fcp-backup`'s restic cache, the keys and known hosts it writes from its destinations, and the last restore's record. | Yes: written again from the database. |

@@ -9,6 +9,7 @@
 //! - Each node may advertise a deployment region; placement prefers the
 //!   caller's region (`docs/MULTI_REGION.md`)
 
+pub mod auth_blocks;
 pub mod call_leases;
 pub mod call_registry;
 pub mod conference_registry;

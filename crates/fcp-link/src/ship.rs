@@ -41,6 +41,9 @@ pub struct ShipCursors {
     /// The site's speech usage (docs/TENANT_SPEECH.md S5).
     #[serde(default)]
     pub speech_usage: i64,
+    /// The blocks the site's nodes made (docs/SIGN_IN_SECURITY.md S4).
+    #[serde(default)]
+    pub sip_auth_blocks: i64,
 }
 
 /// What the status page shows of the shipping.
@@ -338,6 +341,20 @@ impl Shipper {
                         .puts
                         .push(record("user_presence", &row.user_id, &row)?);
                 }
+            }
+        }
+        // The blocks the site's nodes made, as its admin recorded them
+        // (docs/SIGN_IN_SECURITY.md S4), by their stream ids.
+        if let Some(store) = storage.sign_in_security_store() {
+            for (seq, stream_id, block) in store
+                .blocks_after(cursors.sip_auth_blocks, self.batch)
+                .await
+                .context("reading the site's blocks")?
+            {
+                next.sip_auth_blocks = seq;
+                batch
+                    .puts
+                    .push(record("sip_auth_blocks", &stream_id, &block)?);
             }
         }
         // The site's speech by hour (docs/TENANT_SPEECH.md S5): a row is

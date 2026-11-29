@@ -659,7 +659,7 @@ async fn count_failure(
     mut user: fcp_core::User,
 ) -> ApiError {
     let now = SystemTime::now();
-    let policy = &state.security_policy;
+    let policy = &state.policy();
     user.failed_login_attempts += 1;
     user.updated_at = now;
     if user.failed_login_attempts >= policy.max_failed_attempts as i32 {
@@ -1031,7 +1031,7 @@ async fn sign_in(
     let tenant = Some(user.tenant_id);
 
     let now = SystemTime::now();
-    let policy = &state.security_policy;
+    let policy = &state.policy();
 
     // Check if account is locked
     if user.account_status == AccountStatus::Locked {
@@ -1442,7 +1442,7 @@ pub async fn change_expired_password(
         };
 
     let now = SystemTime::now();
-    let policy = &state.security_policy;
+    let policy = &state.policy();
 
     // Check if account is locked
     if user.account_status == AccountStatus::Locked {

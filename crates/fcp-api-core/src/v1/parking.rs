@@ -13,11 +13,9 @@ use axum::{
 };
 use fcp_core::parking::{ParkingLot, ParkingLotStore};
 use fcp_core::permissions::Permission;
-use fcp_core::storage::{ConferenceStore, ExtensionStore, QueueConfigStore};
 use fcp_core::{CallTarget, TenantId};
 use fcp_events::{PlatformEvent, SystemEvent};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -137,10 +135,6 @@ fn apply(lot: &mut ParkingLot, req: ParkingLotRequest) -> Result<(), ApiError> {
 /// The first of `lot`'s numbers that is already the tenant's for something
 /// else: another lot's, an extension, a queue's or a meeting room's.
 async fn clash(state: &ApiState, lot: &ParkingLot) -> Result<Option<String>, ApiError> {
-    let storage = state
-        .storage
-        .as_ref()
-        .ok_or_else(|| ApiError::Internal("Storage not configured".to_string()))?;
     let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
     for other in store(state)?
         .list_parking_lots(&lot.tenant_id)
@@ -153,36 +147,18 @@ async fn clash(state: &ApiState, lot: &ParkingLot) -> Result<Option<String>, Api
             }
         }
     }
-    let mine: HashSet<String> = lot.numbers().collect();
-    let taken = |what: &str, n: &str| Some(format!("{n} is {what}"));
-    for ext in storage
-        .list_extensions(&lot.tenant_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-    {
-        if mine.contains(&ext.number) {
-            return Ok(taken("an extension", &ext.number));
-        }
-    }
-    for queue in storage
-        .list_queue_configs(&lot.tenant_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-    {
-        if mine.contains(&queue.extension) {
-            return Ok(taken("a queue's number", &queue.extension));
-        }
-    }
-    for meeting in storage
-        .list_meetings(&lot.tenant_id)
-        .await
-        .map_err(|e| ApiError::Internal(e.to_string()))?
-    {
-        if mine.contains(&meeting.room_number) {
-            return Ok(taken("a meeting room", &meeting.room_number));
-        }
-    }
-    Ok(None)
+    let storage = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("Storage not configured".to_string()))?;
+    let mine: Vec<String> = lot.numbers().collect();
+    crate::v1::numbers::taken(
+        storage,
+        &lot.tenant_id,
+        &mine,
+        crate::v1::numbers::Owner::Lot(&lot.id),
+    )
+    .await
 }
 
 async fn owned(state: &ApiState, tenant: &TenantId, id: &str) -> Result<ParkingLot, ApiError> {

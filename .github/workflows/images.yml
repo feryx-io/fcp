@@ -220,6 +220,23 @@ jobs:
           FCP_LIVE_STACK: restored
           FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
         run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      # docs/SCHEDULED_BACKUPS.md B3c: with restores switched on (the Docker
+      # socket), a backup through the admin and the whole system restored
+      # from it by fcp-backup; then restores off again.
+      - name: Restores on
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.restore.yml up -d --no-build fcp-backup
+          scripts/wait-healthy.sh 300
+      - name: The whole system restored from the admin
+        working-directory: .
+        env:
+          FCP_LIVE_STACK: system
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+        run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      - name: Restores off
+        run: |
+          docker compose up -d --no-build fcp-backup
+          scripts/wait-healthy.sh 300
       # A site against this cloud (docs/SITE_SETUP.md, hybrid phase 7):
       # the live tenant gets a site through the admin API, and the site
       # stack — its own Postgres, Redis, admin, call manager and link —
