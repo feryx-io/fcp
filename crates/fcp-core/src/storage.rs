@@ -2042,6 +2042,21 @@ pub trait ExtensionStore: Send + Sync {
     /// Create or update an extension
     async fn put_extension(&self, extension: crate::Extension) -> Result<()>;
 
+    /// Create an extension only if its number is free in its tenant:
+    /// `false`, and nothing written, when another already has it. A
+    /// backend overrides this to make the check and the write one step.
+    async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {
+        if self
+            .get_extension_by_number(&extension.tenant_id, &extension.number)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        self.put_extension(extension).await?;
+        Ok(true)
+    }
+
     /// Delete an extension by ID
     async fn delete_extension(&self, id: &crate::ExtensionId) -> Result<()>;
 }
@@ -5017,6 +5032,10 @@ impl ExtensionStore for DynStorage {
 
     async fn put_extension(&self, extension: crate::Extension) -> Result<()> {
         self.extension_store.put_extension(extension).await
+    }
+
+    async fn insert_extension(&self, extension: crate::Extension) -> Result<bool> {
+        self.extension_store.insert_extension(extension).await
     }
 
     async fn delete_extension(&self, id: &crate::ExtensionId) -> Result<()> {

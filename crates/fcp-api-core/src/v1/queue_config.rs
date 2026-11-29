@@ -51,7 +51,14 @@ async fn ensure_queue_unique_in_tenant(
             )));
         }
     }
-    Ok(())
+    // Nor an extension's, a lot's or a meeting room's number.
+    crate::v1::numbers::ensure_free(
+        storage,
+        tenant_id,
+        &[extension.to_string()],
+        crate::v1::numbers::Owner::Queue(exclude_id),
+    )
+    .await
 }
 
 /// The strategies a node's queue runs (`fcp-call-manager`'s
