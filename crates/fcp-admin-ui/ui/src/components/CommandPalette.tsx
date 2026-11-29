@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive,
-  LayoutDashboard, Users, Phone, MonitorSmartphone, Link2, Building2, PhoneCall, FileText, Headphones, Voicemail, Radio, Server, Shield, Workflow, Globe, Key, Coins, ScrollText, Search, Disc, Siren, Cable, Webhook, HeartPulse, ShieldAlert,
+  LayoutDashboard, Users, Phone, MonitorSmartphone, Link2, Building2, PhoneCall, FileText, Headphones, Voicemail, Radio, Server, Shield, Workflow, Globe, Key, Coins, ScrollText, Search, Disc, Siren, Cable, Webhook, HeartPulse, HardDrive, ShieldAlert,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
@@ -34,6 +34,7 @@ const commands: CommandItem[] = [
   { label: 'IVR Flows', href: '/admin/flows', icon: Workflow, keywords: ['ivr', 'menu', 'builder'] },
   { label: 'Services', href: '/admin/services', icon: HeartPulse, keywords: ['health', 'down', 'nodes', 'processes', 'system'] },
   { label: 'Backups', href: '/admin/backups', icon: Archive, keywords: ['restore', 'sftp', 's3', 'restic', 'snapshot', 'off site'] },
+  { label: 'Storage', href: '/admin/storage', icon: HardDrive, keywords: ['disk', 'space', 'full', 'database size', 'usage'] },
   { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, keywords: ['blocked', 'brute force', 'lockout', 'unblock', 'allow', 'deny', 'failed login'] },
   { label: 'Cluster Monitor', href: '/admin/cluster', icon: Globe, keywords: ['nodes', 'health', 'system'] },
   { label: 'Sites', href: '/admin/sites', icon: Cable, keywords: ['site', 'hybrid', 'link', 'enroll', 'premises'] },

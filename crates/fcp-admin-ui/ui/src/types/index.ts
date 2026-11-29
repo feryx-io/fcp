@@ -762,6 +762,13 @@ export type GroupMember = S['GroupMemberResponse']
 
 export type ScheduleRequest = S['ScheduleRequest']
 
+// Storage (docs/STORAGE_MONITORING.md)
+export type DiskView = S['DiskView']
+export type DatabaseView = S['DatabaseView']
+export type TenantStorageView = S['TenantStorageView']
+export type OwnStorageView = S['OwnStorageView']
+export type StorageLevels = S['StorageLevels']
+
 // Sign-in security (docs/SIGN_IN_SECURITY.md)
 export type SignInSecuritySettings = S['SignInSecuritySettings']
 export type SipBlockView = S['BlockView']

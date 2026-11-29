@@ -1,6 +1,7 @@
 import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
+  DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels,
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
@@ -1613,6 +1614,17 @@ export const backups = {
   tenantMissing: () => apiClient.getAll<LostFile>('/backups/missing'),
   tenantRestore: (point: string, items: { class: string; item: string }[]) =>
     apiClient.post<TenantRestoreOutcome>('/backups/restore-files', { point, items }),
+}
+
+// Storage (docs/STORAGE_MONITORING.md): every node's disks, the database,
+// each tenant's usage by kind, and a tenant's own.
+export const storage = {
+  disks: () => apiClient.getAll<DiskView>('/system/storage/disks'),
+  levels: () => apiClient.get<StorageLevels>('/system/storage/levels'),
+  putLevels: (body: StorageLevels) => apiClient.put<StorageLevels>('/system/storage/levels', body),
+  database: () => apiClient.get<DatabaseView>('/system/storage/database'),
+  tenants: () => apiClient.getAll<TenantStorageView>('/system/storage/tenants'),
+  own: () => apiClient.get<OwnStorageView>('/storage'),
 }
 
 // Sign-in security (docs/SIGN_IN_SECURITY.md): the platform's limits, the SIP
