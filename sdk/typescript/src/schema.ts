@@ -31817,14 +31817,14 @@ export interface operations {
     };
     sign_in_security_history: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
+            query?: {
                 /** @description One address's blocks. */
-                source: string | null;
-                limit: number | null;
-                cursor: string | null;
+                source?: string;
+                limit?: number;
+                cursor?: string;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
