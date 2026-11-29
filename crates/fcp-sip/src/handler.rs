@@ -6613,7 +6613,11 @@ impl SipMessageHandler {
             // Check if this extension is a PBX hunt group
             if let Some(pbx) = &self.pbx_handler {
                 if pbx.is_enabled() {
-                    if let Some(plan) = pbx.resolve_hunt_group(extension_number) {
+                    let caller_tenant = self
+                        .call_tenant(&call_id)
+                        .or(self.default_tenant_id)
+                        .unwrap_or_else(fcp_core::TenantId::nil);
+                    if let Some(plan) = pbx.resolve_hunt_group(&caller_tenant, extension_number) {
                         info!(
                             call_id = %call_id,
                             extension = %extension_number,
