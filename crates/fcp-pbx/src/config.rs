@@ -319,6 +319,12 @@ pub struct HuntGroupConfig {
     /// Human-readable name (e.g., "Sales").
     pub name: String,
 
+    /// The tenant whose callers reach it (`tenant-<uuid>`); unset, the
+    /// default tenant's. Another tenant's caller dialing its number never
+    /// reaches it (`docs/LOCATION_DIAL_PLANS.md` L0).
+    #[serde(default)]
+    pub tenant: Option<fcp_core::TenantId>,
+
     /// Ring strategy.
     #[serde(default)]
     pub strategy: RingStrategy,

@@ -18202,6 +18202,453 @@
         }
       }
     },
+    "/api/v1/system/sign-in-security": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security",
+        "operationId": "sign_in_security_get",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSecuritySettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "PUT /system/sign-in-security — every node takes the SIP limits within a\nfew seconds, keeping its blocks; the web lockout applies to the next\nsign-in.",
+        "operationId": "sign_in_security_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInSecuritySettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSecuritySettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/blocked": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/blocked — the sources refused now on every\nnode, each with what its block's record says.",
+        "operationId": "sign_in_security_blocked",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BlockView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/blocked/{source}": {
+      "delete": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "DELETE /system/sign-in-security/blocked/{source} — lifted on every node.",
+        "operationId": "sign_in_security_unblock",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "description": "The blocked address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Lifted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/history": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/history — past and running blocks, newest\nfirst, kept 90 days.",
+        "operationId": "sign_in_security_history",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "description": "One address's blocks.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BlockView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/rules": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/rules",
+        "operationId": "sign_in_security_rules",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "POST /system/sign-in-security/rules",
+        "operationId": "sign_in_security_create_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/rules/{id}": {
+      "put": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "PUT /system/sign-in-security/rules/{id}",
+        "operationId": "sign_in_security_update_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "DELETE /system/sign-in-security/rules/{id}",
+        "operationId": "sign_in_security_delete_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/locked-accounts": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/locked-accounts — every tenant's accounts\nlocked now; `POST /users/{username}/unlock` lifts one.",
+        "operationId": "sign_in_security_locked_accounts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LockedAccount"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backups/destinations/{id}/snapshots/{run}/restore-system": {
       "post": {
         "tags": [
@@ -26485,6 +26932,89 @@
           }
         }
       },
+      "BlockView": {
+        "type": "object",
+        "description": "A block, now or in the history.",
+        "required": [
+          "id",
+          "source",
+          "usernames",
+          "until"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`sipblk-<n>` for a recorded block; the address for one not recorded\nyet."
+          },
+          "source": {
+            "type": "string"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node that made it (its service id), when recorded."
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failures": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The distinct usernames tried, most recent last."
+          },
+          "realm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": "string"
+          },
+          "secs_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds left, for a block running now.",
+            "minimum": 0
+          },
+          "unblocked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unblocked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "BrandAssetResponse": {
         "type": "object",
         "description": "An uploaded file.",
@@ -34313,6 +34843,36 @@
           }
         }
       },
+      "LockedAccount": {
+        "type": "object",
+        "description": "An account locked for failing web sign-in.",
+        "required": [
+          "user_id",
+          "username",
+          "tenant_id",
+          "failed_attempts",
+          "locked_until"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "locked_until": {
+            "type": "string",
+            "description": "RFC 3339."
+          }
+        }
+      },
       "LogLevel": {
         "type": "object",
         "description": "A service's level, as set from here for now.",
@@ -36177,6 +36737,117 @@
                 "created_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_BlockView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A block, now or in the history.",
+              "required": [
+                "id",
+                "source",
+                "usernames",
+                "until"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`sipblk-<n>` for a recorded block; the address for one not recorded\nyet."
+                },
+                "source": {
+                  "type": "string"
+                },
+                "node": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The node that made it (its service id), when recorded."
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failures": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "usernames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The distinct usernames tried, most recent last."
+                },
+                "realm": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "blocked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "until": {
+                  "type": "string"
+                },
+                "secs_left": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Seconds left, for a block running now.",
+                  "minimum": 0
+                },
+                "unblocked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unblocked_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -39387,6 +40058,64 @@
           }
         }
       },
+      "Page_LockedAccount": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account locked for failing web sign-in.",
+              "required": [
+                "user_id",
+                "username",
+                "tenant_id",
+                "failed_attempts",
+                "locked_until"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "failed_attempts": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "locked_until": {
+                  "type": "string",
+                  "description": "RFC 3339."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_LogLine": {
         "type": "object",
         "description": "A page of a list.",
@@ -42513,6 +43242,84 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_RuleView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An allow or deny rule.",
+              "required": [
+                "id",
+                "network",
+                "action",
+                "created_at",
+                "active"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`siprule-<uuid>`."
+                },
+                "network": {
+                  "type": "string",
+                  "description": "An address or a network (CIDR)."
+                },
+                "action": {
+                  "$ref": "#/components/schemas/RuleAction"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "RFC 3339; none is permanent."
+                },
+                "active": {
+                  "type": "boolean",
+                  "description": "Whether it applies now."
                 }
               }
             }
@@ -48452,6 +49259,93 @@
           }
         }
       },
+      "RuleAction": {
+        "type": "string",
+        "description": "What an allow or deny rule does.",
+        "enum": [
+          "allow",
+          "deny"
+        ]
+      },
+      "RuleRequest": {
+        "type": "object",
+        "description": "A rule as made or changed.",
+        "required": [
+          "network",
+          "action"
+        ],
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339; none is permanent."
+          }
+        }
+      },
+      "RuleView": {
+        "type": "object",
+        "description": "An allow or deny rule.",
+        "required": [
+          "id",
+          "network",
+          "action",
+          "created_at",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`siprule-<uuid>`."
+          },
+          "network": {
+            "type": "string",
+            "description": "An address or a network (CIDR)."
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339; none is permanent."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether it applies now."
+          }
+        }
+      },
       "RunView": {
         "type": "object",
         "description": "A run of a destination.",
@@ -49078,6 +49972,22 @@
           "offline"
         ]
       },
+      "SignInSecuritySettings": {
+        "type": "object",
+        "description": "The platform's sign-in security: one row.",
+        "required": [
+          "sip",
+          "web"
+        ],
+        "properties": {
+          "sip": {
+            "$ref": "#/components/schemas/SipBlockSettings"
+          },
+          "web": {
+            "$ref": "#/components/schemas/WebLockoutSettings"
+          }
+        }
+      },
       "SignupRequest": {
         "type": "object",
         "required": [
@@ -49121,6 +50031,43 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "SipBlockSettings": {
+        "type": "object",
+        "description": "How a node blocks a source that keeps failing SIP authentication.",
+        "required": [
+          "enabled",
+          "max_failures",
+          "window_secs",
+          "block_secs",
+          "cluster_wide"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Off: nothing is counted or blocked (deny rules still refuse)."
+          },
+          "max_failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures from one source within `window_secs` that block it.",
+            "minimum": 0
+          },
+          "window_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "block_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cluster_wide": {
+            "type": "boolean",
+            "description": "A block made on any node applies on every node."
           }
         }
       },
@@ -55819,6 +56766,26 @@
           }
         }
       },
+      "WebLockoutSettings": {
+        "type": "object",
+        "description": "How the web and API lock an account that keeps failing sign-in.",
+        "required": [
+          "max_failed_attempts",
+          "lockout_secs"
+        ],
+        "properties": {
+          "max_failed_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lockout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "WebhookDeliveryOutcome": {
         "type": "object",
         "description": "What one delivery attempt came to.",
@@ -55998,6 +56965,7 @@
               "system.backup_overdue",
               "system.storage_low",
               "system.storage_recovered",
+              "system.sip_source_blocked",
               "device.firmware_behind",
               "device.push_failed",
               "user.created",

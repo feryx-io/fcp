@@ -32,10 +32,13 @@
 //! far below the default of 20 failures a minute.
 
 use dashmap::DashMap;
+use fcp_core::sign_in_security::{
+    unix, AuthBlockControl, BlockRecord, RuleAction, SipBlockSettings, SourceRule,
+};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 use tracing::{info, warn};
 
 /// Failed authentications in a minute from one source before it is
@@ -55,12 +58,17 @@ pub fn default_auth_block_secs() -> u64 {
     DEFAULT_AUTH_BLOCK_SECS
 }
 
-/// The window failures are counted over.
-const WINDOW: Duration = Duration::from_secs(60);
-
 /// Sources counted at once. Reaching it drops the counts that have aged
 /// out; a flood of distinct sources each failing once costs no more.
 const MAX_TRACKED: usize = 100_000;
+
+/// Distinct usernames kept per source's window, and their longest.
+const MAX_USERNAMES: usize = 10;
+const MAX_USERNAME_LEN: usize = 64;
+
+/// Blocks waiting for the Redis loop, at most (a node without one keeps
+/// only the latest).
+const MAX_PENDING: usize = 1000;
 
 /// The longest block the configuration may ask for: a day.
 pub const MAX_AUTH_BLOCK_SECS: u64 = 86_400;
@@ -75,62 +83,169 @@ pub fn validate(max_failures: u32, block_secs: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// One source's failures in its current window.
+struct Window {
+    since: Instant,
+    count: u32,
+    usernames: Vec<String>,
+    realm: Option<String>,
+}
+
 /// One process's counts and blocks.
 pub struct AuthBlock {
-    max_failures: u32,
-    block: Duration,
-    /// Failures in the current window, per source: when it began, how many.
-    failures: DashMap<IpAddr, (Instant, u32)>,
-    /// Blocked sources and when each block ends.
+    enabled: AtomicBool,
+    max_failures: AtomicU32,
+    window_secs: AtomicU64,
+    block_secs: AtomicU64,
+    /// Failures in the current window, per source.
+    failures: DashMap<IpAddr, Window>,
+    /// Blocked sources — this node's and, shared, every node's — and when
+    /// each block ends.
     blocked: DashMap<IpAddr, Instant>,
+    /// Blocks made here and not yet handed to the Redis loop.
+    pending: Mutex<Vec<BlockRecord>>,
+    /// Allow and deny rules (`docs/SIGN_IN_SECURITY.md` §2).
+    rules: RwLock<Vec<SourceRule>>,
     blocks_total: AtomicU64,
     dropped_total: AtomicU64,
 }
 
 impl AuthBlock {
-    fn new(max_failures: u32, block: Duration) -> Self {
-        Self {
-            max_failures,
-            block,
+    /// A table with these settings, holding no blocks.
+    pub fn new(settings: &SipBlockSettings) -> Self {
+        let this = Self {
+            enabled: AtomicBool::new(false),
+            max_failures: AtomicU32::new(1),
+            window_secs: AtomicU64::new(60),
+            block_secs: AtomicU64::new(DEFAULT_AUTH_BLOCK_SECS),
             failures: DashMap::new(),
             blocked: DashMap::new(),
+            pending: Mutex::new(Vec::new()),
+            rules: RwLock::new(Vec::new()),
             blocks_total: AtomicU64::new(0),
             dropped_total: AtomicU64::new(0),
-        }
+        };
+        this.apply(settings);
+        this
     }
 
-    /// Record a failed authentication from `ip`; `true` when this one
-    /// blocked it.
-    fn note_failure(&self, ip: IpAddr, now: Instant) -> bool {
+    fn apply(&self, s: &SipBlockSettings) {
+        self.enabled.store(s.enabled, Ordering::Relaxed);
+        self.max_failures
+            .store(s.max_failures.max(1), Ordering::Relaxed);
+        self.window_secs
+            .store(s.window_secs.max(1), Ordering::Relaxed);
+        self.block_secs.store(
+            s.block_secs.clamp(1, MAX_AUTH_BLOCK_SECS),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn window(&self) -> Duration {
+        Duration::from_secs(self.window_secs.load(Ordering::Relaxed))
+    }
+
+    /// Whether blocking is on.
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// The rule for `ip` now, if one applies: a deny before an allow.
+    fn rule_for(&self, ip: IpAddr) -> Option<RuleAction> {
+        let now = SystemTime::now();
+        let rules = self.rules.read().unwrap_or_else(|e| e.into_inner());
+        let mut found = None;
+        for rule in rules.iter().filter(|r| r.matches(ip, now)) {
+            if rule.action == RuleAction::Deny {
+                return Some(RuleAction::Deny);
+            }
+            found = Some(RuleAction::Allow);
+        }
+        found
+    }
+
+    /// Record a failed authentication from `ip` for `username` in `realm`;
+    /// `true` when this one blocked it.
+    pub fn note_failure(
+        &self,
+        ip: IpAddr,
+        username: Option<&str>,
+        realm: Option<&str>,
+        now: Instant,
+    ) -> bool {
         let ip = unmap(ip);
-        if self.blocked.contains_key(&ip) || crate::ingress::is_exempt(ip) {
+        if !self.enabled()
+            || self.blocked.contains_key(&ip)
+            || crate::ingress::is_exempt(ip)
+            || self.rule_for(ip).is_some()
+        {
             return false;
         }
+        let window = self.window();
         if self.failures.len() >= MAX_TRACKED {
             self.failures
-                .retain(|_, (since, _)| now.duration_since(*since) < WINDOW);
+                .retain(|_, w| now.duration_since(w.since) < window);
             if self.failures.len() >= MAX_TRACKED && !self.failures.contains_key(&ip) {
                 return false;
             }
         }
-        let count = {
-            let mut entry = self.failures.entry(ip).or_insert((now, 0));
-            if now.duration_since(entry.0) >= WINDOW {
-                *entry = (now, 0);
+        let (count, usernames, realm) = {
+            let mut entry = self.failures.entry(ip).or_insert_with(|| Window {
+                since: now,
+                count: 0,
+                usernames: Vec::new(),
+                realm: None,
+            });
+            if now.duration_since(entry.since) >= window {
+                *entry = Window {
+                    since: now,
+                    count: 0,
+                    usernames: Vec::new(),
+                    realm: None,
+                };
             }
-            entry.1 += 1;
-            entry.1
+            entry.count += 1;
+            if let Some(name) = username.filter(|n| !n.is_empty()) {
+                let name: String = name.chars().take(MAX_USERNAME_LEN).collect();
+                entry.usernames.retain(|n| *n != name);
+                entry.usernames.push(name);
+                if entry.usernames.len() > MAX_USERNAMES {
+                    entry.usernames.remove(0);
+                }
+            }
+            if let Some(realm) = realm {
+                entry.realm = Some(realm.chars().take(MAX_USERNAME_LEN).collect());
+            }
+            (entry.count, entry.usernames.clone(), entry.realm.clone())
         };
-        if count < self.max_failures {
+        if count < self.max_failures.load(Ordering::Relaxed) {
             return false;
         }
+        let block = Duration::from_secs(self.block_secs.load(Ordering::Relaxed));
         self.failures.remove(&ip);
-        self.blocked.insert(ip, now + self.block);
+        self.blocked.insert(ip, now + block);
         self.blocks_total.fetch_add(1, Ordering::Relaxed);
+        let at = unix(SystemTime::now());
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.len() >= MAX_PENDING {
+                pending.remove(0);
+            }
+            pending.push(BlockRecord {
+                source: ip,
+                node: String::new(),
+                failures: count,
+                usernames: usernames.clone(),
+                realm: realm.clone(),
+                at,
+                until: at + block.as_secs(),
+            });
+        }
         warn!(
             source = %ip,
             failures = count,
-            block_secs = self.block.as_secs(),
+            block_secs = block.as_secs(),
+            usernames = ?usernames,
             "Blocking a source: it failed SIP authentication too often; \
              nothing from it is read until the block ends"
         );
@@ -138,7 +253,7 @@ impl AuthBlock {
     }
 
     /// Whether `ip` is blocked now. A block that has ended is lifted here.
-    fn is_blocked(&self, ip: IpAddr, now: Instant) -> bool {
+    pub fn is_blocked(&self, ip: IpAddr, now: Instant) -> bool {
         let ip = unmap(ip);
         let Some(until) = self.blocked.get(&ip).map(|until| *until) else {
             return false;
@@ -156,6 +271,26 @@ impl AuthBlock {
         false
     }
 
+    /// Whether a message from `ip` is read: not when a deny rule names it
+    /// or it is blocked (counted as dropped); always when an allow rule
+    /// names it.
+    pub fn admit(&self, ip: IpAddr, now: Instant) -> bool {
+        let ip = unmap(ip);
+        match self.rule_for(ip) {
+            Some(RuleAction::Deny) => {
+                self.dropped_total.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            Some(RuleAction::Allow) => return true,
+            None => {}
+        }
+        if self.is_blocked(ip, now) {
+            self.dropped_total.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
     /// The sources blocked now, with the seconds left on each.
     fn blocked_now(&self, now: Instant) -> Vec<(IpAddr, u64)> {
         let mut list: Vec<_> = self
@@ -169,43 +304,104 @@ impl AuthBlock {
     }
 }
 
+impl AuthBlockControl for AuthBlock {
+    fn configure(&self, settings: &SipBlockSettings) {
+        let was = (
+            self.enabled(),
+            self.max_failures.load(Ordering::Relaxed),
+            self.window_secs.load(Ordering::Relaxed),
+            self.block_secs.load(Ordering::Relaxed),
+        );
+        self.apply(settings);
+        let now = (
+            settings.enabled,
+            settings.max_failures,
+            settings.window_secs,
+            settings.block_secs,
+        );
+        if was != now {
+            info!(
+                enabled = settings.enabled,
+                max_failures = settings.max_failures,
+                window_secs = settings.window_secs,
+                block_secs = settings.block_secs,
+                "SIP authentication blocking changed"
+            );
+        }
+    }
+
+    fn take_new_blocks(&self) -> Vec<BlockRecord> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn set_shared(&self, blocked: &[(IpAddr, u64)]) {
+        let now = Instant::now();
+        let wall = unix(SystemTime::now());
+        for (ip, until) in blocked {
+            if *until <= wall || crate::ingress::is_exempt(*ip) {
+                continue;
+            }
+            let end = now + Duration::from_secs(until - wall);
+            let mut entry = self.blocked.entry(unmap(*ip)).or_insert(end);
+            if *entry < end {
+                *entry = end;
+            }
+        }
+    }
+
+    fn unblock(&self, source: IpAddr) {
+        let ip = unmap(source);
+        self.failures.remove(&ip);
+        if self.blocked.remove(&ip).is_some() {
+            info!(source = %ip, "A source's authentication block was lifted by hand");
+        }
+    }
+
+    fn set_rules(&self, rules: &[SourceRule]) {
+        *self.rules.write().unwrap_or_else(|e| e.into_inner()) = rules.to_vec();
+    }
+}
+
 static INSTALLED: RwLock<Option<Arc<AuthBlock>>> = RwLock::new(None);
 
 fn installed() -> Option<Arc<AuthBlock>> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Turn blocking on for this process: `max_failures` failures from one
-/// source within a minute block it for `block_secs`. `0` failures is off.
-/// Replaces any earlier setting, and its blocks.
+/// Set up blocking for this process from its configuration:
+/// `max_failures` failures from one source within a minute block it for
+/// `block_secs`; `0` failures is off until the platform's settings say
+/// otherwise (`docs/SIGN_IN_SECURITY.md`). Replaces any earlier table.
 pub fn install(max_failures: u32, block_secs: u64) {
-    if max_failures == 0 {
-        *INSTALLED.write().unwrap_or_else(|e| e.into_inner()) = None;
-        sip_transport::set_ingress_block(None);
-        info!(
-            "Sources failing SIP authentication are not blocked (max_auth_failures_per_source = 0)"
-        );
-        return;
-    }
-    let guard = Arc::new(AuthBlock::new(
-        max_failures,
-        Duration::from_secs(block_secs.clamp(1, MAX_AUTH_BLOCK_SECS)),
-    ));
+    let settings = SipBlockSettings::from_toml(max_failures, block_secs);
+    let guard = Arc::new(AuthBlock::new(&settings));
     *INSTALLED.write().unwrap_or_else(|e| e.into_inner()) = Some(guard);
     // The transport asks before it reads a packet or frame, or keeps a
     // connection it has just accepted.
     sip_transport::set_ingress_block(Some(Arc::new(|ip| !admit(ip))));
-    info!(
-        max_failures,
-        block_secs, "Sources failing SIP authentication this often in a minute are blocked"
-    );
+    if settings.enabled {
+        info!(
+            max_failures,
+            block_secs, "Sources failing SIP authentication this often in a minute are blocked"
+        );
+    } else {
+        info!(
+            "Sources failing SIP authentication are not blocked (max_auth_failures_per_source = 0)"
+        );
+    }
+}
+
+/// This process's table, for the Redis loop to keep in step; `None` before
+/// [`install`].
+pub fn control() -> Option<Arc<dyn AuthBlockControl>> {
+    installed().map(|guard| guard as Arc<dyn AuthBlockControl>)
 }
 
 /// Record a failed authentication from `source` (see the module's notes on
-/// what counts).
-pub fn note_failure(source: IpAddr) {
+/// what counts), for `username` in `realm` when known.
+pub fn note_failure(source: IpAddr, username: Option<&str>, realm: Option<&str>) {
     if let Some(guard) = installed() {
-        guard.note_failure(source, Instant::now());
+        guard.note_failure(source, username, realm, Instant::now());
     }
 }
 
@@ -214,19 +410,12 @@ pub fn is_blocked(source: IpAddr) -> bool {
     installed().is_some_and(|guard| guard.is_blocked(source, Instant::now()))
 }
 
-/// Whether a message from `source` is read at all: `false` for a blocked
-/// source, whose message (or connection) is counted as dropped. Asked by
-/// the SIP transport for every packet, frame and accepted connection, and
-/// again by the inbound handlers.
+/// Whether a message from `source` is read at all: `false` for a blocked or
+/// denied source, whose message (or connection) is counted as dropped.
+/// Asked by the SIP transport for every packet, frame and accepted
+/// connection, and again by the inbound handlers.
 pub fn admit(source: IpAddr) -> bool {
-    let Some(guard) = installed() else {
-        return true;
-    };
-    if guard.is_blocked(source, Instant::now()) {
-        guard.dropped_total.fetch_add(1, Ordering::Relaxed);
-        return false;
-    }
-    true
+    installed().is_none_or(|guard| guard.admit(source, Instant::now()))
 }
 
 /// What a node reports about its blocks.
@@ -236,17 +425,19 @@ pub struct Snapshot {
     pub blocked: Vec<(IpAddr, u64)>,
     /// Blocks made since the process started.
     pub blocks_total: u64,
-    /// Messages dropped because their source was blocked.
+    /// Messages dropped because their source was blocked or denied.
     pub dropped_total: u64,
 }
 
 /// This process's blocks; `None` when blocking is off.
 pub fn snapshot() -> Option<Snapshot> {
-    installed().map(|guard| Snapshot {
-        blocked: guard.blocked_now(Instant::now()),
-        blocks_total: guard.blocks_total.load(Ordering::Relaxed),
-        dropped_total: guard.dropped_total.load(Ordering::Relaxed),
-    })
+    installed()
+        .filter(|guard| guard.enabled())
+        .map(|guard| Snapshot {
+            blocked: guard.blocked_now(Instant::now()),
+            blocks_total: guard.blocks_total.load(Ordering::Relaxed),
+            dropped_total: guard.dropped_total.load(Ordering::Relaxed),
+        })
 }
 
 /// The same as JSON, for a node's `/status`; `null` when blocking is off.
@@ -312,15 +503,28 @@ mod tests {
         s.parse().unwrap()
     }
 
+    fn table(max_failures: u32, block_secs: u64) -> AuthBlock {
+        AuthBlock::new(&SipBlockSettings {
+            enabled: true,
+            max_failures,
+            window_secs: 60,
+            block_secs,
+            cluster_wide: true,
+        })
+    }
+
     #[test]
     fn a_source_is_blocked_at_the_limit_and_freed_after_the_block() {
-        let guard = AuthBlock::new(3, Duration::from_secs(10));
+        let guard = table(3, 10);
         let t0 = Instant::now();
         let scanner = ip("198.51.100.7");
-        assert!(!guard.note_failure(scanner, t0));
-        assert!(!guard.note_failure(scanner, t0));
+        assert!(!guard.note_failure(scanner, None, None, t0));
+        assert!(!guard.note_failure(scanner, None, None, t0));
         assert!(!guard.is_blocked(scanner, t0));
-        assert!(guard.note_failure(scanner, t0), "the third failure blocks");
+        assert!(
+            guard.note_failure(scanner, None, None, t0),
+            "the third failure blocks"
+        );
         assert!(guard.is_blocked(scanner, t0 + Duration::from_secs(9)));
         assert!(
             !guard.is_blocked(ip("198.51.100.8"), t0),
@@ -330,27 +534,27 @@ mod tests {
         assert!(!guard.is_blocked(scanner, t0 + Duration::from_secs(10)));
         assert!(guard.blocked_now(t0 + Duration::from_secs(10)).is_empty());
         // Freed with a clean count.
-        assert!(!guard.note_failure(scanner, t0 + Duration::from_secs(11)));
+        assert!(!guard.note_failure(scanner, None, None, t0 + Duration::from_secs(11)));
     }
 
     #[test]
     fn failures_spread_wider_than_a_minute_never_block() {
-        let guard = AuthBlock::new(3, Duration::from_secs(10));
+        let guard = table(3, 10);
         let t0 = Instant::now();
         let phone = ip("203.0.113.5");
         // A phone with a wrong password, retrying every 30 seconds.
         for n in 0..20u64 {
-            assert!(!guard.note_failure(phone, t0 + Duration::from_secs(30 * n)));
+            assert!(!guard.note_failure(phone, None, None, t0 + Duration::from_secs(30 * n)));
         }
         assert!(!guard.is_blocked(phone, t0 + Duration::from_secs(600)));
     }
 
     #[test]
     fn an_ipv4_source_mapped_into_ipv6_is_the_same_source() {
-        let guard = AuthBlock::new(2, Duration::from_secs(10));
+        let guard = table(2, 10);
         let t0 = Instant::now();
-        guard.note_failure(ip("::ffff:198.51.100.9"), t0);
-        guard.note_failure(ip("198.51.100.9"), t0);
+        guard.note_failure(ip("::ffff:198.51.100.9"), None, None, t0);
+        guard.note_failure(ip("198.51.100.9"), None, None, t0);
         assert!(guard.is_blocked(ip("::ffff:198.51.100.9"), t0));
         assert!(guard.is_blocked(ip("198.51.100.9"), t0));
     }
@@ -361,5 +565,97 @@ mod tests {
         assert!(validate(20, 0).is_err());
         assert!(validate(20, MAX_AUTH_BLOCK_SECS + 1).is_err());
         assert!(validate(0, 0).is_ok(), "off needs no block length");
+    }
+
+    #[test]
+    fn limits_change_live_and_blocks_are_kept() {
+        let guard = table(3, 600);
+        let t0 = Instant::now();
+        let scanner = ip("198.51.100.20");
+        for _ in 0..3 {
+            guard.note_failure(scanner, Some("100"), Some("fcp.local"), t0);
+        }
+        assert!(guard.is_blocked(scanner, t0));
+        // Stricter limits: the block stays, and two failures now block.
+        guard.configure(&SipBlockSettings {
+            enabled: true,
+            max_failures: 2,
+            window_secs: 30,
+            block_secs: 60,
+            cluster_wide: true,
+        });
+        assert!(guard.is_blocked(scanner, t0), "a change keeps the blocks");
+        let other = ip("198.51.100.21");
+        assert!(!guard.note_failure(other, None, None, t0));
+        assert!(guard.note_failure(other, None, None, t0));
+        // Off: nothing more is counted.
+        guard.configure(&SipBlockSettings {
+            enabled: false,
+            ..SipBlockSettings::default()
+        });
+        let third = ip("198.51.100.22");
+        for _ in 0..50 {
+            assert!(!guard.note_failure(third, None, None, t0));
+        }
+    }
+
+    #[test]
+    fn a_block_names_the_usernames_tried_and_waits_for_the_loop() {
+        let guard = table(4, 600);
+        let t0 = Instant::now();
+        let scanner = ip("203.0.113.30");
+        for name in ["admin", "100", "admin", "101"] {
+            guard.note_failure(scanner, Some(name), Some("fcp.local"), t0);
+        }
+        let made = guard.take_new_blocks();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].source, scanner);
+        assert_eq!(made[0].failures, 4);
+        assert_eq!(
+            made[0].usernames,
+            vec!["100", "admin", "101"],
+            "distinct, latest last"
+        );
+        assert_eq!(made[0].realm.as_deref(), Some("fcp.local"));
+        assert_eq!(made[0].until - made[0].at, 600);
+        assert!(guard.take_new_blocks().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn shared_blocks_unblock_and_rules() {
+        let guard = table(3, 600);
+        let t0 = Instant::now();
+        let wall = unix(SystemTime::now());
+        let elsewhere = ip("192.0.2.40");
+        // Blocked on another node: refused here until its time.
+        guard.set_shared(&[(elsewhere, wall + 120), (ip("192.0.2.41"), wall - 5)]);
+        assert!(!guard.admit(elsewhere, t0));
+        assert!(
+            guard.admit(ip("192.0.2.41"), t0),
+            "an ended block is not taken"
+        );
+        // Lifted by hand.
+        guard.unblock(elsewhere);
+        assert!(guard.admit(elsewhere, t0));
+        // An allowed network is never blocked; a denied one never read.
+        guard.set_rules(&[
+            SourceRule {
+                network: "198.51.100.0/24".parse().unwrap(),
+                action: RuleAction::Allow,
+                expires_at: None,
+            },
+            SourceRule {
+                network: "203.0.113.66/32".parse().unwrap(),
+                action: RuleAction::Deny,
+                expires_at: None,
+            },
+        ]);
+        let office = ip("198.51.100.9");
+        for _ in 0..10 {
+            assert!(!guard.note_failure(office, None, None, t0));
+        }
+        assert!(guard.admit(office, t0));
+        assert!(!guard.admit(ip("203.0.113.66"), t0));
+        assert!(guard.admit(ip("203.0.113.67"), t0));
     }
 }
