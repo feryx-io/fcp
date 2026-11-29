@@ -35100,12 +35100,12 @@
               "null"
             ]
           },
-          "served_by_site": {
+          "served_by": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The hybrid site whose stack serves the location's phones\n(`docs/LOCATION_DIAL_PLANS.md` L4); unset, the cloud."
+            "description": "Whose stack serves the location's phones\n(`docs/LOCATION_DIAL_PLANS.md` L4): `cloud`, or one of the tenant's\nsite ids; unset, wherever the call is."
           }
         }
       },

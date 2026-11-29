@@ -63,10 +63,11 @@ pub struct LocationDialPlanView {
     pub operator: Option<String>,
     pub site_code: Option<String>,
     pub outside_prefix: Option<String>,
-    /// The hybrid site whose stack serves the location's phones
-    /// (`docs/LOCATION_DIAL_PLANS.md` L4); unset, the cloud.
+    /// Whose stack serves the location's phones
+    /// (`docs/LOCATION_DIAL_PLANS.md` L4): `cloud`, or one of the tenant's
+    /// site ids; unset, wherever the call is.
     #[serde(default)]
-    pub served_by_site: Option<String>,
+    pub served_by: Option<String>,
 }
 
 /// The tenant's and every location's dial plans.
@@ -102,7 +103,10 @@ fn location_view(p: LocationDialPlan) -> LocationDialPlanView {
         operator: p.operator.as_ref().map(CallTarget::as_string),
         site_code: p.site_code,
         outside_prefix: p.outside_prefix,
-        served_by_site: p.served_by_site.map(|s| s.to_string()),
+        served_by: p.served_by.map(|s| match s {
+            fcp_core::dial_plan::ServedBy::Cloud => "cloud".to_string(),
+            fcp_core::dial_plan::ServedBy::Site(site) => site.to_string(),
+        }),
     }
 }
 
@@ -302,9 +306,9 @@ async fn served_by(
     id: &str,
 ) -> Result<fcp_core::SiteId, ApiError> {
     use fcp_core::site::SiteStore;
-    let site: fcp_core::SiteId = id
-        .parse()
-        .map_err(|_| ApiError::BadRequest(format!("served_by_site: {id} is no site id")))?;
+    let site: fcp_core::SiteId = id.parse().map_err(|_| {
+        ApiError::BadRequest(format!("served_by: {id} is neither cloud nor a site id"))
+    })?;
     let storage = state
         .storage
         .as_ref()
@@ -316,7 +320,7 @@ async fn served_by(
     {
         Some(s) if s.tenant_id == *tenant => Ok(site),
         _ => Err(ApiError::BadRequest(format!(
-            "served_by_site: {id} is not one of the tenant's sites"
+            "served_by: {id} is not one of the tenant's sites"
         ))),
     }
 }
@@ -349,8 +353,11 @@ pub async fn put_location(
         operator: target("operator", req.operator)?,
         site_code: blank(req.site_code),
         outside_prefix: blank(req.outside_prefix),
-        served_by_site: match blank(req.served_by_site) {
-            Some(site) => Some(served_by(&state, &tenant.0, &site).await?),
+        served_by: match blank(req.served_by) {
+            Some(cloud) if cloud == "cloud" => Some(fcp_core::dial_plan::ServedBy::Cloud),
+            Some(site) => Some(fcp_core::dial_plan::ServedBy::Site(
+                served_by(&state, &tenant.0, &site).await?,
+            )),
             None => None,
         },
     };

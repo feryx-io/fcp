@@ -127,7 +127,7 @@ caller's. This is the bulk of the work, in phases L2–L3.
 - A site-code call to a location served by another site goes up the link to the
   cloud and down to that site. That is the E.164 path (`route_to_site`) widened to
   "an extension whose location is served by a site": the location gains
-  `served_by_site`.
+  `served_by` (built as `cloud`, a site, or unset for wherever the call is).
 - A site with no link resolves what it holds. Another site's people are
   unreachable until the link is back, which is what survivability already means.
 
@@ -168,7 +168,7 @@ caller's. This is the bulk of the work, in phases L2–L3.
     hoteling, provisioning line keys, the flow `Dial` node, Anvil's `/me` views
     (the directory showing site codes).
 - **L4, sites.**
-  - `served_by_site`; extension calls across sites through the cloud;
+  - `served_by`; extension calls across sites through the cloud;
     survivability tested with the link cut.
 - **A1 (Anvil).** The app's dialer and directory showing site codes; nothing else
   changes, as it dials strings.
@@ -196,8 +196,9 @@ caller's. This is the bulk of the work, in phases L2–L3.
   form; a user's own extension at their location;
   `/extensions/{number}?location_id`; `dial` and `location` on
   `/me/directory`.
-- **L4 (v0.25.698).** A location's plan names the site that serves it
-  (`served_by_site`, checked to be the tenant's). Dial plans are journaled
+- **L4 (v0.25.698).** A location's plan says whose stack serves it
+  (`served_by`: `cloud` or one of the tenant's sites; unset, wherever the
+  call is, as before). Dial plans are journaled
   (migration 171) and synced: a site resolves as the cloud does, and its
   admin refuses `dial-plan` (a location's is under `locations`). A call
   for an extension is rung where its location is served

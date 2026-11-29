@@ -313,7 +313,8 @@ address first, then lets a named-address latch claim the first packet
 from its address.
 
 **Extensions across (v0.25.698, `docs/LOCATION_DIAL_PLANS.md` L4).** A
-location's dial plan names the site that serves it. A site sends an
+location's dial plan says whose stack serves it (`served_by`: the cloud
+or a site; unset, wherever the call is, as before). A site sends an
 extension it does not serve up its link; the SBC sends one a site serves
 down that site's link, and one the cloud serves to its call manager; a
 call manager of the cloud's sends what a site serves — extension or

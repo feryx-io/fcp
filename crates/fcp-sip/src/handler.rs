@@ -2738,9 +2738,10 @@ impl SipMessageHandler {
         let Some(trunks) = self.inbound_trunks.as_ref() else {
             return false;
         };
-        let served =
-            crate::numbering::served_by(storage, &ext.tenant_id, ext.location_id.as_ref()).await;
         let here = trunks.site();
+        let served =
+            crate::numbering::served_by(storage, &ext.tenant_id, ext.location_id.as_ref(), here)
+                .await;
         match (here, served) {
             (h, s) if h == s => false,
             (Some(_), _) => true,
@@ -2824,8 +2825,9 @@ impl SipMessageHandler {
             _ => None,
         };
         let ext = crate::numbering::extension_at(storage, &tenant, from.as_ref(), user).await?;
-        let served = crate::numbering::served_by(storage, &tenant, ext.location_id.as_ref()).await;
         let here = trunks.site();
+        let served =
+            crate::numbering::served_by(storage, &tenant, ext.location_id.as_ref(), here).await;
         if served == here {
             if !trunks.is_cloud_edge() {
                 return None;

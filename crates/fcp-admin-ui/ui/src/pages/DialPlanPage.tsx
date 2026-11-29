@@ -94,7 +94,7 @@ function LocationRow({ id, name, plan, sites }: { id: string; name: string; plan
     operator: plan.operator ?? '',
     site: plan.site_code ?? '',
     outside: plan.outside_prefix ?? '',
-    served: plan.served_by_site ?? 'cloud',
+    served: plan.served_by ?? 'any',
   })
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -103,13 +103,13 @@ function LocationRow({ id, name, plan, sites }: { id: string; name: string; plan
       operator: plan.operator ?? '',
       site: plan.site_code ?? '',
       outside: plan.outside_prefix ?? '',
-      served: plan.served_by_site ?? 'cloud',
+      served: plan.served_by ?? 'any',
     })
   }, [plan])
   const save = useMutation({
     mutationFn: () => dialPlan.putLocation(id, {
       extension_length: num(d.length), operator: str(d.operator), site_code: str(d.site), outside_prefix: str(d.outside),
-      served_by_site: d.served === 'cloud' ? null : d.served,
+      served_by: d.served === 'any' ? null : d.served,
     }),
     onSuccess: () => { setError(null); queryClient.invalidateQueries({ queryKey: ['dial-plan'] }) },
     onError: (e) => setError((e as Error).message),
@@ -125,6 +125,7 @@ function LocationRow({ id, name, plan, sites }: { id: string; name: string; plan
         <Select value={d.served} onValueChange={(v) => setD({ ...d, served: v })}>
           <SelectTrigger aria-label={`${name} served by`} className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
+            <SelectItem value="any">Wherever the call is</SelectItem>
             <SelectItem value="cloud">The cloud</SelectItem>
             {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
           </SelectContent>

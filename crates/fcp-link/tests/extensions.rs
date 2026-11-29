@@ -215,9 +215,9 @@ async fn extensions_ring_where_their_location_is_served() {
     // Head office is the cloud's; the plant is site A's, the branch site B's.
     let mut places = Vec::new();
     for (name, served) in [
-        ("Head office", None),
-        ("Plant", Some(cloud.site_id.clone())),
-        ("Branch", Some(b_site.clone())),
+        ("Head office", "cloud".to_string()),
+        ("Plant", cloud.site_id.clone()),
+        ("Branch", b_site.clone()),
     ] {
         let loc = fcp_core::SiteLocation::new(name.to_string(), tenant);
         storage.put_location(loc.clone()).await.unwrap();
@@ -226,7 +226,7 @@ async fn extensions_ring_where_their_location_is_served() {
                 "PUT",
                 &format!("/api/v1/locations/{}/dial-plan", loc.id),
                 true,
-                Some(&serde_json::json!({ "served_by_site": served }).to_string()),
+                Some(&serde_json::json!({ "served_by": served }).to_string()),
             )
             .await;
         assert_eq!(code, 200, "{plan}");
@@ -238,7 +238,7 @@ async fn extensions_ring_where_their_location_is_served() {
             "PUT",
             &format!("/api/v1/locations/{hq}/dial-plan"),
             true,
-            Some(&serde_json::json!({ "served_by_site": "site-nobody" }).to_string()),
+            Some(&serde_json::json!({ "served_by": "site-nobody" }).to_string()),
         )
         .await;
     assert_eq!(code, 400, "a site of nobody's serves nothing: {refused}");
@@ -415,7 +415,10 @@ trusted_edges = ["127.0.0.0/8"]
                 .unwrap_or_default();
             let at_branch = plans.iter().find(|(l, _)| *l == branch);
             if at_branch.is_some_and(|(_, p)| {
-                p.served_by_site.map(|s| s.to_string()) == Some(b_site.clone())
+                p.served_by.map(|s| match s {
+                    fcp_core::dial_plan::ServedBy::Site(site) => site.to_string(),
+                    fcp_core::dial_plan::ServedBy::Cloud => "cloud".into(),
+                }) == Some(b_site.clone())
             }) {
                 break;
             }
