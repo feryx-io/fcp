@@ -364,7 +364,18 @@ async fn main() -> Result<()> {
                 ))
                 .member(config.cluster.enabled)
                 .http(config.http.bind_address),
-        );
+        )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([
+            (
+                "recording.base_dir",
+                config.recording.base_dir.display().to_string(),
+            ),
+            (
+                "recording.prompts_dir",
+                config.recording.prompts_dir.display().to_string(),
+            ),
+        ]);
         if let Some(database) = &database {
             beacon = beacon.check(fcp_cluster::Check::database(database.ping_check()));
         }

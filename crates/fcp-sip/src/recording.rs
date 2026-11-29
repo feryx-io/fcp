@@ -387,10 +387,21 @@ impl CallRecorder {
             warn!(call_id = %call_id, recording = %recording_id, error = %e, "Could not close the recording's row");
         }
         if let Ok(Some(row)) = store.get_call_recording(&recording_id).await {
-            let size_bytes = tokio::fs::metadata(&row.path)
-                .await
-                .map(|m| m.len())
-                .unwrap_or(0);
+            let size = tokio::fs::metadata(&row.path).await.map(|m| m.len()).ok();
+            // Kept on the row, for the tenant's storage
+            // (docs/STORAGE_MONITORING.md T3).
+            if let (Some(size), Some(usage)) = (
+                size,
+                self.storage.as_ref().and_then(|s| s.storage_usage_store()),
+            ) {
+                if let Err(e) = usage
+                    .set_file_size("call_recordings", &recording_id.to_string(), size)
+                    .await
+                {
+                    debug!(recording = %recording_id, error = %e, "Could not keep the recording's size");
+                }
+            }
+            let size_bytes = size.unwrap_or(0);
             let duration_ms = ended_at
                 .duration_since(row.started_at)
                 .map(|d| d.as_millis() as u64)

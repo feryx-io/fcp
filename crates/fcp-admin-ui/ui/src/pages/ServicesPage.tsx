@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { DataTable } from '@/components/DataTable'
 import { services, type ServiceView } from '@/api/endpoints'
-import { formatDateTime, formatDuration } from '@/lib/utils'
+import { formatBytes, formatDateTime, formatDuration } from '@/lib/utils'
 import { useWebSocketStore } from '@/stores/websocket'
 
 const STATES = ['serving', 'degraded', 'draining', 'stopping', 'down', 'stopped', 'unknown'] as const
@@ -413,6 +413,24 @@ export function ServicePage() {
                   ))}
                 </TableBody>
               </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Disks</CardTitle></CardHeader>
+          <CardContent>
+            {(s.disks ?? []).length === 0 ? (
+              <p className="text-sm text-muted-foreground">It names no directory it writes to.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {s.disks.map((d) => (
+                  <li key={d.device}>
+                    <div className="font-medium">{d.mount ?? 'a disk'}: {formatBytes(d.free_bytes)} free of {formatBytes(d.total_bytes)}</div>
+                    <div className="text-xs text-muted-foreground">{(d.dirs ?? []).join(', ')}</div>
+                  </li>
+                ))}
+              </ul>
             )}
           </CardContent>
         </Card>

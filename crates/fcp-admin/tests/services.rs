@@ -39,6 +39,7 @@ fn record(id: &str, state: ServiceState) -> ServiceRecord {
             since: 1_700_000_100,
         }],
         load: BTreeMap::from([("calls".to_string(), 2)]),
+        disks: Vec::new(),
         beat_at: 1_700_000_200,
     }
 }
@@ -143,15 +144,107 @@ format = "compact"
     .unwrap();
 
     // The admin lists itself.
-    let me = until(
-        http,
-        "services-admin",
-        "the admin itself",
-        state_is("serving"),
-    )
+    // Serving, or degraded by nothing but a full disk on the machine the
+    // test runs on (the disk check is never required).
+    let me = until(http, "services-admin", "the admin itself", |s| {
+        s.as_ref().is_some_and(|v| {
+            v["state"] == "serving"
+                || (v["state"] == "degraded"
+                    && v["checks"]
+                        .as_array()
+                        .is_some_and(|c| c.iter().all(|c| c["ok"] == true || c["name"] == "disk")))
+        })
+    })
     .await;
     assert_eq!(me["kind"], "admin");
     assert_eq!(me["version"], env!("CARGO_PKG_VERSION"));
+
+    // Its disk (docs/STORAGE_MONITORING.md T1): measured where its prompts
+    // go, shown by host and filesystem, judged against the levels.
+    assert!(
+        me["disks"][0]["total_bytes"]
+            .as_u64()
+            .is_some_and(|b| b > 0),
+        "{me}"
+    );
+    let (code, disks) = get(http, "/api/v1/system/storage/disks", TOKEN).await;
+    assert_eq!(code, 200, "{disks}");
+    let mine = disks["data"]
+        .as_array()
+        .and_then(|l| {
+            l.iter().find(|d| {
+                d["services"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|x| x == "services-admin"))
+                    && d["dirs"].as_array().is_some_and(|dirs| {
+                        dirs.iter()
+                            .any(|x| x.as_str().unwrap_or("").starts_with("prompts_dir="))
+                    })
+            })
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("the admin's prompts disk: {disks}"));
+    assert!(
+        mine["total_bytes"].as_u64().is_some_and(|b| b > 0),
+        "{mine}"
+    );
+    let put = |body: Value| async move {
+        let res = reqwest::Client::new()
+            .put(loopback(http, "/api/v1/system/storage/levels"))
+            .bearer_auth(TOKEN)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        res.status().as_u16()
+    };
+    // Levels so low every disk is critical: the disk says so.
+    let strict = serde_json::json!({
+        "warning_percent": 1, "warning_free_bytes": 0,
+        "critical_percent": 1, "critical_free_bytes": 0,
+    });
+    assert_eq!(put(strict.clone()).await, 200);
+    assert_eq!(
+        get(http, "/api/v1/system/storage/levels", TOKEN).await.1,
+        strict
+    );
+    let (_, disks) = get(http, "/api/v1/system/storage/disks", TOKEN).await;
+    assert_eq!(disks["data"][0]["level"], "critical", "{disks}");
+    assert_eq!(
+        put(serde_json::json!({
+            "warning_percent": 90, "warning_free_bytes": 0,
+            "critical_percent": 80, "critical_free_bytes": 0,
+        }))
+        .await,
+        400,
+        "critical before warning"
+    );
+
+    // The database (T2): its size, its largest tables with partitions
+    // under their parent, and the sample taken at start.
+    let (code, db_now) = get(http, "/api/v1/system/storage/database", TOKEN).await;
+    assert_eq!(code, 200, "{db_now}");
+    assert!(
+        db_now["size_bytes"].as_u64().is_some_and(|b| b > 0),
+        "{db_now}"
+    );
+    let tables = db_now["tables"].as_array().unwrap();
+    assert!(!tables.is_empty() && tables.len() <= 20, "{db_now}");
+    assert!(
+        !tables
+            .iter()
+            .any(|t| t["name"].as_str().unwrap_or("").starts_with("cdrs_")),
+        "CDR partitions are summed under cdrs: {db_now}"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let (_, db_now) = get(http, "/api/v1/system/storage/database", TOKEN).await;
+        if db_now["samples"].as_array().is_some_and(|s| !s.is_empty()) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "no sample: {db_now}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 
     // A voicemail server is seen, with its checks and load.
     beat(&redis, &record("vm-1", ServiceState::Degraded), 8).await;
@@ -195,7 +288,12 @@ format = "compact"
     assert_eq!(code, 200, "{summary}");
     assert_eq!(summary["redis_reachable"], true, "{summary}");
     assert!(summary["down"].as_u64().unwrap() >= 1, "{summary}");
-    assert!(summary["serving"].as_u64().unwrap() >= 1, "{summary}");
+    // The admin itself: serving, or needing attention for a full disk on
+    // the machine the test runs on.
+    assert!(
+        summary["serving"].as_u64().unwrap() + summary["attention"].as_u64().unwrap() >= 1,
+        "{summary}"
+    );
     let (_, down) = get(http, "/api/v1/system/services?state=stopped", TOKEN).await;
     assert!(
         down["data"]

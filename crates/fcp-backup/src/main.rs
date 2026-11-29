@@ -16,7 +16,7 @@ mod runner;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use fcp_core::backup::{daily_due, BackupRun, BackupRunKind, BackupRunState, BackupStore};
+use fcp_core::backup::{schedule_due, BackupRun, BackupRunKind, BackupRunState, BackupStore};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tracing::{error, info, warn};
@@ -100,6 +100,11 @@ async fn main() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "backup")
                 .http(&config.http.bind_address),
         )
+        // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
+        .disks([(
+            "backup.work_dir",
+            config.backup.work_dir.display().to_string(),
+        )])
         .start(fcp_storage_redis::RedisConfig {
             url,
             ..Default::default()
@@ -194,9 +199,10 @@ async fn schedule(ctx: &runner::Ctx, events: &Events) -> Result<()> {
         if !d.enabled {
             continue;
         }
-        if let Some(at) = d.schedule.daily_at.as_deref() {
+        // Its cron expression when it has one, else its daily time.
+        if d.schedule.daily_at.is_some() || d.schedule.cron.is_some() {
             let last = ctx.store.last_scheduled_run(&d.id).await?;
-            if daily_due(at, last.map(|r| r.requested_at), now) == Some(true) {
+            if schedule_due(&d.schedule, last.map(|r| r.requested_at), now) == Some(true) {
                 info!(destination = %d.name, "Backups: a scheduled run is due");
                 ctx.store
                     .request_backup_run(&requested(d.id, BackupRunKind::Backup, now))

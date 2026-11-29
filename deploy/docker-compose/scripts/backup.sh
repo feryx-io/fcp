@@ -40,7 +40,7 @@ HELPER_IMAGE="${FCP_BACKUP_HELPER_IMAGE:-alpine:3.20}"
 # the dump, tts-cache and redis-data are re-derivable, prometheus-data and
 # grafana-data are the monitoring stack's own. link-data is the site
 # stack's link (its identity and cursors); the cloud stack has none.
-VOLUMES="fcp-certs call-manager-data admin-data voicemail-data conference-recordings conference-cdr-spool media-recordings media-prompts link-data"
+VOLUMES="fcp-certs call-manager-data admin-data voicemail-data conference-recordings conference-cdr-spool media-recordings media-prompts prompts link-data"
 
 fail() { echo "backup: $*" >&2; exit 1; }
 say() { echo "backup: $*"; }

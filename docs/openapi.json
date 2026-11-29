@@ -18405,6 +18405,552 @@
         }
       }
     },
+    "/api/v1/system/storage/tenants": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "GET /system/storage/tenants — every tenant's storage by kind, as last\ncounted (hourly). Platform administrators.",
+        "operationId": "storage_tenants",
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "path",
+            "description": "`total` (largest first, the default) or `tenant`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TenantStorageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/storage": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "GET /storage — the tenant's own storage by kind, with its history.",
+        "operationId": "storage_own",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnStorageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security",
+        "operationId": "sign_in_security_get",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSecuritySettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "PUT /system/sign-in-security — every node takes the SIP limits within a\nfew seconds, keeping its blocks; the web lockout applies to the next\nsign-in.",
+        "operationId": "sign_in_security_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInSecuritySettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInSecuritySettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/blocked": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/blocked — the sources refused now on every\nnode, each with what its block's record says.",
+        "operationId": "sign_in_security_blocked",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BlockView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/blocked/{source}": {
+      "delete": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "DELETE /system/sign-in-security/blocked/{source} — lifted on every node.",
+        "operationId": "sign_in_security_unblock",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "description": "The blocked address",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Lifted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/history": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/history — past and running blocks, newest\nfirst, kept 90 days.",
+        "operationId": "sign_in_security_history",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "description": "One address's blocks.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BlockView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/rules": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/rules",
+        "operationId": "sign_in_security_rules",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "POST /system/sign-in-security/rules",
+        "operationId": "sign_in_security_create_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/rules/{id}": {
+      "put": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "PUT /system/sign-in-security/rules/{id}",
+        "operationId": "sign_in_security_update_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "DELETE /system/sign-in-security/rules/{id}",
+        "operationId": "sign_in_security_delete_rule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The rule",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/locked-accounts": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/locked-accounts — every tenant's accounts\nlocked now; `POST /users/{username}/unlock` lifts one.",
+        "operationId": "sign_in_security_locked_accounts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LockedAccount"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backups/destinations/{id}/snapshots/{run}/restore-system": {
       "post": {
         "tags": [
@@ -24972,6 +25518,202 @@
         }
       }
     },
+    "/api/v1/system/storage/disks": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_disks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every node's and site's disks, by host and filesystem",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DiskView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage/levels": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_get_levels",
+        "responses": {
+          "200": {
+            "description": "When a disk is a warning and when critical",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageLevels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_put_levels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageLevels"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageLevels"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage/database": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_database",
+        "responses": {
+          "200": {
+            "description": "The database's size, largest tables and growth",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatabaseView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage/sites": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "operationId": "storage_sites",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Each site's database, as its link last said",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiteDatabaseView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/logs": {
       "get": {
         "tags": [
@@ -26537,6 +27279,89 @@
               {
                 "type": "null"
               }
+            ]
+          }
+        }
+      },
+      "BlockView": {
+        "type": "object",
+        "description": "A block, now or in the history.",
+        "required": [
+          "id",
+          "source",
+          "usernames",
+          "until"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`sipblk-<n>` for a recorded block; the address for one not recorded\nyet."
+          },
+          "source": {
+            "type": "string"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node that made it (its service id), when recorded."
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failures": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The distinct usernames tried, most recent last."
+          },
+          "realm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "blocked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": "string"
+          },
+          "secs_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds left, for a block running now.",
+            "minimum": 0
+          },
+          "unblocked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unblocked_by": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         }
@@ -30783,6 +31608,66 @@
           "webinar_registrant"
         ]
       },
+      "DatabaseSample": {
+        "type": "object",
+        "required": [
+          "at",
+          "size_bytes"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DatabaseView": {
+        "type": "object",
+        "description": "The database now, and how it has grown (T2).",
+        "required": [
+          "at",
+          "size_bytes",
+          "tables",
+          "samples"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "When measured, RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableSize"
+            }
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseSample"
+            },
+            "description": "Hourly samples over the last 90 days, oldest first."
+          },
+          "growth_bytes_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes a day, over the samples of the last week; none without two."
+          }
+        }
+      },
       "DeadLetterReport": {
         "type": "object",
         "required": [
@@ -31848,6 +32733,152 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "DiskLevel": {
+        "type": "string",
+        "description": "How full a disk is against the levels.",
+        "enum": [
+          "ok",
+          "warning",
+          "critical"
+        ]
+      },
+      "DiskUsage": {
+        "type": "object",
+        "description": "One filesystem a service writes to, as it measured it.",
+        "required": [
+          "device",
+          "total_bytes",
+          "used_bytes",
+          "free_bytes"
+        ],
+        "properties": {
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it is mounted, when the node could tell."
+          },
+          "device": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The filesystem's device number on its host, to group by.",
+            "minimum": 0
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What an unprivileged writer may still use.",
+            "minimum": 0
+          },
+          "free_inodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The directories on it, as `key=path` (`recording_dir=/app/data/recordings`)."
+          }
+        }
+      },
+      "DiskView": {
+        "type": "object",
+        "description": "One filesystem on one host, with every service that writes to it.",
+        "required": [
+          "id",
+          "host",
+          "total_bytes",
+          "used_bytes",
+          "free_bytes",
+          "used_percent",
+          "level",
+          "services",
+          "dirs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`<site>/<host>/<device>`."
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "mount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "used_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "free_inodes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "level": {
+            "$ref": "#/components/schemas/DiskLevel"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The services writing to it, by id."
+          },
+          "dirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Their directories on it, `key=path`."
           }
         }
       },
@@ -33750,6 +34781,33 @@
           }
         }
       },
+      "KindView": {
+        "type": "object",
+        "description": "One kind of a tenant's files.",
+        "required": [
+          "bytes",
+          "files",
+          "unknown_files"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unknown_files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files whose size is not known yet; never counted as nothing.",
+            "minimum": 0
+          }
+        }
+      },
       "LcrRouteResponse": {
         "type": "object",
         "required": [
@@ -34269,6 +35327,36 @@
               "null"
             ],
             "format": "date-time"
+          }
+        }
+      },
+      "LockedAccount": {
+        "type": "object",
+        "description": "An account locked for failing web sign-in.",
+        "required": [
+          "user_id",
+          "username",
+          "tenant_id",
+          "failed_attempts",
+          "locked_until"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "locked_until": {
+            "type": "string",
+            "description": "RFC 3339."
           }
         }
       },
@@ -35706,6 +36794,38 @@
           }
         }
       },
+      "OwnStorageView": {
+        "type": "object",
+        "description": "A tenant's own storage and its daily history.",
+        "required": [
+          "total_bytes",
+          "kinds",
+          "history"
+        ],
+        "properties": {
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindView"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageDay"
+            },
+            "description": "Daily totals over the last 90 days, oldest first."
+          }
+        }
+      },
       "Page_AgentResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -36136,6 +37256,117 @@
                 "created_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_BlockView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A block, now or in the history.",
+              "required": [
+                "id",
+                "source",
+                "usernames",
+                "until"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`sipblk-<n>` for a recorded block; the address for one not recorded\nyet."
+                },
+                "source": {
+                  "type": "string"
+                },
+                "node": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The node that made it (its service id), when recorded."
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "failures": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "usernames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The distinct usernames tried, most recent last."
+                },
+                "realm": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "blocked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "until": {
+                  "type": "string"
+                },
+                "secs_left": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Seconds left, for a block running now.",
+                  "minimum": 0
+                },
+                "unblocked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unblocked_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -37651,6 +38882,115 @@
                 "presence_idle": {
                   "type": "boolean",
                   "description": "A user shown away because their apps say they are idle."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_DiskView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One filesystem on one host, with every service that writes to it.",
+              "required": [
+                "id",
+                "host",
+                "total_bytes",
+                "used_bytes",
+                "free_bytes",
+                "used_percent",
+                "level",
+                "services",
+                "dirs"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`<site>/<host>/<device>`."
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "host": {
+                  "type": "string"
+                },
+                "mount": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "total_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "used_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "free_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "used_percent": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "free_inodes": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "level": {
+                  "$ref": "#/components/schemas/DiskLevel"
+                },
+                "services": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The services writing to it, by id."
+                },
+                "dirs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Their directories on it, `key=path`."
                 }
               }
             }
@@ -39229,6 +40569,64 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_LockedAccount": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account locked for failing web sign-in.",
+              "required": [
+                "user_id",
+                "username",
+                "tenant_id",
+                "failed_attempts",
+                "locked_until"
+              ],
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "failed_attempts": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "locked_until": {
+                  "type": "string",
+                  "description": "RFC 3339."
                 }
               }
             }
@@ -42399,6 +43797,84 @@
           }
         }
       },
+      "Page_RuleView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An allow or deny rule.",
+              "required": [
+                "id",
+                "network",
+                "action",
+                "created_at",
+                "active"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`siprule-<uuid>`."
+                },
+                "network": {
+                  "type": "string",
+                  "description": "An address or a network (CIDR)."
+                },
+                "action": {
+                  "$ref": "#/components/schemas/RuleAction"
+                },
+                "note": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "RFC 3339; none is permanent."
+                },
+                "active": {
+                  "type": "boolean",
+                  "description": "Whether it applies now."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_RunView": {
         "type": "object",
         "description": "A page of a list.",
@@ -42594,7 +44070,8 @@
                 "last_seen",
                 "member",
                 "checks",
-                "load"
+                "load",
+                "disks"
               ],
               "properties": {
                 "id": {
@@ -42693,6 +44170,13 @@
                   "propertyNames": {
                     "type": "string"
                   }
+                },
+                "disks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DiskUsage"
+                  },
+                  "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
                 }
               }
             }
@@ -42781,6 +44265,72 @@
                 },
                 "active": {
                   "type": "boolean"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_SiteDatabaseView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A site's database, as its link last said (T5).",
+              "required": [
+                "site_id",
+                "site_name",
+                "tenant_id",
+                "at",
+                "size_bytes",
+                "tables"
+              ],
+              "properties": {
+                "site_id": {
+                  "type": "string"
+                },
+                "site_name": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string",
+                  "description": "When the site measured it, RFC 3339."
+                },
+                "size_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "tables": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableSize"
+                  }
                 }
               }
             }
@@ -43945,6 +45495,63 @@
                 "provisioning": {
                   "$ref": "#/components/schemas/TenantProvisioning",
                   "description": "How the tenant's phones fetch their configuration\n(`docs/PROVISIONING.md` §3)."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_TenantStorageView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A tenant's storage, by kind.",
+              "required": [
+                "tenant_id",
+                "total_bytes",
+                "kinds"
+              ],
+              "properties": {
+                "tenant_id": {
+                  "type": "string"
+                },
+                "total_bytes": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "kinds": {
+                  "type": "object",
+                  "description": "By kind: recordings, voicemail, conference_recordings, prompts,\ncaptures, exports.",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/KindView"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -48308,6 +49915,93 @@
           }
         }
       },
+      "RuleAction": {
+        "type": "string",
+        "description": "What an allow or deny rule does.",
+        "enum": [
+          "allow",
+          "deny"
+        ]
+      },
+      "RuleRequest": {
+        "type": "object",
+        "description": "A rule as made or changed.",
+        "required": [
+          "network",
+          "action"
+        ],
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339; none is permanent."
+          }
+        }
+      },
+      "RuleView": {
+        "type": "object",
+        "description": "An allow or deny rule.",
+        "required": [
+          "id",
+          "network",
+          "action",
+          "created_at",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`siprule-<uuid>`."
+          },
+          "network": {
+            "type": "string",
+            "description": "An address or a network (CIDR)."
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC 3339; none is permanent."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether it applies now."
+          }
+        }
+      },
       "RunView": {
         "type": "object",
         "description": "A run of a destination.",
@@ -48568,6 +50262,20 @@
               "null"
             ],
             "description": "A daily backup at `HH:MM`, UTC; unset, none is scheduled."
+          },
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A cron expression, five fields (`min hour dom month dow`) in UTC,\nrun in place of `time_of_day` when set."
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the next scheduled backup is due (RFC 3339); unset when none\nis scheduled. Ignored in a request."
           }
         }
       },
@@ -48640,7 +50348,8 @@
           "last_seen",
           "member",
           "checks",
-          "load"
+          "load",
+          "disks"
         ],
         "properties": {
           "id": {
@@ -48739,6 +50448,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskUsage"
+            },
+            "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
           }
         }
       },
@@ -48912,6 +50628,22 @@
           "offline"
         ]
       },
+      "SignInSecuritySettings": {
+        "type": "object",
+        "description": "The platform's sign-in security: one row.",
+        "required": [
+          "sip",
+          "web"
+        ],
+        "properties": {
+          "sip": {
+            "$ref": "#/components/schemas/SipBlockSettings"
+          },
+          "web": {
+            "$ref": "#/components/schemas/WebLockoutSettings"
+          }
+        }
+      },
       "SignupRequest": {
         "type": "object",
         "required": [
@@ -48955,6 +50687,43 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "SipBlockSettings": {
+        "type": "object",
+        "description": "How a node blocks a source that keeps failing SIP authentication.",
+        "required": [
+          "enabled",
+          "max_failures",
+          "window_secs",
+          "block_secs",
+          "cluster_wide"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Off: nothing is counted or blocked (deny rules still refuse)."
+          },
+          "max_failures": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failures from one source within `window_secs` that block it.",
+            "minimum": 0
+          },
+          "window_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "block_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "cluster_wide": {
+            "type": "boolean",
+            "description": "A block made on any node applies on every node."
           }
         }
       },
@@ -49034,6 +50803,44 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SiteDatabaseView": {
+        "type": "object",
+        "description": "A site's database, as its link last said (T5).",
+        "required": [
+          "site_id",
+          "site_name",
+          "tenant_id",
+          "at",
+          "size_bytes",
+          "tables"
+        ],
+        "properties": {
+          "site_id": {
+            "type": "string"
+          },
+          "site_name": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "description": "When the site measured it, RFC 3339."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableSize"
+            }
           }
         }
       },
@@ -50327,6 +52134,56 @@
           "dnd"
         ]
       },
+      "StorageDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "bytes"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "description": "The day's start, RFC 3339."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "StorageLevels": {
+        "type": "object",
+        "description": "When a disk is a warning and when critical (`docs/STORAGE_MONITORING.md`\n§2): either its used share or its free bytes past the line.",
+        "required": [
+          "warning_percent",
+          "warning_free_bytes",
+          "critical_percent",
+          "critical_free_bytes"
+        ],
+        "properties": {
+          "warning_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "warning_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "critical_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "critical_free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "StreamLinkRequest": {
         "type": "object",
         "description": "`POST …/stream/links` body.",
@@ -50860,6 +52717,33 @@
         },
         "additionalProperties": false
       },
+      "TableSize": {
+        "type": "object",
+        "description": "One table's share of the database (`docs/STORAGE_MONITORING.md` T2).",
+        "required": [
+          "name",
+          "bytes",
+          "rows"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A partitioned table's partitions are summed under it."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "With its indexes and TOAST.",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Postgres's estimate.",
+            "minimum": 0
+          }
+        }
+      },
       "TargetRequest": {
         "oneOf": [
           {
@@ -51225,6 +53109,13 @@
               "type": "string"
             },
             "description": "When the platform backs up each day, `HH:MM` UTC."
+          },
+          "next_backup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the next scheduled backup of any destination is due (RFC 3339),\nwhether by a daily time or a cron expression; unset with none."
           },
           "last_good_backup_at": {
             "type": [
@@ -51634,6 +53525,35 @@
             "format": "int32",
             "description": "How many days an app session (the softphone's) lasts after its last\nrefresh (`docs/SOFTPHONE.md` §2.3); absent, 90.",
             "minimum": 0
+          }
+        }
+      },
+      "TenantStorageView": {
+        "type": "object",
+        "description": "A tenant's storage, by kind.",
+        "required": [
+          "tenant_id",
+          "total_bytes",
+          "kinds"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kinds": {
+            "type": "object",
+            "description": "By kind: recordings, voicemail, conference_recordings, prompts,\ncaptures, exports.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/KindView"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -55621,6 +57541,26 @@
           }
         }
       },
+      "WebLockoutSettings": {
+        "type": "object",
+        "description": "How the web and API lock an account that keeps failing sign-in.",
+        "required": [
+          "max_failed_attempts",
+          "lockout_secs"
+        ],
+        "properties": {
+          "max_failed_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "lockout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "WebhookDeliveryOutcome": {
         "type": "object",
         "description": "What one delivery attempt came to.",
@@ -55798,6 +57738,9 @@
               "system.backup_completed",
               "system.backup_failed",
               "system.backup_overdue",
+              "system.storage_low",
+              "system.storage_recovered",
+              "system.sip_source_blocked",
               "device.firmware_behind",
               "device.push_failed",
               "user.created",
