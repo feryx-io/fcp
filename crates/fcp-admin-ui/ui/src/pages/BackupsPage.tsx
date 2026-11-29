@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { backups, sites } from '@/api/endpoints'
+import { backups, cluster, tenants } from '@/api/endpoints'
 import type { BackupDestination, BackupDestinationRequest, BackupDownload, BackupRun, LostFile } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
@@ -622,7 +622,14 @@ function RestoreProgress() {
 /** Each site's own backups, as its link last said (B5): a site whose
  *  backups stopped is seen here without signing in to it. */
 function SitesBackupsCard() {
-  const list = useQuery({ queryKey: ['backups', 'sites'], queryFn: () => sites.list(), retry: false })
+  // Every tenant's sites (the platform's view), not the picked tenant's.
+  const list = useQuery({
+    queryKey: ['backups', 'sites'],
+    queryFn: () => cluster.sites().then((r) => r.sites),
+    retry: false,
+  })
+  const tenantList = useQuery({ queryKey: ['tenants'], queryFn: tenants.list, retry: false })
+  const tenantName = (id: string) => tenantList.data?.find((t) => t.id === id)?.name ?? id
   const withBackups = (list.data ?? [])
   if (withBackups.length === 0) return null
   return (
@@ -636,6 +643,7 @@ function SitesBackupsCard() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead>Tenant</TableHead>
                 <TableHead>Site</TableHead>
                 <TableHead>Destination</TableHead>
                 <TableHead>Last good backup</TableHead>
@@ -645,12 +653,14 @@ function SitesBackupsCard() {
               {withBackups.flatMap((site) => (site.backups.length === 0
                 ? [(
                   <TableRow key={site.id}>
+                    <TableCell>{tenantName(site.tenant_id)}</TableCell>
                     <TableCell className="font-medium">{site.name}</TableCell>
                     <TableCell colSpan={2}><Badge variant="outline">No backups set up</Badge></TableCell>
                   </TableRow>
                 )]
                 : site.backups.map((b) => (
                   <TableRow key={`${site.id}:${b.destination_id}`}>
+                    <TableCell>{tenantName(site.tenant_id)}</TableCell>
                     <TableCell className="font-medium">{site.name}</TableCell>
                     <TableCell>{b.name} <span className="text-xs text-muted-foreground">{b.kind}</span></TableCell>
                     <TableCell>

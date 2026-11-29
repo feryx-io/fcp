@@ -73,7 +73,7 @@ pub struct Ha1Authenticator<S: Ha1CredentialStore> {
     check_uri: bool,
     /// Where a counted failure goes: the process's blocks, or a test's
     /// list.
-    on_failure: fn(IpAddr),
+    on_failure: fn(IpAddr, Option<&str>, Option<&str>),
 }
 
 impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
@@ -247,10 +247,16 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
     /// Wrong credentials from `source`: counted toward blocking it only
     /// when they answer a challenge this node issued and that is still
     /// live, which proves the source received it (`crate::auth_block`).
-    fn refused(&self, source: Option<IpAddr>, nonce: &str) -> AuthOutcome {
+    fn refused(
+        &self,
+        source: Option<IpAddr>,
+        nonce: &str,
+        username: &str,
+        realm: &str,
+    ) -> AuthOutcome {
         if let Some(source) = source {
             if self.nonces.verify(nonce) {
-                (self.on_failure)(source);
+                (self.on_failure)(source, Some(username), Some(realm));
             }
         }
         AuthOutcome::Failed
@@ -290,7 +296,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
 
         if realm.as_str() != self.realm.as_str() {
             debug!(realm = %realm, "Refusing credentials for another realm");
-            return self.refused(source, nonce.as_str());
+            return self.refused(source, nonce.as_str(), username, realm.as_str());
         }
 
         // The "password" in credentials is actually the pre-computed HA1 hash.
@@ -301,7 +307,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
         };
         let Some(creds) = creds else {
             debug!(username = %username, "Refusing credentials: no such user");
-            return self.refused(source, nonce.as_str());
+            return self.refused(source, nonce.as_str(), username, realm.as_str());
         };
 
         let qop = auth.param("qop").and_then(|q| match q.as_str() {
@@ -323,7 +329,7 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
 
         if !fcp_core::secret::constant_time_eq(expected_response.as_bytes(), response.as_bytes()) {
             debug!(username = %username, "Refusing credentials: the digest does not match");
-            return self.refused(source, nonce.as_str());
+            return self.refused(source, nonce.as_str(), username, realm.as_str());
         }
 
         // The password is proven. Now: is the nonce this node's, still
@@ -750,7 +756,7 @@ mod tests {
     #[tokio::test]
     async fn only_wrong_credentials_on_our_own_challenge_count_toward_a_block() {
         static COUNTED: std::sync::Mutex<Vec<IpAddr>> = std::sync::Mutex::new(Vec::new());
-        fn count(ip: IpAddr) {
+        fn count(ip: IpAddr, _username: Option<&str>, _realm: Option<&str>) {
             COUNTED.lock().unwrap().push(ip);
         }
         let counted = |ip: IpAddr| COUNTED.lock().unwrap().iter().filter(|c| **c == ip).count();

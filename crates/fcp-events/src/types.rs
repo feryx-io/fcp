@@ -941,6 +941,25 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A SIP source was blocked for failing authentication too often
+    /// (`docs/SIGN_IN_SECURITY.md`): said once per block, by the admin
+    /// that recorded it.
+    SipSourceBlocked {
+        source: String,
+        /// The node that blocked it (its service id).
+        node: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        failures: u32,
+        /// The distinct usernames tried, most recent last.
+        #[serde(default)]
+        usernames: Vec<String>,
+        /// When the block ends, RFC 3339.
+        until: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A service stopped saying it is there (`docs/SERVICES.md` §2). Said
     /// once, by the admin, when its beacon expired; never while Redis
     /// itself cannot be read.
@@ -2306,6 +2325,7 @@ impl PlatformEvent {
         "system.backup_overdue",
         "system.storage_low",
         "system.storage_recovered",
+        "system.sip_source_blocked",
         "device.firmware_behind",
         "device.push_failed",
         "user.created",
@@ -2486,6 +2506,11 @@ impl PlatformEvent {
                 SystemEvent::BackupOverdue { .. } => "system.backup_overdue",
                 SystemEvent::StorageLow { .. } => "system.storage_low",
                 SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+                SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
             },
@@ -2772,7 +2797,8 @@ impl PlatformEvent {
                 | SystemEvent::BackupFailed { .. }
                 | SystemEvent::BackupOverdue { .. }
                 | SystemEvent::StorageLow { .. }
-                | SystemEvent::StorageRecovered { .. } => None,
+                | SystemEvent::StorageRecovered { .. }
+                | SystemEvent::SipSourceBlocked { .. } => None,
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
@@ -3049,6 +3075,7 @@ impl SystemEvent {
             | SystemEvent::BackupOverdue { timestamp, .. }
             | SystemEvent::StorageLow { timestamp, .. }
             | SystemEvent::StorageRecovered { timestamp, .. }
+            | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
             | SystemEvent::DevicePushFailed { timestamp, .. } => *timestamp,
         }

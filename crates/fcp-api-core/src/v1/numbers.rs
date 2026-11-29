@@ -1,0 +1,95 @@
+//! One tenant's dialable numbers, checked in one place
+//! (`docs/LOCATION_DIAL_PLANS.md` L0): an extension, a parking lot's park
+//! number and slots, a queue's number and a meeting room's number are all
+//! dialed the same way, so none may take another's.
+
+use crate::error::ApiError;
+use fcp_core::storage::{ConferenceStore, ExtensionStore, QueueConfigStore};
+use fcp_core::{ExtensionTarget, MeetingId, QueueConfigId, TenantId, UserId};
+
+/// What is asking, so it is not counted against itself.
+pub(crate) enum Owner<'a> {
+    /// A new extension: any extension with the number is a clash.
+    NewExtension,
+    /// A user's own extension: the one that dials them is theirs.
+    User(&'a UserId),
+    /// A parking lot, by id.
+    Lot(&'a str),
+    /// A queue, by id when it exists.
+    Queue(Option<&'a QueueConfigId>),
+    /// A meeting, by id when it exists.
+    Meeting(Option<&'a MeetingId>),
+}
+
+/// The first of `numbers` that something else in the tenant already
+/// answers, described ("1001 is an extension"); `None` when all are free.
+pub(crate) async fn taken(
+    storage: &fcp_core::DynStorage,
+    tenant: &TenantId,
+    numbers: &[String],
+    owner: Owner<'_>,
+) -> Result<Option<String>, ApiError> {
+    if numbers.is_empty() {
+        return Ok(None);
+    }
+    let internal = |e: anyhow::Error| ApiError::Internal(e.to_string());
+    let has = |n: &str| numbers.iter().any(|m| m == n);
+
+    for ext in storage.list_extensions(tenant).await.map_err(internal)? {
+        if !has(&ext.number) {
+            continue;
+        }
+        if let Owner::User(user) = owner {
+            if ext.target == ExtensionTarget::User(*user) {
+                continue;
+            }
+        }
+        return Ok(Some(format!("{} is an extension", ext.number)));
+    }
+    if let Some(lots) = storage.parking_lot_store() {
+        for lot in lots.list_parking_lots(tenant).await.map_err(internal)? {
+            if matches!(owner, Owner::Lot(id) if id == lot.id) {
+                continue;
+            }
+            if let Some(n) = lot.numbers().find(|n| has(n)) {
+                return Ok(Some(format!("{n} is in the parking lot {:?}", lot.name)));
+            }
+        }
+    }
+    for queue in storage.list_queue_configs(tenant).await.map_err(internal)? {
+        if matches!(owner, Owner::Queue(Some(id)) if *id == queue.id) {
+            continue;
+        }
+        if has(&queue.extension) {
+            return Ok(Some(format!(
+                "{} is the queue {:?}'s number",
+                queue.extension, queue.name
+            )));
+        }
+    }
+    for meeting in storage.list_meetings(tenant).await.map_err(internal)? {
+        if matches!(owner, Owner::Meeting(Some(id)) if *id == meeting.id) {
+            continue;
+        }
+        if has(&meeting.room_number) {
+            return Ok(Some(format!(
+                "{} is the meeting room {:?}",
+                meeting.room_number, meeting.name
+            )));
+        }
+    }
+    Ok(None)
+}
+
+/// [`taken`] as a 409.
+pub(crate) async fn ensure_free(
+    storage: &fcp_core::DynStorage,
+    tenant: &TenantId,
+    numbers: &[String],
+    owner: Owner<'_>,
+) -> Result<(), ApiError> {
+    match taken(storage, tenant, numbers, owner).await? {
+        Some(why) => Err(ApiError::Conflict(format!("{why} already"))),
+        None => Ok(()),
+    }
+}

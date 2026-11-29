@@ -77,11 +77,20 @@ impl PbxHandler {
         feature_codes::parse(dialed, &self.config.feature_codes)
     }
 
-    /// Resolve a hunt group for the given extension.
+    /// Resolve a hunt group for the given extension, dialed by a caller of
+    /// `tenant`: a group configured for another tenant (one with no
+    /// `tenant` is the default tenant's) is not theirs.
     ///
-    /// Returns `None` if the extension is not a hunt group.
-    pub fn resolve_hunt_group(&self, extension: &str) -> Option<HuntGroupPlan> {
-        self.hunt_groups.get(extension).map(|hg| hg.resolve())
+    /// Returns `None` if the extension is not this tenant's hunt group.
+    pub fn resolve_hunt_group(
+        &self,
+        tenant: &fcp_core::TenantId,
+        extension: &str,
+    ) -> Option<HuntGroupPlan> {
+        self.hunt_groups
+            .get(extension)
+            .filter(|hg| hg.tenant().unwrap_or(fcp_core::TenantId::nil()) == *tenant)
+            .map(|hg| hg.resolve())
     }
 
     /// Take a parked call out of the tenant's slot on this node.
@@ -230,6 +239,7 @@ mod tests {
             "5000".to_string(),
             HuntGroupConfig {
                 name: "Sales".to_string(),
+                tenant: None,
                 strategy: RingStrategy::Simultaneous,
                 members: vec!["1001".to_string(), "1002".to_string()],
                 ring_timeout: 20,
@@ -289,13 +299,19 @@ mod tests {
     #[test]
     fn test_pbx_handler_hunt_group() {
         let handler = PbxHandler::new(test_config());
-        let plan = handler.resolve_hunt_group("5000");
+        let plan = handler.resolve_hunt_group(&fcp_core::TenantId::nil(), "5000");
         assert!(plan.is_some());
         let plan = plan.unwrap();
         assert_eq!(plan.ring_phases.len(), 1);
         assert!(plan.ring_phases[0].simultaneous);
 
-        assert!(handler.resolve_hunt_group("9999").is_none());
+        assert!(handler
+            .resolve_hunt_group(&fcp_core::TenantId::nil(), "9999")
+            .is_none());
+        // Another tenant's caller does not reach the default tenant's group.
+        assert!(handler
+            .resolve_hunt_group(&fcp_core::TenantId::new(), "5000")
+            .is_none());
     }
 
     #[test]
