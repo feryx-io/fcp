@@ -243,8 +243,8 @@ impl AuthBlock {
     /// Record an INVITE from `ip` refused because no trunk names it (§2.3),
     /// counted against `max_unanswered` in its own window; `true` when this
     /// one blocked it.
-    pub fn note_no_trunk(&self, ip: IpAddr, now: Instant) -> bool {
-        self.note(BlockReason::NoTrunk, ip, None, None, now)
+    pub fn note_no_trunk(&self, ip: IpAddr, username: Option<&str>, now: Instant) -> bool {
+        self.note(BlockReason::NoTrunk, ip, username, None, now)
     }
 
     /// `ip` proved a password: whatever it left unanswered was a phone's
@@ -583,9 +583,10 @@ pub fn note_unanswered(source: IpAddr, username: Option<&str>) {
 }
 
 /// Record an INVITE from `source` refused because no trunk names it (§2.3).
-pub fn note_no_trunk(source: IpAddr) {
+/// The From user the INVITE gave is kept as the name it tried.
+pub fn note_no_trunk(source: IpAddr, username: Option<&str>) {
     if let Some(guard) = installed() {
-        guard.note_no_trunk(source, Instant::now());
+        guard.note_no_trunk(source, username, Instant::now());
     }
 }
 
@@ -784,14 +785,15 @@ mod tests {
         // Two challenges and two refusals are two of each, not four.
         assert!(!guard.note_unanswered(probe, None, t0));
         assert!(!guard.note_unanswered(probe, None, t0));
-        assert!(!guard.note_no_trunk(probe, t0));
-        assert!(!guard.note_no_trunk(probe, t0));
-        assert!(guard.note_no_trunk(probe, t0));
+        assert!(!guard.note_no_trunk(probe, Some("900441"), t0));
+        assert!(!guard.note_no_trunk(probe, None, t0));
+        assert!(guard.note_no_trunk(probe, Some("00441"), t0));
         assert!(guard.is_blocked(probe, t0));
         let records = guard.take_new_blocks();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].reason, BlockReason::NoTrunk);
         assert_eq!(records[0].failures, 3);
+        assert_eq!(records[0].usernames, ["900441", "00441"]);
     }
 
     #[test]
