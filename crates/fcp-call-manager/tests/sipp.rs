@@ -884,13 +884,16 @@ fn answered(out: &SippOutcome, code: u16) -> usize {
 /// off: the INVITE flood and its ACKs are 400 messages a second, and at
 /// the default 200 it dropped some 155 INVITEs unanswered. The count of
 /// refusals passed only while each refusal was resent (#315).
+/// Blocking sources (`max_auth_failures_per_source = 0`) is off: a flood
+/// that never answers its challenges would be blocked after 30 (v0.25.701)
+/// and dropped silently, and what is counted here is admission's refusals.
 #[tokio::test]
 async fn a_flood_from_one_source_costs_that_source() {
     let Some(sipp) = Sipp::find() else {
         return;
     };
     let Some(stack) = Stack::start_configured(
-        "max_messages_per_source = 0",
+        "max_messages_per_source = 0\nmax_auth_failures_per_source = 0",
         "\n[admission]\nmax_register_cps_per_source = 10\n\n[security]\nmax_invite_cps_per_source = 20\n",
     )
     .await
@@ -983,12 +986,19 @@ async fn a_flood_from_one_source_costs_that_source() {
 /// stateful answer was resent by Timer G until Timer H, about eleven times;
 /// here each call waits 2 s after its refusal and would hear it three
 /// times.
+/// Blocking sources (`max_auth_failures_per_source = 0`) is off: a flood
+/// that never answers its challenges would be blocked after 30 (v0.25.701)
+/// and dropped silently, and what is counted here is admission's refusals.
 #[tokio::test]
 async fn refusals_at_the_edge_are_sent_once() {
     let Some(sipp) = Sipp::find() else {
         return;
     };
-    let Some(stack) = Stack::start_with("\n[security]\nmax_invite_cps_per_source = 20\n").await
+    let Some(stack) = Stack::start_configured(
+        "max_auth_failures_per_source = 0",
+        "\n[security]\nmax_invite_cps_per_source = 20\n",
+    )
+    .await
     else {
         return;
     };
@@ -1071,13 +1081,16 @@ async fn trusted_sources_are_not_limited_per_source() {
 ///
 /// siphon-rs's own per-source limit is off, so what is counted is
 /// admission's.
+/// Blocking sources (`max_auth_failures_per_source = 0`) is off: a flood
+/// that never answers its challenges would be blocked after 30 (v0.25.701)
+/// and dropped silently, and what is counted here is admission's refusals.
 #[tokio::test]
 async fn registers_per_source_are_limited_by_default() {
     let Some(sipp) = Sipp::find() else {
         return;
     };
     let Some(stack) = Stack::start_configured(
-        "max_messages_per_source = 0\ntrusted_sources = [\"127.0.0.2/32\"]",
+        "max_messages_per_source = 0\nmax_auth_failures_per_source = 0\ntrusted_sources = [\"127.0.0.2/32\"]",
         "",
     )
     .await
