@@ -206,7 +206,10 @@ manager alike.
   (`fcp_sip::auth_block::note_no_trunk`), in its own count against
   `max_unanswered` within `unanswered_window_secs`. A block is recorded with
   `reason = no_trunk` (migration 173); the page shows the count as "not a
-  trunk".
+  trunk", and the usernames are the From users given (v0.25.705).
+- **Usernames tried (v0.25.705):** the user part of the From URI without a
+  `:password` (RFC 3261 §19.1.1): a scanner sending
+  `sip:0011341692157:5060@…` tried `0011341692157`.
 - **Escalated, never denied (agreed 2026-11-30):** a carrier whose address is
   missing from its trunk, or that moved, looks like a probe. Its blocks double
   as any other's, up to a day, but `deny_if_repeated` never makes a rule from

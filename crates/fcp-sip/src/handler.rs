@@ -4062,7 +4062,10 @@ impl SipMessageHandler {
                             );
                             // A carrier names its trunk; an address that keeps
                             // sending INVITEs without one is a scanner (§2.3).
-                            crate::auth_block::note_no_trunk(peer_ip);
+                            crate::auth_block::note_no_trunk(
+                                peer_ip,
+                                crate::auth::from_user(request).as_deref(),
+                            );
                             let response = self.create_simple_response(
                                 request,
                                 403,

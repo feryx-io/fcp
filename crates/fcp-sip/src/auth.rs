@@ -426,15 +426,13 @@ impl<S: Ha1CredentialStore> Ha1Authenticator<S> {
 }
 
 /// The user part of a request's From, the name a scanner tried.
-fn from_user(request: &Request) -> Option<String> {
-    let from = request.headers().get("From")?;
-    let start = from
-        .find("sip:")
-        .map(|i| i + 4)
-        .or_else(|| from.find("sips:").map(|i| i + 5))?;
-    let rest = &from[start..];
-    let end = rest.find('@')?;
-    let user = &rest[..end];
+pub(crate) fn from_user(request: &Request) -> Option<String> {
+    let from = request.headers().get_smol("From")?;
+    let from = sip_parse::parse_from_header(from)?;
+    let user = from.inner().uri().as_sip()?.user()?;
+    // RFC 3261 §19.1.1: the userinfo is `user[:password]`; a scanner puts
+    // `:5060` there, which is no part of the name it tried.
+    let user = user.split(':').next().unwrap_or(user);
     (!user.is_empty()).then(|| user.to_string())
 }
 
@@ -505,6 +503,27 @@ fn request_identity(request: &Request) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_user_a_probe_tried_is_named_without_its_password() {
+        let probe = |from: &str| {
+            sip_parse::parse_request(&bytes::Bytes::from(format!(
+                "INVITE sip:1000@192.0.2.1 SIP/2.0\r\nVia: SIP/2.0/UDP 198.51.100.9;branch=z9hG4bK1\r\n\
+                 From: <{from}>;tag=1\r\nTo: <sip:1000@192.0.2.1>\r\nCall-ID: c1\r\nCSeq: 1 INVITE\r\n\
+                 Content-Length: 0\r\n\r\n"
+            )))
+            .expect("parses")
+        };
+        assert_eq!(
+            from_user(&probe("sip:0011341692157:5060@192.0.2.1")).as_deref(),
+            Some("0011341692157")
+        );
+        assert_eq!(
+            from_user(&probe("sip:1001@192.0.2.1")).as_deref(),
+            Some("1001")
+        );
+        assert_eq!(from_user(&probe("sip:192.0.2.1")), None);
+    }
 
     fn request_uri(uri: &str) -> sip_core::Uri {
         sip_core::Uri::parse(uri).unwrap()
