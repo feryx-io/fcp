@@ -4060,6 +4060,9 @@ impl SipMessageHandler {
                                 tenant_id = %tenant_id,
                                 "Rejecting INVITE: source IP does not match any enabled trunk"
                             );
+                            // A carrier names its trunk; an address that keeps
+                            // sending INVITEs without one is a scanner (§2.3).
+                            crate::auth_block::note_no_trunk(peer_ip);
                             let response = self.create_simple_response(
                                 request,
                                 403,

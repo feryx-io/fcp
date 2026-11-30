@@ -116,6 +116,8 @@ pub struct AuthBlock {
     failures: DashMap<IpAddr, Window>,
     /// Challenges left unanswered in the current window, per source.
     unanswered: DashMap<IpAddr, Window>,
+    /// INVITEs refused for naming no trunk in the current window, per source.
+    no_trunk: DashMap<IpAddr, Window>,
     /// Blocked sources — this node's and, shared, every node's — and when
     /// each block ends.
     blocked: DashMap<IpAddr, Instant>,
@@ -139,6 +141,7 @@ impl AuthBlock {
             strikes: DashMap::new(),
             failures: DashMap::new(),
             unanswered: DashMap::new(),
+            no_trunk: DashMap::new(),
             blocked: DashMap::new(),
             pending: Mutex::new(Vec::new()),
             rules: RwLock::new(Vec::new()),
@@ -237,6 +240,13 @@ impl AuthBlock {
         self.note(BlockReason::Unanswered, ip, username, None, now)
     }
 
+    /// Record an INVITE from `ip` refused because no trunk names it (§2.3),
+    /// counted against `max_unanswered` in its own window; `true` when this
+    /// one blocked it.
+    pub fn note_no_trunk(&self, ip: IpAddr, now: Instant) -> bool {
+        self.note(BlockReason::NoTrunk, ip, None, None, now)
+    }
+
     /// `ip` proved a password: whatever it left unanswered was a phone's
     /// first request, not a probe.
     pub fn note_signed_in(&self, ip: IpAddr) {
@@ -265,13 +275,17 @@ impl AuthBlock {
                 self.window(),
                 self.max_failures.load(Ordering::Relaxed),
             ),
-            BlockReason::Unanswered => {
+            BlockReason::Unanswered | BlockReason::NoTrunk => {
                 let s = self.settings.read().unwrap_or_else(|e| e.into_inner());
                 if s.max_unanswered == 0 {
                     return false;
                 }
                 (
-                    &self.unanswered,
+                    if reason == BlockReason::NoTrunk {
+                        &self.no_trunk
+                    } else {
+                        &self.unanswered
+                    },
                     Duration::from_secs(s.unanswered_window_secs.max(1)),
                     s.max_unanswered,
                 )
@@ -336,6 +350,7 @@ impl AuthBlock {
         self.strike(ip, at, at + block.as_secs(), keep);
         self.failures.remove(&ip);
         self.unanswered.remove(&ip);
+        self.no_trunk.remove(&ip);
         self.blocked.insert(ip, now + block);
         self.blocks_total.fetch_add(1, Ordering::Relaxed);
         {
@@ -373,6 +388,14 @@ impl AuthBlock {
                 usernames = ?usernames,
                 "Blocking a source: it was challenged again and again and never \
                  signed in; nothing from it is read until the block ends"
+            ),
+            BlockReason::NoTrunk => warn!(
+                source = %ip,
+                refused = count,
+                block_secs = block.as_secs(),
+                repeat,
+                "Blocking a source: it sent INVITEs again and again from an \
+                 address no trunk names; nothing from it is read until the block ends"
             ),
         }
         true
@@ -486,6 +509,7 @@ impl AuthBlockControl for AuthBlock {
         let ip = unmap(source);
         self.failures.remove(&ip);
         self.unanswered.remove(&ip);
+        self.no_trunk.remove(&ip);
         // Lifted by someone who trusts it: its next block starts over.
         self.strikes.remove(&ip);
         if self.blocked.remove(&ip).is_some() {
@@ -555,6 +579,13 @@ pub fn note_failure(source: IpAddr, username: Option<&str>, realm: Option<&str>)
 pub fn note_unanswered(source: IpAddr, username: Option<&str>) {
     if let Some(guard) = installed() {
         guard.note_unanswered(source, username, Instant::now());
+    }
+}
+
+/// Record an INVITE from `source` refused because no trunk names it (§2.3).
+pub fn note_no_trunk(source: IpAddr) {
+    if let Some(guard) = installed() {
+        guard.note_no_trunk(source, Instant::now());
     }
 }
 
@@ -740,6 +771,27 @@ mod tests {
         for _ in 0..100 {
             assert!(!off.note_unanswered(scanner, None, t0));
         }
+    }
+
+    #[test]
+    fn a_source_no_trunk_names_is_blocked_apart_from_its_challenges() {
+        let guard = AuthBlock::new(&SipBlockSettings {
+            max_unanswered: 3,
+            ..SipBlockSettings::default()
+        });
+        let t0 = Instant::now();
+        let probe: IpAddr = "198.51.100.40".parse().unwrap();
+        // Two challenges and two refusals are two of each, not four.
+        assert!(!guard.note_unanswered(probe, None, t0));
+        assert!(!guard.note_unanswered(probe, None, t0));
+        assert!(!guard.note_no_trunk(probe, t0));
+        assert!(!guard.note_no_trunk(probe, t0));
+        assert!(guard.note_no_trunk(probe, t0));
+        assert!(guard.is_blocked(probe, t0));
+        let records = guard.take_new_blocks();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].reason, BlockReason::NoTrunk);
+        assert_eq!(records[0].failures, 3);
     }
 
     #[test]

@@ -194,6 +194,29 @@ challenged and dropped.
 - Sources exempt from the per-source rate (trunks, trusted edges, other nodes)
   are never counted, as for failures.
 
+### 2.3 Addresses no trunk names (v0.25.704)
+
+A node that admits INVITEs by source address (the SBC; a call manager with
+`auth_invites` off) answers 403 to an address that no enabled trunk names, and
+nothing counted it, so a scanner probing only the SBC was never blocked. On D8,
+179.43.130.18 sent one INVITE every three minutes to the SBC and the call
+manager alike.
+
+- **What counts:** each 403 "no trunk configured for source"
+  (`fcp_sip::auth_block::note_no_trunk`), in its own count against
+  `max_unanswered` within `unanswered_window_secs`. A block is recorded with
+  `reason = no_trunk` (migration 173); the page shows the count as "not a
+  trunk".
+- **Escalated, never denied (agreed 2026-11-30):** a carrier whose address is
+  missing from its trunk, or that moved, looks like a probe. Its blocks double
+  as any other's, up to a day, but `deny_if_repeated` never makes a rule from
+  one, and `no_trunk` blocks do not count toward another reason's deny.
+- **Fixing the trunk lifts the block:** creating or updating an enabled trunk
+  lifts any block on the addresses its hosts name (literal addresses, and names
+  as they resolve then), as an unblock by hand does, so its strikes start over.
+  Whoever may edit a trunk may thereby unblock its addresses; they could admit
+  them by naming them anyway.
+
 ## 3. The API
 
 Under `/api/v1/system/sign-in-security`, platform administrators only (Q3):
