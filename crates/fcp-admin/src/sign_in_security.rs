@@ -7,7 +7,7 @@
 use fcp_api_core::v1::sign_in_security::SignInSecurityHub;
 use fcp_api_core::ApiState;
 use fcp_cluster::auth_blocks;
-use fcp_core::sign_in_security::{unix, SipBlockSettings, SourceRule};
+use fcp_core::sign_in_security::{unix, SignInSecurityStore, SipBlockSettings, SourceRule};
 use fcp_events::{PlatformEvent, SystemEvent};
 use fcp_storage_redis::RedisStorage;
 use std::net::IpAddr;
@@ -115,6 +115,8 @@ async fn record(
                 failures: block.failures,
                 usernames: block.usernames.clone(),
                 until,
+                repeat: block.repeat,
+                reason: block.reason.as_str().to_string(),
                 timestamp: SystemTime::now(),
             }))
             .await;
@@ -122,10 +124,71 @@ async fn record(
             source = %block.source,
             node = %block.node,
             failures = block.failures,
+            repeat = block.repeat,
+            reason = block.reason.as_str(),
             "Sign-in security: a block recorded"
         );
+        if state.managed_by.is_none()
+            && deny_if_repeated(store.as_ref(), publisher, &block, None).await
+        {
+            if let Err(e) = fcp_api_core::v1::sign_in_security::publish_all(state).await {
+                warn!(error = ?e, "Sign-in security: the new deny rule was not handed out yet");
+            }
+        }
     }
     Ok(())
+}
+
+/// Give a source blocked again and again a deny rule and say so
+/// (`docs/SIGN_IN_SECURITY.md` §2.1); `true` when one was made, for the
+/// caller to hand the rules to every node (the loop here does within a
+/// round anyway). Never at a site: its rules are the cloud's, which decides
+/// for the site's blocks as they are shipped up.
+pub async fn deny_if_repeated(
+    store: &dyn SignInSecurityStore,
+    publisher: &dyn fcp_events::EventPublisher,
+    block: &fcp_core::sign_in_security::BlockRecord,
+    site_id: Option<&str>,
+) -> bool {
+    let settings = match store.get_sign_in_security().await {
+        Ok(stored) => stored.map(|s| s.sip).unwrap_or_default(),
+        Err(e) => {
+            warn!(error = %e, "Sign-in security: the settings could not be read to deny a source");
+            return false;
+        }
+    };
+    let (rule, blocks) = match fcp_api_core::v1::sign_in_security::deny_if_repeated(
+        store, &settings, block,
+    )
+    .await
+    {
+        Ok(Some(made)) => made,
+        Ok(None) => return false,
+        Err(e) => {
+            warn!(source = %block.source, error = %e, "Sign-in security: a repeated source was not denied");
+            return false;
+        }
+    };
+    warn!(
+        source = %block.source,
+        blocks,
+        deny_secs = settings.deny_secs,
+        "Sign-in security: a source blocked again and again is denied"
+    );
+    let expires_at = fcp_api_core::time::format_system_time(
+        UNIX_EPOCH + Duration::from_secs(rule.rule.expires_at.unwrap_or_default()),
+    );
+    let _ = publisher
+        .publish(PlatformEvent::System(SystemEvent::SipSourceDenied {
+            source: block.source.to_string(),
+            rule_id: format!("siprule-{}", rule.id),
+            blocks,
+            expires_at,
+            site_id: site_id.map(str::to_string),
+            timestamp: SystemTime::now(),
+        }))
+        .await;
+    true
 }
 
 /// The stored settings and rules, to notice a change by.

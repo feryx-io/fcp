@@ -22,11 +22,22 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   // The limits: two failed web sign-ins lock an account; ten SIP failures.
   await page.getByLabel('SIP failures').fill('10')
   await page.getByLabel('Web sign-in failures').fill('2')
+  // A source that comes back: denied after its fourth block, for two days.
+  await page.getByLabel('Deny after this many blocks').fill('4')
+  await page.getByLabel('Denied for (days)').fill('2')
+  // A source challenged 40 times in five minutes that never signs in.
+  await page.getByLabel('Unanswered challenges').fill('40')
+  await page.getByLabel('Within (minutes)').fill('5')
   await page.getByRole('button', { name: 'Save limits' }).click()
   await expect(page.getByText(/^Saved\. Every node/)).toBeVisible()
   const saved = await (await api.get('/api/v1/system/sign-in-security')).json()
   expect(saved.sip.max_failures).toBe(10)
   expect(saved.web.max_failed_attempts).toBe(2)
+  expect(saved.sip.deny_after_blocks).toBe(4)
+  expect(saved.sip.deny_secs).toBe(2 * 86400)
+  expect(saved.sip.escalate).toBe(true)
+  expect(saved.sip.max_unanswered).toBe(40)
+  expect(saved.sip.unanswered_window_secs).toBe(300)
 
   // An allow rule for an office's NAT, and gone again.
   await page.getByLabel('Address or network').fill('203.0.113.0/24')
@@ -49,6 +60,7 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
       id: 'sipblk-1', source: '198.51.100.7', node: 'cm-docker-01', site_id: null, failures: 10,
       usernames: ['admin', '100'], realm: 'fcp.local', blocked_at: '2026-11-28T20:00:00Z',
       until: '2026-11-28T20:15:00Z', secs_left: 600, unblocked_at: null, unblocked_by: null,
+      repeat: 2, reason: 'unanswered', rule: null,
     }], next_cursor: null } })
   })
   await page.reload()
@@ -56,6 +68,18 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   const blocked = page.getByRole('row', { name: /198\.51\.100\.7/ })
   await expect(blocked).toContainText('admin, 100')
   await expect(blocked).toContainText('10 min')
+  await expect(blocked).toContainText('repeat 2')
+  await expect(blocked).toContainText('10 unanswered')
+
+  // A rule made from the block's row: its source in the form, denied.
+  await page.getByRole('button', { name: 'Create a rule for 198.51.100.7' }).click()
+  await expect(page.getByLabel('Address or network')).toHaveValue('198.51.100.7')
+  await expect(page.getByLabel('Note')).toHaveValue(/From a block on cm-docker-01 \(tried admin, 100\)/)
+  await page.getByRole('button', { name: 'Add rule' }).click()
+  const denied = page.getByRole('row', { name: /198\.51\.100\.7\/32/ })
+  await expect(denied).toContainText('deny')
+  await page.getByRole('button', { name: 'Remove the rule for 198.51.100.7/32' }).click()
+  await expect(denied).toBeHidden()
   await page.getByRole('button', { name: 'Unblock 198.51.100.7' }).click()
   await expect.poll(() => lifted).toBe('198.51.100.7')
   await expect(page.getByText('No source is blocked.')).toBeVisible()

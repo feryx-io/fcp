@@ -37,6 +37,7 @@ from .balance_response import BalanceResponse
 from .balance_transaction_kind import BalanceTransactionKind
 from .balance_transaction_response import BalanceTransactionResponse
 from .billing_summary_response import BillingSummaryResponse
+from .block_reason import BlockReason
 from .block_view import BlockView
 from .brand_asset_response import BrandAssetResponse
 from .brand_colors import BrandColors
@@ -559,6 +560,7 @@ from .routing_rule_response import RoutingRuleResponse
 from .rtmp_destination_request import RtmpDestinationRequest
 from .rtmp_destination_response import RtmpDestinationResponse
 from .rule_action import RuleAction
+from .rule_cover import RuleCover
 from .rule_request import RuleRequest
 from .rule_view import RuleView
 from .run_view import RunView
@@ -796,6 +798,7 @@ __all__ = (
     "BalanceTransactionKind",
     "BalanceTransactionResponse",
     "BillingSummaryResponse",
+    "BlockReason",
     "BlockView",
     "BrandAssetResponse",
     "BrandColors",
@@ -1319,6 +1322,7 @@ __all__ = (
     "RtmpDestinationRequest",
     "RtmpDestinationResponse",
     "RuleAction",
+    "RuleCover",
     "RuleRequest",
     "RuleView",
     "RunView",

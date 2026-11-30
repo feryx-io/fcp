@@ -3,10 +3,13 @@
  * limits on SIP authentication failures and web sign-in, the SIP sources
  * blocked now on every node (with the usernames they tried), their history,
  * allow and deny rules, and the accounts locked now. Platform administrators.
+ * A source that comes back is blocked for longer each time and, past a
+ * number of blocks, denied for a while (§2.1); any block's row makes a rule
+ * for its source.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, LockOpen, Plus, ShieldAlert, Trash2 } from 'lucide-react'
+import { Ban, LockOpen, Plus, ShieldAlert, ShieldPlus, Trash2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -18,6 +21,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { signInSecurity } from '@/api/endpoints'
 import type { SignInSecuritySettings, SipBlockView } from '@/types'
 import { formatDateTime } from '@/lib/utils'
+
+/** What a block's row asks the rule form to fill in. */
+type RuleDraft = { network: string; action: 'allow' | 'deny'; note: string; seq: number }
 
 const left = (secs?: number | null) => {
   if (secs == null) return ''
@@ -79,6 +85,24 @@ function SettingsCard() {
             <Field id="sip-window" label="Within (seconds)" value={draft.sip.window_secs} onChange={(n) => sip({ window_secs: n })} hint="10 to 3600" />
             <Field id="sip-block" label="Blocked for (seconds)" value={draft.sip.block_secs} onChange={(n) => sip({ block_secs: n })} hint="60 to 86400" />
           </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field id="sip-unanswered" label="Unanswered challenges" value={draft.sip.max_unanswered ?? 30}
+              onChange={(n) => sip({ max_unanswered: n })} hint="0 off: a source challenged this often that never signs in" />
+            <Field id="sip-unanswered-window" label="Within (minutes)" value={Math.round((draft.sip.unanswered_window_secs ?? 600) / 60)}
+              onChange={(n) => sip({ unanswered_window_secs: n * 60 })} hint="1 to 60" />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={draft.sip.escalate ?? true} onCheckedChange={(v) => sip({ escalate: v })} aria-label="Double the block for a source that comes back" />
+            Double the block each time a source comes back (up to a day)
+          </label>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field id="sip-repeat" label="Remember blocks for (hours)" value={Math.round((draft.sip.repeat_window_secs ?? 86400) / 3600)}
+              onChange={(n) => sip({ repeat_window_secs: n * 3600 })} hint="1 to 168" />
+            <Field id="sip-deny-after" label="Deny after this many blocks" value={draft.sip.deny_after_blocks ?? 3}
+              onChange={(n) => sip({ deny_after_blocks: n })} hint="0 never, else 2 to 100" />
+            <Field id="sip-deny-for" label="Denied for (days)" value={Math.round((draft.sip.deny_secs ?? 604800) / 86400)}
+              onChange={(n) => sip({ deny_secs: n * 86400 })} hint="1 to 90" />
+          </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field id="web-max" label="Web sign-in failures" value={draft.web.max_failed_attempts} onChange={(n) => web({ max_failed_attempts: n })} />
@@ -93,7 +117,34 @@ function SettingsCard() {
   )
 }
 
-function BlockedCard() {
+/** A block's rule, or a button to make one for its source. */
+function RuleCell({ block, onCreate }: { block: SipBlockView; onCreate: (d: Omit<RuleDraft, 'seq'>) => void }) {
+  if (block.rule) {
+    return (
+      <Badge variant={block.rule.action === 'deny' ? 'destructive' : 'success'} title={block.rule.network}>
+        {block.rule.action === 'deny' ? 'Denied' : 'Allowed'}
+      </Badge>
+    )
+  }
+  const tried = block.usernames.length ? ` (tried ${block.usernames.join(', ')})` : ''
+  return (
+    <Button size="sm" variant="outline" className="gap-1" aria-label={`Create a rule for ${block.source}`}
+      onClick={() => onCreate({ network: block.source, action: 'deny', note: `From a block on ${block.node ?? 'a node'}${tried}`.slice(0, 500) })}>
+      <ShieldPlus className="h-4 w-4" /> Create rule
+    </Button>
+  )
+}
+
+/** How many, and of what: wrong passwords, or challenges never answered. */
+const Count = ({ block }: { block: SipBlockView }) =>
+  block.failures == null ? <>—</> : (
+    <>{block.failures}{block.reason === 'unanswered' && <span className="text-muted-foreground"> unanswered</span>}</>
+  )
+
+const Repeat = ({ n }: { n: number }) =>
+  n > 0 ? <Badge variant="outline" className="ml-2" title="Blocks of this source before this one, within the window">repeat {n}</Badge> : null
+
+function BlockedCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'>) => void }) {
   const queryClient = useQueryClient()
   const blocked = useQuery({ queryKey: ['sign-in-security', 'blocked'], queryFn: signInSecurity.blocked, refetchInterval: 10_000 })
   const unblock = useMutation({
@@ -128,13 +179,14 @@ function BlockedCard() {
                   <TableRow key={b.source}>
                     <TableCell className="font-mono text-xs">{b.source}</TableCell>
                     <TableCell>{b.node ?? '—'}{b.site_id && <Badge variant="outline" className="ml-2">site</Badge>}</TableCell>
-                    <TableCell>{b.failures ?? '—'}</TableCell>
+                    <TableCell><Count block={b} /><Repeat n={b.repeat} /></TableCell>
                     <TableCell className="font-mono text-xs">{b.usernames.join(', ') || '—'}</TableCell>
                     <TableCell>{left(b.secs_left)}</TableCell>
-                    <TableCell>
+                    <TableCell className="flex gap-2">
                       <Button size="sm" variant="outline" aria-label={`Unblock ${b.source}`} onClick={() => unblock.mutate(b.source)}>
                         Unblock
                       </Button>
+                      <RuleCell block={b} onCreate={onCreateRule} />
                     </TableCell>
                   </TableRow>
                 ))}
@@ -147,15 +199,24 @@ function BlockedCard() {
   )
 }
 
-function RulesCard() {
+function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
   const queryClient = useQueryClient()
+  const networkInput = useRef<HTMLInputElement>(null)
   const rules = useQuery({ queryKey: ['sign-in-security', 'rules'], queryFn: signInSecurity.rules })
   const [network, setNetwork] = useState('')
   const [action, setAction] = useState<'allow' | 'deny'>('allow')
   const [note, setNote] = useState('')
   const [expires, setExpires] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const done = () => queryClient.invalidateQueries({ queryKey: ['sign-in-security', 'rules'] })
+  // A block's "Create rule": its source in the form, ready to widen to a
+  // network or change to allow before adding.
+  useEffect(() => {
+    if (!prefill) return
+    setNetwork(prefill.network); setAction(prefill.action); setNote(prefill.note); setExpires(''); setError(null)
+    networkInput.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    networkInput.current?.focus()
+  }, [prefill])
+  const done = () => queryClient.invalidateQueries({ queryKey: ['sign-in-security'] })
   const add = useMutation({
     mutationFn: () => signInSecurity.createRule({
       network, action, note: note || null,
@@ -178,7 +239,7 @@ function RulesCard() {
         <div className="grid gap-2 sm:grid-cols-[2fr_1fr_2fr_1.5fr_auto] sm:items-end">
           <div className="space-y-1">
             <Label htmlFor="rule-network">Address or network</Label>
-            <Input id="rule-network" className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
+            <Input id="rule-network" ref={networkInput} className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
           </div>
           <div className="space-y-1">
             <Label htmlFor="rule-action">Action</Label>
@@ -243,7 +304,7 @@ function RulesCard() {
   )
 }
 
-function HistoryCard() {
+function HistoryCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'>) => void }) {
   const [source, setSource] = useState('')
   const [pages, setPages] = useState<SipBlockView[][]>([])
   const [cursor, setCursor] = useState<string | null>(null)
@@ -281,6 +342,7 @@ function HistoryCard() {
                   <TableHead>Failures</TableHead>
                   <TableHead>Usernames tried</TableHead>
                   <TableHead>Until</TableHead>
+                  <TableHead>Rule</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -289,13 +351,14 @@ function HistoryCard() {
                     <TableCell>{b.blocked_at ? formatDateTime(b.blocked_at) : ''}</TableCell>
                     <TableCell className="font-mono text-xs">{b.source}</TableCell>
                     <TableCell>{b.node ?? ''}</TableCell>
-                    <TableCell>{b.failures ?? ''}</TableCell>
+                    <TableCell><Count block={b} /><Repeat n={b.repeat} /></TableCell>
                     <TableCell className="font-mono text-xs">{b.usernames.join(', ')}</TableCell>
                     <TableCell>
                       {b.unblocked_at
                         ? <span>Lifted by {b.unblocked_by ?? 'someone'}</span>
                         : formatDateTime(b.until)}
                     </TableCell>
+                    <TableCell><RuleCell block={b} onCreate={onCreateRule} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -362,6 +425,8 @@ function LockedCard() {
 }
 
 export function SignInSecurityPage() {
+  const [prefill, setPrefill] = useState<RuleDraft | null>(null)
+  const createRule = (d: Omit<RuleDraft, 'seq'>) => setPrefill((p) => ({ ...d, seq: (p?.seq ?? 0) + 1 }))
   return (
     <div className="space-y-6">
       <div>
@@ -370,9 +435,9 @@ export function SignInSecurityPage() {
       </div>
       <SettingsCard />
       <h2 className="text-xl font-semibold">SIP</h2>
-      <BlockedCard />
-      <RulesCard />
-      <HistoryCard />
+      <BlockedCard onCreateRule={createRule} />
+      <RulesCard prefill={prefill} />
+      <HistoryCard onCreateRule={createRule} />
       <h2 className="text-xl font-semibold">Web sign-in</h2>
       <LockedCard />
     </div>

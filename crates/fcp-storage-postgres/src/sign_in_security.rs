@@ -4,8 +4,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use fcp_core::sign_in_security::{
-    BlockRecord, RecordedBlock, RuleAction, SignInSecuritySettings, SignInSecurityStore,
-    SourceRule, StoredRule,
+    BlockReason, BlockRecord, RecordedBlock, RuleAction, SignInSecuritySettings,
+    SignInSecurityStore, SourceRule, StoredRule,
 };
 use sqlx::Row;
 
@@ -126,8 +126,8 @@ impl SignInSecurityStore for PostgresStorage {
     ) -> anyhow::Result<bool> {
         let done = sqlx::query(
             "INSERT INTO sip_auth_blocks
-                 (stream_id, source, node_id, site_id, blocked_at, until, failures, usernames, realm)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                 (stream_id, source, node_id, site_id, blocked_at, until, failures, usernames, realm, repeat, reason)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (stream_id) DO NOTHING",
         )
         .bind(stream_id)
@@ -139,6 +139,8 @@ impl SignInSecurityStore for PostgresStorage {
         .bind(record.failures as i32)
         .bind(&record.usernames)
         .bind(&record.realm)
+        .bind(record.repeat.min(i32::MAX as u32) as i32)
+        .bind(record.reason.as_str())
         .execute(self.writes())
         .await?;
         Ok(done.rows_affected() == 1)
@@ -162,7 +164,7 @@ impl SignInSecurityStore for PostgresStorage {
     ) -> anyhow::Result<Vec<RecordedBlock>> {
         let rows = sqlx::query(
             "SELECT id, source, node_id, site_id, blocked_at, until, failures, usernames, realm,
-                    unblocked_at, unblocked_by
+                    repeat, reason, unblocked_at, unblocked_by
                FROM sip_auth_blocks
               WHERE ($1::text IS NULL OR source = $1)
                 AND ($2::bigint IS NULL OR id < $2)
@@ -189,6 +191,8 @@ impl SignInSecurityStore for PostgresStorage {
                         realm: row.try_get("realm")?,
                         at: secs(row.try_get("blocked_at")?),
                         until: secs(row.try_get("until")?),
+                        repeat: row.try_get::<i32, _>("repeat")?.max(0) as u32,
+                        reason: BlockReason::parse(row.try_get("reason")?),
                     },
                     site_id: row.try_get("site_id")?,
                     unblocked_at: unblocked.map(secs),
@@ -251,7 +255,7 @@ impl SignInSecurityStore for PostgresStorage {
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, String, BlockRecord)>> {
         let rows = sqlx::query(
-            "SELECT ship_seq, stream_id, source, node_id, blocked_at, until, failures, usernames, realm
+            "SELECT ship_seq, stream_id, source, node_id, blocked_at, until, failures, usernames, realm, repeat, reason
                FROM sip_auth_blocks
               WHERE site_id IS NULL AND ship_seq > $1
               ORDER BY ship_seq LIMIT $2",
@@ -275,6 +279,8 @@ impl SignInSecurityStore for PostgresStorage {
                         realm: row.try_get("realm")?,
                         at: secs(row.try_get("blocked_at")?),
                         until: secs(row.try_get("until")?),
+                        repeat: row.try_get::<i32, _>("repeat")?.max(0) as u32,
+                        reason: BlockReason::parse(row.try_get("reason")?),
                     },
                 ))
             })

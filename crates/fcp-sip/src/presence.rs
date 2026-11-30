@@ -495,6 +495,7 @@ impl SipPresenceHandler {
         let challenge = || auth.authenticator.challenge(request);
 
         let Some(username) = Self::extract_authorization_username(request) else {
+            auth.authenticator.note_challenged(request, source);
             handle.send_final(challenge()?).await;
             return Ok(false);
         };
