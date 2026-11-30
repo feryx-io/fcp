@@ -8528,7 +8528,7 @@ export interface components {
          * @description Why a node blocked a source.
          * @enum {string}
          */
-        BlockReason: "wrong_credentials" | "unanswered";
+        BlockReason: "wrong_credentials" | "unanswered" | "no_trunk";
         /** @description A block, now or in the history. */
         BlockView: {
             /**

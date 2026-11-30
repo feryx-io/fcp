@@ -15,8 +15,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use fcp_core::sign_in_security::{
-    unix, RuleAction, SignInSecuritySettings, SignInSecurityStore, SipBlockSettings, SourceRule,
-    StoredRule, WebLockoutSettings,
+    unix, BlockReason, RuleAction, SignInSecuritySettings, SignInSecurityStore, SipBlockSettings,
+    SourceRule, StoredRule, WebLockoutSettings,
 };
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -120,17 +120,21 @@ pub async fn deny_if_repeated(
     settings: &SipBlockSettings,
     block: &fcp_core::sign_in_security::BlockRecord,
 ) -> anyhow::Result<Option<(StoredRule, u32)>> {
-    if settings.deny_after_blocks == 0 {
+    // An address no trunk names may be a carrier missing from its trunk:
+    // its blocks escalate but never become a rule (§2.3), and they do not
+    // count toward another reason's deny.
+    if settings.deny_after_blocks == 0 || block.reason == BlockReason::NoTrunk {
         return Ok(None);
     }
     let since = block.at.saturating_sub(settings.repeat_window_secs);
     let source = block.source.to_string();
     let recent = store
-        .list_blocks(Some(&source), None, settings.deny_after_blocks as i64)
+        .list_blocks(Some(&source), None, settings.deny_after_blocks as i64 * 4)
         .await?;
     let blocks = recent
         .iter()
         .take_while(|b| b.record.at >= since && b.unblocked_at.is_none())
+        .filter(|b| b.record.reason != BlockReason::NoTrunk)
         .count() as u32;
     if !settings.denies_after(blocks) {
         return Ok(None);
@@ -410,6 +414,73 @@ pub async fn unblock(
         .await
         .map_err(internal)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The addresses a trunk's hosts name: literal addresses as written, names
+/// as they resolve now (best effort, two seconds).
+async fn trunk_addresses(hosts: &[String]) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for host in hosts {
+        let host = host.trim();
+        // `[v6]:port`, `v6`, `v4:port`, `name:port`, `name`.
+        let bare = if let Some(rest) = host.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(rest)
+        } else if host.matches(':').count() == 1 {
+            host.split(':').next().unwrap_or(host)
+        } else {
+            host
+        };
+        if let Ok(ip) = bare.parse::<IpAddr>() {
+            out.push(ip);
+            continue;
+        }
+        if bare.is_empty() {
+            continue;
+        }
+        if let Ok(Ok(found)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::net::lookup_host((bare, 5060)),
+        )
+        .await
+        {
+            out.extend(found.map(|a| a.ip()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A trunk was saved naming `hosts`: lift any block on their addresses,
+/// since a carrier refused while its address was missing is now admitted
+/// (§2.3). Best effort; the trunk is saved whatever happens here.
+pub async fn lift_for_trunk(state: &ApiState, hosts: &[String], actor: &str) {
+    let Some(hub) = &state.sign_in_hub else {
+        return;
+    };
+    let Ok(blocked) = hub.blocked().await else {
+        return;
+    };
+    if blocked.is_empty() {
+        return;
+    }
+    for ip in trunk_addresses(hosts).await {
+        if !blocked.iter().any(|(b, _)| *b == ip) {
+            continue;
+        }
+        if let Err(e) = hub.unblock(ip).await {
+            tracing::warn!(source = %ip, error = %e, "Could not lift a trunk address's block");
+            continue;
+        }
+        if let Some(store) = state
+            .storage
+            .as_ref()
+            .and_then(|s| s.sign_in_security_store())
+        {
+            let _ = store.mark_unblocked(&ip.to_string(), Some(actor)).await;
+        }
+        tracing::info!(source = %ip, "A block was lifted: a trunk now names the address");
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

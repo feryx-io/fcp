@@ -216,6 +216,11 @@ pub enum BlockReason {
     WrongCredentials,
     /// Challenges it never answered: a scanner probing without a password.
     Unanswered,
+    /// INVITEs from an address no trunk names, refused by a node that admits
+    /// by source address (an SBC). Counted like unanswered challenges but
+    /// never denied automatically: a carrier whose address is missing from
+    /// its trunk recovers when the trunk is fixed (§2.3).
+    NoTrunk,
 }
 
 impl BlockReason {
@@ -223,12 +228,14 @@ impl BlockReason {
         match self {
             BlockReason::WrongCredentials => "wrong_credentials",
             BlockReason::Unanswered => "unanswered",
+            BlockReason::NoTrunk => "no_trunk",
         }
     }
 
     pub fn parse(s: &str) -> Self {
         match s {
             "unanswered" => BlockReason::Unanswered,
+            "no_trunk" => BlockReason::NoTrunk,
             _ => BlockReason::WrongCredentials,
         }
     }

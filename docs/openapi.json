@@ -27267,7 +27267,8 @@
         "description": "Why a node blocked a source.",
         "enum": [
           "wrong_credentials",
-          "unanswered"
+          "unanswered",
+          "no_trunk"
         ]
       },
       "BlockView": {

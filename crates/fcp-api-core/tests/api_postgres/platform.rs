@@ -1851,6 +1851,52 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
         reason: Default::default(),
     };
     assert!(deny(store, &never, &record).await.unwrap().is_none());
+    // An address no trunk names may be a carrier: never denied, and its
+    // blocks do not count toward another reason's deny (§2.3). The row is
+    // stored with its reason.
+    for repeat in 0..4u32 {
+        let record = BlockRecord {
+            source: "192.0.2.77".parse().unwrap(),
+            node: "sbc-docker-01".into(),
+            failures: 30,
+            usernames: Vec::new(),
+            realm: None,
+            at: now - 3000 + 500 * repeat as u64,
+            until: now + 900,
+            repeat,
+            reason: fcp_core::sign_in_security::BlockReason::NoTrunk,
+        };
+        assert!(store
+            .record_block(&format!("{}-0", 4000 + repeat), &record, None)
+            .await
+            .unwrap());
+        assert!(deny(store, &settings, &record).await.unwrap().is_none());
+    }
+    let probe = BlockRecord {
+        source: "192.0.2.77".parse().unwrap(),
+        node: "cm-docker-01".into(),
+        failures: 30,
+        usernames: Vec::new(),
+        realm: None,
+        at: now,
+        until: now + 900,
+        repeat: 4,
+        reason: fcp_core::sign_in_security::BlockReason::Unanswered,
+    };
+    store.record_block("4100-0", &probe, None).await.unwrap();
+    assert!(
+        deny(store, &settings, &probe).await.unwrap().is_none(),
+        "four no_trunk blocks and one unanswered are one toward a deny"
+    );
+    let rows = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/history?source=192.0.2.77",
+            None,
+        )
+        .await;
+    assert_eq!(rows.json[1]["reason"], "no_trunk", "{}", rows.text);
+    assert!(rows.json[0]["rule"].is_null(), "{}", rows.text);
 
     // Not a tenant administrator's.
     app.create_user_with_role("signinta", "tenant_admin").await;

@@ -804,6 +804,9 @@ pub async fn create_trunk(
         .map_err(|e| ApiError::Internal(format!("Failed to create trunk: {}", e)))?;
 
     announce_trunk_change(&state, &trunk.id.to_string(), tenant_id).await;
+    if trunk.enabled {
+        crate::v1::sign_in_security::lift_for_trunk(&state, &trunk.hosts, &identity.actor()).await;
+    }
 
     Ok((StatusCode::CREATED, Json(TrunkResponse::from(trunk))))
 }
@@ -857,6 +860,9 @@ pub async fn update_trunk(
         .map_err(|e| ApiError::Internal(format!("Failed to update trunk: {}", e)))?;
 
     announce_trunk_change(&state, &trunk.id.to_string(), tenant.0).await;
+    if trunk.enabled {
+        crate::v1::sign_in_security::lift_for_trunk(&state, &trunk.hosts, &identity.actor()).await;
+    }
 
     Ok(Json(TrunkResponse::from(trunk)))
 }

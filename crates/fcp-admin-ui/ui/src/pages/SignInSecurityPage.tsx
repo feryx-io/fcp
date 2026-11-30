@@ -87,7 +87,7 @@ function SettingsCard() {
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field id="sip-unanswered" label="Unanswered challenges" value={draft.sip.max_unanswered ?? 30}
-              onChange={(n) => sip({ max_unanswered: n })} hint="0 off: a source challenged this often that never signs in" />
+              onChange={(n) => sip({ max_unanswered: n })} hint="0 off: a source challenged this often that never signs in, or refused this often for naming no trunk" />
             <Field id="sip-unanswered-window" label="Within (minutes)" value={Math.round((draft.sip.unanswered_window_secs ?? 600) / 60)}
               onChange={(n) => sip({ unanswered_window_secs: n * 60 })} hint="1 to 60" />
           </div>
@@ -138,7 +138,8 @@ function RuleCell({ block, onCreate }: { block: SipBlockView; onCreate: (d: Omit
 /** How many, and of what: wrong passwords, or challenges never answered. */
 const Count = ({ block }: { block: SipBlockView }) =>
   block.failures == null ? <>—</> : (
-    <>{block.failures}{block.reason === 'unanswered' && <span className="text-muted-foreground"> unanswered</span>}</>
+    <>{block.failures}{block.reason === 'unanswered' && <span className="text-muted-foreground"> unanswered</span>}
+      {block.reason === 'no_trunk' && <span className="text-muted-foreground" title="INVITEs from an address no trunk names; never denied automatically"> not a trunk</span>}</>
   )
 
 const Repeat = ({ n }: { n: number }) =>
