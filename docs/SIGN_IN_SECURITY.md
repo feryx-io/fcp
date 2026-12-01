@@ -228,6 +228,34 @@ manager alike.
   Whoever may edit a trunk may thereby unblock its addresses; they could admit
   them by naming them anyway.
 
+### 2.4 Web sign-in by address, and every lockout kept (v0.25.708)
+
+- **The address.** The admin serves with the connection's peer address. The
+  client's address is the peer, unless the peer is on a loopback or private
+  address (the stack's own proxy), whose `X-Real-IP` is taken: the proxy sets it
+  from its own peer. A client's `X-Forwarded-For` is never believed; the request
+  carries the address worked out in both headers, so the audit log is right too
+  (`fcp_api_core::audit::client_address`).
+- **An address failing too often** is refused web sign-in: `web.max_failed_per_source`
+  failures (default 20; 0 turns it off) within `web.source_window_secs` (900),
+  whatever names they tried, refuse the address for `web.source_block_secs`
+  (1800) with `403 Too many failed sign-ins from this address`. One address
+  trying many names, each below an account's limit, is stopped this way. Counted
+  in the admin's memory (`fcp_api_core::v1::sign_in_sources`), on sign-in, a
+  second factor and changing an expired password. `GET /web-sources` lists the
+  addresses refused now and `DELETE /web-sources/{addr}` lets one in.
+- **Where a locked account's failures came from:** each name keeps the addresses
+  its failures came from (up to ten), shown with the account on the Locked
+  accounts card; a sign-in or an unlock starts them again.
+- **Every lockout kept** (`sign_in_lockouts`, migration 174, 90 days): an
+  account, a name with no account, or an address, with the addresses, the names
+  an address tried, the attempts, when and until, and who lifted it early.
+  `GET /lockouts?kind=&subject=` pages them (a name in any case, or an address
+  among their addresses), `GET /lockouts/summary` takes them together by what
+  was locked (times locked, last, every address and name), and `GET
+  /lockouts/export` and `GET /history/export` save them as CSV or JSON Lines
+  (`format=`). Both lists give their `total`.
+
 ## 3. The API
 
 Under `/api/v1/system/sign-in-security`, platform administrators only (Q3):
@@ -239,7 +267,10 @@ Under `/api/v1/system/sign-in-security`, platform administrators only (Q3):
 | `DELETE /blocked/{addr}` | unblock |
 | `GET /history?source=&since=&limit=&cursor=` | past blocks, paged |
 | `GET`, `POST /rules`; `PUT`, `DELETE /rules/{id}` | allow and deny |
-| `GET /locked-accounts` | across tenants |
+| `GET /history/export?source=&format=` | every block, CSV or JSON Lines |
+| `GET /locked-accounts` | across tenants, with the addresses the failures came from |
+| `GET /lockouts?kind=&subject=&limit=&cursor=`, `/lockouts/summary`, `/lockouts/export` | web sign-in lockouts (§2.4) |
+| `GET /web-sources`; `DELETE /web-sources/{addr}` | addresses refused web sign-in (§2.4) |
 | `GET /failed-sign-ins` | recent, from the audit |
 
 A tenant administrator sees their own tenant's locked accounts and failed sign-ins

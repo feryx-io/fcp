@@ -334,6 +334,27 @@ pub struct MailboxResponse {
     pub greeting_name: String,
     /// What callers hear now: `standard`, `personalized` or `own`.
     pub greeting_heard: String,
+    /// Locked after too many wrong PINs at the phone; setting a new PIN
+    /// here unlocks it (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
+    pub pin_locked: bool,
+    /// When the lock ends (RFC 3339); none while locked: until a new PIN or
+    /// an administrator.
+    pub pin_locked_until: Option<String>,
+}
+
+impl MailboxResponse {
+    /// With the mailbox's lock, as it is now.
+    async fn with_lock(mut self, state: &ApiState) -> Self {
+        if let Some(storage) = state.storage.as_ref() {
+            if let Ok(Some(lock)) = storage.pin_lock(&self.id).await {
+                if lock.is_locked(SystemTime::now()) {
+                    self.pin_locked = true;
+                    self.pin_locked_until = lock.locked_until.map(crate::time::format_system_time);
+                }
+            }
+        }
+        self
+    }
 }
 
 impl From<fcp_core::VoicemailMailbox> for MailboxResponse {
@@ -351,6 +372,8 @@ impl From<fcp_core::VoicemailMailbox> for MailboxResponse {
             email_address: mailbox.email_address,
             attach_audio: mailbox.attach_audio,
             retention_days: mailbox.retention_days,
+            pin_locked: false,
+            pin_locked_until: None,
         }
     }
 }
@@ -378,7 +401,7 @@ pub async fn get_voicemail(
     )
     .await?;
 
-    Ok(Json(MailboxResponse::from(mailbox)))
+    Ok(Json(MailboxResponse::from(mailbox).with_lock(&state).await))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -420,8 +443,15 @@ pub async fn update_voicemail(
     )
     .await?;
 
+    let pin_set = body.pin.is_some();
     if let Some(pin) = body.pin {
-        mailbox.pin = fcp_core::VoicemailMailbox::hashed_pin(&pin).map_err(ApiError::BadRequest)?;
+        mailbox.pin = crate::v1::voicemail_pin::checked_pin(
+            &state,
+            &mailbox.tenant_id,
+            &pin,
+            &mailbox.extension,
+        )
+        .await?;
     }
     if let Some(email_notification) = body.email_notification {
         mailbox.email_notification = email_notification;
@@ -446,9 +476,14 @@ pub async fn update_voicemail(
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let mailbox = crate::v1::voicemail::refresh_greeting(&state, mailbox).await?;
 
+    // The owner's new PIN lifts a lock.
+    if pin_set {
+        crate::v1::voicemail_pin::lock_lifted(&state, &mailbox, &claims.sub).await;
+    }
+
     info!(username = %claims.sub, "User updated own voicemail settings");
 
-    Ok(Json(MailboxResponse::from(mailbox)))
+    Ok(Json(MailboxResponse::from(mailbox).with_lock(&state).await))
 }
 
 /// Mailbox stats response.

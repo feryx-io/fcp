@@ -953,6 +953,12 @@ pub async fn update_password(
     // Save user
     require_storage!(state).put_user(user.clone()).await?;
     status_changed(&state, &before, &user).await;
+    // A lock lifted by the reset is lifted in the lockout history too.
+    if before.account_status == AccountStatus::Locked {
+        lockout_lifted(&state, &user, &identity.actor()).await;
+    } else {
+        crate::v1::sign_in_sources::forget_name(Some(&user.tenant_id), &user.username);
+    }
     // A password set by an administrator signs the user out everywhere.
     crate::v1::auth_session::revoke_sessions(&state, &user_id, None, "password reset").await;
 
@@ -1199,6 +1205,7 @@ pub async fn unlock_user(
 
     storage.put_user(user.clone()).await?;
     status_changed(&state, &before, &user).await;
+    lockout_lifted(&state, &user, &identity.actor()).await;
     let _ = state
         .event_bus
         .publish(PlatformEvent::User(UserEvent::Updated {
@@ -1541,6 +1548,26 @@ pub(crate) fn changed_fields(before: &User, after: &User) -> Vec<String> {
 /// dropped (their name, their extension, the devices they own), their
 /// hoteling session ended, `user.disabled` published. Resumed:
 /// `user.enabled`. Locked (the web lockout): signed out of the web only.
+/// An account's lock lifted by `actor`: its running lockout marked so in
+/// the history, and its addresses forgotten with the count.
+pub(crate) async fn lockout_lifted(state: &ApiState, user: &User, actor: &str) {
+    crate::v1::sign_in_sources::forget_name(Some(&user.tenant_id), &user.username);
+    if let Some(store) = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.sign_in_security_store())
+    {
+        let _ = store
+            .mark_lockout_lifted(
+                fcp_core::sign_in_security::LockoutKind::Account,
+                Some(&user.tenant_id),
+                &user.username,
+                Some(actor),
+            )
+            .await;
+    }
+}
+
 pub(crate) async fn status_changed(state: &ApiState, before: &User, after: &User) {
     let signed_out =
         fcp_core::session::user_is_active(before) && !fcp_core::session::user_is_active(after);

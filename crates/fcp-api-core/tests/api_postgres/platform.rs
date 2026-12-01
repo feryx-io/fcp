@@ -1578,7 +1578,12 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
     let got = app
         .admin(Method::GET, "/api/v1/system/sign-in-security", None)
         .await;
-    assert_eq!(got.json, settings, "{}", got.text);
+    // The per-address limit, not sent, is its defaults.
+    let mut expected = settings.clone();
+    expected["web"]["max_failed_per_source"] = json!(20);
+    expected["web"]["source_window_secs"] = json!(900);
+    expected["web"]["source_block_secs"] = json!(1800);
+    assert_eq!(got.json, expected, "{}", got.text);
     // A client that knows nothing of escalation gets its defaults.
     let older = app
         .admin(

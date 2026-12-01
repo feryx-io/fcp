@@ -134,6 +134,29 @@ impl Drop for RecordingGuard {
     }
 }
 
+/// What a PIN typed for a mailbox came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinCheck {
+    /// Right: the mailbox's id; `weak` when the PIN breaks the policy now
+    /// (set before it, or before it tightened).
+    Verified { mailbox_id: String, weak: bool },
+    /// Wrong; this many more wrong PINs, across calls, lock the mailbox.
+    Wrong { remaining: u32 },
+    /// Wrong, and this one locked the mailbox.
+    LockedNow {
+        mailbox_id: String,
+        extension: String,
+        until: Option<std::time::SystemTime>,
+        attempts: u32,
+    },
+    /// Locked already: no PIN opens it until `until` (or an unlock).
+    Locked {
+        until: Option<std::time::SystemTime>,
+    },
+    /// No such mailbox, or it is disabled.
+    NoMailbox,
+}
+
 /// Voicemail service for managing voicemail messages and mailboxes.
 pub struct VoicemailService {
     /// Storage backend for voicemail data
@@ -673,36 +696,108 @@ impl VoicemailService {
             .await
     }
 
-    /// Verifies a PIN against a mailbox.
-    ///
-    /// Tries lookup by mailbox ID first, then falls back to extension-based
-    /// lookup within the caller's tenant. This allows callers to pass either a
-    /// mailbox UUID or an extension number.
-    ///
-    /// # Returns
-    /// - `Ok(Some(mailbox_id))` if the PIN matches (returns the resolved mailbox ID)
-    /// - `Ok(None)` if the PIN is wrong or the mailbox is not found/disabled
-    /// - `Err(...)` on storage errors
+    /// The PIN policy for `tenant_id`'s mailboxes.
+    pub async fn pin_policy(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+    ) -> Result<fcp_core::voicemail_pin::VoicemailPinPolicy> {
+        self.storage.voicemail_pin_policy(tenant_id).await
+    }
+
+    /// A mailbox (by id or extension) locked now: when it opens again
+    /// (`None` inside: until someone unlocks it).
+    pub async fn pin_locked(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+        mailbox_id: &str,
+    ) -> Result<Option<Option<std::time::SystemTime>>> {
+        let Some(mailbox) = self.resolve_mailbox(tenant_id, mailbox_id).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .storage
+            .pin_lock(&mailbox.id)
+            .await?
+            .filter(|l| l.is_locked(std::time::SystemTime::now()))
+            .map(|l| l.locked_until))
+    }
+
+    /// Checks a PIN typed for a mailbox (by id or extension), counting a
+    /// wrong one across calls under the tenant's policy
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3). A locked mailbox opens to
+    /// no PIN, right or wrong. `caller` is the number that typed it.
     pub async fn verify_pin(
         &self,
         tenant_id: &fcp_core::TenantId,
         mailbox_id: &str,
         pin: &str,
-    ) -> Result<Option<String>> {
+        caller: Option<&str>,
+    ) -> Result<PinCheck> {
         let mailbox = match self.resolve_mailbox(tenant_id, mailbox_id).await? {
-            Some(mb) => mb,
-            None => return Ok(None),
+            Some(mb) if mb.enabled => mb,
+            _ => return Ok(PinCheck::NoMailbox),
         };
-
-        if !mailbox.enabled {
-            return Ok(None);
+        let now = std::time::SystemTime::now();
+        if let Some(lock) = self.storage.pin_lock(&mailbox.id).await? {
+            if lock.is_locked(now) {
+                return Ok(PinCheck::Locked {
+                    until: lock.locked_until,
+                });
+            }
         }
-
-        if mailbox.verify_pin(pin) {
-            Ok(Some(mailbox.id))
-        } else {
-            Ok(None)
+        let policy = self.storage.voicemail_pin_policy(tenant_id).await?;
+        let probe = mailbox.clone();
+        let typed = pin.to_string();
+        // bcrypt: off the async threads.
+        let right = tokio::task::spawn_blocking(move || probe.verify_pin(&typed))
+            .await
+            .unwrap_or(false);
+        if right {
+            if self
+                .storage
+                .pin_lock(&mailbox.id)
+                .await?
+                .is_some_and(|l| l.failed_attempts > 0)
+            {
+                self.storage.clear_pin_lock(&mailbox.id).await?;
+            }
+            let weak = policy.check(pin, Some(&mailbox.extension)).is_err();
+            return Ok(PinCheck::Verified {
+                mailbox_id: mailbox.id,
+                weak,
+            });
         }
+        let lock = self
+            .storage
+            .record_pin_failure(
+                tenant_id,
+                &mailbox.id,
+                caller,
+                policy.max_failed_attempts,
+                policy.lockout_secs,
+            )
+            .await?;
+        if lock.is_locked(now) {
+            warn!(
+                tenant_id = %tenant_id,
+                mailbox = %mailbox.id,
+                extension = %mailbox.extension,
+                attempts = lock.failed_attempts,
+                caller = caller.unwrap_or(""),
+                "A voicemail mailbox was locked after too many wrong PINs"
+            );
+            return Ok(PinCheck::LockedNow {
+                extension: mailbox.extension.clone(),
+                mailbox_id: mailbox.id,
+                until: lock.locked_until,
+                attempts: lock.failed_attempts,
+            });
+        }
+        Ok(PinCheck::Wrong {
+            remaining: policy
+                .max_failed_attempts
+                .saturating_sub(lock.failed_attempts),
+        })
     }
 
     /// The user a mailbox (by id or extension) belongs to.

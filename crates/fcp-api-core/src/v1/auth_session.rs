@@ -610,6 +610,8 @@ pub(crate) async fn complete_sign_in_through(
     idp: Option<session::IdpSession>,
 ) -> Result<Response, ApiError> {
     let now = SystemTime::now();
+    // A clean count: the next lockout names only the addresses after this.
+    crate::v1::sign_in_sources::forget_name(Some(&user.tenant_id), &user.username);
     if let Some(storage) = state.storage.as_ref() {
         user.failed_login_attempts = 0;
         user.last_login = Some(now);
@@ -660,11 +662,21 @@ async fn count_failure(
 ) -> ApiError {
     let now = SystemTime::now();
     let policy = &state.policy();
+    note_failure(state, headers, Some(&user.tenant_id), &user.username);
     user.failed_login_attempts += 1;
     user.updated_at = now;
     if user.failed_login_attempts >= policy.max_failed_attempts as i32 {
         user.account_status = AccountStatus::Locked;
         user.account_locked_until = Some(now + Duration::from_secs(policy.lockout_duration_secs));
+        record_name_lockout(
+            state,
+            fcp_core::sign_in_security::LockoutKind::Account,
+            Some(&user.tenant_id),
+            Some(*user.id.as_uuid()),
+            &user.username,
+            user.failed_login_attempts.max(0) as u32,
+            now + Duration::from_secs(policy.lockout_duration_secs),
+        );
         tracing::warn!(event = "account_locked", username = %user.username, "Account locked after too many wrong codes");
     }
     let (username, tenant) = (user.username.clone(), user.tenant_id);
@@ -941,6 +953,110 @@ pub(crate) fn publish(state: &ApiState, event: fcp_events::UserEvent) {
     });
 }
 
+// ── Where failures come from (`docs/SIGN_IN_SECURITY.md` §2.4) ─────────
+
+/// Refused before anything else when the caller's address is blocked for
+/// failing too often.
+fn source_refusal(state: &ApiState, headers: &HeaderMap, username: &str) -> Option<ApiError> {
+    let ip = crate::audit::source_ip(headers)?;
+    crate::v1::sign_in_sources::blocked_until(&ip, SystemTime::now())?;
+    Some(refused(
+        state,
+        headers,
+        username,
+        None,
+        "source_blocked",
+        ApiError::Forbidden(
+            "Too many failed sign-ins from this address. Try again later.".to_string(),
+        ),
+    ))
+}
+
+/// A failed sign-in noted by where it came from: the name's addresses, and
+/// the address's count, which may block it.
+fn note_failure(
+    state: &ApiState,
+    headers: &HeaderMap,
+    tenant: Option<&fcp_core::TenantId>,
+    username: &str,
+) {
+    use crate::v1::sign_in_sources;
+    let Some(ip) = crate::audit::source_ip(headers) else {
+        return;
+    };
+    let now = SystemTime::now();
+    sign_in_sources::note_name(tenant, username, &ip, now);
+    let limits = state.web_limits();
+    if let Some(blocked) = sign_in_sources::fail(&ip, username, &limits, now) {
+        tracing::warn!(
+            event = "sign_in_source_blocked",
+            source = %ip,
+            failures = blocked.failures,
+            usernames = ?blocked.usernames,
+            block_secs = limits.source_block_secs,
+            "An address blocked from signing in after too many failed sign-ins"
+        );
+        record_lockout(
+            state,
+            fcp_core::sign_in_security::LockoutRecord {
+                kind: fcp_core::sign_in_security::LockoutKind::Source,
+                tenant_id: None,
+                user_id: None,
+                username: None,
+                source_ips: vec![ip],
+                usernames: blocked.usernames,
+                attempts: blocked.failures,
+                locked_at: fcp_core::sign_in_security::unix(now),
+                locked_until: fcp_core::sign_in_security::unix(blocked.until),
+            },
+        );
+    }
+}
+
+/// An account (or a name with none) locked: kept in the lockout history
+/// with the addresses its failures came from.
+fn record_name_lockout(
+    state: &ApiState,
+    kind: fcp_core::sign_in_security::LockoutKind,
+    tenant: Option<&fcp_core::TenantId>,
+    user_id: Option<uuid::Uuid>,
+    username: &str,
+    attempts: u32,
+    until: SystemTime,
+) {
+    let now = SystemTime::now();
+    record_lockout(
+        state,
+        fcp_core::sign_in_security::LockoutRecord {
+            kind,
+            tenant_id: tenant.copied(),
+            user_id,
+            username: Some(username.to_string()),
+            source_ips: crate::v1::sign_in_sources::name_sources(tenant, username),
+            usernames: Vec::new(),
+            attempts,
+            locked_at: fcp_core::sign_in_security::unix(now),
+            locked_until: fcp_core::sign_in_security::unix(until),
+        },
+    );
+}
+
+fn record_lockout(state: &ApiState, record: fcp_core::sign_in_security::LockoutRecord) {
+    let Some(store) = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.sign_in_security_store())
+        .cloned()
+    else {
+        return;
+    };
+    tokio::spawn(async move {
+        if let Err(e) = store.record_lockout(&record).await {
+            tracing::warn!(error = %e, "A sign-in lockout was not kept in its history");
+        }
+    });
+}
+
 /// A wrong password for a username that names no account: counted and
 /// locked as an account's would be (`unknown_accounts`), and answered the
 /// same way, so the answers do not tell which names exist.
@@ -951,6 +1067,7 @@ fn unknown_account_refused(
     tenant: Option<&fcp_core::TenantId>,
 ) -> ApiError {
     use crate::v1::unknown_accounts::{fail, Outcome};
+    note_failure(state, headers, tenant, username);
     let policy = state.policy();
     let outcome = fail(
         tenant,
@@ -970,6 +1087,15 @@ fn unknown_account_refused(
         ),
         Outcome::LockedNow | Outcome::Counted => {
             if outcome == Outcome::LockedNow {
+                record_name_lockout(
+                    state,
+                    fcp_core::sign_in_security::LockoutKind::UnknownAccount,
+                    tenant,
+                    None,
+                    username,
+                    policy.max_failed_attempts,
+                    SystemTime::now() + Duration::from_secs(policy.lockout_duration_secs),
+                );
                 tracing::warn!(
                     event = "unknown_account_locked",
                     username = %username,
@@ -1053,6 +1179,11 @@ async fn sign_in(
         .as_ref()
         .ok_or_else(|| ApiError::Internal("Storage not configured".to_string()))?;
 
+    // An address blocked for failing too often is refused before anything.
+    if let Some(refusal) = source_refusal(state, headers, &req.username) {
+        return Err(refusal);
+    }
+
     // Get user first (we need to check lock status before password verification)
     let requested_tenant = parse_tenant_id(req.tenant_id.as_deref())?;
     let invalid = || ApiError::Unauthorized("Invalid username or password".to_string());
@@ -1086,6 +1217,7 @@ async fn sign_in(
             if now < locked_until {
                 // Still locked — do constant-time bcrypt to prevent timing attacks
                 let _ = password::verify_password(&req.password, &user.password);
+                note_failure(state, headers, tenant.as_ref(), &req.username);
                 return Err(refused(
                     state,
                     headers,
@@ -1160,6 +1292,7 @@ async fn sign_in(
     };
 
     if !valid {
+        note_failure(state, headers, tenant.as_ref(), &user.username);
         // Increment failed attempts
         user.failed_login_attempts += 1;
         user.updated_at = now;
@@ -1169,6 +1302,15 @@ async fn sign_in(
             user.account_status = AccountStatus::Locked;
             user.account_locked_until =
                 Some(now + Duration::from_secs(policy.lockout_duration_secs));
+            record_name_lockout(
+                state,
+                fcp_core::sign_in_security::LockoutKind::Account,
+                tenant.as_ref(),
+                Some(*user.id.as_uuid()),
+                &user.username,
+                user.failed_login_attempts.max(0) as u32,
+                now + Duration::from_secs(policy.lockout_duration_secs),
+            );
             tracing::warn!(
                 event = "account_locked",
                 username = %user.username,
@@ -1471,6 +1613,10 @@ pub async fn change_expired_password(
         ));
     }
 
+    if let Some(refusal) = source_refusal(&state, &headers, &req.username) {
+        return Err(refusal);
+    }
+
     // Get user (with constant-time bcrypt on miss to prevent timing attacks)
     let requested_tenant = parse_tenant_id(req.tenant_id.as_deref())?;
 
@@ -1539,6 +1685,7 @@ pub async fn change_expired_password(
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     if !valid {
+        note_failure(&state, &headers, Some(&user.tenant_id), &user.username);
         // Increment failed attempts
         user.failed_login_attempts += 1;
         user.updated_at = now;
@@ -1547,6 +1694,15 @@ pub async fn change_expired_password(
             user.account_status = AccountStatus::Locked;
             user.account_locked_until =
                 Some(now + Duration::from_secs(policy.lockout_duration_secs));
+            record_name_lockout(
+                &state,
+                fcp_core::sign_in_security::LockoutKind::Account,
+                Some(&user.tenant_id),
+                Some(*user.id.as_uuid()),
+                &user.username,
+                user.failed_login_attempts.max(0) as u32,
+                now + Duration::from_secs(policy.lockout_duration_secs),
+            );
             tracing::warn!(
                 event = "account_locked",
                 username = %user.username,

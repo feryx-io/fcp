@@ -51,6 +51,53 @@ pub fn should_audit(method: &Method, path: &str) -> bool {
     }
 }
 
+/// Set the request's client address in `X-Real-IP` and `X-Forwarded-For`
+/// from what can be trusted (`docs/SIGN_IN_SECURITY.md` §2.4): the
+/// connection's peer, unless the peer is the stack's own proxy on a
+/// loopback or private address, whose `X-Real-IP` (it sets it from its own
+/// peer) is taken. A client's own `X-Forwarded-For` is never believed, so a
+/// sign-in limit by address cannot be dodged nor pinned on another. Served
+/// without the peer (tests), the headers are left as they are.
+pub async fn client_address(mut request: Request, next: Next) -> Response {
+    use axum::extract::ConnectInfo;
+    use axum::http::HeaderValue;
+    use std::net::{IpAddr, SocketAddr};
+    let Some(peer) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip())
+    else {
+        return next.run(request).await;
+    };
+    let peer = match peer {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        v4 => v4,
+    };
+    let proxied = match peer {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    let from_proxy = proxied
+        .then(|| {
+            request
+                .headers()
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        })
+        .flatten();
+    let client = from_proxy.unwrap_or(peer).to_string();
+    if let Ok(value) = HeaderValue::from_str(&client) {
+        let headers = request.headers_mut();
+        headers.insert("x-real-ip", value.clone());
+        headers.insert("x-forwarded-for", value);
+    }
+    next.run(request).await
+}
+
 pub(crate) fn source_ip(headers: &HeaderMap) -> Option<String> {
     headers
         .get("x-forwarded-for")

@@ -42,6 +42,9 @@ class PageMailboxResponseDataItem:
             greeting_heard (str): What callers hear now: `standard`, `personalized` or `own`. A
                 personalized greeting not made (no name, no TTS) is heard as
                 standard, as is an own greeting never recorded.
+            pin_locked (bool): Locked after too many wrong PINs across calls
+                (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
+            failed_pin_attempts (int): Wrong PINs counted toward a lock.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             line_binding_id (None | str | Unset):
@@ -52,6 +55,8 @@ class PageMailboxResponseDataItem:
             greeting_choice (None | str | Unset): The greeting chosen: `standard`, `personalized` or `own`; `null` is
                 the default — personalized when the owner has a first and last
                 name, standard otherwise (#343).
+            pin_locked_until (None | str | Unset): When the lock ends (RFC 3339); none while locked means until
+                someone unlocks it.
      """
 
     id: str
@@ -67,6 +72,8 @@ class PageMailboxResponseDataItem:
     transcription_enabled: bool
     greeting_name: str
     greeting_heard: str
+    pin_locked: bool
+    failed_pin_attempts: int
     created_at: datetime.datetime
     updated_at: datetime.datetime
     line_binding_id: None | str | Unset = UNSET
@@ -74,6 +81,7 @@ class PageMailboxResponseDataItem:
     retention_days: int | None | Unset = UNSET
     flow_id: None | str | Unset = UNSET
     greeting_choice: None | str | Unset = UNSET
+    pin_locked_until: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -106,6 +114,10 @@ class PageMailboxResponseDataItem:
         greeting_name = self.greeting_name
 
         greeting_heard = self.greeting_heard
+
+        pin_locked = self.pin_locked
+
+        failed_pin_attempts = self.failed_pin_attempts
 
         created_at = self.created_at.isoformat()
 
@@ -141,6 +153,12 @@ class PageMailboxResponseDataItem:
         else:
             greeting_choice = self.greeting_choice
 
+        pin_locked_until: None | str | Unset
+        if isinstance(self.pin_locked_until, Unset):
+            pin_locked_until = UNSET
+        else:
+            pin_locked_until = self.pin_locked_until
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -158,6 +176,8 @@ class PageMailboxResponseDataItem:
             "transcription_enabled": transcription_enabled,
             "greeting_name": greeting_name,
             "greeting_heard": greeting_heard,
+            "pin_locked": pin_locked,
+            "failed_pin_attempts": failed_pin_attempts,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -171,6 +191,8 @@ class PageMailboxResponseDataItem:
             field_dict["flow_id"] = flow_id
         if greeting_choice is not UNSET:
             field_dict["greeting_choice"] = greeting_choice
+        if pin_locked_until is not UNSET:
+            field_dict["pin_locked_until"] = pin_locked_until
 
         return field_dict
 
@@ -204,6 +226,10 @@ class PageMailboxResponseDataItem:
         greeting_name = d.pop("greeting_name")
 
         greeting_heard = d.pop("greeting_heard")
+
+        pin_locked = d.pop("pin_locked")
+
+        failed_pin_attempts = d.pop("failed_pin_attempts")
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -265,6 +291,16 @@ class PageMailboxResponseDataItem:
         greeting_choice = _parse_greeting_choice(d.pop("greeting_choice", UNSET))
 
 
+        def _parse_pin_locked_until(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        pin_locked_until = _parse_pin_locked_until(d.pop("pin_locked_until", UNSET))
+
+
         page_mailbox_response_data_item = cls(
             id=id,
             tenant_id=tenant_id,
@@ -279,6 +315,8 @@ class PageMailboxResponseDataItem:
             transcription_enabled=transcription_enabled,
             greeting_name=greeting_name,
             greeting_heard=greeting_heard,
+            pin_locked=pin_locked,
+            failed_pin_attempts=failed_pin_attempts,
             created_at=created_at,
             updated_at=updated_at,
             line_binding_id=line_binding_id,
@@ -286,6 +324,7 @@ class PageMailboxResponseDataItem:
             retention_days=retention_days,
             flow_id=flow_id,
             greeting_choice=greeting_choice,
+            pin_locked_until=pin_locked_until,
         )
 
 

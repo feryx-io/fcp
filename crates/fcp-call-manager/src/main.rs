@@ -1556,6 +1556,7 @@ async fn run() -> Result<()> {
             ("vm_enter_pin", "PIN entry prompt", "Enter your pin, followed by pound."),
             ("vm_incorrect_pin", "Wrong PIN", "Incorrect pin. Please try again."),
             ("vm_auth_failed", "Auth failure", "Authentication failed. Goodbye."),
+            ("vm_locked", "Mailbox locked", "This mailbox is locked after too many incorrect pins. Please contact your administrator. Goodbye."),
             ("vm_post_message_menu", "Message controls", "Press 1 to replay. Press 2 to save. Press 3 to delete. Press 4 for next message. Press star for main menu."),
             ("vm_message_saved", "Confirmation", "Message saved."),
             ("vm_message_deleted", "Confirmation", "Message deleted."),

@@ -4,9 +4,11 @@
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use fcp_core::sign_in_security::{
-    BlockReason, BlockRecord, RecordedBlock, RuleAction, SignInSecuritySettings,
-    SignInSecurityStore, SourceRule, StoredRule,
+    BlockReason, BlockRecord, LockoutKind, LockoutRecord, LockoutSummary, RecordedBlock,
+    RecordedLockout, RuleAction, SignInSecuritySettings, SignInSecurityStore, SourceRule,
+    StoredRule,
 };
+use fcp_core::TenantId;
 use sqlx::Row;
 
 use crate::PostgresStorage;
@@ -211,6 +213,204 @@ impl SignInSecurityStore for PostgresStorage {
         .bind(by)
         .execute(self.writes())
         .await?;
+        Ok(done.rows_affected())
+    }
+
+    async fn count_blocks(&self, source: Option<&str>) -> anyhow::Result<u64> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sip_auth_blocks WHERE ($1::text IS NULL OR source = $1)",
+        )
+        .bind(source)
+        .fetch_one(self.reads())
+        .await?;
+        Ok(n.max(0) as u64)
+    }
+
+    async fn record_lockout(&self, record: &LockoutRecord) -> anyhow::Result<i64> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO sign_in_lockouts
+                 (kind, tenant_id, user_id, username, source_ips, usernames, attempts,
+                  locked_at, locked_until)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING id",
+        )
+        .bind(record.kind.as_str())
+        .bind(record.tenant_id.map(|t| *t.as_uuid()))
+        .bind(record.user_id)
+        .bind(&record.username)
+        .bind(&record.source_ips)
+        .bind(&record.usernames)
+        .bind(record.attempts.min(i32::MAX as u32) as i32)
+        .bind(at(record.locked_at))
+        .bind(at(record.locked_until))
+        .fetch_one(self.writes())
+        .await?)
+    }
+
+    async fn list_lockouts(
+        &self,
+        kind: Option<LockoutKind>,
+        subject: Option<&str>,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<RecordedLockout>> {
+        let rows = sqlx::query(
+            "SELECT id, kind, tenant_id, user_id, username, source_ips, usernames, attempts,
+                    locked_at, locked_until, unlocked_at, unlocked_by
+               FROM sign_in_lockouts
+              WHERE ($1::text IS NULL OR kind = $1)
+                AND ($2::text IS NULL OR lower(username) = lower($2) OR $2 = ANY(source_ips))
+                AND ($3::bigint IS NULL OR id < $3)
+              ORDER BY id DESC
+              LIMIT $4",
+        )
+        .bind(kind.map(LockoutKind::as_str))
+        .bind(subject)
+        .bind(before_id)
+        .bind(limit)
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let kind: String = row.try_get("kind")?;
+                let tenant: Option<uuid::Uuid> = row.try_get("tenant_id")?;
+                let unlocked: Option<DateTime<Utc>> = row.try_get("unlocked_at")?;
+                Ok(RecordedLockout {
+                    id: row.try_get("id")?,
+                    record: LockoutRecord {
+                        kind: LockoutKind::parse(&kind)
+                            .ok_or_else(|| anyhow::anyhow!("lockout kind {kind}"))?,
+                        tenant_id: tenant.map(TenantId::from_uuid),
+                        user_id: row.try_get("user_id")?,
+                        username: row.try_get("username")?,
+                        source_ips: row.try_get("source_ips")?,
+                        usernames: row.try_get("usernames")?,
+                        attempts: row.try_get::<i32, _>("attempts")?.max(0) as u32,
+                        locked_at: secs(row.try_get("locked_at")?),
+                        locked_until: secs(row.try_get("locked_until")?),
+                    },
+                    unlocked_at: unlocked.map(secs),
+                    unlocked_by: row.try_get("unlocked_by")?,
+                })
+            })
+            .collect()
+    }
+
+    async fn count_lockouts(
+        &self,
+        kind: Option<LockoutKind>,
+        subject: Option<&str>,
+    ) -> anyhow::Result<u64> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sign_in_lockouts
+              WHERE ($1::text IS NULL OR kind = $1)
+                AND ($2::text IS NULL OR lower(username) = lower($2) OR $2 = ANY(source_ips))",
+        )
+        .bind(kind.map(LockoutKind::as_str))
+        .bind(subject)
+        .fetch_one(self.reads())
+        .await?;
+        Ok(n.max(0) as u64)
+    }
+
+    async fn lockout_summary(
+        &self,
+        offset: i64,
+        limit: i64,
+    ) -> anyhow::Result<Vec<LockoutSummary>> {
+        let rows = sqlx::query(
+            "WITH l AS (
+                 SELECT kind, tenant_id,
+                        CASE WHEN kind = 'source' THEN source_ips[1] ELSE lower(username) END
+                            AS subject,
+                        locked_at, source_ips, usernames
+                   FROM sign_in_lockouts
+             ),
+             g AS (
+                 SELECT kind, tenant_id, subject, count(*) AS times, max(locked_at) AS last
+                   FROM l GROUP BY kind, tenant_id, subject
+             )
+             SELECT g.kind, g.tenant_id, g.subject, g.times, g.last,
+                    COALESCE((SELECT array_agg(DISTINCT ip ORDER BY ip)
+                                FROM l, unnest(l.source_ips) AS ip
+                               WHERE l.kind = g.kind AND l.subject = g.subject
+                                 AND l.tenant_id IS NOT DISTINCT FROM g.tenant_id),
+                             '{}') AS source_ips,
+                    COALESCE((SELECT array_agg(DISTINCT u ORDER BY u)
+                                FROM l, unnest(l.usernames) AS u
+                               WHERE l.kind = g.kind AND l.subject = g.subject
+                                 AND l.tenant_id IS NOT DISTINCT FROM g.tenant_id),
+                             '{}') AS usernames
+               FROM g
+              ORDER BY g.last DESC, g.subject
+             OFFSET $1 LIMIT $2",
+        )
+        .bind(offset.max(0))
+        .bind(limit)
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                let kind: String = row.try_get("kind")?;
+                let tenant: Option<uuid::Uuid> = row.try_get("tenant_id")?;
+                Ok(LockoutSummary {
+                    kind: LockoutKind::parse(&kind)
+                        .ok_or_else(|| anyhow::anyhow!("lockout kind {kind}"))?,
+                    tenant_id: tenant.map(TenantId::from_uuid),
+                    subject: row
+                        .try_get::<Option<String>, _>("subject")?
+                        .unwrap_or_default(),
+                    times: row.try_get::<i64, _>("times")?.max(0) as u64,
+                    last_locked_at: secs(row.try_get("last")?),
+                    source_ips: row.try_get("source_ips")?,
+                    usernames: row.try_get("usernames")?,
+                })
+            })
+            .collect()
+    }
+
+    async fn count_lockout_summary(&self) -> anyhow::Result<u64> {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                 SELECT 1 FROM sign_in_lockouts
+                  GROUP BY kind, tenant_id,
+                           CASE WHEN kind = 'source' THEN source_ips[1] ELSE lower(username) END
+             ) g",
+        )
+        .fetch_one(self.reads())
+        .await?;
+        Ok(n.max(0) as u64)
+    }
+
+    async fn mark_lockout_lifted(
+        &self,
+        kind: LockoutKind,
+        tenant_id: Option<&TenantId>,
+        subject: &str,
+        by: Option<&str>,
+    ) -> anyhow::Result<u64> {
+        let done = sqlx::query(
+            "UPDATE sign_in_lockouts SET unlocked_at = now(), unlocked_by = $4
+              WHERE kind = $1
+                AND locked_until > now() AND unlocked_at IS NULL
+                AND CASE WHEN kind = 'source' THEN source_ips[1] = $3
+                         ELSE tenant_id IS NOT DISTINCT FROM $2
+                              AND lower(username) = lower($3) END",
+        )
+        .bind(kind.as_str())
+        .bind(tenant_id.map(|t| *t.as_uuid()))
+        .bind(subject)
+        .bind(by)
+        .execute(self.writes())
+        .await?;
+        Ok(done.rows_affected())
+    }
+
+    async fn sweep_lockouts(&self, before: u64) -> anyhow::Result<u64> {
+        let done = sqlx::query("DELETE FROM sign_in_lockouts WHERE locked_at < $1")
+            .bind(at(before))
+            .execute(self.writes())
+            .await?;
         Ok(done.rows_affected())
     }
 

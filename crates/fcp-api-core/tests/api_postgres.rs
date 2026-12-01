@@ -2031,6 +2031,246 @@ async fn login_lockout_after_repeated_failures() {
 }
 
 #[tokio::test]
+async fn an_address_failing_too_often_is_refused_and_every_lockout_kept() {
+    let app = require_app!();
+    app.create_user_with_role("histy", "end_user").await;
+    app.create_user_with_role("okay-user", "end_user").await;
+    let before = app
+        .admin(Method::GET, "/api/v1/system/sign-in-security", None)
+        .await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.text);
+    let mut limits = before.json.clone();
+    limits["web"]["max_failed_attempts"] = json!(2);
+    limits["web"]["max_failed_per_source"] = json!(3);
+    let put = app
+        .admin(Method::PUT, "/api/v1/system/sign-in-security", Some(limits))
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+
+    // An address of this run's own (the counts are kept in the process).
+    let n = Uuid::new_v4().as_bytes()[0..2].to_vec();
+    let ip = format!("198.18.{}.{}", n[0], n[1]);
+    let app_ref = &app;
+    let from = move |addr: &str, username: &str, password: &str| {
+        let addr = addr.to_string();
+        let body = json!({ "username": username, "password": password });
+        async move {
+            app_ref
+                .send(
+                    Method::POST,
+                    "/api/v1/auth/login",
+                    &[("x-real-ip", addr.as_str())],
+                    Some(body),
+                )
+                .await
+        }
+    };
+
+    // Two wrong passwords lock histy; a third failure, for a name with no
+    // account, is the address's third and blocks it.
+    for _ in 0..2 {
+        let res = from(&ip, "histy", "wrong").await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text);
+    }
+    let ghost = format!("ghost-{}", Uuid::new_v4().simple());
+    let res = from(&ip, &ghost, "wrong").await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text);
+    // Refused now, even with the right password for another account.
+    let refused = from(&ip, "okay-user", PASSWORD).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert!(
+        refused
+            .text
+            .contains("Too many failed sign-ins from this address"),
+        "{}",
+        refused.text
+    );
+    // Another address is not.
+    let elsewhere = from("198.18.255.254", "okay-user", PASSWORD).await;
+    assert_eq!(elsewhere.status, StatusCode::OK, "{}", elsewhere.text);
+
+    // The locked account says where its failures came from.
+    let locked = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/locked-accounts",
+            None,
+        )
+        .await;
+    assert_eq!(locked.status, StatusCode::OK, "{}", locked.text);
+    let histy = locked
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["username"] == "histy")
+        .cloned()
+        .unwrap_or_else(|| panic!("histy locked: {}", locked.text));
+    assert_eq!(histy["source_ips"], json!([ip]), "{histy}");
+
+    // The address is listed, with the names it tried.
+    let sources = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/web-sources",
+            None,
+        )
+        .await;
+    let source = sources
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["source"] == json!(ip))
+        .cloned()
+        .unwrap_or_else(|| panic!("{ip} listed: {}", sources.text));
+    assert_eq!(source["failures"], 3, "{source}");
+    assert_eq!(source["usernames"], json!(["histy", ghost]), "{source}");
+
+    // Both lockouts are kept (written in the background).
+    let mut kept = Value::Null;
+    for _ in 0..50 {
+        kept = app
+            .admin(
+                Method::GET,
+                &format!("/api/v1/system/sign-in-security/lockouts?subject={ip}&limit=10"),
+                None,
+            )
+            .await
+            .body;
+        if kept["total"] == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept["total"], 2, "{kept}");
+    let kinds: Vec<&str> = kept["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["kind"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"account") && kinds.contains(&"source"),
+        "{kept}"
+    );
+    // Paged: one a page, the second through the cursor.
+    let first = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/sign-in-security/lockouts?subject={ip}&limit=1"),
+            None,
+        )
+        .await;
+    let cursor = first.body["next_cursor"]
+        .as_str()
+        .expect("a cursor")
+        .to_string();
+    let second = app
+        .admin(
+            Method::GET,
+            &format!(
+                "/api/v1/system/sign-in-security/lockouts?subject={ip}&limit=1&cursor={cursor}"
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(
+        second.body["data"].as_array().unwrap().len(),
+        1,
+        "{}",
+        second.text
+    );
+    assert!(second.body["next_cursor"].is_null(), "{}", second.text);
+
+    // Taken together: histy locked once, from the address.
+    let summary = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/lockouts/summary?limit=100",
+            None,
+        )
+        .await;
+    assert_eq!(summary.status, StatusCode::OK, "{}", summary.text);
+    let entry = summary
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "account" && e["subject"] == "histy")
+        .cloned()
+        .unwrap_or_else(|| panic!("histy summed: {}", summary.text));
+    assert_eq!(entry["times"], 1, "{entry}");
+    assert_eq!(entry["source_ips"], json!([ip]), "{entry}");
+
+    // Exported as CSV.
+    let csv = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/sign-in-security/lockouts/export?subject={ip}"),
+            None,
+        )
+        .await;
+    assert_eq!(csv.status, StatusCode::OK, "{}", csv.text);
+    assert!(
+        csv.text
+            .starts_with("id,kind,tenant_id,username,source_ips"),
+        "{}",
+        csv.text
+    );
+    assert_eq!(csv.text.lines().count(), 3, "{}", csv.text);
+    assert!(
+        csv.text.contains("histy") && csv.text.contains(&ghost),
+        "{}",
+        csv.text
+    );
+    let blocks = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/history/export?format=jsonl",
+            None,
+        )
+        .await;
+    assert_eq!(blocks.status, StatusCode::OK, "{}", blocks.text);
+
+    // Lifted: the address signs in again, and the lockouts say who lifted them.
+    let lift = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/sign-in-security/web-sources/{ip}"),
+            None,
+        )
+        .await;
+    assert_eq!(lift.status, StatusCode::NO_CONTENT, "{}", lift.text);
+    let back = from(&ip, "okay-user", PASSWORD).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text);
+    let unlock = app
+        .admin(Method::POST, "/api/v1/users/histy/unlock", None)
+        .await;
+    assert!(unlock.status.is_success(), "{}", unlock.text);
+    let after = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/sign-in-security/lockouts?subject={ip}&limit=10"),
+            None,
+        )
+        .await;
+    for l in after.json.as_array().unwrap() {
+        assert!(!l["unlocked_by"].is_null(), "{l}");
+    }
+
+    let restore = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/sign-in-security",
+            Some(before.json.clone()),
+        )
+        .await;
+    assert_eq!(restore.status, StatusCode::OK, "{}", restore.text);
+    app.finish().await;
+}
+
+#[tokio::test]
 async fn an_unknown_username_locks_as_an_account_does() {
     let app = require_app!();
     app.create_user_with_role("real-locky", "end_user").await;
@@ -3527,7 +3767,7 @@ async fn voicemail_mailboxes_crud() {
                 "tenant_id": app.tenant_a,
                 "user_id": owner,
                 "line_binding_id": binding_id,
-                "pin": "4321",
+                "pin": "4829",
                 "max_messages": 25,
             })),
         )
@@ -3546,7 +3786,7 @@ async fn voicemail_mailboxes_crud() {
         mailbox.text
     );
     assert!(
-        !json_has_value(&mailbox.json, "4321"),
+        !json_has_value(&mailbox.json, "4829"),
         "pin must not be echoed as any value: {}",
         mailbox.text
     );
@@ -3832,7 +4072,7 @@ async fn voicemail_mailboxes_crud() {
             Some(json!({
                 "tenant_id": app.tenant_a,
                 "user_id": lineless,
-                "pin": "8765",
+                "pin": "5839",
             })),
         )
         .await;
@@ -3879,7 +4119,7 @@ async fn legal_holds_are_placed_block_deletion_and_are_released() {
                 "tenant_id": app.tenant_a,
                 "user_id": owner,
                 "line_binding_id": binding_id,
-                "pin": "4321",
+                "pin": "4829",
             })),
         )
         .await;
@@ -4825,7 +5065,7 @@ async fn self_service_profile_password_calling_and_voicemail() {
                 "tenant_id": app.tenant_a,
                 "user_id": user_id,
                 "line_binding_id": binding_id,
-                "pin": "1234",
+                "pin": "4829",
             })),
         )
         .await;
@@ -5268,7 +5508,7 @@ async fn voicemail_greetings_admin_and_self_service() {
                 "tenant_id": app.tenant_a,
                 "user_id": user_id,
                 "line_binding_id": binding.json["id"],
-                "pin": "1234",
+                "pin": "4829",
             })),
         )
         .await;

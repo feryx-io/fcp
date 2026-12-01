@@ -4,6 +4,8 @@ import type {
   DialPlansView, TenantDialPlanView, LocationDialPlanView, DialPlanPreview,
   DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
+  LockoutView, LockoutSummaryView, BlockedWebSource,
+  VoicemailPinPolicy, PinPolicyView, PinCheckResponse,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -569,6 +571,19 @@ export const queues = {
 // Voicemail (Phase 2)
 export const voicemail = {
   listMailboxes: () => apiClient.getAll<MailboxResponse>('/voicemail/mailboxes'),
+  /** Lift a mailbox's lock after too many wrong PINs. */
+  unlockMailbox: (id: string) =>
+    apiClient.post<MailboxResponse>(`/voicemail/mailboxes/${encodeURIComponent(id)}/unlock`, undefined),
+  pinPolicy: () => apiClient.get<PinPolicyView>('/voicemail/pin-policy'),
+  putPinPolicy: (body: VoicemailPinPolicy) => apiClient.put<PinPolicyView>('/voicemail/pin-policy', body),
+  /** Back to the platform's policy. */
+  inheritPinPolicy: () => apiClient.delete<PinPolicyView>('/voicemail/pin-policy'),
+  platformPinPolicy: () => apiClient.get<VoicemailPinPolicy>('/system/voicemail/pin-policy'),
+  putPlatformPinPolicy: (body: VoicemailPinPolicy) =>
+    apiClient.put<VoicemailPinPolicy>('/system/voicemail/pin-policy', body),
+  /** Whether a PIN would be taken, and why not. */
+  checkPin: (pin: string, mailboxId?: string) =>
+    apiClient.post<PinCheckResponse>('/voicemail/pin-check', { pin, mailbox_id: mailboxId ?? null }),
   getMailbox: (id: string) => apiClient.get<MailboxResponse>(`/voicemail/mailboxes/${encodeURIComponent(id)}`),
   getMailboxStats: (id: string) => apiClient.get<MailboxStats>(`/voicemail/mailboxes/${encodeURIComponent(id)}/stats`),
   listMessages: (mailboxId: string) =>
@@ -1651,6 +1666,16 @@ export const storage = {
   own: () => apiClient.get<OwnStorageView>('/storage'),
 }
 
+/** Fetch an export and save it under `name`. */
+async function saveExport(path: string, name: string) {
+  const url = await apiClient.fetchBlobUrl(path)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 // Sign-in security (docs/SIGN_IN_SECURITY.md): the platform's limits, the SIP
 // sources blocked across the cluster, their history, allow/deny rules, and
 // locked web accounts.
@@ -1660,14 +1685,44 @@ export const signInSecurity = {
   blocked: () => apiClient.getAll<SipBlockView>('/system/sign-in-security/blocked'),
   unblock: (source: string) =>
     apiClient.delete<void>(`/system/sign-in-security/blocked/${encodeURIComponent(source)}`),
-  history: (source?: string, cursor?: string) => {
-    const q = new URLSearchParams({ limit: '50' })
+  history: (source?: string, cursor?: string, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) })
     if (source) q.set('source', source)
     if (cursor) q.set('cursor', cursor)
     return apiClient.getPage<SipBlockView>(`/system/sign-in-security/history?${q}`)
   },
+  /** Save every block the history holds (the search applied) as a file. */
+  exportHistory: (format: 'csv' | 'jsonl', source?: string) => {
+    const q = new URLSearchParams({ format })
+    if (source) q.set('source', source)
+    return saveExport(`/system/sign-in-security/history/export?${q}`, `sign-in-blocks.${format}`)
+  },
+  lockouts: (filter: { kind?: string; subject?: string }, cursor?: string, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (filter.kind) q.set('kind', filter.kind)
+    if (filter.subject) q.set('subject', filter.subject)
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<LockoutView>(`/system/sign-in-security/lockouts?${q}`)
+  },
+  lockoutSummary: (cursor?: string, limit = 50) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<LockoutSummaryView>(`/system/sign-in-security/lockouts/summary?${q}`)
+  },
+  /** Save every lockout the filters match as a file. */
+  exportLockouts: (format: 'csv' | 'jsonl', filter: { kind?: string; subject?: string }) => {
+    const q = new URLSearchParams({ format })
+    if (filter.kind) q.set('kind', filter.kind)
+    if (filter.subject) q.set('subject', filter.subject)
+    return saveExport(`/system/sign-in-security/lockouts/export?${q}`, `sign-in-lockouts.${format}`)
+  },
+  webSources: () => apiClient.getAll<BlockedWebSource>('/system/sign-in-security/web-sources'),
+  unblockWebSource: (source: string) =>
+    apiClient.delete<void>(`/system/sign-in-security/web-sources/${encodeURIComponent(source)}`),
   rules: () => apiClient.getAll<SourceRuleView>('/system/sign-in-security/rules'),
   createRule: (body: SourceRuleRequest) => apiClient.post<SourceRuleView>('/system/sign-in-security/rules', body),
+  updateRule: (id: string, body: SourceRuleRequest) =>
+    apiClient.put<SourceRuleView>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`, body),
   removeRule: (id: string) => apiClient.delete<void>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`),
   lockedAccounts: () => apiClient.getAll<LockedAccount>('/system/sign-in-security/locked-accounts'),
   /** Unlock a locked account in its own tenant. */

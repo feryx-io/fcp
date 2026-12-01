@@ -177,6 +177,10 @@ pub struct Tenant {
     /// send (`docs/SOFTPHONE_VIDEO.md` §2.2, §2.7).
     #[serde(default)]
     pub video: TenantVideo,
+    /// The tenant's voicemail PIN policy; none, the platform's
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.1).
+    #[serde(default)]
+    pub voicemail_pin: Option<crate::voicemail_pin::VoicemailPinPolicy>,
 }
 
 /// A tenant's word on video: calls carry it unless the tenant, or a
@@ -567,6 +571,7 @@ impl Tenant {
             lines: TenantLines::default(),
             diagnostics: TenantDiagnostics::default(),
             video: TenantVideo::default(),
+            voicemail_pin: None,
         }
     }
 

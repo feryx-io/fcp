@@ -258,6 +258,36 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(SystemConfig),
     ),
     (GET, "/system/sign-in-security/history", Needs(SystemConfig)),
+    (
+        GET,
+        "/system/sign-in-security/history/export",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts/export",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts/summary",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/web-sources",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/sign-in-security/web-sources/:source",
+        Needs(SystemConfig),
+    ),
     (GET, "/system/sign-in-security/rules", Needs(SystemConfig)),
     (POST, "/system/sign-in-security/rules", Needs(SystemConfig)),
     (
@@ -719,6 +749,17 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (POST, "/prompts/:id/override", Needs(PromptManage)),
     // Voicemail.
     (GET, "/voicemail/mailboxes", Needs(VoicemailRead)),
+    (GET, "/voicemail/pin-policy", Needs(VoicemailRead)),
+    (PUT, "/voicemail/pin-policy", Needs(VoicemailManage)),
+    (DELETE, "/voicemail/pin-policy", Needs(VoicemailManage)),
+    (GET, "/system/voicemail/pin-policy", Needs(SystemConfig)),
+    (PUT, "/system/voicemail/pin-policy", Needs(SystemConfig)),
+    (
+        POST,
+        "/voicemail/mailboxes/:id/unlock",
+        Needs(VoicemailManage),
+    ),
+    (POST, "/voicemail/pin-check", Needs(VoicemailRead)),
     (POST, "/voicemail/mailboxes", Needs(VoicemailManage)),
     (GET, "/voicemail/mailboxes/:id", Needs(VoicemailRead)),
     (PUT, "/voicemail/mailboxes/:id", Needs(VoicemailManage)),

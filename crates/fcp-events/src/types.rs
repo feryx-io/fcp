@@ -2222,6 +2222,33 @@ pub enum VoicemailEvent {
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
+
+    /// A mailbox locked after too many wrong PINs across calls
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
+    PinLocked {
+        tenant_id: TenantId,
+        mailbox_id: String,
+        extension: String,
+        attempts: u32,
+        /// The number that made the last wrong try.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<String>,
+        /// When it opens again; none, until someone unlocks it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A mailbox's lock lifted early: by an administrator, or a new PIN.
+    PinUnlocked {
+        tenant_id: TenantId,
+        mailbox_id: String,
+        /// Who lifted it.
+        by: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
 }
 
 /// SIP protocol trace events for ladder diagram visualization.
@@ -2382,6 +2409,8 @@ impl PlatformEvent {
         "voicemail.mailbox_created",
         "voicemail.mailbox_updated",
         "voicemail.mailbox_deleted",
+        "voicemail.pin_locked",
+        "voicemail.pin_unlocked",
         "conference.participant_joined",
         "conference.participant_left",
         "conference.room_locked",
@@ -2570,6 +2599,8 @@ impl PlatformEvent {
                 VoicemailEvent::MailboxCreated { .. } => "voicemail.mailbox_created",
                 VoicemailEvent::MailboxUpdated { .. } => "voicemail.mailbox_updated",
                 VoicemailEvent::MailboxDeleted { .. } => "voicemail.mailbox_deleted",
+                VoicemailEvent::PinLocked { .. } => "voicemail.pin_locked",
+                VoicemailEvent::PinUnlocked { .. } => "voicemail.pin_unlocked",
             },
             PlatformEvent::Conference(e) => match e {
                 ConferenceEvent::ParticipantJoined { .. } => "conference.participant_joined",
@@ -2827,7 +2858,9 @@ impl PlatformEvent {
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
-                | VoicemailEvent::MailboxCreated { tenant_id, .. } => Some(tenant_id),
+                | VoicemailEvent::MailboxCreated { tenant_id, .. }
+                | VoicemailEvent::PinLocked { tenant_id, .. }
+                | VoicemailEvent::PinUnlocked { tenant_id, .. } => Some(tenant_id),
                 VoicemailEvent::MessageRecorded { tenant_id, .. }
                 | VoicemailEvent::MessageDeleted { tenant_id, .. }
                 | VoicemailEvent::MessagePlayed { tenant_id, .. }
@@ -3122,7 +3155,9 @@ impl VoicemailEvent {
             | VoicemailEvent::MwiUpdated { .. }
             | VoicemailEvent::MailboxCreated { .. }
             | VoicemailEvent::MailboxUpdated { .. }
-            | VoicemailEvent::MailboxDeleted { .. } => None,
+            | VoicemailEvent::MailboxDeleted { .. }
+            | VoicemailEvent::PinLocked { .. }
+            | VoicemailEvent::PinUnlocked { .. } => None,
         }
     }
 
@@ -3135,7 +3170,9 @@ impl VoicemailEvent {
             | VoicemailEvent::MwiUpdated { timestamp, .. }
             | VoicemailEvent::MailboxCreated { timestamp, .. }
             | VoicemailEvent::MailboxUpdated { timestamp, .. }
-            | VoicemailEvent::MailboxDeleted { timestamp, .. } => *timestamp,
+            | VoicemailEvent::MailboxDeleted { timestamp, .. }
+            | VoicemailEvent::PinLocked { timestamp, .. }
+            | VoicemailEvent::PinUnlocked { timestamp, .. } => *timestamp,
         }
     }
 }

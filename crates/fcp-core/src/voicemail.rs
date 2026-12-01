@@ -582,10 +582,21 @@ impl VoicemailMailbox {
                 == 0
     }
 
-    /// The PIN a caller enters, checked (four to eight digits) and kept as
-    /// its bcrypt hash, as a user's own PIN is.
+    /// The PIN a caller enters kept as its bcrypt hash, as a user's own PIN
+    /// is. Only its form is checked here (digits, at most 16); what a
+    /// tenant asks of it is its PIN policy's (`VoicemailPinPolicy::check`),
+    /// checked by whoever sets it.
     pub fn hashed_pin(pin: &str) -> std::result::Result<String, String> {
-        crate::storage::password::hash_pin(pin).map_err(|e| e.to_string())
+        if pin.is_empty() || !pin.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("a PIN is digits only".into());
+        }
+        if pin.len() > crate::voicemail_pin::MAX_PIN_DIGITS as usize {
+            return Err(format!(
+                "a PIN is at most {} digits",
+                crate::voicemail_pin::MAX_PIN_DIGITS
+            ));
+        }
+        bcrypt::hash(pin, 12).map_err(|e| format!("the PIN was not kept: {e}"))
     }
 }
 
@@ -1113,9 +1124,10 @@ mod tests {
         assert!(mailbox.pin.starts_with("$2"));
         assert!(mailbox.verify_pin("2468"));
         assert!(!mailbox.verify_pin("2469"));
-        assert!(VoicemailMailbox::hashed_pin("12").is_err());
+        // Only the form here; length and the rest are the tenant's policy.
+        assert!(VoicemailMailbox::hashed_pin("").is_err());
         assert!(VoicemailMailbox::hashed_pin("12ab").is_err());
-        assert!(VoicemailMailbox::hashed_pin("123456789").is_err());
+        assert!(VoicemailMailbox::hashed_pin("12345678901234567").is_err());
     }
 
     #[test]

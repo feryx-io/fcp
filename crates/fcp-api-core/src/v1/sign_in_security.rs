@@ -15,8 +15,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
 use fcp_core::sign_in_security::{
-    unix, BlockReason, RuleAction, SignInSecuritySettings, SignInSecurityStore, SipBlockSettings,
-    SourceRule, StoredRule, WebLockoutSettings,
+    unix, BlockReason, LockoutKind, RuleAction, SignInSecuritySettings, SignInSecurityStore,
+    SipBlockSettings, SourceRule, StoredRule, WebLockoutSettings,
 };
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
@@ -76,6 +76,7 @@ pub async fn current(state: &ApiState) -> Result<SignInSecuritySettings, ApiErro
         web: WebLockoutSettings {
             max_failed_attempts: state.security_policy.max_failed_attempts,
             lockout_secs: state.security_policy.lockout_duration_secs,
+            ..WebLockoutSettings::default()
         },
     })
 }
@@ -535,11 +536,148 @@ pub async fn history(
     let mut data: Vec<BlockView> = rows.into_iter().map(|b| view(b, now)).collect();
     with_rules(&state, &mut data).await?;
     let next_cursor = more.then(|| data.last().map(|v| v.id.clone())).flatten();
+    let total = store(&state)?
+        .count_blocks(source)
+        .await
+        .map_err(internal)?;
     Ok(Json(Page {
         data,
         next_cursor,
-        total: None,
+        total: Some(total),
     }))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryExportQuery {
+    /// One address's blocks.
+    pub source: Option<String>,
+    /// `csv` (the default) or `jsonl`.
+    pub format: Option<String>,
+}
+
+/// Rows read per query while exporting.
+const EXPORT_PAGE: i64 = 1000;
+
+fn export_format(format: Option<&str>) -> Result<bool, ApiError> {
+    match format.unwrap_or("csv") {
+        "csv" => Ok(false),
+        "jsonl" => Ok(true),
+        other => Err(ApiError::BadRequest(format!(
+            "format is csv or jsonl, not {other}"
+        ))),
+    }
+}
+
+/// A CSV field, quoted when it must be.
+fn csv_field(v: &str) -> String {
+    if v.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v.to_string()
+    }
+}
+
+fn csv_line(fields: &[String]) -> String {
+    let mut line = fields
+        .iter()
+        .map(|f| csv_field(f))
+        .collect::<Vec<_>>()
+        .join(",");
+    line.push('\n');
+    line
+}
+
+fn export_response(name: &str, jsonl: bool, body: String) -> axum::response::Response {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    let (content_type, extension) = if jsonl {
+        ("application/x-ndjson", "jsonl")
+    } else {
+        ("text/csv; charset=utf-8", "csv")
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type.to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{name}.{extension}\""),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// GET /system/sign-in-security/history/export — every block the history
+/// holds (90 days), newest first, as CSV or JSON Lines.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/sign-in-security/history/export",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_history_export",
+    params(HistoryExportQuery),
+    responses(
+        (status = 200, description = "The blocks as CSV or JSON Lines", content_type = "text/csv", body = String),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn history_export(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(q): Query<HistoryExportQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    require_platform(&identity)?;
+    let jsonl = export_format(q.format.as_deref())?;
+    let source = q.source.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let store = store(&state)?;
+    let now = unix(SystemTime::now());
+    let mut body = String::new();
+    if !jsonl {
+        body.push_str(
+            "id,source,reason,node,site_id,failures,usernames,realm,blocked_at,until,repeat,unblocked_at,unblocked_by\n",
+        );
+    }
+    let mut before = None;
+    loop {
+        let rows = store
+            .list_blocks(source, before, EXPORT_PAGE)
+            .await
+            .map_err(internal)?;
+        let last = rows.last().map(|b| b.id);
+        let full = rows.len() as i64 == EXPORT_PAGE;
+        for b in rows {
+            let v = view(b, now);
+            if jsonl {
+                body.push_str(&serde_json::to_string(&v).unwrap_or_default());
+                body.push('\n');
+            } else {
+                let opt = |o: &Option<String>| o.clone().unwrap_or_default();
+                body.push_str(&csv_line(&[
+                    v.id.clone(),
+                    v.source.clone(),
+                    v.reason.as_str().to_string(),
+                    opt(&v.node),
+                    opt(&v.site_id),
+                    v.failures.map(|f| f.to_string()).unwrap_or_default(),
+                    v.usernames.join(" "),
+                    opt(&v.realm),
+                    opt(&v.blocked_at),
+                    v.until.clone(),
+                    v.repeat.to_string(),
+                    opt(&v.unblocked_at),
+                    opt(&v.unblocked_by),
+                ]));
+            }
+        }
+        match last.filter(|_| full) {
+            Some(id) => before = Some(id),
+            None => break,
+        }
+    }
+    Ok(export_response("sign-in-blocks", jsonl, body))
 }
 
 // ── Rules ──────────────────────────────────────────────────────────────────
@@ -785,6 +923,9 @@ pub struct LockedAccount {
     pub failed_attempts: i32,
     /// RFC 3339.
     pub locked_until: String,
+    /// The addresses the failures that locked it came from, most recent
+    /// last.
+    pub source_ips: Vec<String>,
 }
 
 /// GET /system/sign-in-security/locked-accounts — every tenant's accounts
@@ -812,7 +953,7 @@ pub async fn locked_accounts(
         .as_ref()
         .ok_or_else(|| ApiError::ServiceUnavailable("No storage".into()))?;
     let now = SystemTime::now();
-    let locked: Vec<LockedAccount> = storage
+    let mut locked: Vec<LockedAccount> = storage
         .list_users()
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
@@ -825,11 +966,391 @@ pub async fn locked_accounts(
                 tenant_id: u.tenant_id.to_string(),
                 failed_attempts: u.failed_login_attempts,
                 locked_until: crate::time::format_system_time(until),
+                source_ips: crate::v1::sign_in_sources::name_sources(
+                    Some(&u.tenant_id),
+                    &u.username,
+                ),
             })
         })
         .collect();
+    // An admin restarted since has the addresses only in the lockout's row.
+    if let Ok(store) = store(&state) {
+        for account in locked.iter_mut().filter(|a| a.source_ips.is_empty()) {
+            if let Ok(rows) = store
+                .list_lockouts(Some(LockoutKind::Account), Some(&account.username), None, 5)
+                .await
+            {
+                if let Some(row) = rows.into_iter().find(|r| {
+                    r.record.tenant_id.map(|t| t.to_string()).as_deref() == Some(&account.tenant_id)
+                }) {
+                    account.source_ips = row.record.source_ips;
+                }
+            }
+        }
+    }
     crate::page::paginate(locked, &page, crate::page::Order::Ascending, |a| {
         a.user_id.clone()
     })
     .map(Json)
+}
+
+// ── Lockouts (`docs/SIGN_IN_SECURITY.md` §2.4) ────────────────────────────
+
+/// A web sign-in lockout as kept.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LockoutView {
+    /// `lockout-<n>`.
+    pub id: String,
+    pub kind: LockoutKind,
+    pub tenant_id: Option<String>,
+    pub user_id: Option<String>,
+    /// The name locked (accounts and unknown names).
+    pub username: Option<String>,
+    /// The addresses the failures came from, most recent last.
+    pub source_ips: Vec<String>,
+    /// For an address, the names it tried.
+    pub usernames: Vec<String>,
+    pub attempts: u32,
+    pub locked_at: String,
+    pub locked_until: String,
+    /// Seconds left, for a lockout running now.
+    pub secs_left: Option<u64>,
+    pub unlocked_at: Option<String>,
+    pub unlocked_by: Option<String>,
+}
+
+fn lockout_view(l: fcp_core::sign_in_security::RecordedLockout, now: u64) -> LockoutView {
+    let r = l.record;
+    LockoutView {
+        id: format!("lockout-{}", l.id),
+        kind: r.kind,
+        tenant_id: r.tenant_id.map(|t| t.to_string()),
+        user_id: r
+            .user_id
+            .map(|u| fcp_core::UserId::from_uuid(u).to_string()),
+        username: r.username,
+        source_ips: r.source_ips,
+        usernames: r.usernames,
+        attempts: r.attempts,
+        locked_at: rfc3339(r.locked_at),
+        locked_until: rfc3339(r.locked_until),
+        secs_left: (l.unlocked_at.is_none() && r.locked_until > now).then(|| r.locked_until - now),
+        unlocked_at: l.unlocked_at.map(rfc3339),
+        unlocked_by: l.unlocked_by,
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LockoutQuery {
+    /// `account`, `unknown_account` or `source`.
+    pub kind: Option<String>,
+    /// One name (any case) or one address.
+    pub subject: Option<String>,
+    pub limit: Option<usize>,
+    pub cursor: Option<String>,
+    /// For the export: `csv` (the default) or `jsonl`.
+    pub format: Option<String>,
+}
+
+fn lockout_kind(kind: Option<&str>) -> Result<Option<LockoutKind>, ApiError> {
+    match kind.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(k) => LockoutKind::parse(k).map(Some).ok_or_else(|| {
+            ApiError::BadRequest("kind is account, unknown_account or source".into())
+        }),
+    }
+}
+
+/// GET /system/sign-in-security/lockouts — every web sign-in lockout kept
+/// (90 days), newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/sign-in-security/lockouts",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_lockouts",
+    params(LockoutQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<LockoutView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn lockouts(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(q): Query<LockoutQuery>,
+) -> Result<Json<Page<LockoutView>>, ApiError> {
+    require_platform(&identity)?;
+    let kind = lockout_kind(q.kind.as_deref())?;
+    let subject = q
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let limit = PageQuery {
+        limit: q.limit,
+        cursor: None,
+    }
+    .limit()?;
+    let before = match q.cursor.as_deref() {
+        None => None,
+        Some(c) => Some(
+            c.strip_prefix("lockout-")
+                .and_then(|n| n.parse::<i64>().ok())
+                .ok_or_else(|| ApiError::BadRequest("cursor is not one this list gave".into()))?,
+        ),
+    };
+    let store = store(&state)?;
+    let mut rows = store
+        .list_lockouts(kind, subject, before, limit as i64 + 1)
+        .await
+        .map_err(internal)?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let now = unix(SystemTime::now());
+    let data: Vec<LockoutView> = rows.into_iter().map(|l| lockout_view(l, now)).collect();
+    let next_cursor = more.then(|| data.last().map(|v| v.id.clone())).flatten();
+    let total = store
+        .count_lockouts(kind, subject)
+        .await
+        .map_err(internal)?;
+    Ok(Json(Page {
+        data,
+        next_cursor,
+        total: Some(total),
+    }))
+}
+
+/// GET /system/sign-in-security/lockouts/export — every lockout the
+/// filters match, newest first, as CSV or JSON Lines.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/sign-in-security/lockouts/export",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_lockouts_export",
+    params(LockoutQuery),
+    responses(
+        (status = 200, description = "The lockouts as CSV or JSON Lines", content_type = "text/csv", body = String),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn lockouts_export(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(q): Query<LockoutQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    require_platform(&identity)?;
+    let jsonl = export_format(q.format.as_deref())?;
+    let kind = lockout_kind(q.kind.as_deref())?;
+    let subject = q
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let store = store(&state)?;
+    let now = unix(SystemTime::now());
+    let mut body = String::new();
+    if !jsonl {
+        body.push_str(
+            "id,kind,tenant_id,username,source_ips,usernames_tried,attempts,locked_at,locked_until,unlocked_at,unlocked_by\n",
+        );
+    }
+    let mut before = None;
+    loop {
+        let rows = store
+            .list_lockouts(kind, subject, before, EXPORT_PAGE)
+            .await
+            .map_err(internal)?;
+        let last = rows.last().map(|l| l.id);
+        let full = rows.len() as i64 == EXPORT_PAGE;
+        for l in rows {
+            let v = lockout_view(l, now);
+            if jsonl {
+                body.push_str(&serde_json::to_string(&v).unwrap_or_default());
+                body.push('\n');
+            } else {
+                let opt = |o: &Option<String>| o.clone().unwrap_or_default();
+                body.push_str(&csv_line(&[
+                    v.id.clone(),
+                    v.kind.as_str().to_string(),
+                    opt(&v.tenant_id),
+                    opt(&v.username),
+                    v.source_ips.join(" "),
+                    v.usernames.join(" "),
+                    v.attempts.to_string(),
+                    v.locked_at.clone(),
+                    v.locked_until.clone(),
+                    opt(&v.unlocked_at),
+                    opt(&v.unlocked_by),
+                ]));
+            }
+        }
+        match last.filter(|_| full) {
+            Some(id) => before = Some(id),
+            None => break,
+        }
+    }
+    Ok(export_response("sign-in-lockouts", jsonl, body))
+}
+
+/// An account's, a name's or an address's lockouts taken together.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LockoutSummaryView {
+    pub kind: LockoutKind,
+    pub tenant_id: Option<String>,
+    /// The name (lower-cased) or the address.
+    pub subject: String,
+    /// How many times it was locked in the history kept (90 days).
+    pub times: u64,
+    pub last_locked_at: String,
+    /// Every address its failures came from.
+    pub source_ips: Vec<String>,
+    /// For an address, every name it tried.
+    pub usernames: Vec<String>,
+}
+
+/// GET /system/sign-in-security/lockouts/summary — lockouts taken together
+/// by what was locked, most recently locked first. The cursor is
+/// `lsum-<offset>`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/sign-in-security/lockouts/summary",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_lockout_summary",
+    params(PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<LockoutSummaryView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn lockout_summary(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Page<LockoutSummaryView>>, ApiError> {
+    require_platform(&identity)?;
+    let limit = page.limit()?;
+    let offset = match page.cursor.as_deref() {
+        None => 0,
+        Some(c) => c
+            .strip_prefix("lsum-")
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| ApiError::BadRequest("cursor is not one this list gave".into()))?,
+    };
+    let store = store(&state)?;
+    let mut rows = store
+        .lockout_summary(offset, limit as i64 + 1)
+        .await
+        .map_err(internal)?;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next_cursor = more.then(|| format!("lsum-{}", offset + limit as i64));
+    let data = rows
+        .into_iter()
+        .map(|r| LockoutSummaryView {
+            kind: r.kind,
+            tenant_id: r.tenant_id.map(|t| t.to_string()),
+            subject: r.subject,
+            times: r.times,
+            last_locked_at: rfc3339(r.last_locked_at),
+            source_ips: r.source_ips,
+            usernames: r.usernames,
+        })
+        .collect();
+    let total = store.count_lockout_summary().await.map_err(internal)?;
+    Ok(Json(Page {
+        data,
+        next_cursor,
+        total: Some(total),
+    }))
+}
+
+// ── Addresses blocked from web sign-in ─────────────────────────────────────
+
+/// An address refused web sign-in now for failing too often.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct BlockedWebSource {
+    pub source: String,
+    pub failures: u32,
+    /// The names it tried, most recent last.
+    pub usernames: Vec<String>,
+    pub until: String,
+    pub secs_left: u64,
+}
+
+/// GET /system/sign-in-security/web-sources — the addresses refused web
+/// sign-in now by this admin; `DELETE …/web-sources/{source}` lifts one.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/sign-in-security/web-sources",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_web_sources",
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<BlockedWebSource>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn web_sources(
+    Extension(identity): Extension<AuthIdentity>,
+) -> Result<Json<Page<BlockedWebSource>>, ApiError> {
+    require_platform(&identity)?;
+    let now = SystemTime::now();
+    let data: Vec<BlockedWebSource> = crate::v1::sign_in_sources::blocked(now)
+        .into_iter()
+        .map(|b| BlockedWebSource {
+            source: b.ip,
+            failures: b.failures,
+            usernames: b.usernames,
+            until: crate::time::format_system_time(b.until),
+            secs_left: b
+                .until
+                .duration_since(now)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        })
+        .collect();
+    let total = data.len() as u64;
+    Ok(Json(Page {
+        data,
+        next_cursor: None,
+        total: Some(total),
+    }))
+}
+
+/// DELETE /system/sign-in-security/web-sources/{source} — let an address
+/// sign in again.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/sign-in-security/web-sources/{source}",
+    tag = "sign-in-security",
+    operation_id = "sign_in_security_unblock_web_source",
+    params(("source" = String, Path)),
+    responses(
+        (status = 204, description = "Done"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn unblock_web_source(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(source): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_platform(&identity)?;
+    let ip: IpAddr = source
+        .trim()
+        .parse()
+        .map_err(|_| ApiError::BadRequest(format!("{source} is not an address")))?;
+    let ip = ip.to_string();
+    if !crate::v1::sign_in_sources::unblock(&ip, SystemTime::now()) {
+        return Err(ApiError::NotFound(format!("{ip} is not blocked")));
+    }
+    let actor = identity.actor();
+    if let Ok(store) = store(&state) {
+        let _ = store
+            .mark_lockout_lifted(LockoutKind::Source, None, &ip, Some(&actor))
+            .await;
+    }
+    tracing::info!(source = %ip, by = %actor, "An address may sign in again");
+    Ok(StatusCode::NO_CONTENT)
 }

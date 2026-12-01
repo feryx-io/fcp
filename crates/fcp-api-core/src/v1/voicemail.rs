@@ -5,7 +5,7 @@ use axum::{
     extract::{Multipart, Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
 use fcp_core::{
     storage::{LineBindingStore, VoicemailStore},
@@ -58,6 +58,14 @@ pub struct MailboxResponse {
     /// personalized greeting not made (no name, no TTS) is heard as
     /// standard, as is an own greeting never recorded.
     pub greeting_heard: String,
+    /// Locked after too many wrong PINs across calls
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
+    pub pin_locked: bool,
+    /// When the lock ends (RFC 3339); none while locked means until
+    /// someone unlocks it.
+    pub pin_locked_until: Option<String>,
+    /// Wrong PINs counted toward a lock.
+    pub failed_pin_attempts: u32,
     #[serde(with = "crate::time::epoch_secs_f64")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: f64,
@@ -135,6 +143,9 @@ impl From<VoicemailMailbox> for MailboxResponse {
             greeting_choice: mailbox.greeting_choice.map(|c| c.to_string()),
             greeting_name: mailbox.greeting_name.to_string(),
             greeting_heard: heard,
+            pin_locked: false,
+            pin_locked_until: None,
+            failed_pin_attempts: 0,
             flow_id: mailbox.flow_id,
             created_at: system_time_to_epoch_secs(mailbox.created_at),
             updated_at: system_time_to_epoch_secs(mailbox.updated_at),
@@ -298,6 +309,15 @@ fn ensure_mailbox_in_tenant(
     }
 }
 
+/// A mailbox of the tenant's, by id.
+pub(crate) async fn mailbox_in_tenant(
+    state: &ApiState,
+    id: &str,
+    tenant_id: &TenantId,
+) -> Result<VoicemailMailbox, ApiError> {
+    get_mailbox_for_tenant(state, id, tenant_id).await
+}
+
 async fn get_mailbox_for_tenant(
     state: &ApiState,
     id: &str,
@@ -368,7 +388,7 @@ pub(crate) async fn announce_counts(state: &ApiState, tenant_id: TenantId, mailb
     path = "/api/v1/voicemail/mailboxes",
     tag = "voicemail",
     operation_id = "voicemail_list_mailboxes",
-    params(crate::page::PageQuery),
+    params(crate::page::PageQuery, MailboxFilter),
     responses(
         (status = 200, description = "OK", body = crate::page::Page<MailboxResponse>),
         (status = "default", description = "An error", body = crate::error::ErrorResponse),
@@ -378,6 +398,7 @@ pub async fn list_mailboxes(
     State(state): State<ApiState>,
     tenant: crate::auth::TenantContext,
     axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
+    axum::extract::Query(filter): axum::extract::Query<MailboxFilter>,
 ) -> Result<impl IntoResponse, ApiError> {
     let storage = require_storage!(state);
 
@@ -388,8 +409,12 @@ pub async fn list_mailboxes(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let responses: Vec<MailboxResponse> =
+    let mut responses: Vec<MailboxResponse> =
         mailboxes.into_iter().map(MailboxResponse::from).collect();
+    crate::v1::voicemail_pin::with_locks(&state, &tenant_id, &mut responses).await?;
+    if filter.locked == Some(true) {
+        responses.retain(|m| m.pin_locked);
+    }
 
     Ok(Json(crate::page::paginate(
         responses,
@@ -397,6 +422,14 @@ pub async fn list_mailboxes(
         crate::page::Order::Ascending,
         |r| format!("{:>20}/{}", r.extension, r.id),
     )?))
+}
+
+/// Which mailboxes a list holds.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MailboxFilter {
+    /// Only the mailboxes locked now.
+    pub locked: Option<bool>,
 }
 
 /// Get a specific mailbox by ID.
@@ -418,7 +451,10 @@ pub async fn get_mailbox(
 ) -> Result<impl IntoResponse, ApiError> {
     let mailbox = get_mailbox_for_tenant(&state, &id, &tenant.0).await?;
 
-    Ok(Json(MailboxResponse::from(mailbox)))
+    let mut view = [MailboxResponse::from(mailbox)];
+    crate::v1::voicemail_pin::with_locks(&state, &tenant.0, &mut view).await?;
+    let [view] = view;
+    Ok(Json(view))
 }
 
 /// Validate mailbox control fields.
@@ -500,7 +536,7 @@ pub async fn create_mailbox(
         line_binding_id,
         // The mailbox answers the user's phones' name (`docs/USERS.md` §6).
         user.sip_name().to_string(),
-        VoicemailMailbox::hashed_pin(&req.pin).map_err(ApiError::BadRequest)?,
+        crate::v1::voicemail_pin::checked_pin(&state, &tenant.0, &req.pin, user.sip_name()).await?,
     );
 
     mailbox.enabled = req.enabled;
@@ -563,6 +599,7 @@ pub async fn create_mailbox(
 )]
 pub async fn update_mailbox(
     State(state): State<ApiState>,
+    identity: Option<Extension<crate::auth::AuthIdentity>>,
     tenant: crate::auth::TenantContext,
     Path(id): Path<String>,
     Json(req): Json<UpdateMailboxRequest>,
@@ -588,8 +625,11 @@ pub async fn update_mailbox(
     }
 
     // Update fields if provided
+    let pin_set = req.pin.is_some();
     if let Some(pin) = req.pin {
-        mailbox.pin = VoicemailMailbox::hashed_pin(&pin).map_err(ApiError::BadRequest)?;
+        mailbox.pin =
+            crate::v1::voicemail_pin::checked_pin(&state, &tenant.0, &pin, &mailbox.extension)
+                .await?;
     }
     if let Some(enabled) = req.enabled {
         mailbox.enabled = enabled;
@@ -642,6 +682,14 @@ pub async fn update_mailbox(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     let mailbox = refresh_greeting(&state, mailbox).await?;
+    // A new PIN lifts a lock (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
+    if pin_set {
+        let by = identity
+            .as_ref()
+            .map(|Extension(i)| i.actor())
+            .unwrap_or_else(|| "administrator".into());
+        crate::v1::voicemail_pin::lock_lifted(&state, &mailbox, &by).await;
+    }
 
     info!(mailbox_id = %id, "Updated voicemail mailbox");
 

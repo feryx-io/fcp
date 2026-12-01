@@ -781,3 +781,12 @@ export type SipBlockView = S['BlockView']
 export type SourceRuleView = S['RuleView']
 export type SourceRuleRequest = S['RuleRequest']
 export type LockedAccount = S['LockedAccount']
+export type LockoutView = S['LockoutView']
+export type LockoutKind = S['LockoutKind']
+export type LockoutSummaryView = S['LockoutSummaryView']
+export type BlockedWebSource = S['BlockedWebSource']
+
+// Voicemail PINs (docs/VOICEMAIL_PIN_AND_EMAIL.md)
+export type VoicemailPinPolicy = S['VoicemailPinPolicy']
+export type PinPolicyView = S['PinPolicyView']
+export type PinCheckResponse = S['PinCheckResponse']

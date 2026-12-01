@@ -432,6 +432,20 @@ impl ApiState {
         policy
     }
 
+    /// The web sign-in limits in force: the stored settings once read,
+    /// else the configured lockout with the default per-source limit.
+    pub fn web_limits(&self) -> fcp_core::sign_in_security::WebLockoutSettings {
+        self.web_lockout
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| fcp_core::sign_in_security::WebLockoutSettings {
+                max_failed_attempts: self.security_policy.max_failed_attempts,
+                lockout_secs: self.security_policy.lockout_duration_secs,
+                ..Default::default()
+            })
+    }
+
     /// Reach every node's sign-in security through this.
     pub fn with_sign_in_hub(
         mut self,

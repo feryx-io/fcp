@@ -1604,7 +1604,7 @@ const TENANT_SELECT_COLS: &str = "id, name, description, status, contact_email, 
     max_users, max_phone_numbers, max_concurrent_calls, billing_id,
     created_at, updated_at, trial_expires_at, metadata, sip_domains,
     platform_trunk_fallback, calling_json, login_domains, sign_in_json, offboarding_json,
-    provisioning_json, directory_json, lines_json, diagnostics_json, video_json";
+    provisioning_json, directory_json, lines_json, diagnostics_json, video_json, voicemail_pin_json";
 
 #[async_trait]
 impl TenantStore for PostgresStorage {
@@ -1727,9 +1727,9 @@ impl TenantStore for PostgresStorage {
                 created_at, updated_at, trial_expires_at, metadata, sip_domains,
                 platform_trunk_fallback, data, calling_json, login_domains, sign_in_json,
                 offboarding_json, provisioning_json, directory_json, lines_json, diagnostics_json,
-                video_json
+                video_json, voicemail_pin_json
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, '{}'::jsonb, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, '{}'::jsonb, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
              ON CONFLICT(id) DO UPDATE SET
                  name = EXCLUDED.name,
                  description = EXCLUDED.description,
@@ -1753,7 +1753,8 @@ impl TenantStore for PostgresStorage {
                  directory_json = EXCLUDED.directory_json,
                  lines_json = EXCLUDED.lines_json,
                  diagnostics_json = EXCLUDED.diagnostics_json,
-                 video_json = EXCLUDED.video_json",
+                 video_json = EXCLUDED.video_json,
+                 voicemail_pin_json = EXCLUDED.voicemail_pin_json",
         )
         .bind(&id)
         .bind(&tenant.name)
@@ -1780,6 +1781,13 @@ impl TenantStore for PostgresStorage {
         .bind(serde_json::to_value(&tenant.lines)?)
         .bind(serde_json::to_value(&tenant.diagnostics)?)
         .bind(serde_json::to_value(&tenant.video)?)
+        .bind(
+            tenant
+                .voicemail_pin
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
+        )
         .execute(self.writes())
         .await
         .map_err(map_tenant_write_error)?;
@@ -1857,6 +1865,11 @@ fn row_to_tenant(row: sqlx::postgres::PgRow) -> Result<Tenant> {
         diagnostics: serde_json::from_value(row.get("diagnostics_json"))
             .context("a tenant's diagnostics")?,
         video: serde_json::from_value(row.get("video_json")).context("a tenant's video")?,
+        voicemail_pin: row
+            .try_get::<Option<serde_json::Value>, _>("voicemail_pin_json")?
+            .map(serde_json::from_value)
+            .transpose()
+            .context("a tenant's PIN policy")?,
     })
 }
 
@@ -7999,6 +8012,151 @@ impl VoicemailStore for PostgresStorage {
         Ok(())
     }
 
+    async fn voicemail_pin_policy(
+        &self,
+        tenant: &TenantId,
+    ) -> Result<fcp_core::voicemail_pin::VoicemailPinPolicy> {
+        let own: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT voicemail_pin_json FROM tenants WHERE id = $1")
+                .bind(tenant.to_string())
+                .fetch_optional(self.reads())
+                .await?
+                .flatten();
+        if let Some(own) = own.filter(|v| !v.is_null()) {
+            return serde_json::from_value(own).context("a tenant's PIN policy");
+        }
+        Ok(self
+            .platform_voicemail_pin_policy()
+            .await?
+            .unwrap_or_default())
+    }
+
+    async fn platform_voicemail_pin_policy(
+        &self,
+    ) -> Result<Option<fcp_core::voicemail_pin::VoicemailPinPolicy>> {
+        let value: Option<serde_json::Value> =
+            sqlx::query_scalar("SELECT value FROM platform_policies WHERE name = 'voicemail_pin'")
+                .fetch_optional(self.reads())
+                .await?;
+        value
+            .map(|v| serde_json::from_value(v).context("the platform's PIN policy"))
+            .transpose()
+    }
+
+    async fn put_platform_voicemail_pin_policy(
+        &self,
+        policy: &fcp_core::voicemail_pin::VoicemailPinPolicy,
+        by: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO platform_policies (name, value, updated_by, updated_at)
+             VALUES ('voicemail_pin', $1, $2, now())
+             ON CONFLICT (name) DO UPDATE SET
+                 value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+        )
+        .bind(serde_json::to_value(policy)?)
+        .bind(by)
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
+    async fn pin_lock(&self, mailbox_id: &str) -> Result<Option<fcp_core::voicemail_pin::PinLock>> {
+        let row = sqlx::query(
+            "SELECT failed_attempts, locked, locked_at, locked_until, last_caller
+               FROM voicemail_pin_locks WHERE mailbox_id = $1",
+        )
+        .bind(mailbox_id)
+        .fetch_optional(self.reads())
+        .await?;
+        Ok(row.map(|r| pin_lock_from_row(&r)))
+    }
+
+    async fn record_pin_failure(
+        &self,
+        tenant: &TenantId,
+        mailbox_id: &str,
+        caller: Option<&str>,
+        max_failed_attempts: u32,
+        lockout_secs: u64,
+    ) -> Result<fcp_core::voicemail_pin::PinLock> {
+        let mut tx = self.writes().begin().await?;
+        sqlx::query(
+            "INSERT INTO voicemail_pin_locks (mailbox_id, tenant_id) VALUES ($1, $2)
+             ON CONFLICT (mailbox_id) DO NOTHING",
+        )
+        .bind(mailbox_id)
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await?;
+        let row = sqlx::query(
+            "SELECT failed_attempts, locked, locked_at, locked_until, last_caller
+               FROM voicemail_pin_locks WHERE mailbox_id = $1 FOR UPDATE",
+        )
+        .bind(mailbox_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut lock = pin_lock_from_row(&row);
+        let now = SystemTime::now();
+        if lock.locked && !lock.is_locked(now) {
+            // The lock ran out: a clean count, as an account auto-unlocks.
+            lock = Default::default();
+        }
+        if !lock.locked {
+            lock.failed_attempts += 1;
+            if lock.failed_attempts >= max_failed_attempts.max(1) {
+                lock.locked = true;
+                lock.locked_at = Some(now);
+                lock.locked_until =
+                    (lockout_secs > 0).then(|| now + std::time::Duration::from_secs(lockout_secs));
+            }
+        }
+        lock.last_caller = caller.map(str::to_string).or(lock.last_caller);
+        sqlx::query(
+            "UPDATE voicemail_pin_locks SET failed_attempts = $2, locked = $3, locked_at = $4,
+                    locked_until = $5, last_failed_at = now(), last_caller = $6
+              WHERE mailbox_id = $1",
+        )
+        .bind(mailbox_id)
+        .bind(lock.failed_attempts.min(i32::MAX as u32) as i32)
+        .bind(lock.locked)
+        .bind(lock.locked_at.map(DateTime::<Utc>::from))
+        .bind(lock.locked_until.map(DateTime::<Utc>::from))
+        .bind(&lock.last_caller)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(lock)
+    }
+
+    async fn clear_pin_lock(&self, mailbox_id: &str) -> Result<bool> {
+        let was: Option<bool> = sqlx::query_scalar(
+            "DELETE FROM voicemail_pin_locks WHERE mailbox_id = $1
+             RETURNING locked AND (locked_until IS NULL OR locked_until > now())",
+        )
+        .bind(mailbox_id)
+        .fetch_optional(self.writes())
+        .await?;
+        Ok(was.unwrap_or(false))
+    }
+
+    async fn list_pin_locks(
+        &self,
+        tenant: &TenantId,
+    ) -> Result<Vec<(String, fcp_core::voicemail_pin::PinLock)>> {
+        let rows = sqlx::query(
+            "SELECT mailbox_id, failed_attempts, locked, locked_at, locked_until, last_caller
+               FROM voicemail_pin_locks WHERE tenant_id = $1 ORDER BY mailbox_id",
+        )
+        .bind(tenant.to_string())
+        .fetch_all(self.reads())
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get::<String, _>("mailbox_id"), pin_lock_from_row(r)))
+            .collect())
+    }
+
     async fn get_message(&self, id: &str) -> Result<Option<fcp_core::VoicemailMessage>> {
         let row = sqlx::query(
             "SELECT id, mailbox_id, caller, caller_name, status, priority, duration,
@@ -9066,6 +9224,23 @@ impl PortingStore for PostgresStorage {
 // Database-backed tests live in `tests/integration.rs`; they run whenever
 // `FCP_TEST_DATABASE_URL` points at a PostgreSQL superuser connection (CI
 // provides one) and skip otherwise.
+
+/// A `voicemail_pin_locks` row as a lock.
+fn pin_lock_from_row(row: &sqlx::postgres::PgRow) -> fcp_core::voicemail_pin::PinLock {
+    let at = |name: &str| {
+        row.try_get::<Option<DateTime<Utc>>, _>(name)
+            .ok()
+            .flatten()
+            .map(SystemTime::from)
+    };
+    fcp_core::voicemail_pin::PinLock {
+        failed_attempts: row.get::<i32, _>("failed_attempts").max(0) as u32,
+        locked: row.get("locked"),
+        locked_at: at("locked_at"),
+        locked_until: at("locked_until"),
+        last_caller: row.try_get("last_caller").ok().flatten(),
+    }
+}
 
 #[cfg(test)]
 mod replica_tests {

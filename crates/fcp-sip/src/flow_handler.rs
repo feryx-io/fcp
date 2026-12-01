@@ -3056,6 +3056,8 @@ impl FlowCallHandler {
         // The phone the call came from: what a deletion made from this menu
         // was made through, beside who opened the mailbox (#342).
         let mut phone = String::from("phone");
+        // The number typing the PIN, kept with a wrong one.
+        let mut caller: Option<String> = None;
         let tenant_id = match self
             .call_manager
             .as_ref()
@@ -3064,6 +3066,14 @@ impl FlowCallHandler {
             Some(call) => {
                 if !call.a_leg.remote_uri.is_empty() {
                     phone.push_str(&format!(" {}", call.a_leg.remote_uri));
+                    let uri = call.a_leg.remote_uri.as_str();
+                    let user = uri
+                        .trim_start_matches('<')
+                        .trim_start_matches("sips:")
+                        .trim_start_matches("sip:")
+                        .trim_start_matches("tel:");
+                    let user = user.split(['@', ';', '>']).next().unwrap_or(user);
+                    caller = (!user.is_empty()).then(|| user.to_string());
                 }
                 if let Some(contact) = call.a_leg.contact {
                     phone.push_str(&format!(" at {contact}"));
@@ -3081,11 +3091,30 @@ impl FlowCallHandler {
             }
         };
 
-        // 2. PIN authentication loop
+        // 2. PIN authentication loop, under the tenant's PIN policy
+        // (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3): its tries a call at
+        // most, and a locked mailbox opens to no PIN.
+        let policy = voicemail_service
+            .pin_policy(&tenant_id)
+            .await
+            .unwrap_or_default();
+        let max_pin_attempts = max_pin_attempts.min(policy.attempts_per_call).max(1);
         let mut authenticated = false;
+        let mut locked = matches!(
+            voicemail_service
+                .pin_locked(&tenant_id, &target_mailbox)
+                .await,
+            Ok(Some(_))
+        );
+        if locked {
+            info!(call_id = %call_id, mailbox = %target_mailbox, "Voicemail access: the mailbox is locked");
+        }
         // The user whose PIN opened the mailbox: its owner.
         let mut opened_by: Option<String> = None;
         for attempt in 1..=max_pin_attempts {
+            if locked {
+                break;
+            }
             // Play PIN prompt with barge-in — user can start typing PIN immediately
             let pin_digits = play_and_collect(
                 &mm,
@@ -3108,10 +3137,13 @@ impl FlowCallHandler {
 
             // Verify PIN via VoicemailService (returns resolved mailbox ID on success)
             match voicemail_service
-                .verify_pin(&tenant_id, &target_mailbox, pin_digits)
+                .verify_pin(&tenant_id, &target_mailbox, pin_digits, caller.as_deref())
                 .await
             {
-                Ok(Some(resolved_id)) => {
+                Ok(fcp_voicemail::PinCheck::Verified {
+                    mailbox_id: resolved_id,
+                    ..
+                }) => {
                     // A suspended user's mailbox is closed to its PIN too
                     // (docs/IDENTITY_AND_DEVICES.md phase 5).
                     if let (Some(storage), Ok(Some(owner))) = (
@@ -3137,7 +3169,35 @@ impl FlowCallHandler {
                     info!(call_id = %call_id, mailbox = %target_mailbox, "PIN verified");
                     break;
                 }
-                Ok(None) => {
+                Ok(fcp_voicemail::PinCheck::Locked { .. }) => {
+                    locked = true;
+                    break;
+                }
+                Ok(fcp_voicemail::PinCheck::LockedNow {
+                    mailbox_id,
+                    extension,
+                    until,
+                    attempts,
+                }) => {
+                    locked = true;
+                    if let Some(events) = &self.events {
+                        let event = PlatformEvent::Voicemail(VoicemailEvent::PinLocked {
+                            tenant_id,
+                            mailbox_id,
+                            extension,
+                            attempts,
+                            caller: caller.clone(),
+                            until: until
+                                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()),
+                            timestamp: std::time::SystemTime::now(),
+                        });
+                        if let Err(e) = events.publish(event).await {
+                            error!(error = %e, "Failed to publish voicemail.pin_locked");
+                        }
+                    }
+                    break;
+                }
+                Ok(fcp_voicemail::PinCheck::Wrong { .. } | fcp_voicemail::PinCheck::NoMailbox) => {
                     info!(
                         call_id = %call_id,
                         attempt = attempt,
@@ -3160,19 +3220,31 @@ impl FlowCallHandler {
         }
 
         if !authenticated {
-            info!(call_id = %call_id, "Voicemail access: auth failed");
-            play_system_prompt(
-                &mm,
-                &media_call_id,
-                "vm_auth_failed",
-                "Authentication failed. Goodbye.".to_string(),
-            )
-            .await;
+            if locked {
+                info!(call_id = %call_id, "Voicemail access: the mailbox is locked");
+                play_system_prompt(
+                    &mm,
+                    &media_call_id,
+                    "vm_locked",
+                    "This mailbox is locked after too many incorrect pins. Please contact your administrator. Goodbye."
+                        .to_string(),
+                )
+                .await;
+            } else {
+                info!(call_id = %call_id, "Voicemail access: auth failed");
+                play_system_prompt(
+                    &mm,
+                    &media_call_id,
+                    "vm_auth_failed",
+                    "Authentication failed. Goodbye.".to_string(),
+                )
+                .await;
+            }
 
             let mut context_guard = context.write().await;
             context_guard.set_variable(
                 "voicemail_access_status".to_string(),
-                "auth_failed".to_string(),
+                if locked { "locked" } else { "auth_failed" }.to_string(),
             );
             context_guard.current_node = on_auth_failure.unwrap_or(next);
             drop(context_guard);

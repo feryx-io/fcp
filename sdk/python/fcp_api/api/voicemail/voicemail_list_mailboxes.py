@@ -19,6 +19,7 @@ def _get_kwargs(
     *,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    locked: bool | Unset = UNSET,
 
 ) -> dict[str, Any]:
     
@@ -30,6 +31,8 @@ def _get_kwargs(
     params["limit"] = limit
 
     params["cursor"] = cursor
+
+    params["locked"] = locked
 
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
@@ -76,6 +79,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    locked: bool | Unset = UNSET,
 
 ) -> Response[ErrorResponse | PageMailboxResponse]:
     """ List all mailboxes for a tenant.
@@ -83,6 +87,7 @@ def sync_detailed(
     Args:
         limit (int | Unset):
         cursor (str | Unset):
+        locked (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -96,6 +101,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         limit=limit,
 cursor=cursor,
+locked=locked,
 
     )
 
@@ -110,6 +116,7 @@ def sync(
     client: AuthenticatedClient | Client,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    locked: bool | Unset = UNSET,
 
 ) -> ErrorResponse | PageMailboxResponse | None:
     """ List all mailboxes for a tenant.
@@ -117,6 +124,7 @@ def sync(
     Args:
         limit (int | Unset):
         cursor (str | Unset):
+        locked (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,6 +139,7 @@ def sync(
         client=client,
 limit=limit,
 cursor=cursor,
+locked=locked,
 
     ).parsed
 
@@ -139,6 +148,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    locked: bool | Unset = UNSET,
 
 ) -> Response[ErrorResponse | PageMailboxResponse]:
     """ List all mailboxes for a tenant.
@@ -146,6 +156,7 @@ async def asyncio_detailed(
     Args:
         limit (int | Unset):
         cursor (str | Unset):
+        locked (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -159,6 +170,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         limit=limit,
 cursor=cursor,
+locked=locked,
 
     )
 
@@ -173,6 +185,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     limit: int | Unset = UNSET,
     cursor: str | Unset = UNSET,
+    locked: bool | Unset = UNSET,
 
 ) -> ErrorResponse | PageMailboxResponse | None:
     """ List all mailboxes for a tenant.
@@ -180,6 +193,7 @@ async def asyncio(
     Args:
         limit (int | Unset):
         cursor (str | Unset):
+        locked (bool | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -194,5 +208,6 @@ async def asyncio(
         client=client,
 limit=limit,
 cursor=cursor,
+locked=locked,
 
     )).parsed
