@@ -170,6 +170,26 @@ as identity providers' secrets are). A site's events server sends its own
 voicemail email through the relay it was given. Lockouts are counted where the
 call lands, and shipped up with the site's other lockouts.
 
+### 2.8 Hoteling PINs
+
+A user's own PIN (`User.pin`, typed at `*88` on a hoteling host with their
+extension) is the same guessing problem (Q9), so it is under the same
+policy, read from the tenant (else the platform):
+
+- **Set:** `POST`/`PUT /users` check it against the policy, the user's
+  extension refused as a mailbox's is.
+- **Counted:** a wrong PIN for an extension that names a user is counted in
+  `user_pin_locks` (migration 178) as a mailbox's is, under a row lock, the
+  host phone kept as where it came from; `attempts_per_call` bounds the
+  tries in one `*88` call. At `max_failed_attempts` the login is locked:
+  the caller hears `hoteling_locked` and the call ends, and no PIN logs the
+  user in until the lock runs out or is lifted. `hoteling.pin_locked` and
+  `hoteling.pin_unlocked`.
+- **Lifted:** `POST /users/{username}/pin/unlock`, or a new PIN set for
+  the user. The users list shows a locked PIN, with Unlock Hoteling PIN.
+- **Not done:** a weak hoteling PIN is not changed at the phone; `*88` has
+  no menu to change it in.
+
 ## 3. The API
 
 | Route | |
@@ -179,6 +199,8 @@ call lands, and shipped up with the site's other lockouts.
 | `POST /voicemail/mailboxes/{id}/unlock` | lift a lock (`voicemail_manage`) |
 | `GET /voicemail/mailboxes?locked=true` | mailboxes locked now, with `pin_locked_until` and the count |
 | `POST /voicemail/pin-check` | "would this PIN do?", for the forms, answering the rule broken |
+| `POST /users/{username}/pin/unlock` | lift a user's hoteling PIN lock (`user_update`, §2.8) |
+| `GET /system/sign-in-security/lockouts?kind=voicemail_pin\|hoteling_pin` | PIN lockouts in the history, with the web's |
 | `GET`, `PUT /system/email/relay`; `POST …/test` | the platform's relay (platform) |
 | `GET`, `PUT`, `DELETE /email/relay`; `POST …/test` | a tenant's own relay |
 | `GET /system/email/deliveries`, `GET /email/deliveries` | deliveries, paged and exportable |
@@ -249,7 +271,29 @@ and the setting on both voicemail pages; proved by
 for the transcription, four attempts and `email.failed`, delete after
 emailing), `voicemail_email_settings_and_deliveries` and `e2e/email.spec.ts`.
 Not yet: delivery rows in a subject's export and erasure (they hold the
-address, and go with the CDRs); MP3 (Q7).
+address, and go with the CDRs); MP3 (Q7). V2 (v0.25.716): a PIN that breaks the policy
+opens the mailbox once more and is then changed at the phone before the
+messages (`vm_pin_change_required`, typed twice, a refused one told why
+by `PinRule::prompt`, the call ended if none is kept), and `*98`'s mailbox
+options gain 5, change your PIN (`VoicemailService::check_new_pin` and
+`change_pin`); a lock kept in the sign-in lockout history as
+`voicemail_pin` (the extension as the name, the last ten calling numbers,
+from `voicemail_pin_locks.callers`) or `hoteling_pin`, written in the
+transaction that locks, lifted by the unlock or new PIN that clears it
+(`subject_ref`), `locked_until` empty for a lock until unlocked and
+`running` on the view (migration 178); hoteling PINs under the policy and
+lockout (§2.8); at sites, the platform's default policy on the heartbeat's
+answer (`voicemail_pin_policy`) and the tenant's with the tenant,
+`voicemail/pin-policy` and `system/voicemail/pin-policy` refused at a
+site's admin, unlocks the site's own, and the site's lockouts (every kind)
+shipped up by `ship_seq` and kept at the cloud once under the site's id
+(`site_id`, `site_lockout_id`), again when lifted; proved by
+`pin_lockouts_are_kept_with_the_sign_in_history`,
+`a_weak_pin_is_changed_at_the_phone_before_the_messages`,
+`wrong_hoteling_pins_lock_the_login` and
+`the_pin_policy_goes_down_and_pin_lockouts_come_up`. Not yet: a cloud
+administrator cannot unlock a mailbox locked at a site (the lock is the
+site's; its admin does).
 
 ## 5. Questions
 

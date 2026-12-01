@@ -65,6 +65,10 @@ class UserResponse:
             emergency_contact_phone (None | str | Unset):
             deprovisioned_at (datetime.datetime | None | Unset): When the user was deleted; they are purged the tenant's
                 `offboarding.grace_days` later unless restored.
+            hoteling_pin_locked (bool | Unset): The hoteling PIN (`*88`) is locked after too many wrong PINs
+                (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+            hoteling_pin_locked_until (None | str | Unset): When it opens again; none while locked: until someone unlocks
+                it.
      """
 
     id: str
@@ -100,6 +104,8 @@ class UserResponse:
     emergency_contact_name: None | str | Unset = UNSET
     emergency_contact_phone: None | str | Unset = UNSET
     deprovisioned_at: datetime.datetime | None | Unset = UNSET
+    hoteling_pin_locked: bool | Unset = UNSET
+    hoteling_pin_locked_until: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -254,6 +260,14 @@ class UserResponse:
         else:
             deprovisioned_at = self.deprovisioned_at
 
+        hoteling_pin_locked = self.hoteling_pin_locked
+
+        hoteling_pin_locked_until: None | str | Unset
+        if isinstance(self.hoteling_pin_locked_until, Unset):
+            hoteling_pin_locked_until = UNSET
+        else:
+            hoteling_pin_locked_until = self.hoteling_pin_locked_until
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -310,6 +324,10 @@ class UserResponse:
             field_dict["emergency_contact_phone"] = emergency_contact_phone
         if deprovisioned_at is not UNSET:
             field_dict["deprovisioned_at"] = deprovisioned_at
+        if hoteling_pin_locked is not UNSET:
+            field_dict["hoteling_pin_locked"] = hoteling_pin_locked
+        if hoteling_pin_locked_until is not UNSET:
+            field_dict["hoteling_pin_locked_until"] = hoteling_pin_locked_until
 
         return field_dict
 
@@ -578,6 +596,18 @@ class UserResponse:
         deprovisioned_at = _parse_deprovisioned_at(d.pop("deprovisioned_at", UNSET))
 
 
+        hoteling_pin_locked = d.pop("hoteling_pin_locked", UNSET)
+
+        def _parse_hoteling_pin_locked_until(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        hoteling_pin_locked_until = _parse_hoteling_pin_locked_until(d.pop("hoteling_pin_locked_until", UNSET))
+
+
         user_response = cls(
             id=id,
             username=username,
@@ -612,6 +642,8 @@ class UserResponse:
             emergency_contact_name=emergency_contact_name,
             emergency_contact_phone=emergency_contact_phone,
             deprovisioned_at=deprovisioned_at,
+            hoteling_pin_locked=hoteling_pin_locked,
+            hoteling_pin_locked_until=hoteling_pin_locked_until,
         )
 
 

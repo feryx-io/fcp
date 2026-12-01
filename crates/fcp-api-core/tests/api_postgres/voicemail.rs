@@ -3353,3 +3353,170 @@ async fn voicemail_email_settings_and_deliveries() {
         .unwrap();
     assert_eq!(gone, 2);
 }
+
+/// docs/VOICEMAIL_PIN_AND_EMAIL.md V2: a mailbox's lock and a hoteling
+/// PIN's kept in the sign-in lockout history (the extension or username,
+/// the numbers or phones the wrong PINs came from, no end for a lock until
+/// unlocked), lifted there by an unlock; a hoteling PIN set under the
+/// policy, counted, shown and unlocked; a site's lockout kept once under
+/// its own id and brought up to date when it comes again.
+#[tokio::test]
+async fn pin_lockouts_are_kept_with_the_sign_in_history() {
+    use fcp_core::sign_in_security::{LockoutKind, SignInSecurityStore};
+    let app = require_app!();
+    let (_, mailbox) = app.user_with_mailbox("wade", "+15550010013").await;
+    let stored = app.storage.get_mailbox(&mailbox).await.unwrap().unwrap();
+
+    // Three wrong PINs, a lock until someone unlocks it.
+    for caller in ["+15550002222", "+15550003333", "+15550002222"] {
+        app.storage
+            .record_pin_failure(&app.tenant_a, &mailbox, Some(caller), 3, 0)
+            .await
+            .unwrap();
+    }
+    let history = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/lockouts?kind=voicemail_pin",
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.text);
+    let row = history.json[0].clone();
+    assert_eq!(row["kind"], "voicemail_pin", "{row}");
+    assert_eq!(row["username"], json!(stored.extension), "{row}");
+    assert_eq!(
+        row["source_ips"],
+        json!(["+15550003333", "+15550002222"]),
+        "{row}"
+    );
+    assert_eq!(row["attempts"], 3, "{row}");
+    assert_eq!(row["locked_until"], Value::Null, "{row}");
+    assert_eq!(row["running"], true, "{row}");
+    assert_eq!(row["tenant_id"], json!(app.tenant_a.to_string()), "{row}");
+
+    // Unlocked: lifted in the history, by whom.
+    let unlock = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/voicemail/mailboxes/{mailbox}/unlock"),
+            None,
+        )
+        .await;
+    assert_eq!(unlock.status, StatusCode::OK, "{}", unlock.text);
+    let history = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/lockouts?kind=voicemail_pin",
+            None,
+        )
+        .await;
+    let row = history.json[0].clone();
+    assert_eq!(row["running"], false, "{row}");
+    assert!(row["unlocked_by"].is_string(), "{row}");
+
+    // A hoteling PIN is set under the policy.
+    app.create_user_with_role("hank", "end_user").await;
+    let path = "/api/v1/users/hank";
+    let weak = app
+        .admin(Method::PUT, path, Some(json!({ "pin": "1234" })))
+        .await;
+    assert_eq!(weak.status, StatusCode::BAD_REQUEST, "{}", weak.text);
+    assert!(weak.text.contains("easy to guess"), "{}", weak.text);
+    let set = app
+        .admin(Method::PUT, path, Some(json!({ "pin": "582947" })))
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    let hank = app.admin(Method::GET, path, None).await;
+    assert_eq!(hank.json["hoteling_pin_locked"], false, "{}", hank.text);
+    let hank_id = hank.json["id"].as_str().unwrap().to_string();
+
+    // Six wrong PINs at a host (the platform's default) lock it for half
+    // an hour.
+    for _ in 0..6 {
+        app.storage
+            .record_user_pin_failure(&app.tenant_a, &hank_id, Some("dev-lobby"), 6, 1800)
+            .await
+            .unwrap();
+    }
+    let hank = app.admin(Method::GET, path, None).await;
+    assert_eq!(hank.json["hoteling_pin_locked"], true, "{}", hank.text);
+    assert!(
+        hank.json["hoteling_pin_locked_until"].is_string(),
+        "{}",
+        hank.text
+    );
+    let listed = app.admin(Method::GET, "/api/v1/users?q=hank", None).await;
+    assert_eq!(
+        listed.json[0]["hoteling_pin_locked"], true,
+        "{}",
+        listed.text
+    );
+    let history = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/lockouts?kind=hoteling_pin",
+            None,
+        )
+        .await;
+    let row = history.json[0].clone();
+    assert_eq!(row["username"], "hank", "{row}");
+    assert_eq!(row["source_ips"], json!(["dev-lobby"]), "{row}");
+    assert!(row["locked_until"].is_string(), "{row}");
+    assert!(row["secs_left"].as_u64().unwrap() > 1700, "{row}");
+
+    // Unlocked by an administrator.
+    let unlock = app
+        .admin(Method::POST, &format!("{path}/pin/unlock"), None)
+        .await;
+    assert_eq!(unlock.status, StatusCode::OK, "{}", unlock.text);
+    assert_eq!(unlock.json["hoteling_pin_locked"], false, "{}", unlock.text);
+    let history = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/sign-in-security/lockouts?kind=hoteling_pin",
+            None,
+        )
+        .await;
+    assert_eq!(history.json[0]["running"], false, "{}", history.text);
+
+    // What a site's link ships: both lockouts, lifted; kept at a cloud once
+    // under the site's id, and updated when shipped again.
+    let shipped = app.storage.lockouts_after(0, 100).await.unwrap();
+    let (_, hoteling) = shipped
+        .iter()
+        .find(|(_, l)| l.record.kind == LockoutKind::HotelingPin)
+        .cloned()
+        .expect("the hoteling lockout is shipped");
+    assert!(hoteling.unlocked_at.is_some(), "{hoteling:?}");
+    let mut running = hoteling.clone();
+    running.unlocked_at = None;
+    running.unlocked_by = None;
+    app.storage
+        .record_site_lockout("site-test", &running)
+        .await
+        .unwrap();
+    app.storage
+        .record_site_lockout("site-test", &hoteling)
+        .await
+        .unwrap();
+    let kept = app
+        .storage
+        .list_lockouts(Some(LockoutKind::HotelingPin), Some("hank"), None, 10)
+        .await
+        .unwrap();
+    let at_site: Vec<_> = kept
+        .iter()
+        .filter(|l| l.site_id.as_deref() == Some("site-test"))
+        .collect();
+    assert_eq!(at_site.len(), 1, "{kept:?}");
+    assert!(at_site[0].unlocked_at.is_some(), "{kept:?}");
+    // A site's rows are not shipped on again.
+    assert!(app
+        .storage
+        .lockouts_after(0, 100)
+        .await
+        .unwrap()
+        .iter()
+        .all(|(_, l)| l.site_id.is_none()),);
+}

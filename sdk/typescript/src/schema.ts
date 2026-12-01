@@ -5853,6 +5853,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{username}/pin/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /users/{username}/pin/unlock — lift a user's hoteling PIN lock and
+         *     forget its wrong PINs.
+         */
+        post: operations["users_unlock_pin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voicemail/pin-check": {
         parameters: {
             query?: never;
@@ -11546,7 +11566,7 @@ export interface components {
          * @description What a web sign-in lockout locked.
          * @enum {string}
          */
-        LockoutKind: "account" | "unknown_account" | "source";
+        LockoutKind: "account" | "unknown_account" | "source" | "voicemail_pin" | "hoteling_pin";
         /** @description An account's, a name's or an address's lockouts taken together. */
         LockoutSummaryView: {
             kind: components["schemas"]["LockoutKind"];
@@ -11580,14 +11600,19 @@ export interface components {
             /** Format: int32 */
             attempts: number;
             locked_at: string;
-            locked_until: string;
+            /** @description None: until someone unlocks it (a PIN policy's `lockout_secs` of 0). */
+            locked_until?: string | null;
+            /** @description Running now: not run out and not lifted. */
+            running: boolean;
             /**
              * Format: int64
-             * @description Seconds left, for a lockout running now.
+             * @description Seconds left, for a lockout running now with an end.
              */
             secs_left?: number | null;
             unlocked_at?: string | null;
             unlocked_by?: string | null;
+            /** @description The site it happened at, for one shipped up its link. */
+            site_id?: string | null;
         };
         /** @description A service's level, as set from here for now. */
         LogLevel: {
@@ -13481,14 +13506,19 @@ export interface components {
                 /** Format: int32 */
                 attempts: number;
                 locked_at: string;
-                locked_until: string;
+                /** @description None: until someone unlocks it (a PIN policy's `lockout_secs` of 0). */
+                locked_until?: string | null;
+                /** @description Running now: not run out and not lifted. */
+                running: boolean;
                 /**
                  * Format: int64
-                 * @description Seconds left, for a lockout running now.
+                 * @description Seconds left, for a lockout running now with an end.
                  */
                 secs_left?: number | null;
                 unlocked_at?: string | null;
                 unlocked_by?: string | null;
+                /** @description The site it happened at, for one shipped up its link. */
+                site_id?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -15330,6 +15360,13 @@ export interface components {
                 media_preferences: components["schemas"]["MediaPreferences"];
                 /** @description Listed in the tenant's directory for its users (`/me/directory`). */
                 directory_listed: boolean;
+                /**
+                 * @description The hoteling PIN (`*88`) is locked after too many wrong PINs
+                 *     (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+                 */
+                hoteling_pin_locked?: boolean;
+                /** @description When it opens again; none while locked: until someone unlocks it. */
+                hoteling_pin_locked_until?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -19244,6 +19281,13 @@ export interface components {
             media_preferences: components["schemas"]["MediaPreferences"];
             /** @description Listed in the tenant's directory for its users (`/me/directory`). */
             directory_listed: boolean;
+            /**
+             * @description The hoteling PIN (`*88`) is locked after too many wrong PINs
+             *     (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+             */
+            hoteling_pin_locked?: boolean;
+            /** @description When it opens again; none while locked: until someone unlocks it. */
+            hoteling_pin_locked_until?: string | null;
         };
         ValidateAddressRequest: {
             address: components["schemas"]["E911AddressResponse"];
@@ -19429,7 +19473,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -33325,6 +33369,37 @@ export interface operations {
             };
         };
     };
+    users_unlock_pin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     voicemail_pin_check: {
         parameters: {
             query?: never;
@@ -33815,7 +33890,10 @@ export interface operations {
     sign_in_security_lockouts: {
         parameters: {
             query?: {
-                /** @description `account`, `unknown_account` or `source`. */
+                /**
+                 * @description `account`, `unknown_account`, `source`, `voicemail_pin` or
+                 *     `hoteling_pin`.
+                 */
                 kind?: string;
                 /** @description One name (any case) or one address. */
                 subject?: string;
@@ -33853,7 +33931,10 @@ export interface operations {
     sign_in_security_lockouts_export: {
         parameters: {
             query?: {
-                /** @description `account`, `unknown_account` or `source`. */
+                /**
+                 * @description `account`, `unknown_account`, `source`, `voicemail_pin` or
+                 *     `hoteling_pin`.
+                 */
                 kind?: string;
                 /** @description One name (any case) or one address. */
                 subject?: string;

@@ -18925,6 +18925,47 @@
         }
       }
     },
+    "/api/v1/users/{username}/pin/unlock": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "POST /users/{username}/pin/unlock — lift a user's hoteling PIN lock and\nforget its wrong PINs.",
+        "operationId": "users_unlock_pin",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/voicemail/pin-check": {
       "post": {
         "tags": [
@@ -19652,7 +19693,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "`account`, `unknown_account` or `source`.",
+            "description": "`account`, `unknown_account`, `source`, `voicemail_pin` or\n`hoteling_pin`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -19729,7 +19770,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "`account`, `unknown_account` or `source`.",
+            "description": "`account`, `unknown_account`, `source`, `voicemail_pin` or\n`hoteling_pin`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -36728,7 +36769,9 @@
         "enum": [
           "account",
           "unknown_account",
-          "source"
+          "source",
+          "voicemail_pin",
+          "hoteling_pin"
         ]
       },
       "LockoutSummaryView": {
@@ -36791,7 +36834,7 @@
           "usernames",
           "attempts",
           "locked_at",
-          "locked_until"
+          "running"
         ],
         "properties": {
           "id": {
@@ -36843,7 +36886,15 @@
             "type": "string"
           },
           "locked_until": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "None: until someone unlocks it (a PIN policy's `lockout_secs` of 0)."
+          },
+          "running": {
+            "type": "boolean",
+            "description": "Running now: not run out and not lifted."
           },
           "secs_left": {
             "type": [
@@ -36851,7 +36902,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Seconds left, for a lockout running now.",
+            "description": "Seconds left, for a lockout running now with an end.",
             "minimum": 0
           },
           "unlocked_at": {
@@ -36865,6 +36916,13 @@
               "string",
               "null"
             ]
+          },
+          "site_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The site it happened at, for one shipped up its link."
           }
         }
       },
@@ -42479,7 +42537,7 @@
                 "usernames",
                 "attempts",
                 "locked_at",
-                "locked_until"
+                "running"
               ],
               "properties": {
                 "id": {
@@ -42531,7 +42589,15 @@
                   "type": "string"
                 },
                 "locked_until": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "None: until someone unlocks it (a PIN policy's `lockout_secs` of 0)."
+                },
+                "running": {
+                  "type": "boolean",
+                  "description": "Running now: not run out and not lifted."
                 },
                 "secs_left": {
                   "type": [
@@ -42539,7 +42605,7 @@
                     "null"
                   ],
                   "format": "int64",
-                  "description": "Seconds left, for a lockout running now.",
+                  "description": "Seconds left, for a lockout running now with an end.",
                   "minimum": 0
                 },
                 "unlocked_at": {
@@ -42553,6 +42619,13 @@
                     "string",
                     "null"
                   ]
+                },
+                "site_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The site it happened at, for one shipped up its link."
                 }
               }
             }
@@ -48169,6 +48242,17 @@
                 "directory_listed": {
                   "type": "boolean",
                   "description": "Listed in the tenant's directory for its users (`/me/directory`)."
+                },
+                "hoteling_pin_locked": {
+                  "type": "boolean",
+                  "description": "The hoteling PIN (`*88`) is locked after too many wrong PINs\n(`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8)."
+                },
+                "hoteling_pin_locked_until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When it opens again; none while locked: until someone unlocks it."
                 }
               }
             }
@@ -59575,6 +59659,17 @@
           "directory_listed": {
             "type": "boolean",
             "description": "Listed in the tenant's directory for its users (`/me/directory`)."
+          },
+          "hoteling_pin_locked": {
+            "type": "boolean",
+            "description": "The hoteling PIN (`*88`) is locked after too many wrong PINs\n(`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8)."
+          },
+          "hoteling_pin_locked_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it opens again; none while locked: until someone unlocks it."
           }
         }
       },
@@ -60104,6 +60199,8 @@
               "user.sign_in_failed",
               "hoteling.login",
               "hoteling.logout",
+              "hoteling.pin_locked",
+              "hoteling.pin_unlocked",
               "registration.registered",
               "registration.refreshed",
               "registration.unregistered",

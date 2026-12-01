@@ -25,6 +25,7 @@ import { users, locations, tenants } from '@/api/endpoints'
 import type { User, CreateUserRequest, UpdateUserRequest, Location } from '@/types'
 import { TenantField, useEffectiveTenantId, useIsPlatformAdmin, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
 import { CallingDialog } from '@/components/CallingDialog'
+import { formatDateTime } from '@/lib/utils'
 
 /** The display name a user has of their own: empty when it only reads as
  * their first and last name (#343), so editing the names moves it too. */
@@ -193,6 +194,11 @@ export function UsersPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
   })
 
+  const unlockPinMutation = useMutation({
+    mutationFn: users.unlockPin,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
+  })
+
   const restoreMutation = useMutation({
     mutationFn: users.restore,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
@@ -238,6 +244,16 @@ export function UsersPage() {
             <span className="text-xs text-muted-foreground">
               ({row.original.failed_login_attempts} attempts)
             </span>
+          )}
+          {row.original.hoteling_pin_locked && (
+            <Badge
+              variant="destructive"
+              title={row.original.hoteling_pin_locked_until
+                ? `Hoteling PIN locked until ${formatDateTime(row.original.hoteling_pin_locked_until)}`
+                : 'Hoteling PIN locked until someone unlocks it'}
+            >
+              PIN locked
+            </Badge>
           )}
           {row.original.account_status === 'deprovisioned' && row.original.deprovisioned_at && (
             <span className="text-xs text-muted-foreground">
@@ -325,6 +341,12 @@ export function UsersPage() {
                   <DropdownMenuItem onClick={() => unlockMutation.mutate(row.original.username)}>
                     <LockOpen className="mr-2 h-4 w-4" />
                     Unlock Account
+                  </DropdownMenuItem>
+                )}
+                {row.original.hoteling_pin_locked && (
+                  <DropdownMenuItem onClick={() => unlockPinMutation.mutate(row.original.username)}>
+                    <LockOpen className="mr-2 h-4 w-4" />
+                    Unlock Hoteling PIN
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />

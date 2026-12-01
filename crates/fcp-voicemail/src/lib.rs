@@ -759,7 +759,7 @@ impl VoicemailService {
                 .await?
                 .is_some_and(|l| l.failed_attempts > 0)
             {
-                self.storage.clear_pin_lock(&mailbox.id).await?;
+                self.storage.clear_pin_lock(&mailbox.id, None).await?;
             }
             let weak = policy.check(pin, Some(&mailbox.extension)).is_err();
             return Ok(PinCheck::Verified {
@@ -798,6 +798,55 @@ impl VoicemailService {
                 .max_failed_attempts
                 .saturating_sub(lock.failed_attempts),
         })
+    }
+
+    /// Whether `pin` would do as a mailbox's new PIN under the tenant's
+    /// policy: the rule it breaks, if it breaks one.
+    pub async fn check_new_pin(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+        mailbox_id: &str,
+        pin: &str,
+    ) -> Result<std::result::Result<(), fcp_core::voicemail_pin::PinRule>> {
+        let extension = self
+            .storage
+            .get_mailbox(mailbox_id)
+            .await?
+            .map(|m| m.extension);
+        let policy = self.storage.voicemail_pin_policy(tenant_id).await?;
+        Ok(policy.check(pin, extension.as_deref()))
+    }
+
+    /// The owner, at the phone, choosing a new PIN for a mailbox they have
+    /// opened (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.4): checked against the
+    /// tenant's policy, kept hashed, and any wrong PINs forgotten. The rule
+    /// it breaks, if it breaks one.
+    pub async fn change_pin(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+        mailbox_id: &str,
+        pin: &str,
+    ) -> Result<std::result::Result<(), fcp_core::voicemail_pin::PinRule>> {
+        let Some(mut mailbox) = self.storage.get_mailbox(mailbox_id).await? else {
+            anyhow::bail!("mailbox {mailbox_id} not found");
+        };
+        let policy = self.storage.voicemail_pin_policy(tenant_id).await?;
+        if let Err(rule) = policy.check(pin, Some(&mailbox.extension)) {
+            return Ok(Err(rule));
+        }
+        let typed = pin.to_string();
+        // bcrypt: off the async threads.
+        let hash = tokio::task::spawn_blocking(move || VoicemailMailbox::hashed_pin(&typed))
+            .await?
+            .map_err(|e| anyhow::anyhow!(e))?;
+        mailbox.pin = hash;
+        mailbox.updated_at = std::time::SystemTime::now();
+        self.storage.put_mailbox(mailbox).await?;
+        self.storage
+            .clear_pin_lock(mailbox_id, Some("owner at the phone"))
+            .await?;
+        info!(mailbox = %mailbox_id, "A mailbox's PIN was changed at the phone");
+        Ok(Ok(()))
     }
 
     /// The user a mailbox (by id or extension) belongs to.

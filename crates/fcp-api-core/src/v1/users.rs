@@ -84,6 +84,13 @@ pub struct UserResponse {
     pub media_preferences: fcp_core::MediaPreferences,
     /// Listed in the tenant's directory for its users (`/me/directory`).
     pub directory_listed: bool,
+    /// The hoteling PIN (`*88`) is locked after too many wrong PINs
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+    #[serde(default)]
+    pub hoteling_pin_locked: bool,
+    /// When it opens again; none while locked: until someone unlocks it.
+    #[serde(default)]
+    pub hoteling_pin_locked_until: Option<String>,
 }
 
 impl From<User> for UserResponse {
@@ -128,6 +135,8 @@ impl From<User> for UserResponse {
             deprovisioned_at: user.deprovisioned_at,
             media_preferences: user.media_preferences,
             directory_listed: user.directory_listed,
+            hoteling_pin_locked: false,
+            hoteling_pin_locked_until: None,
         }
     }
 }
@@ -341,7 +350,8 @@ pub async fn list_users(
         ..Default::default()
     };
     let users = storage.list_users_in_tenant(&tenant.0, &filter).await?;
-    let responses: Vec<UserResponse> = users.into_iter().map(UserResponse::from).collect();
+    let mut responses: Vec<UserResponse> = users.into_iter().map(UserResponse::from).collect();
+    crate::v1::voicemail_pin::with_user_locks(&state, &tenant.0, &mut responses).await?;
     Ok(Json(crate::page::paginate(
         responses,
         &page,
@@ -380,7 +390,10 @@ pub async fn get_user(
         .ok_or_else(|| ApiError::NotFound(format!("User '{}' not found", username)))
         .and_then(|user| ensure_user_in_tenant(user, &tenant.0, &username))?;
 
-    Ok(Json(UserResponse::from(user)))
+    let mut view = [UserResponse::from(user)];
+    crate::v1::voicemail_pin::with_user_locks(&state, &tenant.0, &mut view).await?;
+    let [view] = view;
+    Ok(Json(view))
 }
 
 /// A user by id (`docs/IDENTITY_AND_DEVICES.md` phase 1): what a token's
@@ -511,11 +524,16 @@ pub async fn create_user(
         ));
     }
 
-    // Hash PIN if provided
+    // A hoteling PIN, if given, under the tenant's PIN policy.
     let pin_hash = if let Some(ref pin) = req.pin {
         Some(
-            password::hash_pin(pin)
-                .map_err(|e| ApiError::BadRequest(format!("Invalid PIN: {}", e)))?,
+            crate::v1::voicemail_pin::checked_user_pin(
+                &state,
+                &tenant.0,
+                pin,
+                req.extension.as_deref(),
+            )
+            .await?,
         )
     } else {
         None
@@ -761,11 +779,20 @@ pub async fn update_user(
     if let Some(mobile_number) = req.mobile_number {
         user.mobile_number = cleared(mobile_number);
     }
+    // A new hoteling PIN, under the tenant's PIN policy, lifts its lock
+    // once kept.
+    let pin_changed = req.pin.is_some();
     if let Some(pin) = req.pin {
-        // Hash the PIN
-        let pin_hash = password::hash_pin(&pin)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid PIN: {}", e)))?;
-        user.pin = Some(pin_hash);
+        let extension = req.extension.clone().or_else(|| user.extension.clone());
+        user.pin = Some(
+            crate::v1::voicemail_pin::checked_user_pin(
+                &state,
+                &tenant.0,
+                &pin,
+                extension.as_deref().filter(|e| !e.is_empty()),
+            )
+            .await?,
+        );
     }
     if let Some(extension) = req.extension {
         // Empty clears it.
@@ -846,6 +873,9 @@ pub async fn update_user(
     // the world told.
     status_changed(&state, &before, &user).await;
     crate::greeting::user_renamed(&state, &before, &user);
+    if pin_changed {
+        crate::v1::voicemail_pin::user_lock_lifted(&state, &user, &identity.actor()).await;
+    }
 
     // Publish user updated event
     let _ = state

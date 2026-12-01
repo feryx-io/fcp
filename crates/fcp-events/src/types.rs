@@ -1268,6 +1268,34 @@ pub enum UserEvent {
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
+
+    /// A user's hoteling PIN locked after too many wrong PINs across calls
+    /// (`hoteling.pin_locked`, `docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+    HotelingPinLocked {
+        tenant_id: TenantId,
+        user_id: String,
+        username: String,
+        attempts: u32,
+        /// The phone the last wrong try came from.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_id: Option<String>,
+        /// When it opens again; none, until someone unlocks it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A user's hoteling PIN lock lifted early (`hoteling.pin_unlocked`):
+    /// by an administrator, or a new PIN.
+    HotelingPinUnlocked {
+        tenant_id: TenantId,
+        user_id: String,
+        /// Who lifted it.
+        by: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
 }
 
 /// Registration events.
@@ -2419,6 +2447,8 @@ impl PlatformEvent {
         "user.sign_in_failed",
         "hoteling.login",
         "hoteling.logout",
+        "hoteling.pin_locked",
+        "hoteling.pin_unlocked",
         "registration.registered",
         "registration.refreshed",
         "registration.unregistered",
@@ -2604,6 +2634,8 @@ impl PlatformEvent {
                 UserEvent::ContactChanged { .. } => "user.contact_changed",
                 UserEvent::HotelingLogin { .. } => "hoteling.login",
                 UserEvent::HotelingLogout { .. } => "hoteling.logout",
+                UserEvent::HotelingPinLocked { .. } => "hoteling.pin_locked",
+                UserEvent::HotelingPinUnlocked { .. } => "hoteling.pin_unlocked",
                 UserEvent::SignedIn { .. } => "user.signed_in",
                 UserEvent::SignInFailed { .. } => "user.sign_in_failed",
             },
@@ -2773,6 +2805,8 @@ impl PlatformEvent {
                 | UserEvent::ContactChanged { tenant_id, .. }
                 | UserEvent::HotelingLogin { tenant_id, .. }
                 | UserEvent::HotelingLogout { tenant_id, .. }
+                | UserEvent::HotelingPinLocked { tenant_id, .. }
+                | UserEvent::HotelingPinUnlocked { tenant_id, .. }
                 | UserEvent::SignedIn { tenant_id, .. } => Some(tenant_id),
                 UserEvent::SignInFailed { tenant_id, .. } => tenant_id.as_ref(),
             },
@@ -2991,6 +3025,8 @@ impl UserEvent {
             | UserEvent::ContactChanged { timestamp, .. }
             | UserEvent::HotelingLogin { timestamp, .. }
             | UserEvent::HotelingLogout { timestamp, .. }
+            | UserEvent::HotelingPinLocked { timestamp, .. }
+            | UserEvent::HotelingPinUnlocked { timestamp, .. }
             | UserEvent::SignedIn { timestamp, .. }
             | UserEvent::SignInFailed { timestamp, .. } => *timestamp,
         }

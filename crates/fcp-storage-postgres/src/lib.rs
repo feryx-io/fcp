@@ -52,6 +52,7 @@ mod line_label;
 pub mod login_session;
 mod offboarding;
 mod parking;
+mod pin_locks;
 mod presence_status;
 pub mod primary_health;
 pub mod prompt;
@@ -8069,14 +8070,8 @@ impl VoicemailStore for PostgresStorage {
     }
 
     async fn pin_lock(&self, mailbox_id: &str) -> Result<Option<fcp_core::voicemail_pin::PinLock>> {
-        let row = sqlx::query(
-            "SELECT failed_attempts, locked, locked_at, locked_until, last_caller
-               FROM voicemail_pin_locks WHERE mailbox_id = $1",
-        )
-        .bind(mailbox_id)
-        .fetch_optional(self.reads())
-        .await?;
-        Ok(row.map(|r| pin_lock_from_row(&r)))
+        self.pin_lock_of(pin_locks::PinOwner::Mailbox(mailbox_id))
+            .await
     }
 
     async fn record_pin_failure(
@@ -8087,81 +8082,63 @@ impl VoicemailStore for PostgresStorage {
         max_failed_attempts: u32,
         lockout_secs: u64,
     ) -> Result<fcp_core::voicemail_pin::PinLock> {
-        let mut tx = self.writes().begin().await?;
-        sqlx::query(
-            "INSERT INTO voicemail_pin_locks (mailbox_id, tenant_id) VALUES ($1, $2)
-             ON CONFLICT (mailbox_id) DO NOTHING",
+        self.pin_failure(
+            tenant,
+            pin_locks::PinOwner::Mailbox(mailbox_id),
+            caller,
+            max_failed_attempts,
+            lockout_secs,
         )
-        .bind(mailbox_id)
-        .bind(tenant.to_string())
-        .execute(&mut *tx)
-        .await?;
-        let row = sqlx::query(
-            "SELECT failed_attempts, locked, locked_at, locked_until, last_caller
-               FROM voicemail_pin_locks WHERE mailbox_id = $1 FOR UPDATE",
-        )
-        .bind(mailbox_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let mut lock = pin_lock_from_row(&row);
-        let now = SystemTime::now();
-        if lock.locked && !lock.is_locked(now) {
-            // The lock ran out: a clean count, as an account auto-unlocks.
-            lock = Default::default();
-        }
-        if !lock.locked {
-            lock.failed_attempts += 1;
-            if lock.failed_attempts >= max_failed_attempts.max(1) {
-                lock.locked = true;
-                lock.locked_at = Some(now);
-                lock.locked_until =
-                    (lockout_secs > 0).then(|| now + std::time::Duration::from_secs(lockout_secs));
-            }
-        }
-        lock.last_caller = caller.map(str::to_string).or(lock.last_caller);
-        sqlx::query(
-            "UPDATE voicemail_pin_locks SET failed_attempts = $2, locked = $3, locked_at = $4,
-                    locked_until = $5, last_failed_at = now(), last_caller = $6
-              WHERE mailbox_id = $1",
-        )
-        .bind(mailbox_id)
-        .bind(lock.failed_attempts.min(i32::MAX as u32) as i32)
-        .bind(lock.locked)
-        .bind(lock.locked_at.map(DateTime::<Utc>::from))
-        .bind(lock.locked_until.map(DateTime::<Utc>::from))
-        .bind(&lock.last_caller)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(lock)
+        .await
     }
 
-    async fn clear_pin_lock(&self, mailbox_id: &str) -> Result<bool> {
-        let was: Option<bool> = sqlx::query_scalar(
-            "DELETE FROM voicemail_pin_locks WHERE mailbox_id = $1
-             RETURNING locked AND (locked_until IS NULL OR locked_until > now())",
-        )
-        .bind(mailbox_id)
-        .fetch_optional(self.writes())
-        .await?;
-        Ok(was.unwrap_or(false))
+    async fn clear_pin_lock(&self, mailbox_id: &str, by: Option<&str>) -> Result<bool> {
+        self.clear_pin_lock_of(pin_locks::PinOwner::Mailbox(mailbox_id), by)
+            .await
     }
 
     async fn list_pin_locks(
         &self,
         tenant: &TenantId,
     ) -> Result<Vec<(String, fcp_core::voicemail_pin::PinLock)>> {
-        let rows = sqlx::query(
-            "SELECT mailbox_id, failed_attempts, locked, locked_at, locked_until, last_caller
-               FROM voicemail_pin_locks WHERE tenant_id = $1 ORDER BY mailbox_id",
+        self.list_pin_locks_of(tenant, false).await
+    }
+
+    async fn user_pin_lock(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<fcp_core::voicemail_pin::PinLock>> {
+        self.pin_lock_of(pin_locks::PinOwner::User(user_id)).await
+    }
+
+    async fn record_user_pin_failure(
+        &self,
+        tenant: &TenantId,
+        user_id: &str,
+        caller: Option<&str>,
+        max_failed_attempts: u32,
+        lockout_secs: u64,
+    ) -> Result<fcp_core::voicemail_pin::PinLock> {
+        self.pin_failure(
+            tenant,
+            pin_locks::PinOwner::User(user_id),
+            caller,
+            max_failed_attempts,
+            lockout_secs,
         )
-        .bind(tenant.to_string())
-        .fetch_all(self.reads())
-        .await?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<String, _>("mailbox_id"), pin_lock_from_row(r)))
-            .collect())
+        .await
+    }
+
+    async fn clear_user_pin_lock(&self, user_id: &str, by: Option<&str>) -> Result<bool> {
+        self.clear_pin_lock_of(pin_locks::PinOwner::User(user_id), by)
+            .await
+    }
+
+    async fn list_user_pin_locks(
+        &self,
+        tenant: &TenantId,
+    ) -> Result<Vec<(String, fcp_core::voicemail_pin::PinLock)>> {
+        self.list_pin_locks_of(tenant, true).await
     }
 
     async fn get_message(&self, id: &str) -> Result<Option<fcp_core::VoicemailMessage>> {
@@ -9231,23 +9208,6 @@ impl PortingStore for PostgresStorage {
 // Database-backed tests live in `tests/integration.rs`; they run whenever
 // `FCP_TEST_DATABASE_URL` points at a PostgreSQL superuser connection (CI
 // provides one) and skip otherwise.
-
-/// A `voicemail_pin_locks` row as a lock.
-fn pin_lock_from_row(row: &sqlx::postgres::PgRow) -> fcp_core::voicemail_pin::PinLock {
-    let at = |name: &str| {
-        row.try_get::<Option<DateTime<Utc>>, _>(name)
-            .ok()
-            .flatten()
-            .map(SystemTime::from)
-    };
-    fcp_core::voicemail_pin::PinLock {
-        failed_attempts: row.get::<i32, _>("failed_attempts").max(0) as u32,
-        locked: row.get("locked"),
-        locked_at: at("locked_at"),
-        locked_until: at("locked_until"),
-        last_caller: row.try_get("last_caller").ok().flatten(),
-    }
-}
 
 #[cfg(test)]
 mod replica_tests {

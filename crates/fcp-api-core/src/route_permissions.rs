@@ -443,6 +443,7 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(IdentityProviderManage),
     ),
     (PUT, "/users/:username", Needs(UserUpdate)),
+    (POST, "/users/:username/pin/unlock", Needs(UserUpdate)),
     (DELETE, "/users/:username", Needs(UserDelete)),
     (PUT, "/users/:username/password", Needs(UserSetPassword)),
     (POST, "/users/:username/unlock", Needs(UserUpdate)),

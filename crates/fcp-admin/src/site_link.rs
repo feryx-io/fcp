@@ -203,6 +203,11 @@ pub struct HeartbeatResponse {
     /// (`docs/SIGN_IN_SECURITY.md` S4); none where none are stored.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign_in_security: Option<fcp_core::sign_in_security::SignInSecurityDown>,
+    /// The platform's default voicemail and hoteling PIN policy, for the
+    /// site's tenants without their own (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+    /// §2.7); none where none is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voicemail_pin_policy: Option<fcp_core::voicemail_pin::VoicemailPinPolicy>,
 }
 
 /// One error shape for the link: a status and a sentence.
@@ -485,11 +490,26 @@ async fn heartbeat(
         },
         None => None,
     };
+    // The platform's default PIN policy (docs/VOICEMAIL_PIN_AND_EMAIL.md
+    // §2.7); a tenant's own travels with the tenant.
+    let voicemail_pin_policy =
+        match fcp_core::storage::VoicemailStore::platform_voicemail_pin_policy(
+            state.storage.as_ref(),
+        )
+        .await
+        {
+            Ok(policy) => policy,
+            Err(e) => {
+                warn!(error = %e, "Could not read the PIN policy for a site");
+                None
+            }
+        };
     Ok(Json(HeartbeatResponse {
         ok: true,
         heartbeat_interval_secs: state.config.heartbeat_interval_secs,
         protocol: LINK_PROTOCOL,
         sign_in_security,
+        voicemail_pin_policy,
     }))
 }
 
@@ -813,6 +833,24 @@ async fn records(
                     Some(store) if row.tenant_id == site.tenant_id => {
                         store
                             .put_site_speech_usage(&site.id.to_string(), std::slice::from_ref(&row))
+                            .await?;
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            // A lockout at the site (docs/VOICEMAIL_PIN_AND_EMAIL.md
+            // §2.7): kept under the site's id and its own row id, brought
+            // up to date when it comes again lifted.
+            "sign_in_lockouts" => {
+                let row: fcp_core::sign_in_security::RecordedLockout =
+                    serde_json::from_value(put.object)
+                        .map_err(|e| bad_row(&put.table, &put.id, e))?;
+                match storage.sign_in_security_store() {
+                    // Only the site's own tenant's, or none named.
+                    Some(store) if row.record.tenant_id.is_none_or(|t| t == site.tenant_id) => {
+                        store
+                            .record_site_lockout(&site.id.to_string(), &row)
                             .await?;
                         true
                     }

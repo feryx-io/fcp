@@ -2453,7 +2453,15 @@ impl FlowCallHandler {
             },
             Err(_) => return false,
         };
-        for attempt in 1..=max_attempts.max(1) {
+        // Tries a call, at most the tenant's PIN policy's.
+        let policy = fcp_core::storage::VoicemailStore::voicemail_pin_policy(
+            storage.as_ref(),
+            &device.tenant_id,
+        )
+        .await
+        .unwrap_or_default();
+        let max_attempts = max_attempts.max(1).min(policy.attempts_per_call.max(1));
+        for attempt in 1..=max_attempts {
             let extension = self
                 .prompt_digits(
                     mm,
@@ -2472,8 +2480,8 @@ impl FlowCallHandler {
                     "Enter your pin, then pound.",
                 )
                 .await;
-            let user = if extension.is_empty() || pin.is_empty() {
-                None
+            let outcome = if extension.is_empty() || pin.is_empty() {
+                HotelingPin::Wrong
             } else {
                 hoteling_guest(
                     storage,
@@ -2481,11 +2489,55 @@ impl FlowCallHandler {
                     device.location_id.as_ref(),
                     &extension,
                     &pin,
+                    &device.id.to_string(),
                 )
                 .await
             };
-            match user {
-                Some(user) => match hoteling.login(&device, &user).await {
+            let locked = match &outcome {
+                HotelingPin::Locked => true,
+                HotelingPin::LockedNow { user, lock } => {
+                    warn!(
+                        call_id = %call_id,
+                        tenant_id = %device.tenant_id,
+                        user = %user.username,
+                        attempts = lock.failed_attempts,
+                        device_id,
+                        "A user's hoteling PIN was locked after too many wrong PINs"
+                    );
+                    if let Some(events) = &self.events {
+                        let event = PlatformEvent::User(fcp_events::UserEvent::HotelingPinLocked {
+                            tenant_id: device.tenant_id,
+                            user_id: user.id.to_string(),
+                            username: user.username.clone(),
+                            attempts: lock.failed_attempts,
+                            device_id: Some(device.id.to_string()),
+                            until: lock
+                                .locked_until
+                                .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()),
+                            timestamp: std::time::SystemTime::now(),
+                        });
+                        if let Err(e) = events.publish(event).await {
+                            error!(error = %e, "Failed to publish hoteling.pin_locked");
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if locked {
+                info!(call_id = %call_id, extension = %extension, "Hoteling login: the PIN is locked");
+                self.say(
+                    mm,
+                    &media_call_id,
+                    Some(&device.tenant_id),
+                    "hoteling_locked",
+                    "This login is locked after too many incorrect pins. Please contact your administrator.",
+                )
+                .await;
+                return false;
+            }
+            match outcome {
+                HotelingPin::Guest(user) => match hoteling.login(&device, &user).await {
                     Ok(_) => {
                         self.say(
                             mm,
@@ -2502,7 +2554,7 @@ impl FlowCallHandler {
                         return false;
                     }
                 },
-                None => {
+                _ => {
                     info!(call_id = %call_id, attempt, extension = %extension, "Hoteling login refused");
                     self.say(
                         mm,
@@ -2619,6 +2671,7 @@ impl FlowCallHandler {
         cid: &fcp_core::CallId,
         tenant: Option<&fcp_core::TenantId>,
         voicemail: &Arc<VoicemailService>,
+        tenant_id: &fcp_core::TenantId,
         mailbox_id: &str,
     ) {
         use fcp_core::{GreetingChoice, GreetingType};
@@ -2645,7 +2698,7 @@ impl FlowCallHandler {
                     "vm_mailbox_options",
                     "Mailbox options. Press 1 to record your greeting. Press 2 to hear \
                      your greeting. Press 3 to choose your greeting. Press 4 to record \
-                     your name. Press star for the main menu.",
+                     your name. Press 5 to change your pin. Press star for the main menu.",
                 )
                 .await;
             match digit.as_str() {
@@ -2740,10 +2793,91 @@ impl FlowCallHandler {
                     };
                     self.say(mm, cid, tenant, prompt, text).await;
                 }
+                "5" => {
+                    self.choose_pin(mm, cid, tenant, voicemail, tenant_id, mailbox_id)
+                        .await;
+                }
                 "*" => return,
                 _ => {}
             }
         }
+    }
+
+    /// The owner choosing a new PIN at the phone (`*98`'s option 5, or
+    /// required after a PIN that breaks the policy): typed, checked against
+    /// the tenant's policy with the reason said, typed again, kept. Whether
+    /// a new PIN was kept.
+    async fn choose_pin(
+        &self,
+        mm: &Arc<fcp_media::MediaManager>,
+        cid: &fcp_core::CallId,
+        tenant: Option<&fcp_core::TenantId>,
+        voicemail: &Arc<VoicemailService>,
+        tenant_id: &fcp_core::TenantId,
+        mailbox_id: &str,
+    ) -> bool {
+        for _ in 0..3 {
+            let pin = self
+                .prompt_digits(
+                    mm,
+                    cid,
+                    tenant,
+                    "vm_enter_new_pin",
+                    "Enter your new pin, followed by pound.",
+                )
+                .await;
+            if pin.is_empty() {
+                continue;
+            }
+            match voicemail.check_new_pin(tenant_id, mailbox_id, &pin).await {
+                Ok(Ok(())) => {}
+                Ok(Err(rule)) => {
+                    let (prompt, text) = rule.prompt();
+                    self.say(mm, cid, tenant, prompt, &text).await;
+                    continue;
+                }
+                Err(e) => {
+                    warn!(mailbox = %mailbox_id, error = %e, "The new PIN could not be checked");
+                    return false;
+                }
+            }
+            let again = self
+                .prompt_digits(
+                    mm,
+                    cid,
+                    tenant,
+                    "vm_confirm_new_pin",
+                    "Enter the new pin again, followed by pound.",
+                )
+                .await;
+            if again != pin {
+                self.say(mm, cid, tenant, "vm_pins_differ", "The pins did not match.")
+                    .await;
+                continue;
+            }
+            match voicemail.change_pin(tenant_id, mailbox_id, &pin).await {
+                Ok(Ok(())) => {
+                    self.say(
+                        mm,
+                        cid,
+                        tenant,
+                        "vm_pin_changed",
+                        "Your pin has been changed.",
+                    )
+                    .await;
+                    return true;
+                }
+                Ok(Err(rule)) => {
+                    let (prompt, text) = rule.prompt();
+                    self.say(mm, cid, tenant, prompt, &text).await;
+                }
+                Err(e) => {
+                    warn!(mailbox = %mailbox_id, error = %e, "The new PIN was not kept");
+                    return false;
+                }
+            }
+        }
+        false
     }
 
     /// Record a greeting, play it back and keep it on a 1, record again on
@@ -3111,6 +3245,9 @@ impl FlowCallHandler {
         }
         // The user whose PIN opened the mailbox: its owner.
         let mut opened_by: Option<String> = None;
+        // The PIN that opened it breaks the policy now: a new one is chosen
+        // before the messages (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.4).
+        let mut weak_pin = false;
         for attempt in 1..=max_pin_attempts {
             if locked {
                 break;
@@ -3142,8 +3279,9 @@ impl FlowCallHandler {
             {
                 Ok(fcp_voicemail::PinCheck::Verified {
                     mailbox_id: resolved_id,
-                    ..
+                    weak,
                 }) => {
+                    weak_pin = weak;
                     // A suspended user's mailbox is closed to its PIN too
                     // (docs/IDENTITY_AND_DEVICES.md phase 5).
                     if let (Some(storage), Ok(Some(owner))) = (
@@ -3252,6 +3390,48 @@ impl FlowCallHandler {
             return Box::pin(self.execute_next_node(call_id)).await;
         }
 
+        // A PIN set before the policy (or before it tightened) opens the
+        // mailbox once more, and is changed before anything else.
+        if weak_pin {
+            info!(call_id = %call_id, mailbox = %target_mailbox, "Voicemail access: the PIN breaks the policy and must be changed");
+            self.say(
+                &mm,
+                &media_call_id,
+                prompt_tenant.as_ref(),
+                "vm_pin_change_required",
+                "Your pin no longer meets your organization's rules. Choose a new pin to reach your messages.",
+            )
+            .await;
+            let changed = self
+                .choose_pin(
+                    &mm,
+                    &media_call_id,
+                    prompt_tenant.as_ref(),
+                    &voicemail_service,
+                    &tenant_id,
+                    &target_mailbox,
+                )
+                .await;
+            if !changed {
+                self.say(
+                    &mm,
+                    &media_call_id,
+                    prompt_tenant.as_ref(),
+                    "vm_pin_not_changed",
+                    "Your pin was not changed. Goodbye.",
+                )
+                .await;
+                let mut context_guard = context.write().await;
+                context_guard.set_variable(
+                    "voicemail_access_status".to_string(),
+                    "pin_change_required".to_string(),
+                );
+                context_guard.current_node = on_auth_failure.unwrap_or(next);
+                drop(context_guard);
+                return Box::pin(self.execute_next_node(call_id)).await;
+            }
+        }
+
         // 3. Main menu loop
         'main_menu: loop {
             // Get all messages
@@ -3290,6 +3470,7 @@ impl FlowCallHandler {
                         &media_call_id,
                         prompt_tenant.as_ref(),
                         &voicemail_service,
+                        &tenant_id,
                         &target_mailbox,
                     )
                     .await;
@@ -5619,8 +5800,27 @@ mod transport_of_tests {
     }
 }
 
+/// What an extension and PIN typed at a hoteling host came to.
+enum HotelingPin {
+    /// Right: the user they log in.
+    Guest(Box<fcp_core::User>),
+    /// No such user, no PIN, or a wrong one.
+    Wrong,
+    /// Wrong, and this one locked the user's PIN.
+    LockedNow {
+        user: Box<fcp_core::User>,
+        lock: fcp_core::voicemail_pin::PinLock,
+    },
+    /// Locked already: no PIN opens it until the lock runs out or is
+    /// lifted.
+    Locked,
+}
+
 /// The user an extension and PIN log in: the extension's user (or the
-/// username), enabled, with a PIN that matches.
+/// username), enabled, with a PIN that matches. A wrong PIN for a user is
+/// counted across calls under the tenant's PIN policy, as a mailbox's is
+/// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8); `device` is the host phone,
+/// kept with it.
 ///
 /// Numbering by location, the extension is read at the host device's
 /// location; a guest from another location dials their site code first
@@ -5631,19 +5831,61 @@ async fn hoteling_guest(
     at: Option<&fcp_core::LocationId>,
     extension: &str,
     pin: &str,
-) -> Option<fcp_core::User> {
-    use fcp_core::storage::CredentialStore;
-    let user_id = crate::numbering::user_at(storage, tenant_id, at, extension).await?;
-    let user = storage.get_user_by_id(&user_id).await.ok().flatten()?;
-    let hash = user.pin.clone().filter(|_| user.may_use_services())?;
+    device: &str,
+) -> HotelingPin {
+    use fcp_core::storage::{CredentialStore, VoicemailStore};
+    let Some(user_id) = crate::numbering::user_at(storage, tenant_id, at, extension).await else {
+        return HotelingPin::Wrong;
+    };
+    let Some(user) = storage.get_user_by_id(&user_id).await.ok().flatten() else {
+        return HotelingPin::Wrong;
+    };
+    let Some(hash) = user.pin.clone().filter(|_| user.may_use_services()) else {
+        return HotelingPin::Wrong;
+    };
+    let id = user.id.to_string();
+    let now = std::time::SystemTime::now();
+    let lock = storage.user_pin_lock(&id).await.ok().flatten();
+    if lock.as_ref().is_some_and(|l| l.is_locked(now)) {
+        return HotelingPin::Locked;
+    }
     // bcrypt: off the async workers.
-    let pin = pin.to_string();
+    let typed = pin.to_string();
     let matches = tokio::task::spawn_blocking(move || {
-        fcp_core::storage::password::verify_pin(&pin, &hash).unwrap_or(false)
+        fcp_core::storage::password::verify_pin(&typed, &hash).unwrap_or(false)
     })
     .await
     .unwrap_or(false);
-    matches.then_some(user)
+    if matches {
+        if lock.is_some_and(|l| l.failed_attempts > 0) {
+            let _ = storage.clear_user_pin_lock(&id, None).await;
+        }
+        return HotelingPin::Guest(Box::new(user));
+    }
+    let policy = storage
+        .voicemail_pin_policy(tenant_id)
+        .await
+        .unwrap_or_default();
+    match storage
+        .record_user_pin_failure(
+            tenant_id,
+            &id,
+            Some(device),
+            policy.max_failed_attempts,
+            policy.lockout_secs,
+        )
+        .await
+    {
+        Ok(lock) if lock.is_locked(now) => HotelingPin::LockedNow {
+            user: Box::new(user),
+            lock,
+        },
+        Ok(_) => HotelingPin::Wrong,
+        Err(e) => {
+            warn!(error = %e, "A wrong hoteling PIN was not counted");
+            HotelingPin::Wrong
+        }
+    }
 }
 
 #[cfg(test)]
