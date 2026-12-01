@@ -439,3 +439,91 @@ async fn a_sites_contacts_are_told_and_the_tenants_unless_it_says_not() {
 
     db.drop_db().await;
 }
+
+/// A notice goes out through the tenant's own relay in the database, else
+/// the platform's, else the file's (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
+#[tokio::test]
+async fn a_notice_goes_through_the_tenants_relay_else_the_platforms() {
+    use fcp_core::email_relay::{EmailRelay, EmailRelayStore, RelaySecurity};
+    use fcp_core::TenantStore;
+    let db = require_db!();
+    let (file_mail, platform_mail, tenant_mail) = (
+        SmtpSink::start().await,
+        SmtpSink::start().await,
+        SmtpSink::start().await,
+    );
+    let storage = Arc::new(
+        PostgresStorage::new(PostgresConfig::new(db.url()))
+            .await
+            .expect("connect"),
+    );
+    let tenant = fcp_core::Tenant::new("relayed".to_string());
+    let tenant_id = tenant.id;
+    storage.put_tenant(tenant).await.expect("tenant");
+    let store: Arc<dyn EmergencyStore> =
+        Arc::new(PostgresEmergencyStore::new(storage.pool().clone()));
+    let mut config = EmergencyConfig::defaults(tenant_id);
+    config.contacts = vec![NotifyContact::new(
+        ContactKind::Email,
+        "security@example.com",
+    )];
+    store.put_emergency_config(&config).await.expect("config");
+
+    let relay = |sink: &SmtpSink, from: &str| EmailRelay {
+        host: sink.host(),
+        port: sink.port(),
+        security: RelaySecurity::None,
+        username: None,
+        password: None,
+        from_address: from.to_string(),
+        from_name: None,
+        reply_to: None,
+    };
+    let relays = fcp_notify::relay::Relays::new(
+        Some(Arc::clone(&storage) as Arc<dyn EmailRelayStore>),
+        Some(relay(&file_mail, "file@example.com")),
+        SOON,
+    );
+    let notifier = EmergencyNotifier::new(Arc::clone(&store), RetryPolicy::default()).with_channel(
+        Arc::new(fcp_notify::email::EmailChannel::with_relays(relays)),
+    );
+    let call = || uuid::Uuid::new_v4().to_string();
+
+    // Nothing in the database: the file's.
+    notifier
+        .notify(notice(tenant_id, &call(), EmergencyKind::Test))
+        .await;
+    assert_eq!(file_mail.wait_for(1, SOON).await.len(), 1);
+
+    // The platform's, once it has one.
+    storage
+        .put_email_relay(None, &relay(&platform_mail, "platform@example.com"), None)
+        .await
+        .unwrap();
+    notifier
+        .notify(notice(tenant_id, &call(), EmergencyKind::Test))
+        .await;
+    assert_eq!(platform_mail.wait_for(1, SOON).await.len(), 1);
+
+    // The tenant's own, once it has one.
+    storage
+        .put_email_relay(
+            Some(&tenant_id),
+            &relay(&tenant_mail, "tenant@example.com"),
+            None,
+        )
+        .await
+        .unwrap();
+    notifier
+        .notify(notice(tenant_id, &call(), EmergencyKind::Test))
+        .await;
+    let got = tenant_mail.wait_for(1, SOON).await;
+    assert_eq!(got.len(), 1);
+    assert!(got[0]
+        .header("From")
+        .is_some_and(|f| f.contains("tenant@example.com")));
+    assert_eq!(file_mail.received().len(), 1);
+    assert_eq!(platform_mail.received().len(), 1);
+
+    db.drop_db().await;
+}

@@ -6,6 +6,7 @@ import type {
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   LockoutView, LockoutSummaryView, BlockedWebSource,
   VoicemailPinPolicy, PinPolicyView, PinCheckResponse,
+  RelayView, RelayInput, PlatformRelay, TenantRelay, RelayTestResult,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -566,6 +567,21 @@ export const queues = {
     apiClient.post<void>(`/queues/${encodeURIComponent(name)}/agents/${encodeURIComponent(agentId)}/pause`),
   resumeAgent: (name: string, agentId: string) =>
     apiClient.post<void>(`/queues/${encodeURIComponent(name)}/agents/${encodeURIComponent(agentId)}/resume`),
+}
+
+// Email relays (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5)
+export const email = {
+  platformRelay: () => apiClient.get<PlatformRelay>('/system/email/relay'),
+  putPlatformRelay: (body: RelayInput) => apiClient.put<RelayView>('/system/email/relay', body),
+  deletePlatformRelay: () => apiClient.delete<PlatformRelay>('/system/email/relay'),
+  testPlatformRelay: (to: string, relay?: RelayInput) =>
+    apiClient.post<RelayTestResult>('/system/email/relay/test', { to, relay: relay ?? null }),
+  relay: () => apiClient.get<TenantRelay>('/email/relay'),
+  putRelay: (body: RelayInput) => apiClient.put<TenantRelay>('/email/relay', body),
+  /** Back to the platform's relay. */
+  deleteRelay: () => apiClient.delete<TenantRelay>('/email/relay'),
+  testRelay: (to: string, relay?: RelayInput) =>
+    apiClient.post<RelayTestResult>('/email/relay/test', { to, relay: relay ?? null }),
 }
 
 // Voicemail (Phase 2)

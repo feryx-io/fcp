@@ -21,6 +21,7 @@ pub mod debug;
 pub mod device_captures;
 pub mod devices;
 pub mod dial_plan;
+pub mod email_relay;
 pub mod emergency;
 pub mod emergency_networks;
 pub mod encryption;
@@ -543,6 +544,24 @@ pub fn router() -> Router<ApiState> {
             post(voicemail_pin::unlock_mailbox),
         )
         .route("/voicemail/pin-check", post(voicemail_pin::pin_check))
+        // docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5.
+        .route(
+            "/system/email/relay",
+            get(email_relay::get_platform_relay)
+                .put(email_relay::put_platform_relay)
+                .delete(email_relay::delete_platform_relay),
+        )
+        .route(
+            "/system/email/relay/test",
+            post(email_relay::test_platform_relay),
+        )
+        .route(
+            "/email/relay",
+            get(email_relay::get_relay)
+                .put(email_relay::put_relay)
+                .delete(email_relay::delete_relay),
+        )
+        .route("/email/relay/test", post(email_relay::test_relay))
         .route(
             "/system/sign-in-security/history/export",
             get(sign_in_security::history_export),

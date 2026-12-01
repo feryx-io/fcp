@@ -35,8 +35,10 @@ enabled = true
 # site's contacts are told. A call contact is rung by the call manager,
 # which speaks the notice and, for a contact who may listen in, offers to
 # join them to the call. Its token is FCP_EVENTS_NOTIFY_CALL_TOKEN, the
-# call manager's FCP_CALL_MANAGER_API_TOKEN. Email and SMS need
-# [notifications.smtp] and [notifications.sms] with a provider's account.
+# call manager's FCP_CALL_MANAGER_API_TOKEN. Email goes out through the
+# relay set on the admin's System › Email (a tenant's own, else the
+# platform's); [notifications.smtp] here is used only where none is set.
+# SMS needs [notifications.sms] with a provider's account.
 [notifications]
 enabled = true
 

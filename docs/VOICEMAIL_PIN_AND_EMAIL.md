@@ -119,8 +119,9 @@ do. The same holds for a PIN set before a tenant tightened its policy.
   on their Settings.
 - **Who sends:** the events server, as today, now reading the relays from the
   database (the file's `[notifications.smtp]` still works where there is no
-  row, so nothing changes on upgrade). It hears `system.config_changed` for the
-  relay and rebuilds its sender without a restart.
+  row, so nothing changes on upgrade). It reads the relay at each message, so a
+  relay saved in the admin is used from the next message on without a restart
+  (no `system.config_changed` is needed).
 - Emergency notices use the same relay.
 
 ### 2.6 Voicemail by email
@@ -197,7 +198,18 @@ tries from the policy and playing `vm_locked`, `voicemail.pin_locked` and
 every PIN set through the policy with a new PIN lifting a lock, the Voicemail
 page's Locked badge, Unlock and PIN policy cards, and the user's page saying
 the mailbox is locked; proved by `a_mailbox_locks_after_wrong_pins_and_is_unlocked`
-and, over SIP, `wrong_pins_at_the_phone_lock_the_mailbox`.
+and, over SIP, `wrong_pins_at_the_phone_lock_the_mailbox`. E1 (v0.25.714):
+`fcp_core::email_relay` (`EmailRelay`, `RelaySecurity`, `EmailRelayStore` with
+`email_relay_for`: the tenant's own, else the platform's), `email_relays`
+(migration 176, the password sealed and re-encrypted with the other secrets),
+`fcp_notify::relay` (`Outgoing`, `send`, `Relays` read at each message with the
+file's `[notifications.smtp]` as the fallback) under the emergency notifier's
+email channel, the routes of §3 for both relays and their test emails (a
+password absent keeps the kept one, empty clears it; the test may try the form
+unsaved), and System › Email (`EmailPage.tsx`: the platform's relay for a
+platform administrator, the tenant's own for its administrators); proved by
+`email_relays_are_kept_and_tried`, `a_notice_goes_through_the_tenants_relay_else_the_platforms`
+and `e2e/email.spec.ts`.
 
 ## 5. Questions
 

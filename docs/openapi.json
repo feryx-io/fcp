@@ -18966,6 +18966,286 @@
         }
       }
     },
+    "/api/v1/system/email/relay": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /system/email/relay — the platform's relay.",
+        "operationId": "email_get_platform_relay",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformRelay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "email"
+        ],
+        "summary": "PUT /system/email/relay — keep the platform's relay.",
+        "operationId": "email_put_platform_relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "email"
+        ],
+        "summary": "DELETE /system/email/relay — forget the platform's relay (the events\nserver's file, if it names one, is used again).",
+        "operationId": "email_delete_platform_relay",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformRelay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/email/relay/test": {
+      "post": {
+        "tags": [
+          "email"
+        ],
+        "summary": "POST /system/email/relay/test — a test email through the platform's\nrelay, or the one given.",
+        "operationId": "email_test_platform_relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayTestResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/email/relay": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /email/relay — the tenant's own relay.",
+        "operationId": "email_get_relay",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantRelay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "email"
+        ],
+        "summary": "PUT /email/relay — keep the tenant's own relay.",
+        "operationId": "email_put_relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantRelay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "email"
+        ],
+        "summary": "DELETE /email/relay — back to the platform's relay.",
+        "operationId": "email_delete_relay",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantRelay"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/email/relay/test": {
+      "post": {
+        "tags": [
+          "email"
+        ],
+        "summary": "POST /email/relay/test — a test email through the tenant's relay (its\nown, else the platform's), or the one given.",
+        "operationId": "email_test_relay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RelayTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelayTestResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/sign-in-security/history/export": {
       "get": {
         "tags": [
@@ -48532,6 +48812,22 @@
           }
         }
       },
+      "PlatformRelay": {
+        "type": "object",
+        "description": "The platform's relay, if it has one.",
+        "properties": {
+          "relay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelayView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PlatformSpeech": {
         "type": "object",
         "description": "Which of the TTS server's providers tenants may choose.",
@@ -50511,6 +50807,165 @@
               "null"
             ],
             "description": "The node that took the registration (its `[service] node_id`);\nnull for one written before v0.25.644 that has not re-registered."
+          }
+        }
+      },
+      "RelayInput": {
+        "type": "object",
+        "description": "A relay to keep or try.",
+        "required": [
+          "host",
+          "from_address"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "$ref": "#/components/schemas/RelaySecurity"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent or null: keep the password there is; empty: no password."
+          },
+          "from_address": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RelaySecurity": {
+        "type": "string",
+        "description": "How the connection to the relay is protected.",
+        "enum": [
+          "starttls",
+          "tls",
+          "none"
+        ]
+      },
+      "RelayTestRequest": {
+        "type": "object",
+        "description": "Send a test email to `to`.",
+        "required": [
+          "to"
+        ],
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "relay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelayInput",
+                "description": "A relay to try instead of the one kept (the form before it is\nsaved); its password, when absent, is the kept one's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RelayTestResult": {
+        "type": "object",
+        "description": "What the test came to.",
+        "required": [
+          "sent"
+        ],
+        "properties": {
+          "sent": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The relay's or the connection's error, when it was not sent."
+          }
+        }
+      },
+      "RelayView": {
+        "type": "object",
+        "description": "A relay as the API shows it: everything but the password.",
+        "required": [
+          "host",
+          "port",
+          "security",
+          "has_password",
+          "from_address",
+          "updated_at"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "security": {
+            "$ref": "#/components/schemas/RelaySecurity"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "A password is kept (it is never returned)."
+          },
+          "from_address": {
+            "type": "string"
+          },
+          "from_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
           }
         }
       },
@@ -54512,6 +54967,30 @@
               "type": "string"
             },
             "description": "Where phones may fetch from (CIDRs); empty is anywhere."
+          }
+        }
+      },
+      "TenantRelay": {
+        "type": "object",
+        "description": "A tenant's own relay, and whether the platform's is there to fall back\non.",
+        "required": [
+          "platform_relay"
+        ],
+        "properties": {
+          "relay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RelayView",
+                "description": "The tenant's own relay; none sends through the platform's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "platform_relay": {
+            "type": "boolean",
+            "description": "The platform has a relay of its own in the database."
           }
         }
       },

@@ -2938,3 +2938,200 @@ async fn recognition_is_counted_capped_in_minutes_and_priced() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
     app.finish().await;
 }
+
+/// Email relays (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5, E1): the platform's
+/// and a tenant's own, the password kept but never returned, a test email
+/// through each, and a tenant administrator kept to its own.
+#[tokio::test]
+async fn email_relays_are_kept_and_tried() {
+    let app = require_app!();
+    let platform_mail = fcp_testkit::SmtpSink::start().await;
+    let tenant_mail = fcp_testkit::SmtpSink::start().await;
+
+    let none = app
+        .admin(Method::GET, "/api/v1/system/email/relay", None)
+        .await;
+    assert_eq!(none.status, StatusCode::OK, "{}", none.text);
+    assert!(none.json["relay"].is_null(), "{}", none.text);
+
+    // The sink offers no AUTH: the relays it stands for take none.
+    let relay = |sink: &fcp_testkit::SmtpSink, from: &str| {
+        json!({ "host": sink.host(), "port": sink.port(), "security": "none",
+                 "from_address": from, "from_name": "Phones",
+                 "reply_to": "help@example.com" })
+    };
+    let with_login = |sink: &fcp_testkit::SmtpSink| {
+        let mut r = relay(sink, "platform@example.com");
+        r["username"] = json!("mailer");
+        r["password"] = json!("s3cret-relay");
+        r
+    };
+    let bad = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/email/relay",
+            Some(json!({ "host": "smtp.example.com", "from_address": "nobody" })),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let put = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/email/relay",
+            Some(with_login(&platform_mail)),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    assert_eq!(put.json["has_password"], true, "{}", put.text);
+    assert!(!put.text.contains("s3cret-relay"), "{}", put.text);
+
+    // Saved again without a password: the kept one stays.
+    let mut again = with_login(&platform_mail);
+    again.as_object_mut().unwrap().remove("password");
+    let put = app
+        .admin(Method::PUT, "/api/v1/system/email/relay", Some(again))
+        .await;
+    assert_eq!(put.json["has_password"], true, "{}", put.text);
+    let read = app
+        .admin(Method::GET, "/api/v1/system/email/relay", None)
+        .await;
+    assert_eq!(read.json["relay"]["from_address"], "platform@example.com");
+    assert!(!read.text.contains("s3cret-relay"), "{}", read.text);
+    use fcp_core::email_relay::EmailRelayStore;
+    let kept = app.storage.get_email_relay(None).await.unwrap().unwrap();
+    assert_eq!(kept.relay.password.as_deref(), Some("s3cret-relay"));
+    // A password without a username is refused; an empty one clears it.
+    let mut orphan = relay(&platform_mail, "platform@example.com");
+    orphan["password"] = json!("x");
+    let bad = app
+        .admin(Method::PUT, "/api/v1/system/email/relay", Some(orphan))
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let mut cleared = relay(&platform_mail, "platform@example.com");
+    cleared["password"] = json!("");
+    let put = app
+        .admin(Method::PUT, "/api/v1/system/email/relay", Some(cleared))
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    assert_eq!(put.json["has_password"], false, "{}", put.text);
+
+    // The platform's test email.
+    let test = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/email/relay/test",
+            Some(json!({ "to": "ops@example.com" })),
+        )
+        .await;
+    assert_eq!(test.status, StatusCode::OK, "{}", test.text);
+    assert_eq!(test.json["sent"], true, "{}", test.text);
+    let got = platform_mail.wait_for(1, Duration::from_secs(10)).await;
+    assert_eq!(got.len(), 1);
+    assert!(got[0].subject().contains("Test email"), "{:?}", got[0]);
+
+    // The tenant has none of its own: it sends through the platform's.
+    let tenant = app.admin(Method::GET, "/api/v1/email/relay", None).await;
+    assert_eq!(tenant.status, StatusCode::OK, "{}", tenant.text);
+    assert!(tenant.json["relay"].is_null(), "{}", tenant.text);
+    assert_eq!(tenant.json["platform_relay"], true, "{}", tenant.text);
+    let test = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com" })),
+        )
+        .await;
+    assert_eq!(test.json["sent"], true, "{}", test.text);
+    assert_eq!(
+        platform_mail
+            .wait_for(2, Duration::from_secs(10))
+            .await
+            .len(),
+        2
+    );
+
+    // Its own, then, used for its mail; an unsaved form can be tried first.
+    let tried = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com",
+                          "relay": relay(&tenant_mail, "tenant@example.com") })),
+        )
+        .await;
+    assert_eq!(tried.json["sent"], true, "{}", tried.text);
+    assert_eq!(
+        tenant_mail.wait_for(1, Duration::from_secs(10)).await.len(),
+        1
+    );
+    let own = app
+        .admin(
+            Method::PUT,
+            "/api/v1/email/relay",
+            Some(relay(&tenant_mail, "tenant@example.com")),
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(own.json["relay"]["from_address"], "tenant@example.com");
+    let test = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com" })),
+        )
+        .await;
+    assert_eq!(test.json["sent"], true, "{}", test.text);
+    let got = tenant_mail.wait_for(2, Duration::from_secs(10)).await;
+    assert_eq!(got.len(), 2);
+    assert!(
+        got[1]
+            .header("From")
+            .is_some_and(|f| f.contains("tenant@example.com")),
+        "{:?}",
+        got[1]
+    );
+
+    // A relay that is not there: the test says why.
+    let dead = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com",
+                          "relay": { "host": "127.0.0.1", "port": 1, "security": "none",
+                                     "from_address": "x@example.com" } })),
+        )
+        .await;
+    assert_eq!(dead.status, StatusCode::OK, "{}", dead.text);
+    assert_eq!(dead.json["sent"], false, "{}", dead.text);
+    assert!(dead.json["error"].as_str().is_some(), "{}", dead.text);
+
+    // A tenant administrator keeps the tenant's and cannot reach the
+    // platform's.
+    app.create_user_with_role("mailta", "tenant_admin").await;
+    let ta = session(&app, "mailta").await;
+    let theirs = app
+        .send_as(&ta, Method::GET, "/api/v1/email/relay", None)
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.text);
+    let platform = app
+        .send_as(&ta, Method::GET, "/api/v1/system/email/relay", None)
+        .await;
+    assert_eq!(platform.status, StatusCode::FORBIDDEN, "{}", platform.text);
+
+    // Back to the platform's, and the platform's forgotten.
+    let back = app.admin(Method::DELETE, "/api/v1/email/relay", None).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text);
+    assert!(back.json["relay"].is_null(), "{}", back.text);
+    let gone = app
+        .admin(Method::DELETE, "/api/v1/system/email/relay", None)
+        .await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.text);
+    let test = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com" })),
+        )
+        .await;
+    assert_eq!(test.status, StatusCode::BAD_REQUEST, "{}", test.text);
+}

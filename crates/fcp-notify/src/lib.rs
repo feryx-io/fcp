@@ -12,6 +12,7 @@
 
 pub mod call;
 pub mod email;
+pub mod relay;
 pub mod sms;
 pub mod webhook;
 
