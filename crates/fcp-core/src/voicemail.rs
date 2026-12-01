@@ -360,6 +360,12 @@ pub struct VoicemailMailbox {
     /// Whether to enable message transcription
     pub transcription_enabled: bool,
 
+    /// Delete a message once it has been emailed, for people who want
+    /// voicemail only in their inbox (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+    /// §2.6). Off by default.
+    #[serde(default)]
+    pub delete_after_email: bool,
+
     /// Message retention period in days (None = keep forever)
     pub retention_days: Option<u32>,
 
@@ -413,6 +419,7 @@ impl VoicemailMailbox {
             attach_audio: false,
             include_transcription: false,
             transcription_enabled: false,
+            delete_after_email: false,
             retention_days: None,
             flow_id: None,
             greeting_choice: None,

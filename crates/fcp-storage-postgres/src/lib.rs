@@ -40,6 +40,7 @@ mod contact;
 mod deletion;
 mod device_capture;
 mod dial_plan;
+mod email_delivery;
 mod email_relay;
 pub mod emergency;
 pub mod encryption;
@@ -7637,6 +7638,7 @@ impl PostgresStorage {
         let attach_audio: bool = row.try_get("attach_audio")?;
         let include_transcription: bool = row.try_get("include_transcription")?;
         let transcription_enabled: bool = row.try_get("transcription_enabled")?;
+        let delete_after_email: bool = row.try_get("delete_after_email")?;
         let retention_days: Option<i32> = row.try_get("retention_days")?;
         let created_at: DateTime<Utc> = row.try_get("created_at")?;
         let updated_at: DateTime<Utc> = row.try_get("updated_at")?;
@@ -7687,6 +7689,7 @@ impl PostgresStorage {
             attach_audio,
             include_transcription,
             transcription_enabled,
+            delete_after_email,
             retention_days: retention_days.map(|d| d as u32),
             flow_id: row.try_get("flow_id").unwrap_or(None),
             greeting_choice: row
@@ -7761,7 +7764,7 @@ impl VoicemailStore for PostgresStorage {
         let row = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at
              FROM voicemail_mailboxes WHERE id = $1",
         )
@@ -7785,7 +7788,7 @@ impl VoicemailStore for PostgresStorage {
         let row = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at
              FROM voicemail_mailboxes WHERE line_binding_id = $1",
         )
@@ -7809,7 +7812,7 @@ impl VoicemailStore for PostgresStorage {
         let row = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at
              FROM voicemail_mailboxes WHERE user_id = $1",
         )
@@ -7834,7 +7837,7 @@ impl VoicemailStore for PostgresStorage {
         let row = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at
              FROM voicemail_mailboxes WHERE tenant_id = $1 AND extension = $2",
         )
@@ -7859,7 +7862,7 @@ impl VoicemailStore for PostgresStorage {
         let rows = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at
              FROM voicemail_mailboxes WHERE tenant_id = $1 ORDER BY extension",
         )
@@ -7889,8 +7892,9 @@ impl VoicemailStore for PostgresStorage {
              (id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
               max_message_duration, max_messages, email_notification, email_address,
               attach_audio, include_transcription, transcription_enabled,
-              retention_days, created_at, updated_at, flow_id, greeting_choice, greeting_name)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+              retention_days, created_at, updated_at, flow_id, greeting_choice, greeting_name,
+              delete_after_email)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
              ON CONFLICT (id) DO UPDATE SET
                  tenant_id = EXCLUDED.tenant_id,
                  user_id = EXCLUDED.user_id,
@@ -7909,6 +7913,7 @@ impl VoicemailStore for PostgresStorage {
                  flow_id = EXCLUDED.flow_id,
                  greeting_choice = EXCLUDED.greeting_choice,
                  greeting_name = EXCLUDED.greeting_name,
+                 delete_after_email = EXCLUDED.delete_after_email,
                  updated_at = EXCLUDED.updated_at",
         )
         .bind(&mailbox.id)
@@ -7931,6 +7936,7 @@ impl VoicemailStore for PostgresStorage {
         .bind(mailbox.flow_id.as_deref())
         .bind(mailbox.greeting_choice.map(|c| c.to_string()))
         .bind(mailbox.greeting_name.to_string())
+        .bind(mailbox.delete_after_email)
         .execute(&mut *tx)
         .await?;
 
@@ -8268,7 +8274,7 @@ impl VoicemailStore for PostgresStorage {
         let rows = sqlx::query(
             "SELECT id, tenant_id, user_id, line_binding_id, extension, pin, enabled,
                     max_message_duration, max_messages, email_notification, email_address,
-                    attach_audio, include_transcription, transcription_enabled,
+                    attach_audio, include_transcription, transcription_enabled, delete_after_email,
                     retention_days, flow_id, greeting_choice, greeting_name, created_at, updated_at, ship_seq
              FROM voicemail_mailboxes
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2",

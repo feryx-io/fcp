@@ -46,6 +46,7 @@ const editSchema = z.object({
   email_address: z.string().optional(),
   attach_audio: z.boolean().optional(),
   include_transcription: z.boolean().optional(),
+  delete_after_email: z.boolean().optional(),
   transcription_enabled: z.boolean().optional(),
   retention_days: z.union([z.coerce.number().min(1).max(365), z.null()]).optional(),
   flow_id: z.string().optional(),
@@ -441,6 +442,7 @@ export function VoicemailPage() {
       email_address: editItem.email_address || '',
       attach_audio: editItem.attach_audio,
       include_transcription: editItem.include_transcription,
+      delete_after_email: editItem.delete_after_email,
       transcription_enabled: editItem.transcription_enabled,
       retention_days: editItem.retention_days,
       flow_id: editItem.flow_id ?? '',
@@ -456,9 +458,11 @@ export function VoicemailPage() {
       max_message_duration: data.max_message_duration,
       max_messages: data.max_messages,
       email_notification: data.email_notification,
-      email_address: data.email_address || undefined,
+      // Empty: the owner's own address.
+      email_address: data.email_address?.trim() ?? '',
       attach_audio: data.attach_audio,
       include_transcription: data.include_transcription,
+      delete_after_email: data.delete_after_email,
       transcription_enabled: data.transcription_enabled,
       retention_days: data.retention_days,
       // Empty: the mailbox takes its calls itself.
@@ -645,9 +649,14 @@ export function VoicemailPage() {
               <Checkbox checked={editForm.watch('email_notification') ?? false} onChange={v => editForm.setValue('email_notification', v)} label="Email notification" />
               {editForm.watch('email_notification') && (
                 <div className="space-y-2 pl-6">
-                  <Input placeholder="user@example.com" {...editForm.register('email_address')} />
+                  <Input id="mailbox-email-address" aria-label="Email address" placeholder="The owner's address" {...editForm.register('email_address')} />
                   <Checkbox checked={editForm.watch('attach_audio') ?? false} onChange={v => editForm.setValue('attach_audio', v)} label="Attach audio file" />
                   <Checkbox checked={editForm.watch('include_transcription') ?? false} onChange={v => editForm.setValue('include_transcription', v)} label="Include transcription in email" />
+                  <Checkbox checked={editForm.watch('delete_after_email') ?? false} onChange={v => editForm.setValue('delete_after_email', v)} label="Delete the message once emailed" />
+                  <p className="text-xs text-muted-foreground">
+                    Sent through the email relay on System › Email. The transcription is waited for up to a minute.
+                    Deleting once emailed is for people who want voicemail only in their inbox.
+                  </p>
                 </div>
               )}
             </div>

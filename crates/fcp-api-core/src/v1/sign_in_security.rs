@@ -557,9 +557,9 @@ pub struct HistoryExportQuery {
 }
 
 /// Rows read per query while exporting.
-const EXPORT_PAGE: i64 = 1000;
+pub(crate) const EXPORT_PAGE: i64 = 1000;
 
-fn export_format(format: Option<&str>) -> Result<bool, ApiError> {
+pub(crate) fn export_format(format: Option<&str>) -> Result<bool, ApiError> {
     match format.unwrap_or("csv") {
         "csv" => Ok(false),
         "jsonl" => Ok(true),
@@ -578,7 +578,7 @@ fn csv_field(v: &str) -> String {
     }
 }
 
-fn csv_line(fields: &[String]) -> String {
+pub(crate) fn csv_line(fields: &[String]) -> String {
     let mut line = fields
         .iter()
         .map(|f| csv_field(f))
@@ -588,7 +588,7 @@ fn csv_line(fields: &[String]) -> String {
     line
 }
 
-fn export_response(name: &str, jsonl: bool, body: String) -> axum::response::Response {
+pub(crate) fn export_response(name: &str, jsonl: bool, body: String) -> axum::response::Response {
     use axum::http::header;
     use axum::response::IntoResponse;
     let (content_type, extension) = if jsonl {

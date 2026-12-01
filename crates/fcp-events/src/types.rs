@@ -1038,6 +1038,28 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// An email ran out of attempts (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+    /// §2.6): a voicemail's notification, after three retries over ten
+    /// minutes. Said once, by the events server that made the last attempt.
+    EmailFailed {
+        /// `None` for the platform's own mail.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tenant_id: Option<TenantId>,
+        /// The delivery, `email-<n>`.
+        delivery_id: String,
+        /// `voicemail` or `test`.
+        kind: String,
+        /// What it was about: the voicemail message's id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<String>,
+        to: String,
+        attempts: u32,
+        /// What the last attempt was told.
+        error: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// The set of releases the cluster's nodes run changed while there
     /// is, or was, more than one (`docs/BACKUP_AND_RESTORE.md` §5): the
     /// first node of an upgrade started, or the last old one stopped.
@@ -2382,6 +2404,7 @@ impl PlatformEvent {
         "system.sip_source_denied",
         "device.firmware_behind",
         "device.push_failed",
+        "email.failed",
         "user.created",
         "user.updated",
         "user.deleted",
@@ -2566,6 +2589,7 @@ impl PlatformEvent {
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
+                SystemEvent::EmailFailed { .. } => "email.failed",
             },
             PlatformEvent::User(e) => match e {
                 UserEvent::Created { .. } => "user.created",
@@ -2836,6 +2860,7 @@ impl PlatformEvent {
                 SystemEvent::ConfigChanged { tenant_id, .. }
                 | SystemEvent::DeviceFirmwareBehind { tenant_id, .. }
                 | SystemEvent::DevicePushFailed { tenant_id, .. } => Some(tenant_id),
+                SystemEvent::EmailFailed { tenant_id, .. } => tenant_id.as_ref(),
                 SystemEvent::Started { .. }
                 | SystemEvent::Stopping { .. }
                 | SystemEvent::HealthCheck { .. }
@@ -3136,7 +3161,8 @@ impl SystemEvent {
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
-            | SystemEvent::DevicePushFailed { timestamp, .. } => *timestamp,
+            | SystemEvent::DevicePushFailed { timestamp, .. }
+            | SystemEvent::EmailFailed { timestamp, .. } => *timestamp,
         }
     }
 }

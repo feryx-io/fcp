@@ -364,8 +364,9 @@ impl ComplianceStore for PostgresComplianceStore {
                 (tenant_id, ran_at, cdrs_deleted, sip_traces_deleted, flow_traces_deleted,
                  recordings_deleted, conference_recordings_deleted, audit_events_deleted,
                  errors, voicemail_messages_deleted, held, conference_chat_deleted,
-                 webinar_questions_deleted, webinar_registrants_deleted)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+                 webinar_questions_deleted, webinar_registrants_deleted,
+                 email_deliveries_deleted)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
         )
         .bind(report.tenant_id.to_string())
         .bind(to_datetime(report.ran_at))
@@ -381,6 +382,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(report.conference_chat_deleted as i64)
         .bind(report.webinar_questions_deleted as i64)
         .bind(report.webinar_registrants_deleted as i64)
+        .bind(report.email_deliveries_deleted as i64)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -717,7 +719,8 @@ impl ComplianceStore for PostgresComplianceStore {
             "SELECT ran_at, cdrs_deleted, sip_traces_deleted, flow_traces_deleted,
                     recordings_deleted, conference_recordings_deleted, audit_events_deleted,
                     errors, voicemail_messages_deleted, held, conference_chat_deleted,
-                    webinar_questions_deleted, webinar_registrants_deleted
+                    webinar_questions_deleted, webinar_registrants_deleted,
+                    email_deliveries_deleted
              FROM retention_runs WHERE tenant_id = $1
              ORDER BY ran_at DESC, id DESC LIMIT $2",
         )
@@ -744,6 +747,7 @@ impl ComplianceStore for PostgresComplianceStore {
                     conference_chat_deleted: n("conference_chat_deleted")?,
                     webinar_questions_deleted: n("webinar_questions_deleted")?,
                     webinar_registrants_deleted: n("webinar_registrants_deleted")?,
+                    email_deliveries_deleted: n("email_deliveries_deleted")?,
                     held: serde_json::from_value(row.try_get("held")?).unwrap_or_default(),
                     audit_events_deleted: n("audit_events_deleted")?,
                     errors: row.try_get("errors")?,

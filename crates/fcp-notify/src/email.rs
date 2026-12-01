@@ -84,6 +84,7 @@ impl NotificationChannel for EmailChannel {
                     subject: notice.subject(),
                     text: notice.text(),
                     html: None,
+                    attachments: Vec::new(),
                 },
             )
             .await

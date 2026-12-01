@@ -3135,3 +3135,221 @@ async fn email_relays_are_kept_and_tried() {
         .await;
     assert_eq!(test.status, StatusCode::BAD_REQUEST, "{}", test.text);
 }
+
+/// Voicemail by email's settings and record (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+/// §2.6, E2): a mailbox's address is checked and `delete_after_email` kept
+/// by the admin's and the owner's routes; the events server alone reads a
+/// message's audio from the internal route; every email sent is listed,
+/// filtered and exported, a tenant's for the tenant and all of them for the
+/// platform.
+#[tokio::test]
+async fn voicemail_email_settings_and_deliveries() {
+    let mut app = require_app!();
+    let mail = fcp_testkit::SmtpSink::start().await;
+    let (_, mailbox) = app.user_with_mailbox("mailbob", "+15185550177").await;
+    let path = format!("/api/v1/voicemail/mailboxes/{mailbox}");
+
+    let bad = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({ "email_address": "bob at example" })),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let put = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(
+                json!({ "email_notification": true, "email_address": " bob@example.com ",
+                          "delete_after_email": true }),
+            ),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.json["delete_after_email"], true, "{}", read.text);
+    assert_eq!(
+        read.json["email_address"], "bob@example.com",
+        "{}",
+        read.text
+    );
+
+    // The owner turns it off on their own page; an empty address clears it.
+    let bob = session(&app, "mailbob").await;
+    let mine = app
+        .send_as(
+            &bob,
+            Method::PUT,
+            "/api/v1/me/voicemail",
+            Some(json!({ "delete_after_email": false, "email_address": "" })),
+        )
+        .await;
+    assert_eq!(mine.status, StatusCode::OK, "{}", mine.text);
+    let mine = app
+        .send_as(&bob, Method::GET, "/api/v1/me/voicemail", None)
+        .await;
+    assert_eq!(mine.json["delete_after_email"], false, "{}", mine.text);
+    assert!(mine.json["email_address"].is_null(), "{}", mine.text);
+
+    // A message's audio, for the events server and nobody else.
+    let message = app.leave_message(&mailbox, "+15185550199").await;
+    let audio = format!("/internal/voicemail/messages/{}/audio", message.id);
+    let closed = app.admin(Method::GET, &audio, None).await;
+    assert_eq!(
+        closed.status,
+        StatusCode::NOT_FOUND,
+        "no events token here, no route: {}",
+        closed.text
+    );
+    app.state = app
+        .state
+        .clone()
+        .with_events_server_auth_token(Some("events-token-e2".into()));
+    app.router = create_router(app.state.clone(), &test_api_config());
+    let wrong = app.admin(Method::GET, &audio, None).await;
+    assert_eq!(
+        wrong.status,
+        StatusCode::UNAUTHORIZED,
+        "the admin's token is not it"
+    );
+    let right = app
+        .send(
+            Method::GET,
+            &audio,
+            &[(AUTH_HEADER, "Bearer events-token-e2")],
+            None,
+        )
+        .await;
+    assert_eq!(right.status, StatusCode::OK, "{}", right.text);
+    assert_eq!(right.bytes, std::fs::read(&message.recording_path).unwrap());
+    let missing = app
+        .send(
+            Method::GET,
+            "/internal/voicemail/messages/no-such/audio",
+            &[(AUTH_HEADER, "Bearer events-token-e2")],
+            None,
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    // Two test emails, one sent and one not: both kept.
+    let relay = json!({ "host": mail.host(), "port": mail.port(), "security": "none",
+                        "from_address": "platform@example.com" });
+    let put = app
+        .admin(Method::PUT, "/api/v1/system/email/relay", Some(relay))
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    let sent = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com" })),
+        )
+        .await;
+    assert_eq!(sent.json["sent"], true, "{}", sent.text);
+    let dead = app
+        .admin(
+            Method::POST,
+            "/api/v1/email/relay/test",
+            Some(json!({ "to": "ops@example.com",
+                          "relay": { "host": "127.0.0.1", "port": 1, "security": "none",
+                                     "from_address": "x@example.com" } })),
+        )
+        .await;
+    assert_eq!(dead.json["sent"], false, "{}", dead.text);
+
+    let list = app
+        .admin(Method::GET, "/api/v1/email/deliveries", None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+    assert_eq!(list.body["total"], 2, "{}", list.text);
+    assert_eq!(
+        list.json[0]["status"], "failed",
+        "newest first: {}",
+        list.text
+    );
+    assert_eq!(list.json[0]["kind"], "test");
+    assert!(list.json[0]["error"].as_str().is_some(), "{}", list.text);
+    assert_eq!(list.json[1]["status"], "sent");
+    assert!(list.json[1]["sent_at"].as_str().is_some(), "{}", list.text);
+    let failed = app
+        .admin(Method::GET, "/api/v1/email/deliveries?status=failed", None)
+        .await;
+    assert_eq!(failed.body["total"], 1, "{}", failed.text);
+    let paged = app
+        .admin(Method::GET, "/api/v1/email/deliveries?limit=1", None)
+        .await;
+    let cursor = paged.body["next_cursor"]
+        .as_str()
+        .expect("a next page")
+        .to_string();
+    let next = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/email/deliveries?limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(next.json[0]["status"], "sent", "{}", next.text);
+    assert!(next.body["next_cursor"].is_null(), "{}", next.text);
+    let bad = app
+        .admin(Method::GET, "/api/v1/email/deliveries?status=lost", None)
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let csv = app
+        .admin(Method::GET, "/api/v1/email/deliveries/export", None)
+        .await;
+    assert_eq!(csv.status, StatusCode::OK, "{}", csv.text);
+    assert!(csv.text.starts_with("id,tenant_id,kind,"), "{}", csv.text);
+    assert_eq!(csv.text.lines().count(), 3, "{}", csv.text);
+
+    // The platform sees every tenant's, or its own alone.
+    let all = app
+        .admin(Method::GET, "/api/v1/system/email/deliveries", None)
+        .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.text);
+    assert_eq!(all.body["total"], 2, "{}", all.text);
+    let own = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/email/deliveries?tenant=platform",
+            None,
+        )
+        .await;
+    assert_eq!(own.body["total"], 0, "{}", own.text);
+    let jsonl = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/email/deliveries/export?format=jsonl",
+            None,
+        )
+        .await;
+    assert_eq!(jsonl.text.lines().count(), 2, "{}", jsonl.text);
+
+    // A tenant administrator reads the tenant's, not the platform's.
+    app.create_user_with_role("mailta2", "tenant_admin").await;
+    let ta = session(&app, "mailta2").await;
+    let theirs = app
+        .send_as(&ta, Method::GET, "/api/v1/email/deliveries", None)
+        .await;
+    assert_eq!(theirs.status, StatusCode::OK, "{}", theirs.text);
+    let platform = app
+        .send_as(&ta, Method::GET, "/api/v1/system/email/deliveries", None)
+        .await;
+    assert_eq!(platform.status, StatusCode::FORBIDDEN, "{}", platform.text);
+
+    // Forgotten with the call records; nothing still being tried is.
+    use fcp_core::email_delivery::EmailDeliveryStore;
+    let tenant: fcp_core::TenantId = list.json[0]["tenant_id"].as_str().unwrap().parse().unwrap();
+    let gone = app
+        .storage
+        .delete_email_deliveries_before(
+            Some(&tenant),
+            std::time::SystemTime::now() + Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gone, 2);
+}

@@ -5951,6 +5951,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/email/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/email/deliveries — every email sent, newest first. */
+        get: operations["email_platform_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/email/deliveries/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/email/deliveries/export — every email the filters match,
+         *     newest first, as CSV or JSON Lines.
+         */
+        get: operations["email_platform_deliveries_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /email/deliveries — the tenant's emails, newest first. */
+        get: operations["email_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/deliveries/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /email/deliveries/export — the tenant's emails as CSV or JSON Lines. */
+        get: operations["email_deliveries_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/sign-in-security/history/export": {
         parameters: {
             query?: never;
@@ -10237,6 +10308,39 @@ export interface components {
             deleted_at: string;
         };
         /**
+         * @description What an email was for.
+         * @enum {string}
+         */
+        DeliveryKind: "voicemail" | "test";
+        /**
+         * @description Where an email is.
+         * @enum {string}
+         */
+        DeliveryStatus: "pending" | "retrying" | "sent" | "failed";
+        /** @description An email as the API shows it. */
+        DeliveryView: {
+            /** @description `email-<n>`. */
+            id: string;
+            /** @description `null` for the platform's own mail. */
+            tenant_id?: string | null;
+            kind: components["schemas"]["DeliveryKind"];
+            /** @description What it is about: the voicemail message's id. */
+            reference?: string | null;
+            to: string;
+            subject: string;
+            status: components["schemas"]["DeliveryStatus"];
+            /** Format: int32 */
+            attempts: number;
+            /** @description What the last attempt was told. */
+            error?: string | null;
+            /** @description Waiting for the message's transcription. */
+            awaiting_transcription: boolean;
+            created_at: string;
+            /** @description When it is tried next, while it is pending or retrying. */
+            next_attempt_at?: string | null;
+            sent_at?: string | null;
+        };
+        /**
          * @description What kind of destination a dialled number is.
          * @enum {string}
          */
@@ -11578,6 +11682,8 @@ export interface components {
             attach_audio: boolean;
             include_transcription: boolean;
             transcription_enabled: boolean;
+            /** @description A message is deleted once it has been emailed. */
+            delete_after_email: boolean;
             /** Format: int32 */
             retention_days?: number | null;
             /**
@@ -12546,6 +12652,38 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_DeliveryView: {
+            data: {
+                /** @description `email-<n>`. */
+                id: string;
+                /** @description `null` for the platform's own mail. */
+                tenant_id?: string | null;
+                kind: components["schemas"]["DeliveryKind"];
+                /** @description What it is about: the voicemail message's id. */
+                reference?: string | null;
+                to: string;
+                subject: string;
+                status: components["schemas"]["DeliveryStatus"];
+                /** Format: int32 */
+                attempts: number;
+                /** @description What the last attempt was told. */
+                error?: string | null;
+                /** @description Waiting for the message's transcription. */
+                awaiting_transcription: boolean;
+                created_at: string;
+                /** @description When it is tried next, while it is pending or retrying. */
+                next_attempt_at?: string | null;
+                sent_at?: string | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_DestinationView: {
             data: {
                 /** @description `bkd-<uuid>`. */
@@ -13422,6 +13560,8 @@ export interface components {
                 attach_audio: boolean;
                 include_transcription: boolean;
                 transcription_enabled: boolean;
+                /** @description A message is deleted once it has been emailed. */
+                delete_after_email: boolean;
                 /** Format: int32 */
                 retention_days?: number | null;
                 /**
@@ -14321,6 +14461,11 @@ export interface components {
                  * @description Webinar registrations.
                  */
                 webinar_registrants_deleted: number;
+                /**
+                 * Format: int64
+                 * @description Emails sent, kept as long as the call records.
+                 */
+                email_deliveries_deleted: number;
                 /** Format: int64 */
                 audit_events_deleted: number;
                 /** Format: int64 */
@@ -16461,6 +16606,11 @@ export interface components {
              * @description Webinar registrations.
              */
             webinar_registrants_deleted: number;
+            /**
+             * Format: int64
+             * @description Emails sent, kept as long as the call records.
+             */
+            email_deliveries_deleted: number;
             /** Format: int64 */
             audit_events_deleted: number;
             /** Format: int64 */
@@ -18513,6 +18663,8 @@ export interface components {
             attach_audio?: boolean | null;
             include_transcription?: boolean | null;
             transcription_enabled?: boolean | null;
+            /** @description Delete a message once it has been emailed. */
+            delete_after_email?: boolean | null;
             /**
              * Format: int32
              * @description Double Option: outer = field not provided, inner = null to clear.
@@ -18927,6 +19079,8 @@ export interface components {
             email_notification?: boolean | null;
             email_address?: string | null;
             attach_audio?: boolean | null;
+            /** @description Delete a message once it has been emailed. */
+            delete_after_email?: boolean | null;
             /** @description `standard`, `personalized` or `own`; empty returns to the default. */
             greeting_choice?: string | null;
             /** @description `full_name`, `display_name` or `recorded`. */
@@ -19275,7 +19429,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -19384,6 +19538,8 @@ export interface components {
             email_notification: boolean;
             email_address?: string | null;
             attach_audio: boolean;
+            /** @description A message is deleted once it has been emailed. */
+            delete_after_email: boolean;
             /** Format: int32 */
             retention_days?: number | null;
             /**
@@ -33437,6 +33593,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelayTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_platform_deliveries: {
+        parameters: {
+            query?: {
+                /** @description `pending`, `retrying`, `sent` or `failed`. */
+                status?: string;
+                /** @description `voicemail` or `test`. */
+                kind?: string;
+                /**
+                 * @description A platform administrator's: one tenant's id, or `platform` for the
+                 *     platform's own; every tenant's when absent.
+                 */
+                tenant?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DeliveryView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_platform_deliveries_export: {
+        parameters: {
+            query?: {
+                /** @description `pending`, `retrying`, `sent` or `failed`. */
+                status?: string;
+                /** @description `voicemail` or `test`. */
+                kind?: string;
+                /**
+                 * @description A platform administrator's: one tenant's id, or `platform` for the
+                 *     platform's own; every tenant's when absent.
+                 */
+                tenant?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deliveries as CSV or JSON Lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_deliveries: {
+        parameters: {
+            query?: {
+                /** @description `pending`, `retrying`, `sent` or `failed`. */
+                status?: string;
+                /** @description `voicemail` or `test`. */
+                kind?: string;
+                /**
+                 * @description A platform administrator's: one tenant's id, or `platform` for the
+                 *     platform's own; every tenant's when absent.
+                 */
+                tenant?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DeliveryView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_deliveries_export: {
+        parameters: {
+            query?: {
+                /** @description `pending`, `retrying`, `sent` or `failed`. */
+                status?: string;
+                /** @description `voicemail` or `test`. */
+                kind?: string;
+                /**
+                 * @description A platform administrator's: one tenant's id, or `platform` for the
+                 *     platform's own; every tenant's when absent.
+                 */
+                tenant?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deliveries as CSV or JSON Lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
             /** @description An error */

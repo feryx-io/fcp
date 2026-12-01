@@ -416,6 +416,12 @@ pub fn create_router_with(
                 "/backups/downloads/:id/:token",
                 axum::routing::get(v1::backups::serve_download),
             )
+            // A message's audio for the events server that emails it
+            // (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6), by its own token.
+            .route(
+                "/internal/voicemail/messages/:id/audio",
+                axum::routing::get(v1::self_service::internal_message_audio),
+            )
             // A brand's assets, public by hash (`docs/BRANDING.md` §6).
             .route(
                 "/brand/v1/assets/:sha256",

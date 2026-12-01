@@ -35,6 +35,7 @@ class RetentionRunResponse:
             conference_chat_deleted (int): Chat messages posted in rooms.
             webinar_questions_deleted (int): Questions asked in webinars.
             webinar_registrants_deleted (int): Webinar registrations.
+            email_deliveries_deleted (int): Emails sent, kept as long as the call records.
             audit_events_deleted (int):
             total_deleted (int):
             errors (list[str]):
@@ -51,6 +52,7 @@ class RetentionRunResponse:
     conference_chat_deleted: int
     webinar_questions_deleted: int
     webinar_registrants_deleted: int
+    email_deliveries_deleted: int
     audit_events_deleted: int
     total_deleted: int
     errors: list[str]
@@ -83,6 +85,8 @@ class RetentionRunResponse:
 
         webinar_registrants_deleted = self.webinar_registrants_deleted
 
+        email_deliveries_deleted = self.email_deliveries_deleted
+
         audit_events_deleted = self.audit_events_deleted
 
         total_deleted = self.total_deleted
@@ -106,6 +110,7 @@ class RetentionRunResponse:
             "conference_chat_deleted": conference_chat_deleted,
             "webinar_questions_deleted": webinar_questions_deleted,
             "webinar_registrants_deleted": webinar_registrants_deleted,
+            "email_deliveries_deleted": email_deliveries_deleted,
             "audit_events_deleted": audit_events_deleted,
             "total_deleted": total_deleted,
             "errors": errors,
@@ -143,6 +148,8 @@ class RetentionRunResponse:
 
         webinar_registrants_deleted = d.pop("webinar_registrants_deleted")
 
+        email_deliveries_deleted = d.pop("email_deliveries_deleted")
+
         audit_events_deleted = d.pop("audit_events_deleted")
 
         total_deleted = d.pop("total_deleted")
@@ -162,6 +169,7 @@ class RetentionRunResponse:
             conference_chat_deleted=conference_chat_deleted,
             webinar_questions_deleted=webinar_questions_deleted,
             webinar_registrants_deleted=webinar_registrants_deleted,
+            email_deliveries_deleted=email_deliveries_deleted,
             audit_events_deleted=audit_events_deleted,
             total_deleted=total_deleted,
             errors=errors,

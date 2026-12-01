@@ -124,6 +124,9 @@ from .declared_location_response import DeclaredLocationResponse
 from .delete_chat_request import DeleteChatRequest
 from .delete_config_response import DeleteConfigResponse
 from .deletion_response import DeletionResponse
+from .delivery_kind import DeliveryKind
+from .delivery_status import DeliveryStatus
+from .delivery_view import DeliveryView
 from .destination_class import DestinationClass
 from .destination_override import DestinationOverride
 from .destination_request import DestinationRequest
@@ -307,6 +310,8 @@ from .page_debug_call_info import PageDebugCallInfo
 from .page_debug_call_info_data_item import PageDebugCallInfoDataItem
 from .page_deletion_response import PageDeletionResponse
 from .page_deletion_response_data_item import PageDeletionResponseDataItem
+from .page_delivery_view import PageDeliveryView
+from .page_delivery_view_data_item import PageDeliveryViewDataItem
 from .page_destination_view import PageDestinationView
 from .page_destination_view_data_item import PageDestinationViewDataItem
 from .page_device_fetch_response import PageDeviceFetchResponse
@@ -907,6 +912,9 @@ __all__ = (
     "DeleteChatRequest",
     "DeleteConfigResponse",
     "DeletionResponse",
+    "DeliveryKind",
+    "DeliveryStatus",
+    "DeliveryView",
     "DestinationClass",
     "DestinationOverride",
     "DestinationRequest",
@@ -1090,6 +1098,8 @@ __all__ = (
     "PageDebugCallInfoDataItem",
     "PageDeletionResponse",
     "PageDeletionResponseDataItem",
+    "PageDeliveryView",
+    "PageDeliveryViewDataItem",
     "PageDestinationView",
     "PageDestinationViewDataItem",
     "PageDeviceFetchResponse",

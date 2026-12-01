@@ -34,6 +34,7 @@ class UpdateMailboxRequest:
             attach_audio (bool | None | Unset):
             include_transcription (bool | None | Unset):
             transcription_enabled (bool | None | Unset):
+            delete_after_email (bool | None | Unset): Delete a message once it has been emailed.
             retention_days (int | None | Unset): Double Option: outer = field not provided, inner = null to clear.
             flow_id (None | str | Unset): The flow that handles a call this mailbox would take; empty clears
                 it, so the mailbox takes it again.
@@ -51,6 +52,7 @@ class UpdateMailboxRequest:
     attach_audio: bool | None | Unset = UNSET
     include_transcription: bool | None | Unset = UNSET
     transcription_enabled: bool | None | Unset = UNSET
+    delete_after_email: bool | None | Unset = UNSET
     retention_days: int | None | Unset = UNSET
     flow_id: None | str | Unset = UNSET
     greeting_choice: None | str | Unset = UNSET
@@ -116,6 +118,12 @@ class UpdateMailboxRequest:
         else:
             transcription_enabled = self.transcription_enabled
 
+        delete_after_email: bool | None | Unset
+        if isinstance(self.delete_after_email, Unset):
+            delete_after_email = UNSET
+        else:
+            delete_after_email = self.delete_after_email
+
         retention_days: int | None | Unset
         if isinstance(self.retention_days, Unset):
             retention_days = UNSET
@@ -163,6 +171,8 @@ class UpdateMailboxRequest:
             field_dict["include_transcription"] = include_transcription
         if transcription_enabled is not UNSET:
             field_dict["transcription_enabled"] = transcription_enabled
+        if delete_after_email is not UNSET:
+            field_dict["delete_after_email"] = delete_after_email
         if retention_days is not UNSET:
             field_dict["retention_days"] = retention_days
         if flow_id is not UNSET:
@@ -269,6 +279,16 @@ class UpdateMailboxRequest:
         transcription_enabled = _parse_transcription_enabled(d.pop("transcription_enabled", UNSET))
 
 
+        def _parse_delete_after_email(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        delete_after_email = _parse_delete_after_email(d.pop("delete_after_email", UNSET))
+
+
         def _parse_retention_days(data: object) -> int | None | Unset:
             if data is None:
                 return data
@@ -319,6 +339,7 @@ class UpdateMailboxRequest:
             attach_audio=attach_audio,
             include_transcription=include_transcription,
             transcription_enabled=transcription_enabled,
+            delete_after_email=delete_after_email,
             retention_days=retention_days,
             flow_id=flow_id,
             greeting_choice=greeting_choice,

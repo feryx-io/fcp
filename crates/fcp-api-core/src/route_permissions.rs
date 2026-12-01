@@ -762,6 +762,10 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (PUT, "/email/relay", Needs(TenantUpdate)),
     (DELETE, "/email/relay", Needs(TenantUpdate)),
     (POST, "/email/relay/test", Needs(TenantUpdate)),
+    (GET, "/system/email/deliveries", Needs(SystemConfig)),
+    (GET, "/system/email/deliveries/export", Needs(SystemConfig)),
+    (GET, "/email/deliveries", Needs(TenantRead)),
+    (GET, "/email/deliveries/export", Needs(TenantRead)),
     (
         POST,
         "/voicemail/mailboxes/:id/unlock",

@@ -220,9 +220,39 @@ async fn test(
             relay.host, relay.port
         ),
         html: None,
+        attachments: Vec::new(),
     };
     let result = fcp_notify::relay::send(&relay, &outgoing, TEST_TIMEOUT).await;
     tracing::info!(host = %relay.host, to = %to, sent = result.is_ok(), by, "Test email");
+    // Kept with the other deliveries, so the list shows what was tried.
+    if let Some(deliveries) = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.email_delivery_store())
+    {
+        let new = fcp_core::email_delivery::NewDelivery {
+            tenant_id: tenant.copied(),
+            kind: fcp_core::email_delivery::DeliveryKind::Test,
+            reference: None,
+            to_address: to.clone(),
+            subject: outgoing.subject.clone(),
+            due_at: std::time::SystemTime::now(),
+            awaiting_transcription: false,
+        };
+        let (status, error) = match &result {
+            Ok(()) => (fcp_core::email_delivery::DeliveryStatus::Sent, None),
+            Err(e) => (
+                fcp_core::email_delivery::DeliveryStatus::Failed,
+                Some(format!("{e:#}")),
+            ),
+        };
+        if let Err(e) = deliveries
+            .record_email(&new, status, error.as_deref())
+            .await
+        {
+            tracing::warn!(error = %e, "Test email not recorded");
+        }
+    }
     Ok(match result {
         Ok(()) => RelayTestResult {
             sent: true,

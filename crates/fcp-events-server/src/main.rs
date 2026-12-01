@@ -526,6 +526,52 @@ async fn main() -> Result<()> {
     let mut event_bridge: Option<Arc<fcp_storage_redis::event_bus::EventBridge>> = None;
     // Where /ingest writes when the bus is Redis (set below).
     #[cfg(feature = "redis-events")]
+    // Voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6), wherever
+    // this server has its database. What it says goes on the stream once
+    // there is one, so the call managers hear a message deleted (the lamp)
+    // and the webhooks hear `email.failed`.
+    let mailer_events = Arc::new(StreamOrLocal::new(event_bus.clone()));
+    let mailer = match storage_result.as_ref() {
+        Some(storage) if config.voicemail_email.enabled => {
+            match build_mailer(
+                &config,
+                storage,
+                Arc::clone(&mailer_events) as Arc<dyn EventPublisher>,
+            )
+            .await
+            {
+                Ok(mailer) => {
+                    let mailer = Arc::new(mailer);
+                    if !stream_takes {
+                        fcp_notify::voicemail::spawn_event_consumer(
+                            event_bus.clone() as Arc<dyn EventSubscriber>,
+                            Arc::clone(&mailer),
+                        );
+                    }
+                    fcp_notify::voicemail::spawn_mailer(
+                        Arc::clone(&mailer),
+                        Duration::from_secs(config.voicemail_email.interval_secs.max(1)),
+                    );
+                    info!(
+                        audio_from_admin = config.voicemail_email.admin_url.is_some(),
+                        "Voicemail mailer started"
+                    );
+                    Some(mailer)
+                }
+                Err(e) => {
+                    error!(error = %e, "Voicemail mailer not started");
+                    None
+                }
+            }
+        }
+        _ => {
+            if config.voicemail_email.enabled {
+                info!("Voicemail is not emailed from this server: it has no database ([webhook] database_url)");
+            }
+            None
+        }
+    };
+
     let mut ingest_bus: Option<Arc<fcp_storage_redis::event_bus::RedisEventBus>> = None;
 
     // Start Redis stream consumer if configured
@@ -572,6 +618,7 @@ async fn main() -> Result<()> {
                         let takers = StreamTakers {
                             webhooks: webhook_dispatcher.clone(),
                             notifier: notifier.clone(),
+                            mailer: mailer.clone(),
                             claim_idle: Duration::from_secs(
                                 config.event_bus.claim_idle_secs.max(1),
                             ),
@@ -594,13 +641,15 @@ async fn main() -> Result<()> {
 
                     // What /ingest posts goes on the stream in this
                     // server's region, under the posting node's id.
-                    ingest_bus = Some(Arc::new(
+                    let stream = Arc::new(
                         fcp_storage_redis::event_bus::RedisEventBus::new(
                             redis_storage.clone(),
                             config.service.node_id.clone(),
                         )
                         .with_region(local_region.clone()),
-                    ));
+                    );
+                    mailer_events.set_stream(Arc::clone(&stream) as Arc<dyn EventPublisher>);
+                    ingest_bus = Some(stream);
 
                     // Cross-region fan-out: forward this region's events to
                     // every configured peer region.
@@ -1425,6 +1474,7 @@ fn process_event_for_state(
                 }
                 SystemEvent::DeviceFirmwareBehind { .. }
                 | SystemEvent::DevicePushFailed { .. }
+                | SystemEvent::EmailFailed { .. }
                 | SystemEvent::BackupCompleted { .. }
                 | SystemEvent::BackupFailed { .. }
                 | SystemEvent::BackupOverdue { .. }
@@ -1511,6 +1561,122 @@ fn process_event_for_state(
     }
 }
 
+/// Publishes on the Redis stream once it is there (every consumer hears it,
+/// this server's webhooks included), else on this server's own bus.
+struct StreamOrLocal {
+    stream: std::sync::OnceLock<Arc<dyn EventPublisher>>,
+    local: Arc<InMemoryEventBus>,
+}
+
+impl StreamOrLocal {
+    fn new(local: Arc<InMemoryEventBus>) -> Self {
+        Self {
+            stream: std::sync::OnceLock::new(),
+            local,
+        }
+    }
+
+    #[cfg_attr(not(feature = "redis-events"), allow(dead_code))]
+    fn set_stream(&self, stream: Arc<dyn EventPublisher>) {
+        let _ = self.stream.set(stream);
+    }
+}
+
+#[async_trait::async_trait]
+impl EventPublisher for StreamOrLocal {
+    async fn publish(&self, event: fcp_events::PlatformEvent) -> anyhow::Result<()> {
+        match self.stream.get() {
+            Some(stream) => stream.publish(event).await,
+            None => self.local.publish(event).await,
+        }
+    }
+}
+
+/// Where mail goes out: the tenant's relay, else the platform's, both kept
+/// in the database and read at each message; the file's
+/// `[notifications.smtp]` is the relay where the database has none
+/// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
+async fn build_relays(
+    config: &config::NotificationsConfig,
+    storage: &storage::StorageResult,
+) -> anyhow::Result<fcp_notify::relay::Relays> {
+    use fcp_core::encryption::EncryptionStore;
+    let password = match config
+        .smtp
+        .as_ref()
+        .and_then(|s| s.password.clone())
+        .filter(|v| !v.is_empty())
+    {
+        Some(value) if value.starts_with("enc:") => Some(
+            storage
+                .pg_storage
+                .open_secret(&value)
+                .await
+                .context("Failed to open a sealed notifications credential")?,
+        ),
+        other => other,
+    };
+    let (fallback, timeout) = match &config.smtp {
+        Some(smtp) => {
+            let settings = fcp_notify::email::SmtpSettings {
+                host: smtp.host.clone(),
+                port: smtp.port,
+                encryption: smtp.encryption.clone(),
+                username: smtp.username.clone(),
+                password,
+                from: smtp.from.clone(),
+                timeout: Duration::from_secs(smtp.timeout_secs.max(1)),
+            };
+            (Some(settings.relay()?), settings.timeout)
+        }
+        None => (None, Duration::from_secs(30)),
+    };
+    Ok(fcp_notify::relay::Relays::new(
+        Some(Arc::clone(&storage.pg_storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>),
+        fallback,
+        timeout,
+    ))
+}
+
+/// Voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6): the mailer
+/// queueing a message's email when it is recorded and sending what is due.
+async fn build_mailer(
+    config: &config::EventsConfig,
+    storage: &storage::StorageResult,
+    events: Arc<dyn EventPublisher>,
+) -> anyhow::Result<fcp_notify::voicemail::VoicemailMailer> {
+    let vm = &config.voicemail_email;
+    let audio = match vm
+        .admin_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        Some(url) => fcp_notify::voicemail::AudioSource::admin(url, config.auth.token.clone())?,
+        None => fcp_notify::voicemail::AudioSource::Local,
+    };
+    let pg = &storage.pg_storage;
+    let stores = fcp_notify::voicemail::MailerStores {
+        deliveries: Arc::clone(pg) as Arc<dyn fcp_core::email_delivery::EmailDeliveryStore>,
+        voicemail: Arc::clone(pg) as Arc<dyn fcp_core::storage::VoicemailStore>,
+        users: Arc::clone(pg) as Arc<dyn fcp_core::storage::CredentialStore>,
+        tenants: Arc::clone(pg) as Arc<dyn fcp_core::storage::TenantStore>,
+        brands: Some(Arc::clone(pg) as Arc<dyn fcp_core::branding::BrandStore>),
+    };
+    let settings = fcp_notify::voicemail::MailerSettings {
+        public_url: vm.public_url.clone().filter(|u| !u.trim().is_empty()),
+        transcription_wait: Duration::from_secs(vm.transcription_wait_secs),
+        ..Default::default()
+    };
+    Ok(fcp_notify::voicemail::VoicemailMailer::new(
+        build_relays(&config.notifications, storage).await?,
+        stores,
+        audio,
+        settings,
+    )
+    .with_events(events))
+}
+
 /// The notifier this deployment delivers with: the channels its
 /// configuration gives it, and the retry policy it was given
 /// (`docs/E911_BLOCK_2.md` §8.3). Credentials sealed with encryption at
@@ -1551,32 +1717,8 @@ async fn build_notifier(
     let mut notifier = fcp_notify::EmergencyNotifier::new(store, policy)
         .with_events(events as Arc<dyn EventPublisher>);
 
-    // Email goes out through the tenant's relay, else the platform's, both
-    // kept in the database and read at each message; the file's
-    // `[notifications.smtp]` is the relay where the database has none
-    // (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
-    let (fallback, timeout) = match &config.smtp {
-        Some(smtp) => {
-            let settings = fcp_notify::email::SmtpSettings {
-                host: smtp.host.clone(),
-                port: smtp.port,
-                encryption: smtp.encryption.clone(),
-                username: smtp.username.clone(),
-                password: open(smtp.password.clone()).await?,
-                from: smtp.from.clone(),
-                timeout: Duration::from_secs(smtp.timeout_secs.max(1)),
-            };
-            (Some(settings.relay()?), settings.timeout)
-        }
-        None => (None, Duration::from_secs(30)),
-    };
-    let relays = fcp_notify::relay::Relays::new(
-        Some(Arc::clone(&storage.pg_storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>),
-        fallback,
-        timeout,
-    );
     notifier = notifier.with_channel(Arc::new(fcp_notify::email::EmailChannel::with_relays(
-        relays,
+        build_relays(config, storage).await?,
     )));
     if let Some(sms) = &config.sms {
         let settings = fcp_notify::sms::SmsSettings {
@@ -1752,6 +1894,7 @@ async fn stale_cleanup_task(
 struct StreamTakers {
     webhooks: Option<Arc<WebhookDispatcher>>,
     notifier: Option<Arc<fcp_notify::EmergencyNotifier>>,
+    mailer: Option<Arc<fcp_notify::voicemail::VoicemailMailer>>,
     /// An entry delivered this long ago and not acknowledged belongs to
     /// a consumer that has gone (`[event_bus] claim_idle_secs`).
     claim_idle: Duration,
@@ -1869,9 +2012,10 @@ async fn redis_stream_consumer_task(
     }
 }
 
-/// Give each event to the webhooks and then the notifier; the ids of
-/// those both have. An event whose webhooks could not be logged is left
-/// unacknowledged, to be claimed and handed over again.
+/// Give each event to the webhooks, the voicemail mailer and then the
+/// notifier; the ids of those all have. An event whose webhooks could not
+/// be logged, or whose email could not be queued, is left unacknowledged,
+/// to be claimed and handed over again.
 #[cfg(feature = "redis-events")]
 async fn hand_over(
     consumer: &fcp_storage_redis::event_bus::RedisStreamConsumer,
@@ -1885,6 +2029,13 @@ async fn hand_over(
             let key = format!("{}/{id}", consumer.stream_key());
             if let Err(e) = webhooks.take(&key, &event).await {
                 warn!(error = %e, entry = %id, "Webhooks not logged for an event; it will be handed over again");
+                continue;
+            }
+        }
+        // Queued by message, so an event handed over again queues nothing.
+        if let Some(mailer) = &takers.mailer {
+            if let Err(e) = mailer.on_event(&event).await {
+                warn!(error = %e, entry = %id, "Voicemail email not queued; the event will be handed over again");
                 continue;
             }
         }

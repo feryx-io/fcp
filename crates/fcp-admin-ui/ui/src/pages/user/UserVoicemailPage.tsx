@@ -736,6 +736,7 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
   const [emailNotification, setEmailNotification] = useState(mailbox.email_notification)
   const [emailAddress, setEmailAddress] = useState(mailbox.email_address || '')
   const [attachAudio, setAttachAudio] = useState(mailbox.attach_audio)
+  const [deleteAfterEmail, setDeleteAfterEmail] = useState(mailbox.delete_after_email)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
@@ -748,8 +749,10 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
       const updated = await me.updateMailbox({
         pin: pin || undefined,
         email_notification: emailNotification,
-        email_address: emailAddress || undefined,
+        // Empty: your account's address.
+        email_address: emailAddress.trim(),
         attach_audio: attachAudio,
+        delete_after_email: deleteAfterEmail,
       })
       onUpdate(updated)
       const unlocked = Boolean(pin) && mailbox.pin_locked && !updated.pin_locked
@@ -822,7 +825,8 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
                 type="email"
                 value={emailAddress}
                 onChange={(e) => setEmailAddress(e.target.value)}
-                placeholder="your@email.com"
+                placeholder="Your account's address"
+                aria-label="Email address"
               />
             )}
           </div>
@@ -834,6 +838,17 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
               <p className="text-xs text-muted-foreground">Include the voicemail recording as an email attachment.</p>
             </div>
             <Switch checked={attachAudio} onCheckedChange={setAttachAudio} />
+          </div>
+
+          {/* Delete once emailed */}
+          <div className="flex items-center justify-between">
+            <div>
+              <Label className="text-sm font-medium">Delete After Emailing</Label>
+              <p className="text-xs text-muted-foreground">
+                Remove a message from your mailbox once it has been emailed, for voicemail only in your inbox.
+              </p>
+            </div>
+            <Switch checked={deleteAfterEmail} onCheckedChange={setDeleteAfterEmail} aria-label="Delete after emailing" />
           </div>
 
           {/* Read-only info */}

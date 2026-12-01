@@ -1,7 +1,8 @@
-// System › Email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5, E1): a platform
-// administrator keeps the platform's relay, its password never shown, and
-// tries one that is not there; a tenant administrator sets the tenant's own
-// relay and goes back to the platform's. Both are removed at the end.
+// System › Email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5–2.6, E1–E2): a
+// platform administrator keeps the platform's relay, its password never
+// shown, tries one that is not there and sees the attempt in Sent mail; a
+// tenant administrator sets the tenant's own relay and goes back to the
+// platform's. Both are removed at the end.
 import { test, expect, admin, tenantAdmin, signIn, settled } from './fixtures'
 
 test.afterEach(async ({ troubles }) => {
@@ -35,6 +36,16 @@ test('a platform administrator keeps the platform relay', async ({ page, api }) 
   await page.locator('#platform-relay-test-to').fill('ops@example.com')
   await page.getByRole('button', { name: 'Send test email' }).first().click()
   await expect(page.getByRole('status').filter({ hasText: 'Not sent:' })).toBeVisible({ timeout: 30_000 })
+
+  // Kept in Sent mail, failed, with why; the failures alone when asked.
+  const sent = page.getByRole('table', { name: 'Sent mail' })
+  await expect(sent.getByRole('row').filter({ hasText: 'ops@example.com' }).first()).toContainText('Failed')
+  await page.getByRole('combobox', { name: 'Status' }).click()
+  await page.getByRole('option', { name: 'Failed' }).click()
+  await settled(page)
+  await expect(sent.getByRole('row').nth(1)).toContainText('Failed')
+  const listed = await (await api.get('/api/v1/system/email/deliveries?status=failed&kind=test')).json()
+  expect(listed.total).toBeGreaterThan(0)
 
   await page.getByRole('button', { name: 'Remove' }).click()
   await expect(page.getByText('Not set', { exact: true })).toBeVisible()
