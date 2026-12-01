@@ -2030,6 +2030,39 @@ async fn login_lockout_after_repeated_failures() {
     app.finish().await;
 }
 
+#[tokio::test]
+async fn an_unknown_username_locks_as_an_account_does() {
+    let app = require_app!();
+    app.create_user_with_role("real-locky", "end_user").await;
+    // A name made up for this run: the count is kept in the process.
+    let ghost = format!("ghost-{}", uuid::Uuid::new_v4().simple());
+
+    // Five failures for each answer the same, then each is locked with the
+    // same answer: nothing tells which name exists.
+    for attempt in 1..=5 {
+        for name in ["real-locky", ghost.as_str()] {
+            let res = app.login(name, "wrong").await;
+            assert_eq!(
+                res.status,
+                StatusCode::UNAUTHORIZED,
+                "{name} attempt {attempt}: {}",
+                res.text
+            );
+        }
+    }
+    let real = app.login("real-locky", PASSWORD).await;
+    let made_up = app.login(&ghost, PASSWORD).await;
+    assert_eq!(real.status, StatusCode::FORBIDDEN, "{}", real.text);
+    assert_eq!(made_up.status, StatusCode::FORBIDDEN, "{}", made_up.text);
+    assert_eq!(
+        real.json["error"], made_up.json["error"],
+        "{} / {}",
+        real.text, made_up.text
+    );
+
+    app.finish().await;
+}
+
 // ─── Database API tokens ─────────────────────────────────────────────────
 
 #[tokio::test]

@@ -70,6 +70,7 @@ pub mod system;
 pub mod tenants;
 pub mod totp;
 pub mod trunks;
+pub mod unknown_accounts;
 pub mod uploads;
 pub mod usage;
 pub mod user_devices;

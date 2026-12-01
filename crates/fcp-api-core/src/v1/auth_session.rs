@@ -941,6 +941,55 @@ pub(crate) fn publish(state: &ApiState, event: fcp_events::UserEvent) {
     });
 }
 
+/// A wrong password for a username that names no account: counted and
+/// locked as an account's would be (`unknown_accounts`), and answered the
+/// same way, so the answers do not tell which names exist.
+fn unknown_account_refused(
+    state: &ApiState,
+    headers: &HeaderMap,
+    username: &str,
+    tenant: Option<&fcp_core::TenantId>,
+) -> ApiError {
+    use crate::v1::unknown_accounts::{fail, Outcome};
+    let policy = state.policy();
+    let outcome = fail(
+        tenant,
+        username,
+        policy.max_failed_attempts,
+        Duration::from_secs(policy.lockout_duration_secs),
+        SystemTime::now(),
+    );
+    match outcome {
+        Outcome::Locked => refused(
+            state,
+            headers,
+            username,
+            None,
+            "locked",
+            ApiError::Forbidden("Account is locked. Try again later.".to_string()),
+        ),
+        Outcome::LockedNow | Outcome::Counted => {
+            if outcome == Outcome::LockedNow {
+                tracing::warn!(
+                    event = "unknown_account_locked",
+                    username = %username,
+                    attempts = policy.max_failed_attempts,
+                    lockout_secs = policy.lockout_duration_secs,
+                    "A username that names no account was locked after too many failed sign-ins"
+                );
+            }
+            refused(
+                state,
+                headers,
+                username,
+                None,
+                "bad_credentials",
+                ApiError::Unauthorized("Invalid username or password".to_string()),
+            )
+        }
+    }
+}
+
 /// A refused sign-in: published, and its error.
 fn refused(
     state: &ApiState,
@@ -1017,13 +1066,11 @@ async fn sign_in(
                     &req.password,
                     "$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5jtRKm5T6fHGC",
                 );
-                return Err(refused(
+                return Err(unknown_account_refused(
                     state,
                     headers,
                     &req.username,
-                    None,
-                    "bad_credentials",
-                    invalid(),
+                    requested_tenant.as_ref(),
                 ));
             }
         };
@@ -1435,8 +1482,11 @@ pub async fn change_expired_password(
                     &req.current_password,
                     "$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5jtRKm5T6fHGC",
                 );
-                return Err(ApiError::Unauthorized(
-                    "Invalid username or password".to_string(),
+                return Err(unknown_account_refused(
+                    &state,
+                    &headers,
+                    &req.username,
+                    requested_tenant.as_ref(),
                 ));
             }
         };

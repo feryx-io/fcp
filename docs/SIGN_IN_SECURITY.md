@@ -124,6 +124,14 @@ the admin's existing retention task.
 locked now, and the recent failed sign-ins from the audit's `user.sign_in_failed`
 rows (who, from where, why). Unlock is the existing route.
 
+A username that names no account is counted and locked the same way (v0.25.707):
+`web.max_failed_attempts` wrong tries lock it for `web.lockout_secs`, answered
+as a locked account is, so the answers never tell which names exist. Its count
+is kept in the admin's memory (`fcp_api_core::v1::unknown_accounts`), per
+tenant hint and lower-cased name, and is not listed among locked accounts. A
+new password, set by an administrator or by the user, starts the account's count
+again and lifts a lock (v0.25.706).
+
 **Sites.** A site's nodes block with the cloud's settings: the row is journaled
 and synced, so the site's admin writes the same Redis key on the site's own Redis.
 A site's blocks stay at the site. Its admin records them in the site's
