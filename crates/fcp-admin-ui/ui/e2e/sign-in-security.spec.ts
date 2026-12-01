@@ -46,6 +46,23 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   const rule = page.getByRole('row', { name: /203\.0\.113\.0\/24/ })
   await expect(rule).toContainText('allow')
   await expect(rule).toContainText('HQ NAT')
+  // Edited in place: a new note and an expiry, then the expiry cleared
+  // again (for ever) — the same rule each time.
+  await page.getByRole('button', { name: 'Edit the rule for 203.0.113.0/24' }).click()
+  await expect(page.getByLabel('Address or network')).toHaveValue('203.0.113.0/24')
+  await expect(page.getByLabel('Note')).toHaveValue('HQ NAT')
+  await page.getByLabel('Note').fill('HQ NAT, second line')
+  await page.getByLabel('Expires (empty: never)').fill('2031-01-02T03:04')
+  await page.getByRole('button', { name: 'Save rule' }).click()
+  await expect(rule).toContainText('HQ NAT, second line')
+  await expect(rule).not.toContainText('Never')
+  await page.getByRole('button', { name: 'Edit the rule for 203.0.113.0/24' }).click()
+  await page.getByLabel('Expires (empty: never)').fill('')
+  await page.getByRole('button', { name: 'Save rule' }).click()
+  await expect(rule).toContainText('Never')
+  await expect(page.getByRole('button', { name: 'Add rule' })).toBeVisible()
+  const listed = await (await api.get('/api/v1/system/sign-in-security/rules')).json()
+  expect(listed.data.filter((r: { network: string }) => r.network === '203.0.113.0/24')).toHaveLength(1)
   await page.getByRole('button', { name: 'Remove the rule for 203.0.113.0/24' }).click()
   await expect(rule).toBeHidden()
 

@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, ChevronLeft, ChevronRight, Download, History, LockOpen, Plus, ShieldAlert, ShieldPlus, Trash2 } from 'lucide-react'
+import { Ban, ChevronLeft, ChevronRight, Download, History, LockOpen, Pencil, Plus, ShieldAlert, ShieldPlus, Trash2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -21,8 +21,15 @@ import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { signInSecurity } from '@/api/endpoints'
-import type { LockoutKind, Page, SignInSecuritySettings, SipBlockView } from '@/types'
+import type { LockoutKind, Page, SignInSecuritySettings, SipBlockView, SourceRuleView } from '@/types'
 import { formatDateTime } from '@/lib/utils'
+
+/** An RFC 3339 time as a `datetime-local` input's value, in local time. */
+const localInput = (iso: string) => {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 /** What a block's row asks the rule form to fill in. */
 type RuleDraft = { network: string; action: 'allow' | 'deny'; note: string; seq: number }
@@ -224,21 +231,35 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
   const [note, setNote] = useState('')
   const [expires, setExpires] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // The rule the form is changing, else the form adds one.
+  const [editing, setEditing] = useState<string | null>(null)
+  const clear = () => { setEditing(null); setNetwork(''); setAction('allow'); setNote(''); setExpires(''); setError(null) }
+  // A rule's Edit: its values in the form; an expiry cleared is for ever.
+  const edit = (r: SourceRuleView) => {
+    setEditing(r.id); setNetwork(r.network); setAction(r.action); setNote(r.note ?? '')
+    setExpires(r.expires_at ? localInput(r.expires_at) : ''); setError(null)
+    networkInput.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    networkInput.current?.focus()
+  }
   // A block's "Create rule": its source in the form, ready to widen to a
   // network or change to allow before adding.
   useEffect(() => {
     if (!prefill) return
+    setEditing(null)
     setNetwork(prefill.network); setAction(prefill.action); setNote(prefill.note); setExpires(''); setError(null)
     networkInput.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     networkInput.current?.focus()
   }, [prefill])
   const done = () => queryClient.invalidateQueries({ queryKey: ['sign-in-security'] })
   const add = useMutation({
-    mutationFn: () => signInSecurity.createRule({
-      network, action, note: note || null,
-      expires_at: expires ? new Date(expires).toISOString() : null,
-    }),
-    onSuccess: () => { setNetwork(''); setNote(''); setExpires(''); setError(null); done() },
+    mutationFn: () => {
+      const body = {
+        network, action, note: note || null,
+        expires_at: expires ? new Date(expires).toISOString() : null,
+      }
+      return editing ? signInSecurity.updateRule(editing, body) : signInSecurity.createRule(body)
+    },
+    onSuccess: () => { clear(); done() },
     onError: (e) => setError((e as Error).message),
   })
   const remove = useMutation({ mutationFn: (id: string) => signInSecurity.removeRule(id), onSuccess: done })
@@ -272,12 +293,15 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
             <Input id="rule-note" value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="rule-expires">Expires (optional)</Label>
+            <Label htmlFor="rule-expires">Expires (empty: never)</Label>
             <Input id="rule-expires" type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
           </div>
-          <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1">
-            <Plus className="h-4 w-4" /> Add rule
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1">
+              {editing ? <><Pencil className="h-4 w-4" /> Save rule</> : <><Plus className="h-4 w-4" /> Add rule</>}
+            </Button>
+            {editing && <Button variant="outline" onClick={clear}>Cancel</Button>}
+          </div>
         </div>
         {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
         {(rules.data ?? []).length > 0 && (
@@ -304,8 +328,12 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
                     <TableCell>{r.note ?? ''}</TableCell>
                     <TableCell>{r.expires_at ? formatDateTime(r.expires_at) : 'Never'}</TableCell>
                     <TableCell>{r.created_by ?? ''}</TableCell>
-                    <TableCell>
-                      <Button size="icon" variant="ghost" aria-label={`Remove the rule for ${r.network}`} onClick={() => remove.mutate(r.id)}>
+                    <TableCell className="whitespace-nowrap">
+                      <Button size="icon" variant="ghost" aria-label={`Edit the rule for ${r.network}`} onClick={() => edit(r)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button size="icon" variant="ghost" aria-label={`Remove the rule for ${r.network}`}
+                        onClick={() => { if (editing === r.id) clear(); remove.mutate(r.id) }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </TableCell>

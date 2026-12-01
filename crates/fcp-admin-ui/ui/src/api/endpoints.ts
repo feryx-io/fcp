@@ -1707,6 +1707,8 @@ export const signInSecurity = {
     apiClient.delete<void>(`/system/sign-in-security/web-sources/${encodeURIComponent(source)}`),
   rules: () => apiClient.getAll<SourceRuleView>('/system/sign-in-security/rules'),
   createRule: (body: SourceRuleRequest) => apiClient.post<SourceRuleView>('/system/sign-in-security/rules', body),
+  updateRule: (id: string, body: SourceRuleRequest) =>
+    apiClient.put<SourceRuleView>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`, body),
   removeRule: (id: string) => apiClient.delete<void>(`/system/sign-in-security/rules/${encodeURIComponent(id)}`),
   lockedAccounts: () => apiClient.getAll<LockedAccount>('/system/sign-in-security/locked-accounts'),
   /** Unlock a locked account in its own tenant. */
