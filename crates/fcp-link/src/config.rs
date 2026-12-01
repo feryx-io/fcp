@@ -20,6 +20,56 @@ pub struct LinkFileConfig {
     pub health: HealthConfig,
     #[serde(default)]
     pub logging: LoggingConfig,
+    #[serde(default)]
+    pub voicemail_email: VoicemailEmailConfig,
+}
+
+/// Voicemail by email at the site (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7):
+/// the link sends the site's own, read from its event stream and database,
+/// through the relay the cloud gave it, whether or not the cloud is
+/// reachable. Needs `[site] redis_url` and `database_url`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoicemailEmailConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Where people reach the site's admin, for the email's link and logo.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// How long an email waits for the message's transcription.
+    #[serde(default = "default_transcription_wait_secs")]
+    pub transcription_wait_secs: u64,
+    /// How often due emails are sent.
+    #[serde(default = "default_mail_interval_secs")]
+    pub interval_secs: u64,
+    /// The directory the call managers write messages under, as they name
+    /// it (their `/app/data`)...
+    #[serde(default)]
+    pub files_from: Option<String>,
+    /// ...and where this link reads it. Both unset, a message's path is
+    /// read as it is.
+    #[serde(default)]
+    pub files_at: Option<String>,
+}
+
+fn default_transcription_wait_secs() -> u64 {
+    60
+}
+fn default_mail_interval_secs() -> u64 {
+    2
+}
+
+impl Default for VoicemailEmailConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            public_url: None,
+            transcription_wait_secs: default_transcription_wait_secs(),
+            interval_secs: default_mail_interval_secs(),
+            files_from: None,
+            files_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

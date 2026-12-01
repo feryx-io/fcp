@@ -18,6 +18,7 @@ mod events;
 mod firmware;
 mod link;
 mod logs;
+mod mail;
 mod requests;
 mod ship;
 mod sync;

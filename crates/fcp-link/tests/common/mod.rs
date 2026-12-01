@@ -196,6 +196,8 @@ pub struct CloudOptions<'a> {
     /// The cloud admin's Redis, where it keeps the services record
     /// (`docs/SERVICES.md`).
     pub cloud_redis_url: Option<String>,
+    /// The link's `[voicemail_email]` section, as TOML lines.
+    pub site_voicemail_email: Option<String>,
 }
 
 /// As [`cloud_with_site_at`], with everything a cloud may be started with.
@@ -338,6 +340,7 @@ heartbeat_interval_secs = 1
 request_timeout_secs = 3
 
 {site_section}
+{mail_section}
 [health]
 bind_address = "127.0.0.1:{link_health}"
 
@@ -347,6 +350,11 @@ format = "compact"
 "#,
         dir = toml_path(dir.path()),
         ca = toml_path(&ca.ca_path),
+        mail_section = opts
+            .site_voicemail_email
+            .as_deref()
+            .map(|m| format!("[voicemail_email]\n{m}\n"))
+            .unwrap_or_default(),
     );
     let link = Service::start_with(
         "fcp-link",

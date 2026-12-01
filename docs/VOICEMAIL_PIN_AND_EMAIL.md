@@ -167,7 +167,8 @@ do. The same holds for a PIN set before a tenant tightened its policy.
 The PIN policy and the relays are journaled and synced to sites like the
 tenant's other policies (the relay password re-sealed with the site's key,
 as identity providers' secrets are). A site's events server sends its own
-voicemail email through the relay it was given. Lockouts are counted where the
+voicemail email through the relay it was given. (As built, E3: a site runs no
+events server, so its link sends it — see the E3 note below.) Lockouts are counted where the
 call lands, and shipped up with the site's other lockouts.
 
 ### 2.8 Hoteling PINs

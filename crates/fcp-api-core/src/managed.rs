@@ -70,6 +70,10 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // lock and its unlock are the site's own.
     "voicemail/pin-policy",
     "system/voicemail/pin-policy",
+    // The email relays (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7): the cloud's;
+    // a test email is the site's own.
+    "email/relay",
+    "system/email/relay",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced
@@ -81,7 +85,11 @@ pub fn synced_resource(path: &str) -> Option<&'static str> {
         .copied()
         .find(|r| path == *r || path.starts_with(&format!("{r}/")))?;
     // Actions on a trunk or a queue's agents are the site's own.
-    if (resource == "trunks" || resource == "speech/accounts") && path.ends_with("/test") {
+    if matches!(
+        resource,
+        "trunks" | "speech/accounts" | "email/relay" | "system/email/relay"
+    ) && path.ends_with("/test")
+    {
         return None;
     }
     if resource == "system/sign-in-security" && path.starts_with("system/sign-in-security/blocked")
@@ -163,6 +171,9 @@ mod tests {
             Some("voicemail/pin-policy")
         );
         assert_eq!(synced_resource("users/alice/pin/unlock"), None);
+        assert_eq!(synced_resource("email/relay"), Some("email/relay"));
+        assert_eq!(synced_resource("system/email/relay/test"), None);
+        assert_eq!(synced_resource("email/deliveries"), None);
         assert_eq!(synced_resource("users/alice/unlock"), None);
         assert_eq!(synced_resource("voicemail/mailboxes/mb-1/unlock"), None);
         assert_eq!(

@@ -56,6 +56,10 @@ struct HeartbeatResponse {
     /// tenants without their own.
     #[serde(default)]
     voicemail_pin_policy: Option<fcp_core::voicemail_pin::VoicemailPinPolicy>,
+    /// The platform's email relay (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+    /// §2.7), kept for the site's tenants without their own.
+    #[serde(default)]
+    email_relay: Option<fcp_core::email_relay::PlatformRelayDown>,
 }
 
 /// What `/status` shows.
@@ -82,6 +86,10 @@ pub struct LinkStatus {
     /// database.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ship: Option<crate::ship::ShipStatus>,
+    /// The site's voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md`
+    /// §2.7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail::MailStatus>,
     /// The site's events forwarded; absent without a site Redis.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::events::EventsStatus>,
@@ -119,6 +127,10 @@ pub struct Link {
     events_redis: Option<fcp_storage_redis::RedisStorage>,
     ship: Mutex<Option<Arc<crate::ship::Shipper>>>,
     events: Mutex<Option<Arc<crate::events::EventForwarder>>>,
+    /// The site's Redis for the voicemail mailer, when `[voicemail_email]`
+    /// is on and the site has a database too.
+    mail_redis: Option<fcp_storage_redis::RedisStorage>,
+    mail: Mutex<Option<Arc<crate::mail::SiteMailer>>>,
     /// The site's Redis for its log lines, when `[site] forward_logs`.
     logs_redis: Option<fcp_storage_redis::RedisStorage>,
     logs: Mutex<Option<Arc<crate::logs::LogForwarder>>>,
@@ -159,6 +171,15 @@ impl Link {
                     .detached()
                     .await
                     .context("connecting to the site's Redis for its events")?,
+            ),
+            _ => None,
+        };
+        let mail_redis = match (&redis, config.voicemail_email.enabled) {
+            (Some(redis), true) if config.site.database_url.is_some() => Some(
+                redis
+                    .detached()
+                    .await
+                    .context("connecting to the site's Redis for its voicemail email")?,
             ),
             _ => None,
         };
@@ -205,6 +226,8 @@ impl Link {
             events_redis,
             ship: Mutex::new(None),
             events: Mutex::new(None),
+            mail_redis,
+            mail: Mutex::new(None),
             logs_redis,
             logs: Mutex::new(None),
             database: Mutex::new(None),
@@ -238,6 +261,12 @@ impl Link {
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
                 .map(|s| s.status()),
+            mail: self
+                .mail
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|m| m.status()),
             events: self
                 .events
                 .lock()
@@ -333,6 +362,25 @@ impl Link {
                     }
                     Err(e) => warn!(error = %e, "Events cannot be forwarded"),
                 }
+            }
+        }
+        // The site's voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md
+        // §2.7): sent here, whether or not the cloud is reachable.
+        if let (Some(redis), Some(stores)) = (&self.mail_redis, &self.stores) {
+            let mut slot = self.mail.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                let mailer = Arc::new(crate::mail::SiteMailer::new(
+                    &self.config.voicemail_email,
+                    Arc::clone(&stores.postgres),
+                    redis.clone(),
+                    &self.config.service.node_id,
+                    tenant,
+                ));
+                let run = Arc::clone(&mailer);
+                let interval =
+                    Duration::from_secs(self.config.voicemail_email.interval_secs.max(1));
+                tokio::spawn(async move { run.run(interval).await });
+                *slot = Some(mailer);
             }
         }
         // The site's warnings and errors, up to the cloud's Logs page
@@ -708,6 +756,37 @@ impl Link {
         }
     }
 
+    /// Keep the platform's email relay in the site's database when it
+    /// differs, or forget it when the cloud has none
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
+    async fn keep_email_relay(&self, down: &fcp_core::email_relay::PlatformRelayDown) {
+        let Some(store) = self
+            .stores
+            .as_ref()
+            .and_then(|s| s.storage.email_relay_store().cloned())
+        else {
+            return;
+        };
+        let held = match store.get_email_relay(None).await {
+            Ok(held) => held.map(|h| h.relay),
+            Err(e) => {
+                warn!(error = %e, "Could not read the site's email relay");
+                return;
+            }
+        };
+        if held == down.relay {
+            return;
+        }
+        let kept = match &down.relay {
+            Some(relay) => store.put_email_relay(None, relay, Some("cloud")).await,
+            None => store.delete_email_relay(None).await.map(|_| ()),
+        };
+        match kept {
+            Ok(()) => info!("The email relay taken from the cloud"),
+            Err(e) => warn!(error = %e, "Could not keep the cloud's email relay"),
+        }
+    }
+
     /// Keep the platform's default PIN policy in the site's database when
     /// it differs (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
     async fn keep_pin_policy(&self, policy: &fcp_core::voicemail_pin::VoicemailPinPolicy) {
@@ -933,6 +1012,9 @@ impl Link {
         }
         if let Some(policy) = &answer.voicemail_pin_policy {
             self.keep_pin_policy(policy).await;
+        }
+        if let Some(down) = &answer.email_relay {
+            self.keep_email_relay(down).await;
         }
         let interval = Duration::from_secs(answer.heartbeat_interval_secs.max(1));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());

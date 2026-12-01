@@ -1951,6 +1951,7 @@ async fn redis_stream_consumer_task(
 
                 for entry in entries {
                     let relayed = entry.envelope.relayed;
+                    let from_site = entry.envelope.origin_site.is_some();
                     let node_id = entry.envelope.node_id;
                     let event = entry.envelope.event;
                     // Process event for state tracking, under the node
@@ -1971,7 +1972,7 @@ async fn redis_stream_consumer_task(
                         ack_now.push(entry.id);
                     } else {
                         let _ = event_bus.publish(event.clone()).await;
-                        handed.push((entry.id, event));
+                        handed.push((entry.id, event, from_site));
                     }
                 }
 
@@ -2020,11 +2021,11 @@ async fn redis_stream_consumer_task(
 async fn hand_over(
     consumer: &fcp_storage_redis::event_bus::RedisStreamConsumer,
     takers: &StreamTakers,
-    handed: Vec<(String, fcp_events::PlatformEvent)>,
+    handed: Vec<(String, fcp_events::PlatformEvent, bool)>,
 ) -> Vec<String> {
     let mut done = Vec::with_capacity(handed.len());
     let mut kept = Vec::with_capacity(handed.len());
-    for (id, event) in handed {
+    for (id, event, from_site) in handed {
         if let Some(webhooks) = &takers.webhooks {
             let key = format!("{}/{id}", consumer.stream_key());
             if let Err(e) = webhooks.take(&key, &event).await {
@@ -2033,7 +2034,9 @@ async fn hand_over(
             }
         }
         // Queued by message, so an event handed over again queues nothing.
-        if let Some(mailer) = &takers.mailer {
+        // A site's voicemail is emailed at the site, where its message and
+        // audio are (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
+        if let Some(mailer) = takers.mailer.as_ref().filter(|_| !from_site) {
             if let Err(e) = mailer.on_event(&event).await {
                 warn!(error = %e, entry = %id, "Voicemail email not queued; the event will be handed over again");
                 continue;
