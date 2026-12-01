@@ -357,6 +357,11 @@ async fn a_mailbox_locks_after_wrong_pins_and_is_unlocked() {
         )
         .await;
     assert_eq!(platform.status, StatusCode::OK, "{}", platform.text);
+    let read = app
+        .admin(Method::GET, "/api/v1/system/voicemail/pin-policy", None)
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["max_failed_attempts"], 4, "{}", read.text);
     let got = app
         .admin(Method::GET, "/api/v1/voicemail/pin-policy", None)
         .await;
