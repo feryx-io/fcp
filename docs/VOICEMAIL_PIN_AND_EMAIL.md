@@ -1,0 +1,211 @@
+# Voicemail PINs and email (D8 findings 83, 83a, 84)
+
+Designed 2026-12-01. Two gaps found on D8 that share one page of settings and
+one sender:
+
+- **A voicemail PIN can be guessed forever.** A caller gets three tries per call
+  and is hung up on, then calls again. Nothing counts across calls, nothing
+  locks, nobody can see or lift a lock, and the only rule on a PIN is "4 to 8
+  digits", so `1234` and `0000` are accepted.
+- **Voicemail never reaches anyone's inbox.** A mailbox stores
+  `email_notification`, `email_address`, `attach_audio` and
+  `include_transcription`, and the API and the user's page let them be set, but
+  nothing reads them. The one SMTP relay FCP has is `[notifications.smtp]` in
+  the events server's TOML file, used only for emergency notices.
+
+## 1. What there is
+
+**PIN checks.** One path, whatever the entry point:
+
+- `VoicemailService::verify_pin` (`crates/fcp-voicemail/src/lib.rs`) finds the
+  mailbox by id or extension and answers it or nothing (missing, disabled,
+  wrong PIN alike).
+- The flow node `VoicemailAccess { max_pin_attempts (3), on_auth_failure }`
+  (`fcp-flow/src/schema.rs`) is run by `handle_voicemail_access`
+  (`fcp-sip/src/flow_handler.rs`): digits to `#`, 10 s, a wrong PIN plays
+  `vm_incorrect_pin`, the last plays `vm_auth_failed` and takes
+  `on_auth_failure` (hang up).
+- `*98` (`fcp-sip/src/handler.rs`) and the standalone voicemail server
+  (`build_voicemail_access_flow`) both build that flow inline. So does any
+  tenant flow with the node.
+- The count is a local of the loop: nothing persists.
+
+**PINs as kept.** `VoicemailMailbox.pin` is a bcrypt hash
+(`hashed_pin` → `storage::password::hash_pin` → `validate_pin`: digits only,
+4–8, constants). A user's own `User.pin` (hoteling's `*88`) is hashed the same
+way. Set by `POST`/`PUT /voicemail/mailboxes`, `PUT /me/voicemail`, and the
+user routes; none check strength.
+
+**Email.** `fcp-notify`'s `EmailChannel` (lettre 0.11, `SmtpSettings`) is
+built by the events server from `[notifications.smtp]`, a sealed password
+opened through the database, for `EmergencyNotice` only. `voicemail.received`
+and `voicemail.transcribed` go out on the event bus (WebSocket, webhooks) and
+nowhere else. Users have `email`.
+
+**Settings.** Platform settings live either in `config_settings` (keyed by
+service, section, tenant; the System Settings JSON editor) or a single-row
+table (`sign_in_security`). Tenants keep their own policies as JSON on the
+tenant (`sign_in`, `offboarding`, `calling`, `diagnostics`).
+
+## 2. The model
+
+### 2.1 A PIN policy per tenant
+
+A tenant's `voicemail_pin` policy, as JSON on the tenant like `sign_in`, with
+the platform's default where a tenant has none (Q1):
+
+| Field | Default | Range | |
+|---|---|---|---|
+| `max_failed_attempts` | 6 | 3–50 | wrong PINs across calls that lock the mailbox |
+| `lockout_secs` | 1800 | 0, or 60–604800 | 0: locked until someone unlocks it |
+| `min_length` | 4 | 4–12 | |
+| `max_length` | 10 | `min_length`–16 | (today 8; raised so a long PIN can be chosen) |
+| `reject_trivial` | true | | refuse runs and repeats (§2.2) |
+| `reject_extension` | true | | refuse the mailbox's extension, or its reverse |
+| `attempts_per_call` | 3 | 1–10 | as today, now a setting |
+
+`validate_pin(pin, &policy, extension)` replaces the constants and answers
+which rule failed, so a person is told why ("a PIN cannot be 1234").
+
+### 2.2 Trivial PINs
+
+Refused when `reject_trivial`: one digit repeated (`0000`, `111111`); a run
+up or down by one (`1234`, `98765`, wrapping `8901`); a repeated pair or
+triple (`1212`, `123123`); and a short list of the most guessed PINs
+(`2580`, `1004`, `6969`, birth years 1950–2010 as four digits — Q4). The list
+is in the code, not a setting.
+
+### 2.3 Lockout across calls
+
+- `voicemail_mailboxes` gains `failed_pin_attempts`, `pin_locked_until`,
+  `pin_locked_at` (migration).
+- `verify_pin` answers `Verified`, `Wrong { remaining }` or `Locked { until }`.
+  A wrong PIN adds one; `max_failed_attempts` locks the mailbox for
+  `lockout_secs` (or until unlocked). A right PIN sets the count to zero.
+  Counted in one statement (`UPDATE … SET failed_pin_attempts =
+  failed_pin_attempts + 1 … RETURNING`), so two nodes counting the same
+  mailbox agree.
+- **A locked mailbox** plays `vm_locked` ("This mailbox is locked. Contact your
+  administrator.") and takes `on_auth_failure`, without asking for digits.
+  Saying so is the norm for voicemail (Q3); the caller learns only that this
+  mailbox is locked, which the owner needs to hear.
+- **What lifts a lock:** time (`lockout_secs`), an administrator's Unlock, a
+  new PIN set by an administrator or by the owner signed in to their page.
+  Each starts the count again.
+- **Seen and kept:** `voicemail.pin_locked` and `voicemail.pin_unlocked`
+  events; the lockout in the sign-in security history (§2.4 of
+  `SIGN_IN_SECURITY.md`) as a fourth kind, `voicemail_pin`, with the calling
+  numbers in place of addresses; the mailbox list's Locked badge and Unlock; the
+  user's own page saying the mailbox is locked and that setting a new PIN unlocks
+  it.
+
+### 2.4 PINs that already exist
+
+The policy applies when a PIN is set. Existing PINs are hashes and cannot be
+judged, so they keep working (Q5). A PIN typed in at the phone is judged when
+it is checked: a right PIN that breaks the policy is accepted, and then the
+caller is asked to choose a new one before reaching their messages (the
+`*98` menu's "change PIN", made the first step), once per mailbox until they
+do. The same holds for a PIN set before a tenant tightened its policy.
+
+### 2.5 An email relay the admin keeps
+
+- **The platform's relay** in a single-row `email_relay` table: host, port,
+  security (`none`, `starttls`, `tls`), username, password (sealed with
+  `fcp-crypto`, never returned), from address, from name, reply-to. Set on
+  **System › Email** with **Send a test email**.
+- **A tenant's own relay** (Q2): the same fields on the tenant, used for that
+  tenant's mail when set, else the platform's. A tenant administrator sets it
+  on their Settings.
+- **Who sends:** the events server, as today, now reading the relays from the
+  database (the file's `[notifications.smtp]` still works where there is no
+  row, so nothing changes on upgrade). It hears `system.config_changed` for the
+  relay and rebuilds its sender without a restart.
+- Emergency notices use the same relay.
+
+### 2.6 Voicemail by email
+
+- **When:** a message is left in a mailbox with `email_notification`.
+- **To:** the mailbox's `email_address`, else its owner's `email`.
+- **What:** subject "New voicemail from <caller name> <number>" (Q6); text
+  and HTML bodies with the caller, time, length, mailbox and a link to the
+  user's voicemail page; the transcription when `include_transcription` and
+  one is made; the audio as an attachment when `attach_audio` (WAV as kept, or
+  MP3 if the media stack can make one — Q7). Branded with the tenant's app name
+  and logo.
+- **The transcription wait:** the events server hears `voicemail.received`;
+  with `include_transcription` and recognition configured for the tenant it
+  waits up to 60 s for `voicemail.transcribed` and sends then, else sends
+  without it, saying it is still being transcribed.
+- **The audio:** fetched from the admin by the message's id over the internal
+  route the voicemail pages use, with the events server's token.
+- **Kept:** each email in `email_deliveries` (to, subject, kind, tenant,
+  status, attempts, error, sent at), retried three times over ten minutes,
+  `email.failed` on the last. Swept with the CDR retention. The System › Email
+  page lists recent deliveries and failures; a tenant sees its own.
+- **Delete after emailing** (Q8): a mailbox's `delete_after_email`, for people
+  who want voicemail only in their inbox.
+
+### 2.7 Sites
+
+The PIN policy and the relays are journaled and synced to sites like the
+tenant's other policies (the relay password re-sealed with the site's key,
+as identity providers' secrets are). A site's events server sends its own
+voicemail email through the relay it was given. Lockouts are counted where the
+call lands, and shipped up with the site's other lockouts.
+
+## 3. The API
+
+| Route | |
+|---|---|
+| `GET`, `PUT /voicemail/pin-policy` | the tenant's policy (`voicemail_manage`) |
+| `GET`, `PUT /system/voicemail/pin-policy` | the platform's default (platform) |
+| `POST /voicemail/mailboxes/{id}/unlock` | lift a lock (`voicemail_manage`) |
+| `GET /voicemail/mailboxes?locked=true` | mailboxes locked now, with `pin_locked_until` and the count |
+| `POST /voicemail/pin-check` | "would this PIN do?", for the forms, answering the rule broken |
+| `GET`, `PUT /system/email/relay`; `POST …/test` | the platform's relay (platform) |
+| `GET`, `PUT`, `DELETE /email/relay`; `POST …/test` | a tenant's own relay |
+| `GET /system/email/deliveries`, `GET /email/deliveries` | deliveries, paged and exportable |
+
+## 4. Phases
+
+- **V1 — Lockout and policy.** Migration; `validate_pin` with a policy;
+  `verify_pin`'s three answers and the count in one statement; `vm_locked`;
+  `attempts_per_call` from the policy; unlock; events; the policy routes; the
+  forms saying why a PIN is refused; the Voicemail page's Locked badge and
+  Unlock; the user's page. Proved through `*98` and the voicemail server with
+  the test phone.
+- **V2 — PINs that already exist, history, sites.** The change-PIN-first step
+  (§2.4); `voicemail_pin` in the lockout history; the policy synced to sites
+  and their lockouts shipped up.
+- **E1 — The relay.** `email_relay` and the tenant's relay; System › Email
+  and the tenant's settings with a test email; the events server reading them
+  live, the file kept as the fallback; emergency notices through it.
+- **E2 — Voicemail by email.** The email, the transcription wait, the audio,
+  `email_deliveries` with retries and `email.failed`, the deliveries list,
+  `delete_after_email`. Proved with `fcp-testkit`'s SMTP sink.
+- **E3 — Sites.** The relays synced; a site's voicemail email sent at the site.
+
+V1 and E1 do not depend on each other.
+
+## 5. Questions
+
+1. **Where the policy lives.** Recommended: per tenant, with a platform
+   default. Alternative: platform only.
+2. **A tenant's own relay.** Recommended: yes, optional, falling back to the
+   platform's. A tenant with its own domain wants mail from it.
+3. **Telling a caller the mailbox is locked.** Recommended: yes (§2.3).
+   Alternative: keep asking for a PIN and never accept one, which hides the
+   lock from a guesser but also from the owner.
+4. **Trivial PINs.** Recommended: repeats, runs, repeated groups and a short
+   built-in list including four-digit years. Alternative: repeats and runs only.
+5. **Existing weak PINs.** Recommended: kept, and changed at the owner's next
+   dial-in (§2.4). Alternative: cleared, forcing an administrator to set new
+   ones.
+6. **Subject line.** Recommended: "New voicemail from <name> <number>".
+7. **Audio format.** Recommended: WAV as kept now; MP3 later if the media
+   stack gains an encoder.
+8. **Delete after emailing.** Recommended: yes, a mailbox setting, off by
+   default.
+9. **Hoteling PINs (`User.pin`).** Recommended: the same policy and lockout,
+   in V2 (the same guessing problem at `*88`).
