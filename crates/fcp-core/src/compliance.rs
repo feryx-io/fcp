@@ -676,6 +676,9 @@ pub struct RetentionReport {
     /// Webinar registrations.
     #[serde(default)]
     pub webinar_registrants_deleted: u64,
+    /// Emails sent, kept as long as the call records.
+    #[serde(default)]
+    pub email_deliveries_deleted: u64,
     pub audit_events_deleted: u64,
     /// What legal holds kept past a window, by class.
     #[serde(default)]
@@ -699,6 +702,7 @@ impl RetentionReport {
             conference_chat_deleted: 0,
             webinar_questions_deleted: 0,
             webinar_registrants_deleted: 0,
+            email_deliveries_deleted: 0,
             audit_events_deleted: 0,
             held: Default::default(),
             errors: Vec::new(),
@@ -715,6 +719,7 @@ impl RetentionReport {
             + self.conference_chat_deleted
             + self.webinar_questions_deleted
             + self.webinar_registrants_deleted
+            + self.email_deliveries_deleted
             + self.audit_events_deleted
     }
 }
@@ -1123,6 +1128,19 @@ async fn apply_retention(storage: &DynStorage, policy: &CompliancePolicy) -> Ret
             }
         }
         Err(e) => report.errors.push(format!("cdrs: archive frontier: {e}")),
+    }
+
+    // The emails sent go with the call records
+    // (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6); an email still being tried
+    // is kept.
+    if let (Some(days), Some(store)) = (policy.cdr_retention_days, storage.email_delivery_store()) {
+        match store
+            .delete_email_deliveries_before(Some(&tenant), cutoff(now, days))
+            .await
+        {
+            Ok(n) => report.email_deliveries_deleted = n,
+            Err(e) => report.errors.push(format!("email deliveries: {e}")),
+        }
     }
 
     if let Some(days) = policy.audit_retention_days {

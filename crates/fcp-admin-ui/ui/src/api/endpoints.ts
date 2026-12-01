@@ -7,6 +7,7 @@ import type {
   LockoutView, LockoutSummaryView, BlockedWebSource,
   VoicemailPinPolicy, PinPolicyView, PinCheckResponse,
   RelayView, RelayInput, PlatformRelay, TenantRelay, RelayTestResult,
+  DeliveryView, DeliveryStatus, DeliveryKind,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -582,6 +583,31 @@ export const email = {
   deleteRelay: () => apiClient.delete<TenantRelay>('/email/relay'),
   testRelay: (to: string, relay?: RelayInput) =>
     apiClient.post<RelayTestResult>('/email/relay/test', { to, relay: relay ?? null }),
+  /** Every email sent (§2.6): the platform's list holds every tenant's. */
+  deliveries: (platform: boolean, filter: DeliveryFilter, cursor?: string, limit = 25) => {
+    const q = deliveryQuery(filter)
+    q.set('limit', String(limit))
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<DeliveryView>(`${platform ? '/system' : ''}/email/deliveries?${q}`)
+  },
+  exportDeliveries: (platform: boolean, format: 'csv' | 'jsonl', filter: DeliveryFilter) => {
+    const q = deliveryQuery(filter)
+    q.set('format', format)
+    return saveExport(`${platform ? '/system' : ''}/email/deliveries/export?${q}`, `email-deliveries.${format}`)
+  },
+}
+
+/** What a list of email deliveries is narrowed to. */
+export interface DeliveryFilter {
+  status?: DeliveryStatus
+  kind?: DeliveryKind
+}
+
+function deliveryQuery(filter: DeliveryFilter) {
+  const q = new URLSearchParams()
+  if (filter.status) q.set('status', filter.status)
+  if (filter.kind) q.set('kind', filter.kind)
+  return q
 }
 
 // Voicemail (Phase 2)

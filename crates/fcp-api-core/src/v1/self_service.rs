@@ -324,6 +324,8 @@ pub struct MailboxResponse {
     pub email_notification: bool,
     pub email_address: Option<String>,
     pub attach_audio: bool,
+    /// A message is deleted once it has been emailed.
+    pub delete_after_email: bool,
     pub retention_days: Option<u32>,
     /// The greeting chosen: `standard`, `personalized` or `own`; `null` is
     /// the default — personalized with a first and last name, standard
@@ -371,6 +373,7 @@ impl From<fcp_core::VoicemailMailbox> for MailboxResponse {
             email_notification: mailbox.email_notification,
             email_address: mailbox.email_address,
             attach_audio: mailbox.attach_audio,
+            delete_after_email: mailbox.delete_after_email,
             retention_days: mailbox.retention_days,
             pin_locked: false,
             pin_locked_until: None,
@@ -410,6 +413,8 @@ pub struct UpdateVoicemailRequest {
     pub email_notification: Option<bool>,
     pub email_address: Option<String>,
     pub attach_audio: Option<bool>,
+    /// Delete a message once it has been emailed.
+    pub delete_after_email: Option<bool>,
     /// `standard`, `personalized` or `own`; empty returns to the default.
     #[serde(default)]
     pub greeting_choice: Option<String>,
@@ -457,10 +462,19 @@ pub async fn update_voicemail(
         mailbox.email_notification = email_notification;
     }
     if let Some(email_address) = body.email_address {
-        mailbox.email_address = Some(email_address);
+        let email_address = email_address.trim().to_string();
+        if !email_address.is_empty() && !fcp_core::email_relay::looks_like_address(&email_address) {
+            return Err(ApiError::BadRequest(format!(
+                "{email_address} is not an email address"
+            )));
+        }
+        mailbox.email_address = (!email_address.is_empty()).then_some(email_address);
     }
     if let Some(attach_audio) = body.attach_audio {
         mailbox.attach_audio = attach_audio;
+    }
+    if let Some(delete_after_email) = body.delete_after_email {
+        mailbox.delete_after_email = delete_after_email;
     }
     if let Some(choice) = &body.greeting_choice {
         mailbox.greeting_choice = crate::v1::voicemail::parse_greeting_choice(Some(choice))?;
@@ -762,9 +776,26 @@ pub async fn get_message_audio(
         return Err(ApiError::NotFound("Message not found".to_string()));
     }
 
-    // A message a site holds is fetched through the site's link
-    // (`docs/HYBRID_CONTROL_PLANE.md` §3.3).
-    let data = match message.site_id {
+    let data = message_audio(&state, &message, mailbox.tenant_id).await?;
+
+    Ok((
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, "audio/wav"),
+            (axum::http::header::CONTENT_DISPOSITION, "inline"),
+        ],
+        data,
+    ))
+}
+
+/// A message's audio, wherever it is kept: a message a site holds is
+/// fetched through the site's link (`docs/HYBRID_CONTROL_PLANE.md` §3.3).
+pub(crate) async fn message_audio(
+    state: &ApiState,
+    message: &fcp_core::VoicemailMessage,
+    tenant: fcp_core::TenantId,
+) -> Result<Vec<u8>, ApiError> {
+    match message.site_id {
         Some(site) => {
             let files = state.site_files.as_ref().ok_or_else(|| {
                 ApiError::ServiceUnavailable(
@@ -774,26 +805,58 @@ pub async fn get_message_audio(
             files
                 .fetch(
                     site,
-                    mailbox.tenant_id,
+                    tenant,
                     "voicemail",
                     &message.recording_path.to_string_lossy(),
                 )
                 .await
-                .map_err(|e| {
-                    ApiError::ServiceUnavailable(format!("the site did not answer: {e}"))
-                })?
+                .map_err(|e| ApiError::ServiceUnavailable(format!("the site did not answer: {e}")))
         }
         None => tokio::fs::read(&message.recording_path)
             .await
-            .map_err(|e| ApiError::Internal(format!("Failed to read recording file: {}", e)))?,
-    };
+            .map_err(|e| ApiError::Internal(format!("Failed to read recording file: {}", e))),
+    }
+}
 
+/// GET /internal/voicemail/messages/{id}/audio — a message's audio for the
+/// events server, which emails it (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6).
+/// Its token is the one this admin holds for it (`[events] auth_token`);
+/// nothing else is let in, and with no such token the route is closed.
+pub async fn internal_message_audio(
+    State(state): State<ApiState>,
+    headers: axum::http::HeaderMap,
+    Path(message_id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    let expected = state
+        .events_server_auth_token
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| ApiError::NotFound("Not found".to_string()))?;
+    let given = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or_default();
+    if !fcp_core::secret::constant_time_eq(given, expected) {
+        return Err(ApiError::Unauthorized(
+            "Not the events server's token".to_string(),
+        ));
+    }
+    let storage = require_storage!(state);
+    let message = storage
+        .get_message(&message_id)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or_else(|| ApiError::NotFound("Message not found".to_string()))?;
+    let mailbox = storage
+        .get_mailbox(&message.mailbox_id)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+        .ok_or_else(|| ApiError::NotFound("Message not found".to_string()))?;
+    let data = message_audio(&state, &message, mailbox.tenant_id).await?;
     Ok((
         StatusCode::OK,
-        [
-            (axum::http::header::CONTENT_TYPE, "audio/wav"),
-            (axum::http::header::CONTENT_DISPOSITION, "inline"),
-        ],
+        [(axum::http::header::CONTENT_TYPE, "audio/wav")],
         data,
     ))
 }

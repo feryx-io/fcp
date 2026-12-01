@@ -24,6 +24,7 @@ pub mod device;
 pub mod device_capture;
 pub mod dial_plan;
 pub mod e911;
+pub mod email_delivery;
 pub mod email_relay;
 pub mod encryption;
 pub mod error;

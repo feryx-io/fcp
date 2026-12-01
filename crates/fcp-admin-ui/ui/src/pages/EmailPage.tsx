@@ -1,12 +1,13 @@
 /**
- * System › Email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5): the SMTP relay mail
- * goes out through. A platform administrator keeps the platform's; a tenant
- * may keep its own, used for its mail instead. The password is written,
- * never shown.
+ * System › Email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5, §2.6): the SMTP relay
+ * mail goes out through, and every email sent. A platform administrator keeps
+ * the platform's relay and sees every tenant's mail; a tenant may keep its
+ * own relay, used for its mail instead, and sees its own. The password is
+ * written, never shown.
  */
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Mail, Send } from 'lucide-react'
+import { Inbox, Mail, Send } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,9 +16,12 @@ import { Badge } from '@/components/ui/badge'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { email } from '@/api/endpoints'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { email, type DeliveryFilter } from '@/api/endpoints'
 import { TenantScope, useIsPlatformAdmin } from '@/components/TenantSelector'
-import type { RelayInput, RelaySecurity, RelayTestResult, RelayView } from '@/types'
+import { ExportButtons, Pager, usePaged } from '@/components/Paged'
+import { formatDateTime } from '@/lib/utils'
+import type { DeliveryKind, DeliveryStatus, DeliveryView, RelayInput, RelaySecurity, RelayTestResult, RelayView } from '@/types'
 
 interface Draft {
   host: string
@@ -201,7 +205,8 @@ function PlatformRelayCard() {
           <RelayForm prefix="platform-relay" kept={current.data?.relay}
             saving={save.isPending}
             onSave={(input) => save.mutateAsync(input)}
-            onTest={(to, input) => email.testPlatformRelay(to, input)}>
+            onTest={(to, input) => email.testPlatformRelay(to, input)
+              .finally(() => queryClient.invalidateQueries({ queryKey: ['email', 'deliveries'] }))}>
             {current.data?.relay && (
               <Button variant="outline" onClick={() => remove.mutate()} disabled={remove.isPending}>
                 Remove
@@ -249,7 +254,8 @@ function TenantRelayCard() {
           <RelayForm prefix="tenant-relay" kept={data?.relay}
             saving={save.isPending}
             onSave={(input) => save.mutateAsync(input)}
-            onTest={(to, input) => email.testRelay(to, input)}>
+            onTest={(to, input) => email.testRelay(to, input)
+              .finally(() => queryClient.invalidateQueries({ queryKey: ['email', 'deliveries'] }))}>
             <Button variant="outline" disabled={inherit.isPending}
               onClick={() => (data?.relay ? inherit.mutate() : setOwn(false))}>
               Use the platform's
@@ -263,18 +269,127 @@ function TenantRelayCard() {
   )
 }
 
+const STATUS_LABEL: Record<DeliveryStatus, string> = {
+  pending: 'Pending', retrying: 'Retrying', sent: 'Sent', failed: 'Failed',
+}
+
+const KIND_LABEL: Record<DeliveryKind, string> = { voicemail: 'Voicemail', test: 'Test' }
+
+function StatusBadge({ d }: { d: DeliveryView }) {
+  const variant = d.status === 'sent' ? 'default' : d.status === 'failed' ? 'destructive' : 'outline'
+  return (
+    <Badge variant={variant}>
+      {d.status === 'pending' && d.awaiting_transcription ? 'Waiting for transcription' : STATUS_LABEL[d.status]}
+    </Badge>
+  )
+}
+
+/** Every email sent: a platform administrator's holds every tenant's. */
+function DeliveriesCard({ platform }: { platform: boolean }) {
+  const [status, setStatus] = useState<'all' | DeliveryStatus>('all')
+  const [kind, setKind] = useState<'all' | DeliveryKind>('all')
+  const filter: DeliveryFilter = {
+    status: status === 'all' ? undefined : status,
+    kind: kind === 'all' ? undefined : kind,
+  }
+  const { rows, pager, loading } = usePaged(['email', 'deliveries', platform, filter],
+    (cursor, size) => email.deliveries(platform, filter, cursor, size))
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <CardTitle className="flex items-center gap-2"><Inbox className="h-5 w-5" /> Sent mail</CardTitle>
+            <CardDescription>
+              {platform ? 'Every email sent for every tenant and the platform' : 'Every email sent for your organisation'}:
+              voicemail and test emails. One that fails is tried three more times over ten minutes. Kept as long as
+              the call records.
+            </CardDescription>
+          </div>
+          <ExportButtons label="the sent mail" onExport={(format) => email.exportDeliveries(platform, format, filter)} />
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Select value={status} onValueChange={(v) => setStatus(v as 'all' | DeliveryStatus)}>
+            <SelectTrigger className="w-44" aria-label="Status"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Every status</SelectItem>
+              <SelectItem value="pending">Pending</SelectItem>
+              <SelectItem value="retrying">Retrying</SelectItem>
+              <SelectItem value="sent">Sent</SelectItem>
+              <SelectItem value="failed">Failed</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={kind} onValueChange={(v) => setKind(v as 'all' | DeliveryKind)}>
+            <SelectTrigger className="w-44" aria-label="Kind"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Every kind</SelectItem>
+              <SelectItem value="voicemail">Voicemail</SelectItem>
+              <SelectItem value="test">Test</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {loading ? <p className="text-sm text-muted-foreground">Loading…</p> : rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No mail sent.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table aria-label="Sent mail">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Queued</TableHead>
+                  <TableHead>To</TableHead>
+                  <TableHead>Subject</TableHead>
+                  <TableHead>Kind</TableHead>
+                  {platform && <TableHead>Tenant</TableHead>}
+                  <TableHead>Status</TableHead>
+                  <TableHead>Attempts</TableHead>
+                  <TableHead>Sent, or what went wrong</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((d) => (
+                  <TableRow key={d.id}>
+                    <TableCell className="whitespace-nowrap">{formatDateTime(d.created_at)}</TableCell>
+                    <TableCell className="font-mono text-xs">{d.to}</TableCell>
+                    <TableCell>{d.subject}</TableCell>
+                    <TableCell><Badge variant="outline">{KIND_LABEL[d.kind]}</Badge></TableCell>
+                    {platform && <TableCell className="font-mono text-xs">{d.tenant_id ?? 'Platform'}</TableCell>}
+                    <TableCell><StatusBadge d={d} /></TableCell>
+                    <TableCell>{d.attempts}</TableCell>
+                    <TableCell className="max-w-md text-xs">
+                      {d.sent_at ? formatDateTime(d.sent_at) : (
+                        <>
+                          {d.error && <span className="text-destructive">{d.error}</span>}
+                          {d.next_attempt_at && <span className="block text-muted-foreground">Next try {formatDateTime(d.next_attempt_at)}</span>}
+                        </>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        <Pager label="Sent mail" {...pager} />
+      </CardContent>
+    </Card>
+  )
+}
+
 export function EmailPage() {
   const platform = useIsPlatformAdmin()
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Email</h1>
-        <p className="text-muted-foreground">The SMTP relay voicemail and notices are sent through.</p>
+        <p className="text-muted-foreground">The SMTP relay voicemail and notices are sent through, and what was sent.</p>
       </div>
       {platform && <PlatformRelayCard />}
       <TenantScope what="email relay">
         <TenantRelayCard />
       </TenantScope>
+      {platform ? <DeliveriesCard platform /> : <DeliveriesCard platform={false} />}
     </div>
   )
 }

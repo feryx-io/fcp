@@ -43,6 +43,8 @@ pub struct MailboxResponse {
     pub attach_audio: bool,
     pub include_transcription: bool,
     pub transcription_enabled: bool,
+    /// A message is deleted once it has been emailed.
+    pub delete_after_email: bool,
     pub retention_days: Option<u32>,
     /// The flow that handles a call this mailbox would take, if not the
     /// mailbox itself.
@@ -139,6 +141,7 @@ impl From<VoicemailMailbox> for MailboxResponse {
             attach_audio: mailbox.attach_audio,
             include_transcription: mailbox.include_transcription,
             transcription_enabled: mailbox.transcription_enabled,
+            delete_after_email: mailbox.delete_after_email,
             retention_days: mailbox.retention_days,
             greeting_choice: mailbox.greeting_choice.map(|c| c.to_string()),
             greeting_name: mailbox.greeting_name.to_string(),
@@ -237,6 +240,8 @@ pub struct UpdateMailboxRequest {
     pub attach_audio: Option<bool>,
     pub include_transcription: Option<bool>,
     pub transcription_enabled: Option<bool>,
+    /// Delete a message once it has been emailed.
+    pub delete_after_email: Option<bool>,
     /// Double Option: outer = field not provided, inner = null to clear.
     pub retention_days: Option<Option<u32>>,
     /// The flow that handles a call this mailbox would take; empty clears
@@ -644,7 +649,13 @@ pub async fn update_mailbox(
         mailbox.email_notification = email_notification;
     }
     if let Some(email_address) = req.email_address {
-        mailbox.email_address = Some(email_address);
+        let email_address = email_address.trim().to_string();
+        if !email_address.is_empty() && !fcp_core::email_relay::looks_like_address(&email_address) {
+            return Err(ApiError::BadRequest(format!(
+                "{email_address} is not an email address"
+            )));
+        }
+        mailbox.email_address = (!email_address.is_empty()).then_some(email_address);
     }
     if let Some(attach_audio) = req.attach_audio {
         mailbox.attach_audio = attach_audio;
@@ -654,6 +665,9 @@ pub async fn update_mailbox(
     }
     if let Some(transcription_enabled) = req.transcription_enabled {
         mailbox.transcription_enabled = transcription_enabled;
+    }
+    if let Some(delete_after_email) = req.delete_after_email {
+        mailbox.delete_after_email = delete_after_email;
     }
     if let Some(rd) = req.retention_days {
         if let Some(days) = rd {

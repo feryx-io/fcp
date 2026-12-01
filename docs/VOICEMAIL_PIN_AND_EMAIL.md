@@ -134,16 +134,31 @@ do. The same holds for a PIN set before a tenant tightened its policy.
   one is made; the audio as an attachment when `attach_audio` (WAV as kept, or
   MP3 if the media stack can make one — Q7). Branded with the tenant's app name
   and logo.
-- **The transcription wait:** the events server hears `voicemail.received`;
-  with `include_transcription` and recognition configured for the tenant it
-  waits up to 60 s for `voicemail.transcribed` and sends then, else sends
-  without it, saying it is still being transcribed.
-- **The audio:** fetched from the admin by the message's id over the internal
-  route the voicemail pages use, with the events server's token.
+- **The transcription wait:** the events server hears
+  `voicemail.message_recorded` and queues the email as a row. With
+  `include_transcription` and `transcription_enabled` on the mailbox and no
+  transcription on the message yet, the row is due 60 s on
+  (`[voicemail_email] transcription_wait_secs`); `voicemail.transcribed` makes
+  it due at once. Past the wait it is sent saying the transcription was not
+  ready.
+- **The audio:** fetched from the admin by the message's id at
+  `/internal/voicemail/messages/{id}/audio`, a route outside `/api/v1` that
+  answers only the token the admin holds for the events server (`[events]
+  auth_token`, 404 where it holds none), and reaches a message at a site
+  through its link. `[voicemail_email] admin_url` names the admin; unset, the
+  path the message names is read, which needs the voicemail volume mounted.
+  Audio over 15 MB, or audio that cannot be fetched, is left off and the
+  email says so: the person is told either way.
 - **Kept:** each email in `email_deliveries` (to, subject, kind, tenant,
   status, attempts, error, sent at), retried three times over ten minutes,
   `email.failed` on the last. Swept with the CDR retention. The System › Email
   page lists recent deliveries and failures; a tenant sees its own.
+- **Who sends:** the row is queued once per message (an event handed over
+  again queues nothing) and claimed by one events server at a time
+  (`FOR UPDATE SKIP LOCKED`, held five minutes), so the wait and the retries
+  outlive a restart and two servers never send the same email. The email is
+  built from the message as it is when it goes: a message deleted first is
+  marked failed with that reason and not retried.
 - **Delete after emailing** (Q8): a mailbox's `delete_after_email`, for people
   who want voicemail only in their inbox.
 
@@ -209,7 +224,32 @@ password absent keeps the kept one, empty clears it; the test may try the form
 unsaved), and System › Email (`EmailPage.tsx`: the platform's relay for a
 platform administrator, the tenant's own for its administrators); proved by
 `email_relays_are_kept_and_tried`, `a_notice_goes_through_the_tenants_relay_else_the_platforms`
-and `e2e/email.spec.ts`.
+and `e2e/email.spec.ts`. E2 (v0.25.715): `fcp_core::email_delivery`
+(`EmailDelivery`, `DeliveryKind` `voicemail`/`test`, `DeliveryStatus`
+`pending`/`retrying`/`sent`/`failed`, `RETRY_DELAYS` of 1, 3 and 6 minutes,
+`EmailDeliveryStore`), `email_deliveries` and the mailbox's
+`delete_after_email` (migration 177; a retention run's
+`email_deliveries_deleted`), `fcp_notify::voicemail::VoicemailMailer` run by
+the events server under `[voicemail_email]` (queued from the stream consumer
+beside the webhooks, an event it cannot queue handed over again; the due rows
+sent every `interval_secs`; the platform's own rows forgotten after 90 days),
+mail with attachments (`relay::Attachment`), the subject of Q6, text and HTML
+with the caller, the time in the tenant's `calling.timezone`, the length, the
+mailbox, the transcription, the audio as WAV, a link to `/user/voicemail` and
+the brand's logo under `public_url`, from the brand's app name; a mailbox's
+address checked when set and cleared by an empty one; `email.failed`
+(`SystemEvent::EmailFailed`, delivered to the tenant's webhooks);
+`voicemail.message_deleted` when a mailbox deletes what it emailed (both put on
+the Redis stream when the server has one, so the call managers put the lamp
+out and the webhooks hear them); test emails
+kept as deliveries of kind `test`; the routes of §3 for deliveries with
+`status`, `kind`, `tenant` (platform) and exports; System › Email's Sent mail
+and the setting on both voicemail pages; proved by
+`fcp-notify/tests/voicemail_email.rs` (the email and its audio once, the wait
+for the transcription, four attempts and `email.failed`, delete after
+emailing), `voicemail_email_settings_and_deliveries` and `e2e/email.spec.ts`.
+Not yet: delivery rows in a subject's export and erasure (they hold the
+address, and go with the CDRs); MP3 (Q7).
 
 ## 5. Questions
 

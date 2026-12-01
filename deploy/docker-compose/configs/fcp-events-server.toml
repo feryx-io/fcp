@@ -47,6 +47,16 @@ call_manager_url = "http://host.docker.internal:8084"
 ring_timeout_secs = 30
 repeat = 2
 
+# Voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.6): a message left
+# in a mailbox that asks for email goes to its owner through the same relay,
+# with the transcription and the audio when the mailbox asks. The audio is
+# fetched from the admin, which knows this server by FCP_EVENTS_AUTH_TOKEN;
+# the email links to the user's voicemail page at public_url. HOST_IP is
+# resolved from the environment when this file loads.
+[voicemail_email]
+admin_url = "http://fcp-admin:8080"
+public_url = "https://${HOST_IP}:8444"
+
 [logging]
 level = "info"
 format = "pretty"

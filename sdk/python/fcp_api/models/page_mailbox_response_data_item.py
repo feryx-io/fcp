@@ -37,6 +37,7 @@ class PageMailboxResponseDataItem:
             attach_audio (bool):
             include_transcription (bool):
             transcription_enabled (bool):
+            delete_after_email (bool): A message is deleted once it has been emailed.
             greeting_name (str): The name a personalized greeting says: `full_name`, `display_name`
                 or `recorded` (the mailbox's name greeting).
             greeting_heard (str): What callers hear now: `standard`, `personalized` or `own`. A
@@ -70,6 +71,7 @@ class PageMailboxResponseDataItem:
     attach_audio: bool
     include_transcription: bool
     transcription_enabled: bool
+    delete_after_email: bool
     greeting_name: str
     greeting_heard: str
     pin_locked: bool
@@ -110,6 +112,8 @@ class PageMailboxResponseDataItem:
         include_transcription = self.include_transcription
 
         transcription_enabled = self.transcription_enabled
+
+        delete_after_email = self.delete_after_email
 
         greeting_name = self.greeting_name
 
@@ -174,6 +178,7 @@ class PageMailboxResponseDataItem:
             "attach_audio": attach_audio,
             "include_transcription": include_transcription,
             "transcription_enabled": transcription_enabled,
+            "delete_after_email": delete_after_email,
             "greeting_name": greeting_name,
             "greeting_heard": greeting_heard,
             "pin_locked": pin_locked,
@@ -222,6 +227,8 @@ class PageMailboxResponseDataItem:
         include_transcription = d.pop("include_transcription")
 
         transcription_enabled = d.pop("transcription_enabled")
+
+        delete_after_email = d.pop("delete_after_email")
 
         greeting_name = d.pop("greeting_name")
 
@@ -313,6 +320,7 @@ class PageMailboxResponseDataItem:
             attach_audio=attach_audio,
             include_transcription=include_transcription,
             transcription_enabled=transcription_enabled,
+            delete_after_email=delete_after_email,
             greeting_name=greeting_name,
             greeting_heard=greeting_heard,
             pin_locked=pin_locked,

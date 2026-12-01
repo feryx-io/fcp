@@ -32,6 +32,7 @@ class MeMailboxResponse:
             max_messages (int):
             email_notification (bool):
             attach_audio (bool):
+            delete_after_email (bool): A message is deleted once it has been emailed.
             greeting_name (str): The name a personalized greeting says: `full_name`, `display_name`
                 or `recorded`.
             greeting_heard (str): What callers hear now: `standard`, `personalized` or `own`.
@@ -53,6 +54,7 @@ class MeMailboxResponse:
     max_messages: int
     email_notification: bool
     attach_audio: bool
+    delete_after_email: bool
     greeting_name: str
     greeting_heard: str
     pin_locked: bool
@@ -80,6 +82,8 @@ class MeMailboxResponse:
         email_notification = self.email_notification
 
         attach_audio = self.attach_audio
+
+        delete_after_email = self.delete_after_email
 
         greeting_name = self.greeting_name
 
@@ -122,6 +126,7 @@ class MeMailboxResponse:
             "max_messages": max_messages,
             "email_notification": email_notification,
             "attach_audio": attach_audio,
+            "delete_after_email": delete_after_email,
             "greeting_name": greeting_name,
             "greeting_heard": greeting_heard,
             "pin_locked": pin_locked,
@@ -155,6 +160,8 @@ class MeMailboxResponse:
         email_notification = d.pop("email_notification")
 
         attach_audio = d.pop("attach_audio")
+
+        delete_after_email = d.pop("delete_after_email")
 
         greeting_name = d.pop("greeting_name")
 
@@ -210,6 +217,7 @@ class MeMailboxResponse:
             max_messages=max_messages,
             email_notification=email_notification,
             attach_audio=attach_audio,
+            delete_after_email=delete_after_email,
             greeting_name=greeting_name,
             greeting_heard=greeting_heard,
             pin_locked=pin_locked,

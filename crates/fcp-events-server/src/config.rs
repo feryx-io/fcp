@@ -51,6 +51,62 @@ pub struct EventsConfig {
     /// On-site notification of emergency calls (`docs/E911_BLOCK_2.md` §8)
     #[serde(default)]
     pub notifications: NotificationsConfig,
+
+    /// Voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6)
+    #[serde(default)]
+    pub voicemail_email: VoicemailEmailConfig,
+}
+
+/// `[voicemail_email]`: a message left in a mailbox that asks for email is
+/// sent to its owner through the tenant's relay (System › Email), with the
+/// transcription and the audio when the mailbox asks. Runs wherever this
+/// server opens its database (`[webhook] database_url`).
+///
+/// ```toml
+/// [voicemail_email]
+/// admin_url = "http://fcp-admin:8080"     # the audio, fetched with [auth] token
+/// public_url = "https://pbx.example.com"  # links and the tenant's logo
+/// ```
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct VoicemailEmailConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The admin, whose internal route serves a message's audio to this
+    /// server's `[auth] token`. Unset, the audio is read from the path the
+    /// message names, which needs the voicemail volume mounted here.
+    #[serde(default)]
+    pub admin_url: Option<String>,
+    /// Where people reach the admin: the email links to the user's
+    /// voicemail page and shows the tenant's logo from it.
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// How long an email waits for its message's transcription.
+    #[serde(default = "default_transcription_wait_secs")]
+    pub transcription_wait_secs: u64,
+    /// How often the emails that are due are looked for.
+    #[serde(default = "default_voicemail_email_interval_secs")]
+    pub interval_secs: u64,
+}
+
+impl Default for VoicemailEmailConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            admin_url: None,
+            public_url: None,
+            transcription_wait_secs: default_transcription_wait_secs(),
+            interval_secs: default_voicemail_email_interval_secs(),
+        }
+    }
+}
+
+fn default_transcription_wait_secs() -> u64 {
+    60
+}
+
+fn default_voicemail_email_interval_secs() -> u64 {
+    2
 }
 
 /// `[notifications]`: on-site notification of emergency calls (Kari's

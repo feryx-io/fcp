@@ -5,7 +5,9 @@
 
 use fcp_core::email_relay::{EmailRelay, EmailRelayStore, RelaySecurity};
 use fcp_core::TenantId;
-use lettre::message::{header::ContentType, Mailbox, MultiPart, SinglePart};
+use lettre::message::{
+    header::ContentType, Attachment as MimeAttachment, Mailbox, MultiPart, SinglePart,
+};
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::client::{Tls, TlsParameters};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
@@ -20,6 +22,16 @@ pub struct Outgoing {
     pub text: String,
     /// An HTML alternative to the text, when there is one.
     pub html: Option<String>,
+    /// Files sent with it (a voicemail's audio).
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file sent with a message.
+#[derive(Debug, Clone)]
+pub struct Attachment {
+    pub filename: String,
+    pub content_type: String,
+    pub data: Vec<u8>,
 }
 
 /// The transport for `relay`.
@@ -72,17 +84,33 @@ fn message(relay: &EmailRelay, outgoing: &Outgoing) -> anyhow::Result<Message> {
                 .map_err(|e| anyhow::anyhow!("{reply} is not an address: {e}"))?,
         );
     }
-    Ok(match &outgoing.html {
-        Some(html) => builder.multipart(MultiPart::alternative_plain_html(
+    let text = SinglePart::builder()
+        .header(ContentType::TEXT_PLAIN)
+        .body(outgoing.text.clone());
+    if outgoing.attachments.is_empty() {
+        return Ok(match &outgoing.html {
+            Some(html) => builder.multipart(MultiPart::alternative_plain_html(
+                outgoing.text.clone(),
+                html.clone(),
+            ))?,
+            None => builder.singlepart(text)?,
+        });
+    }
+    let mut mixed = match &outgoing.html {
+        Some(html) => MultiPart::mixed().multipart(MultiPart::alternative_plain_html(
             outgoing.text.clone(),
             html.clone(),
-        ))?,
-        None => builder.singlepart(
-            SinglePart::builder()
-                .header(ContentType::TEXT_PLAIN)
-                .body(outgoing.text.clone()),
-        )?,
-    })
+        )),
+        None => MultiPart::mixed().singlepart(text),
+    };
+    for file in &outgoing.attachments {
+        let content_type = ContentType::parse(&file.content_type)
+            .map_err(|e| anyhow::anyhow!("{} is not a content type: {e}", file.content_type))?;
+        mixed = mixed.singlepart(
+            MimeAttachment::new(file.filename.clone()).body(file.data.clone(), content_type),
+        );
+    }
+    Ok(builder.multipart(mixed)?)
 }
 
 /// Send one message through `relay`.
@@ -168,6 +196,7 @@ mod tests {
                 subject: "Hello".into(),
                 text: "Hi".into(),
                 html: Some("<p>Hi</p>".into()),
+                attachments: Vec::new(),
             },
         )
         .unwrap();
@@ -178,6 +207,33 @@ mod tests {
         );
         assert!(raw.contains("Reply-To: help@example.com"), "{raw}");
         assert!(raw.contains("multipart/alternative"), "{raw}");
+    }
+
+    #[test]
+    fn an_attachment_goes_beside_the_text() {
+        let m = message(
+            &relay(),
+            &Outgoing {
+                to: "a@example.com".into(),
+                subject: "Voicemail".into(),
+                text: "Hi".into(),
+                html: Some("<p>Hi</p>".into()),
+                attachments: vec![Attachment {
+                    filename: "voicemail.wav".into(),
+                    content_type: "audio/wav".into(),
+                    data: b"RIFF....WAVE".to_vec(),
+                }],
+            },
+        )
+        .unwrap();
+        let raw = String::from_utf8(m.formatted()).unwrap();
+        assert!(raw.contains("multipart/mixed"), "{raw}");
+        assert!(raw.contains("multipart/alternative"), "{raw}");
+        assert!(raw.contains("Content-Type: audio/wav"), "{raw}");
+        assert!(
+            raw.contains("Content-Disposition: attachment; filename=\"voicemail.wav\""),
+            "{raw}"
+        );
     }
 
     #[tokio::test]

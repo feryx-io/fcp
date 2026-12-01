@@ -19246,6 +19246,350 @@
         }
       }
     },
+    "/api/v1/system/email/deliveries": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /system/email/deliveries — every email sent, newest first.",
+        "operationId": "email_platform_deliveries",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending`, `retrying`, `sent` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`voicemail` or `test`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "description": "A platform administrator's: one tenant's id, or `platform` for the\nplatform's own; every tenant's when absent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DeliveryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/email/deliveries/export": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /system/email/deliveries/export — every email the filters match,\nnewest first, as CSV or JSON Lines.",
+        "operationId": "email_platform_deliveries_export",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending`, `retrying`, `sent` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`voicemail` or `test`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "description": "A platform administrator's: one tenant's id, or `platform` for the\nplatform's own; every tenant's when absent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deliveries as CSV or JSON Lines",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/email/deliveries": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /email/deliveries — the tenant's emails, newest first.",
+        "operationId": "email_deliveries",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending`, `retrying`, `sent` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`voicemail` or `test`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "description": "A platform administrator's: one tenant's id, or `platform` for the\nplatform's own; every tenant's when absent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_DeliveryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/email/deliveries/export": {
+      "get": {
+        "tags": [
+          "email"
+        ],
+        "summary": "GET /email/deliveries/export — the tenant's emails as CSV or JSON Lines.",
+        "operationId": "email_deliveries_export",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending`, `retrying`, `sent` or `failed`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`voicemail` or `test`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "query",
+            "description": "A platform administrator's: one tenant's id, or `platform` for the\nplatform's own; every tenant's when absent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deliveries as CSV or JSON Lines",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/sign-in-security/history/export": {
       "get": {
         "tags": [
@@ -32782,6 +33126,102 @@
           }
         }
       },
+      "DeliveryKind": {
+        "type": "string",
+        "description": "What an email was for.",
+        "enum": [
+          "voicemail",
+          "test"
+        ]
+      },
+      "DeliveryStatus": {
+        "type": "string",
+        "description": "Where an email is.",
+        "enum": [
+          "pending",
+          "retrying",
+          "sent",
+          "failed"
+        ]
+      },
+      "DeliveryView": {
+        "type": "object",
+        "description": "An email as the API shows it.",
+        "required": [
+          "id",
+          "kind",
+          "to",
+          "subject",
+          "status",
+          "attempts",
+          "awaiting_transcription",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`email-<n>`."
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for the platform's own mail."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeliveryKind"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it is about: the voicemail message's id."
+          },
+          "to": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the last attempt was told."
+          },
+          "awaiting_transcription": {
+            "type": "boolean",
+            "description": "Waiting for the message's transcription."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it is tried next, while it is pending or retrying."
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "DestinationClass": {
         "type": "string",
         "description": "What kind of destination a dialled number is.",
@@ -36655,6 +37095,7 @@
           "attach_audio",
           "include_transcription",
           "transcription_enabled",
+          "delete_after_email",
           "greeting_name",
           "greeting_heard",
           "pin_locked",
@@ -36711,6 +37152,10 @@
           },
           "transcription_enabled": {
             "type": "boolean"
+          },
+          "delete_after_email": {
+            "type": "boolean",
+            "description": "A message is deleted once it has been emailed."
           },
           "retention_days": {
             "type": [
@@ -39412,6 +39857,112 @@
                 "deleted_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_DeliveryView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An email as the API shows it.",
+              "required": [
+                "id",
+                "kind",
+                "to",
+                "subject",
+                "status",
+                "attempts",
+                "awaiting_transcription",
+                "created_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`email-<n>`."
+                },
+                "tenant_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`null` for the platform's own mail."
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/DeliveryKind"
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What it is about: the voicemail message's id."
+                },
+                "to": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/DeliveryStatus"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What the last attempt was told."
+                },
+                "awaiting_transcription": {
+                  "type": "boolean",
+                  "description": "Waiting for the message's transcription."
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "next_attempt_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When it is tried next, while it is pending or retrying."
+                },
+                "sent_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -42197,6 +42748,7 @@
                 "attach_audio",
                 "include_transcription",
                 "transcription_enabled",
+                "delete_after_email",
                 "greeting_name",
                 "greeting_heard",
                 "pin_locked",
@@ -42253,6 +42805,10 @@
                 },
                 "transcription_enabled": {
                   "type": "boolean"
+                },
+                "delete_after_email": {
+                  "type": "boolean",
+                  "description": "A message is deleted once it has been emailed."
                 },
                 "retention_days": {
                   "type": [
@@ -44950,6 +45506,7 @@
                 "conference_chat_deleted",
                 "webinar_questions_deleted",
                 "webinar_registrants_deleted",
+                "email_deliveries_deleted",
                 "audit_events_deleted",
                 "total_deleted",
                 "errors"
@@ -45009,6 +45566,12 @@
                   "type": "integer",
                   "format": "int64",
                   "description": "Webinar registrations.",
+                  "minimum": 0
+                },
+                "email_deliveries_deleted": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Emails sent, kept as long as the call records.",
                   "minimum": 0
                 },
                 "audit_events_deleted": {
@@ -51189,6 +51752,7 @@
           "conference_chat_deleted",
           "webinar_questions_deleted",
           "webinar_registrants_deleted",
+          "email_deliveries_deleted",
           "audit_events_deleted",
           "total_deleted",
           "errors"
@@ -51248,6 +51812,12 @@
             "type": "integer",
             "format": "int64",
             "description": "Webinar registrations.",
+            "minimum": 0
+          },
+          "email_deliveries_deleted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Emails sent, kept as long as the call records.",
             "minimum": 0
           },
           "audit_events_deleted": {
@@ -56714,6 +57284,13 @@
               "null"
             ]
           },
+          "delete_after_email": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Delete a message once it has been emailed."
+          },
           "retention_days": {
             "type": [
               "integer",
@@ -58461,6 +59038,13 @@
               "null"
             ]
           },
+          "delete_after_email": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Delete a message once it has been emailed."
+          },
           "greeting_choice": {
             "type": [
               "string",
@@ -59505,6 +60089,7 @@
               "system.sip_source_denied",
               "device.firmware_behind",
               "device.push_failed",
+              "email.failed",
               "user.created",
               "user.updated",
               "user.deleted",
@@ -59885,6 +60470,7 @@
           "max_messages",
           "email_notification",
           "attach_audio",
+          "delete_after_email",
           "greeting_name",
           "greeting_heard",
           "pin_locked"
@@ -59920,6 +60506,10 @@
           },
           "attach_audio": {
             "type": "boolean"
+          },
+          "delete_after_email": {
+            "type": "boolean",
+            "description": "A message is deleted once it has been emailed."
           },
           "retention_days": {
             "type": [

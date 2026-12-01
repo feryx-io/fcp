@@ -14,6 +14,7 @@ pub mod call;
 pub mod email;
 pub mod relay;
 pub mod sms;
+pub mod voicemail;
 pub mod webhook;
 
 use async_trait::async_trait;

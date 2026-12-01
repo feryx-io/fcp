@@ -66,6 +66,7 @@ class WebhookEventEventType(StrEnum):
     CONFERENCE_WEBINAR_LIVE = "conference.webinar_live"
     DEVICE_FIRMWARE_BEHIND = "device.firmware_behind"
     DEVICE_PUSH_FAILED = "device.push_failed"
+    EMAIL_FAILED = "email.failed"
     EMERGENCY_NOTIFICATION_FAILED = "emergency.notification_failed"
     FLOW_COMPLETED = "flow.completed"
     FLOW_FAILED = "flow.failed"

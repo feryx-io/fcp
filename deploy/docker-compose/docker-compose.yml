@@ -202,6 +202,8 @@ services:
       FCP_EVENTS_WEBHOOK_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
       # Emergency notification calls are placed by the call manager.
       FCP_EVENTS_NOTIFY_CALL_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
+      # Voicemail emails link to the admin at this address.
+      HOST_IP: ${HOST_IP}
       FCP_ENCRYPTION_PROVIDER: local
       FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
     # The call manager is on the host's network.

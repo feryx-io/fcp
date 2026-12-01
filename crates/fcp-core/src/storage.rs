@@ -3842,6 +3842,7 @@ pub struct DynStorage {
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     email_relay_store: Option<Arc<dyn crate::email_relay::EmailRelayStore>>,
+    email_delivery_store: Option<Arc<dyn crate::email_delivery::EmailDeliveryStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
     parking_lot_store: Option<Arc<dyn crate::parking::ParkingLotStore>>,
@@ -3939,6 +3940,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            email_delivery_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -4045,6 +4047,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            email_delivery_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -4558,6 +4561,21 @@ impl DynStorage {
     /// The platform's and tenants' email relays (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
     pub fn email_relay_store(&self) -> Option<&Arc<dyn crate::email_relay::EmailRelayStore>> {
         self.email_relay_store.as_ref()
+    }
+
+    pub fn with_email_delivery_store(
+        mut self,
+        store: Arc<dyn crate::email_delivery::EmailDeliveryStore>,
+    ) -> Self {
+        self.email_delivery_store = Some(store);
+        self
+    }
+
+    /// Every email sent and its attempts (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6).
+    pub fn email_delivery_store(
+        &self,
+    ) -> Option<&Arc<dyn crate::email_delivery::EmailDeliveryStore>> {
+        self.email_delivery_store.as_ref()
     }
 
     pub fn with_backup_store(mut self, store: Arc<dyn crate::backup::BackupStore>) -> Self {

@@ -399,6 +399,8 @@ pub struct RetentionRunResponse {
     pub webinar_questions_deleted: u64,
     /// Webinar registrations.
     pub webinar_registrants_deleted: u64,
+    /// Emails sent, kept as long as the call records.
+    pub email_deliveries_deleted: u64,
     pub audit_events_deleted: u64,
     pub total_deleted: u64,
     pub errors: Vec<String>,
@@ -419,6 +421,7 @@ impl From<RetentionReport> for RetentionRunResponse {
             conference_chat_deleted: r.conference_chat_deleted,
             webinar_questions_deleted: r.webinar_questions_deleted,
             webinar_registrants_deleted: r.webinar_registrants_deleted,
+            email_deliveries_deleted: r.email_deliveries_deleted,
             audit_events_deleted: r.audit_events_deleted,
             errors: r.errors,
         }
