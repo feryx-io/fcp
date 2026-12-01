@@ -592,6 +592,7 @@ pub async fn create_tenant(
         lines: req.lines.clone().unwrap_or_default(),
         diagnostics: checked_diagnostics(req.diagnostics.clone().unwrap_or_default())?,
         video: checked_video(req.video.clone().unwrap_or_default())?,
+        voicemail_pin: None,
         provisioning: req
             .provisioning
             .clone()

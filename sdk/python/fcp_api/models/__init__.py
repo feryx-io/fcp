@@ -494,6 +494,9 @@ from .person_presence_response import PersonPresenceResponse
 from .personal_contact_request import PersonalContactRequest
 from .personal_contact_response import PersonalContactResponse
 from .phone_number_response import PhoneNumberResponse
+from .pin_check_request import PinCheckRequest
+from .pin_check_response import PinCheckResponse
+from .pin_policy_view import PinPolicyView
 from .place_hold_request import PlaceHoldRequest
 from .platform_speech import PlatformSpeech
 from .platform_speech_cap import PlatformSpeechCap
@@ -756,6 +759,7 @@ from .video_device_budget import VideoDeviceBudget
 from .video_egress import VideoEgress
 from .video_engines import VideoEngines
 from .view_state import ViewState
+from .voicemail_pin_policy import VoicemailPinPolicy
 from .volume_restore_outcome import VolumeRestoreOutcome
 from .volume_restore_request import VolumeRestoreRequest
 from .watcher_response import WatcherResponse
@@ -1266,6 +1270,9 @@ __all__ = (
     "PersonalContactResponse",
     "PersonPresenceResponse",
     "PhoneNumberResponse",
+    "PinCheckRequest",
+    "PinCheckResponse",
+    "PinPolicyView",
     "PlaceHoldRequest",
     "PlatformSpeech",
     "PlatformSpeechCap",
@@ -1528,6 +1535,7 @@ __all__ = (
     "VideoEgress",
     "VideoEngines",
     "ViewState",
+    "VoicemailPinPolicy",
     "VolumeRestoreOutcome",
     "VolumeRestoreRequest",
     "WatcherResponse",

@@ -290,7 +290,7 @@ async fn seed_tenant_b(app: &App) -> Seeded {
         make_in_b(
             app,
             "/api/v1/voicemail/mailboxes",
-            json!({"pin": "4321", "user_id": user_id, "tenant_id": b,
+            json!({"pin": "4829", "user_id": user_id, "tenant_id": b,
                    "line_binding_id": binding}),
             "id",
         )

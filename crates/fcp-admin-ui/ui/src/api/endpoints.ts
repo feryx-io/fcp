@@ -5,6 +5,7 @@ import type {
   DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
   LockoutView, LockoutSummaryView, BlockedWebSource,
+  VoicemailPinPolicy, PinPolicyView, PinCheckResponse,
   ParkingLot, ParkingLotRequest, ParkedCall,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -570,6 +571,19 @@ export const queues = {
 // Voicemail (Phase 2)
 export const voicemail = {
   listMailboxes: () => apiClient.getAll<MailboxResponse>('/voicemail/mailboxes'),
+  /** Lift a mailbox's lock after too many wrong PINs. */
+  unlockMailbox: (id: string) =>
+    apiClient.post<MailboxResponse>(`/voicemail/mailboxes/${encodeURIComponent(id)}/unlock`, undefined),
+  pinPolicy: () => apiClient.get<PinPolicyView>('/voicemail/pin-policy'),
+  putPinPolicy: (body: VoicemailPinPolicy) => apiClient.put<PinPolicyView>('/voicemail/pin-policy', body),
+  /** Back to the platform's policy. */
+  inheritPinPolicy: () => apiClient.delete<PinPolicyView>('/voicemail/pin-policy'),
+  platformPinPolicy: () => apiClient.get<VoicemailPinPolicy>('/system/voicemail/pin-policy'),
+  putPlatformPinPolicy: (body: VoicemailPinPolicy) =>
+    apiClient.put<VoicemailPinPolicy>('/system/voicemail/pin-policy', body),
+  /** Whether a PIN would be taken, and why not. */
+  checkPin: (pin: string, mailboxId?: string) =>
+    apiClient.post<PinCheckResponse>('/voicemail/pin-check', { pin, mailbox_id: mailboxId ?? null }),
   getMailbox: (id: string) => apiClient.get<MailboxResponse>(`/voicemail/mailboxes/${encodeURIComponent(id)}`),
   getMailboxStats: (id: string) => apiClient.get<MailboxStats>(`/voicemail/mailboxes/${encodeURIComponent(id)}/stats`),
   listMessages: (mailboxId: string) =>

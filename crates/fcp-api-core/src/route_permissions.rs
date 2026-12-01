@@ -749,6 +749,17 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (POST, "/prompts/:id/override", Needs(PromptManage)),
     // Voicemail.
     (GET, "/voicemail/mailboxes", Needs(VoicemailRead)),
+    (GET, "/voicemail/pin-policy", Needs(VoicemailRead)),
+    (PUT, "/voicemail/pin-policy", Needs(VoicemailManage)),
+    (DELETE, "/voicemail/pin-policy", Needs(VoicemailManage)),
+    (GET, "/system/voicemail/pin-policy", Needs(SystemConfig)),
+    (PUT, "/system/voicemail/pin-policy", Needs(SystemConfig)),
+    (
+        POST,
+        "/voicemail/mailboxes/:id/unlock",
+        Needs(VoicemailManage),
+    ),
+    (POST, "/voicemail/pin-check", Needs(VoicemailRead)),
     (POST, "/voicemail/mailboxes", Needs(VoicemailManage)),
     (GET, "/voicemail/mailboxes/:id", Needs(VoicemailRead)),
     (PUT, "/voicemail/mailboxes/:id", Needs(VoicemailManage)),

@@ -14584,6 +14584,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "locked",
+            "in": "query",
+            "description": "Only the mailboxes locked now.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -18689,6 +18698,257 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Page_BlockView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voicemail/pin-policy": {
+      "get": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "GET /voicemail/pin-policy — the policy the tenant's mailboxes are under.",
+        "operationId": "voicemail_get_pin_policy",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinPolicyView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "PUT /voicemail/pin-policy — the tenant's own policy.",
+        "operationId": "voicemail_put_pin_policy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoicemailPinPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinPolicyView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "DELETE /voicemail/pin-policy — back to the platform's.",
+        "operationId": "voicemail_delete_pin_policy",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinPolicyView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/voicemail/pin-policy": {
+      "get": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "GET /system/voicemail/pin-policy — the platform's default, for tenants\nwithout their own.",
+        "operationId": "voicemail_get_platform_pin_policy",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicemailPinPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "PUT /system/voicemail/pin-policy",
+        "operationId": "voicemail_put_platform_pin_policy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoicemailPinPolicy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicemailPinPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voicemail/mailboxes/{id}/unlock": {
+      "post": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "POST /voicemail/mailboxes/{id}/unlock — lift a mailbox's lock and\nforget its wrong PINs.",
+        "operationId": "voicemail_unlock_mailbox",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/voicemail/pin-check": {
+      "post": {
+        "tags": [
+          "voicemail"
+        ],
+        "summary": "POST /voicemail/pin-check — whether a PIN would be taken, for the forms.",
+        "operationId": "voicemail_pin_check",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinCheckResponse"
                 }
               }
             }
@@ -36117,6 +36377,8 @@
           "transcription_enabled",
           "greeting_name",
           "greeting_heard",
+          "pin_locked",
+          "failed_pin_attempts",
           "created_at",
           "updated_at"
         ],
@@ -36199,6 +36461,23 @@
           "greeting_heard": {
             "type": "string",
             "description": "What callers hear now: `standard`, `personalized` or `own`. A\npersonalized greeting not made (no name, no TTS) is heard as\nstandard, as is an own greeting never recorded."
+          },
+          "pin_locked": {
+            "type": "boolean",
+            "description": "Locked after too many wrong PINs across calls\n(`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3)."
+          },
+          "pin_locked_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lock ends (RFC 3339); none while locked means until\nsomeone unlocks it."
+          },
+          "failed_pin_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wrong PINs counted toward a lock.",
+            "minimum": 0
           },
           "created_at": {
             "type": "string",
@@ -41640,6 +41919,8 @@
                 "transcription_enabled",
                 "greeting_name",
                 "greeting_heard",
+                "pin_locked",
+                "failed_pin_attempts",
                 "created_at",
                 "updated_at"
               ],
@@ -41722,6 +42003,23 @@
                 "greeting_heard": {
                   "type": "string",
                   "description": "What callers hear now: `standard`, `personalized` or `own`. A\npersonalized greeting not made (no name, no TTS) is heard as\nstandard, as is an own greeting never recorded."
+                },
+                "pin_locked": {
+                  "type": "boolean",
+                  "description": "Locked after too many wrong PINs across calls\n(`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3)."
+                },
+                "pin_locked_until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When the lock ends (RFC 3339); none while locked means until\nsomeone unlocks it."
+                },
+                "failed_pin_attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Wrong PINs counted toward a lock.",
+                  "minimum": 0
                 },
                 "created_at": {
                   "type": "string",
@@ -48124,6 +48422,60 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "PinCheckRequest": {
+        "type": "object",
+        "description": "A PIN to try against the policy.",
+        "required": [
+          "pin"
+        ],
+        "properties": {
+          "pin": {
+            "type": "string"
+          },
+          "mailbox_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The mailbox it is for (its extension is refused as a PIN)."
+          }
+        }
+      },
+      "PinCheckResponse": {
+        "type": "object",
+        "description": "Whether a PIN would do, and if not, why.",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PinPolicyView": {
+        "type": "object",
+        "description": "A tenant's PIN policy, and whether it is the platform's.",
+        "required": [
+          "policy",
+          "inherited"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/VoicemailPinPolicy"
+          },
+          "inherited": {
+            "type": "boolean",
+            "description": "The tenant has none of its own: this is the platform's."
           }
         }
       },
@@ -58349,6 +58701,50 @@
           "remote_regions_lost"
         ]
       },
+      "VoicemailPinPolicy": {
+        "type": "object",
+        "description": "What a tenant (or the platform, by default) asks of a voicemail PIN.",
+        "properties": {
+          "max_failed_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wrong PINs, across calls, that lock the mailbox (3 to 50).",
+            "minimum": 0
+          },
+          "lockout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long a lock lasts: 0 until someone unlocks it, else 60 to 604800\nseconds.",
+            "minimum": 0
+          },
+          "min_length": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The shortest PIN (4 to 12 digits).",
+            "minimum": 0
+          },
+          "max_length": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest PIN (`min_length` to 16 digits).",
+            "minimum": 0
+          },
+          "reject_trivial": {
+            "type": "boolean",
+            "description": "Refuse repeats, runs, repeated groups and the most guessed PINs."
+          },
+          "reject_extension": {
+            "type": "boolean",
+            "description": "Refuse the mailbox's own extension, or its reverse."
+          },
+          "attempts_per_call": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tries in one call before it is hung up (1 to 10).",
+            "minimum": 0
+          }
+        }
+      },
       "VolumeRestoreOutcome": {
         "type": "object",
         "description": "What a restore put back.",
@@ -58657,6 +59053,8 @@
               "voicemail.mailbox_created",
               "voicemail.mailbox_updated",
               "voicemail.mailbox_deleted",
+              "voicemail.pin_locked",
+              "voicemail.pin_unlocked",
               "conference.participant_joined",
               "conference.participant_left",
               "conference.room_locked",
@@ -59009,7 +59407,8 @@
           "email_notification",
           "attach_audio",
           "greeting_name",
-          "greeting_heard"
+          "greeting_heard",
+          "pin_locked"
         ],
         "properties": {
           "id": {
@@ -59065,6 +59464,17 @@
           "greeting_heard": {
             "type": "string",
             "description": "What callers hear now: `standard`, `personalized` or `own`."
+          },
+          "pin_locked": {
+            "type": "boolean",
+            "description": "Locked after too many wrong PINs at the phone; setting a new PIN\nhere unlocks it (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3)."
+          },
+          "pin_locked_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the lock ends (RFC 3339); none while locked: until a new PIN or\nan administrator."
           }
         }
       },

@@ -2346,6 +2346,60 @@ pub trait VoicemailStore: Send + Sync {
     /// Delete a mailbox
     async fn delete_mailbox(&self, id: &str) -> Result<()>;
 
+    // ── PIN policy and lockout (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.1, §2.3) ──
+
+    /// The PIN policy for `tenant`'s mailboxes: its own, else the
+    /// platform's, else the default.
+    async fn voicemail_pin_policy(
+        &self,
+        _tenant: &crate::TenantId,
+    ) -> Result<crate::voicemail_pin::VoicemailPinPolicy> {
+        Ok(Default::default())
+    }
+    /// The platform's default PIN policy, as set.
+    async fn platform_voicemail_pin_policy(
+        &self,
+    ) -> Result<Option<crate::voicemail_pin::VoicemailPinPolicy>> {
+        Ok(None)
+    }
+    async fn put_platform_voicemail_pin_policy(
+        &self,
+        _policy: &crate::voicemail_pin::VoicemailPinPolicy,
+        _by: Option<&str>,
+    ) -> Result<()> {
+        anyhow::bail!("PIN policies are not stored here")
+    }
+    /// A mailbox's wrong PINs and lock, if it has any.
+    async fn pin_lock(&self, _mailbox_id: &str) -> Result<Option<crate::voicemail_pin::PinLock>> {
+        Ok(None)
+    }
+    /// Count a wrong PIN for a mailbox, from `caller`, locking it at
+    /// `max_failed_attempts` for `lockout_secs` (0: until unlocked). A lock
+    /// run out starts the count again. Counted under a row lock, so nodes
+    /// agree.
+    async fn record_pin_failure(
+        &self,
+        _tenant: &crate::TenantId,
+        _mailbox_id: &str,
+        _caller: Option<&str>,
+        _max_failed_attempts: u32,
+        _lockout_secs: u64,
+    ) -> Result<crate::voicemail_pin::PinLock> {
+        Ok(Default::default())
+    }
+    /// Forget a mailbox's wrong PINs and lift its lock: whether it was
+    /// locked.
+    async fn clear_pin_lock(&self, _mailbox_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+    /// The tenant's mailboxes with wrong PINs counted or a lock, by id.
+    async fn list_pin_locks(
+        &self,
+        _tenant: &crate::TenantId,
+    ) -> Result<Vec<(String, crate::voicemail_pin::PinLock)>> {
+        Ok(Vec::new())
+    }
+
     /// Get a voicemail message by ID
     async fn get_message(&self, id: &str) -> Result<Option<crate::VoicemailMessage>>;
 
@@ -5345,6 +5399,57 @@ impl VoicemailStore for DynStorage {
 
     async fn delete_mailbox(&self, id: &str) -> Result<()> {
         self.voicemail_store.delete_mailbox(id).await
+    }
+
+    async fn voicemail_pin_policy(
+        &self,
+        tenant: &crate::TenantId,
+    ) -> Result<crate::voicemail_pin::VoicemailPinPolicy> {
+        self.voicemail_store.voicemail_pin_policy(tenant).await
+    }
+    async fn platform_voicemail_pin_policy(
+        &self,
+    ) -> Result<Option<crate::voicemail_pin::VoicemailPinPolicy>> {
+        self.voicemail_store.platform_voicemail_pin_policy().await
+    }
+    async fn put_platform_voicemail_pin_policy(
+        &self,
+        policy: &crate::voicemail_pin::VoicemailPinPolicy,
+        by: Option<&str>,
+    ) -> Result<()> {
+        self.voicemail_store
+            .put_platform_voicemail_pin_policy(policy, by)
+            .await
+    }
+    async fn pin_lock(&self, mailbox_id: &str) -> Result<Option<crate::voicemail_pin::PinLock>> {
+        self.voicemail_store.pin_lock(mailbox_id).await
+    }
+    async fn record_pin_failure(
+        &self,
+        tenant: &crate::TenantId,
+        mailbox_id: &str,
+        caller: Option<&str>,
+        max_failed_attempts: u32,
+        lockout_secs: u64,
+    ) -> Result<crate::voicemail_pin::PinLock> {
+        self.voicemail_store
+            .record_pin_failure(
+                tenant,
+                mailbox_id,
+                caller,
+                max_failed_attempts,
+                lockout_secs,
+            )
+            .await
+    }
+    async fn clear_pin_lock(&self, mailbox_id: &str) -> Result<bool> {
+        self.voicemail_store.clear_pin_lock(mailbox_id).await
+    }
+    async fn list_pin_locks(
+        &self,
+        tenant: &crate::TenantId,
+    ) -> Result<Vec<(String, crate::voicemail_pin::PinLock)>> {
+        self.voicemail_store.list_pin_locks(tenant).await
     }
 
     async fn get_message(&self, id: &str) -> Result<Option<crate::VoicemailMessage>> {

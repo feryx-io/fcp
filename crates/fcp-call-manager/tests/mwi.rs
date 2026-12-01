@@ -288,6 +288,106 @@ async fn a_subscribed_phone_is_told_its_messages() {
     db.drop_db().await;
 }
 
+/// Wrong PINs at `*98` lock the mailbox under the tenant's policy
+/// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` V1): three in a call lock it and the
+/// node hangs up; the next call is told it is locked and hung up without a
+/// PIN opening it, and is not counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_pins_at_the_phone_lock_the_mailbox() {
+    let (Some(db), Some(redis)) = (TestDatabase::create().await, private_redis_url()) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (service, sip) = node(db.url(), &redis, dir.path()).await;
+
+    let alice = seed.user("alice", "Alice-pw-2026!", "1001").await;
+    let storage = seed.storage();
+    let mut tenant = fcp_core::TenantStore::get_tenant(storage, &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    tenant.voicemail_pin = Some(fcp_core::voicemail_pin::VoicemailPinPolicy {
+        max_failed_attempts: 3,
+        attempts_per_call: 3,
+        lockout_secs: 600,
+        ..Default::default()
+    });
+    fcp_core::TenantStore::put_tenant(storage, tenant)
+        .await
+        .unwrap();
+    let row = storage
+        .get_user_in_tenant("alice", &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let number = fcp_core::PhoneNumber::new("+15125550303".into(), seed.tenant_id).unwrap();
+    let binding = fcp_core::LineBinding::new(
+        number.id,
+        Some(row.id),
+        fcp_core::BindingType::User,
+        seed.tenant_id,
+    );
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        row.id,
+        binding.id,
+        "alice".into(),
+        fcp_core::VoicemailMailbox::hashed_pin("4826").unwrap(),
+    );
+    let mailbox_id = mailbox.id.to_string();
+    storage.put_phone_number(number).await.unwrap();
+    storage.put_line_binding(binding).await.unwrap();
+    storage.put_mailbox(mailbox).await.unwrap();
+
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+
+    // Three wrong PINs: locked, and the node hangs up.
+    let call = phone.call("*98").await.unwrap();
+    call.answered(SOON).await.expect("voicemail access answers");
+    for _ in 0..3 {
+        key(&call, "9137#").await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    if !call.ended(Duration::from_secs(30)).await {
+        let logs = service.kill().await;
+        panic!("the node did not hang up after three wrong PINs\n{logs}");
+    }
+    let lock = fcp_core::storage::VoicemailStore::pin_lock(storage, &mailbox_id)
+        .await
+        .unwrap()
+        .expect("counted");
+    assert!(lock.is_locked(std::time::SystemTime::now()), "{lock:?}");
+    assert_eq!(lock.failed_attempts, 3, "{lock:?}");
+    assert!(
+        lock.last_caller
+            .as_deref()
+            .is_some_and(|c| c.contains("alice")),
+        "{lock:?}"
+    );
+
+    // Locked: the right PIN is not asked for, and nothing is counted.
+    let call = phone.call("*98").await.unwrap();
+    call.answered(SOON).await.expect("voicemail access answers");
+    key(&call, "4826#").await;
+    if !call.ended(Duration::from_secs(30)).await {
+        let logs = service.kill().await;
+        panic!("a locked mailbox was not hung up on\n{logs}");
+    }
+    let still = fcp_core::storage::VoicemailStore::pin_lock(storage, &mailbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(still.failed_attempts, 3, "{still:?}");
+    let logs = service.stop().await;
+    let _ = logs;
+    db.drop_db().await;
+}
+
 /// Key `digits` into the call once the node is listening for them.
 async fn key(call: &fcp_testkit::Call, digits: &str) {
     tokio::time::sleep(Duration::from_millis(800)).await;

@@ -3767,7 +3767,7 @@ async fn voicemail_mailboxes_crud() {
                 "tenant_id": app.tenant_a,
                 "user_id": owner,
                 "line_binding_id": binding_id,
-                "pin": "4321",
+                "pin": "4829",
                 "max_messages": 25,
             })),
         )
@@ -3786,7 +3786,7 @@ async fn voicemail_mailboxes_crud() {
         mailbox.text
     );
     assert!(
-        !json_has_value(&mailbox.json, "4321"),
+        !json_has_value(&mailbox.json, "4829"),
         "pin must not be echoed as any value: {}",
         mailbox.text
     );
@@ -4072,7 +4072,7 @@ async fn voicemail_mailboxes_crud() {
             Some(json!({
                 "tenant_id": app.tenant_a,
                 "user_id": lineless,
-                "pin": "8765",
+                "pin": "5839",
             })),
         )
         .await;
@@ -4119,7 +4119,7 @@ async fn legal_holds_are_placed_block_deletion_and_are_released() {
                 "tenant_id": app.tenant_a,
                 "user_id": owner,
                 "line_binding_id": binding_id,
-                "pin": "4321",
+                "pin": "4829",
             })),
         )
         .await;
@@ -5065,7 +5065,7 @@ async fn self_service_profile_password_calling_and_voicemail() {
                 "tenant_id": app.tenant_a,
                 "user_id": user_id,
                 "line_binding_id": binding_id,
-                "pin": "1234",
+                "pin": "4829",
             })),
         )
         .await;
@@ -5508,7 +5508,7 @@ async fn voicemail_greetings_admin_and_self_service() {
                 "tenant_id": app.tenant_a,
                 "user_id": user_id,
                 "line_binding_id": binding.json["id"],
-                "pin": "1234",
+                "pin": "4829",
             })),
         )
         .await;

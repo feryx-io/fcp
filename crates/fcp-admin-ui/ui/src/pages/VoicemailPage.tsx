@@ -5,8 +5,10 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import {
-  Voicemail, Inbox, Trash2, Check, MoreHorizontal, ArrowUpDown, Plus, Pencil, Upload,
+  Voicemail, Inbox, Trash2, Check, MoreHorizontal, ArrowUpDown, Plus, Pencil, Upload, LockOpen,
 } from 'lucide-react'
+import { PinPolicyCard, PlatformPinPolicyCard } from '@/components/PinPolicyCard'
+import { useIsPlatformAdmin } from '@/components/TenantSelector'
 import { GreetingChoiceFields } from '@/components/GreetingChoice'
 import { DataTable } from '@/components/DataTable'
 import { Button } from '@/components/ui/button'
@@ -24,7 +26,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { voicemail, users, lineBindings, phoneNumbers, flows } from '@/api/endpoints'
-import { formatDuration } from '@/lib/utils'
+import { formatDateTime, formatDuration } from '@/lib/utils'
 import type { MailboxResponse, VoicemailMessage, CreateMailboxRequest, UpdateMailboxRequest } from '@/types'
 
 const createSchema = z.object({
@@ -147,6 +149,11 @@ export function VoicemailPage() {
     mutationFn: voicemail.deleteMailbox,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['voicemail-mailboxes'] }),
   })
+  const unlockMutation = useMutation({
+    mutationFn: voicemail.unlockMailbox,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['voicemail-mailboxes'] }),
+  })
+  const isPlatformAdmin = useIsPlatformAdmin()
 
   const markHeardMutation = useMutation({
     mutationFn: (messageId: string) =>
@@ -227,9 +234,22 @@ export function VoicemailPage() {
       accessorKey: 'enabled',
       header: 'Status',
       cell: ({ row }) => (
-        <Badge variant={row.original.enabled ? 'success' : 'destructive'}>
-          {row.original.enabled ? 'Enabled' : 'Disabled'}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-1">
+          <Badge variant={row.original.enabled ? 'success' : 'destructive'}>
+            {row.original.enabled ? 'Enabled' : 'Disabled'}
+          </Badge>
+          {row.original.pin_locked && (
+            <Badge variant="destructive"
+              title={row.original.pin_locked_until
+                ? `Locked until ${formatDateTime(row.original.pin_locked_until)}`
+                : 'Locked until someone unlocks it'}>
+              Locked
+            </Badge>
+          )}
+          {!row.original.pin_locked && row.original.failed_pin_attempts > 0 && (
+            <span className="text-xs text-muted-foreground">{row.original.failed_pin_attempts} wrong PINs</span>
+          )}
+        </div>
       ),
     },
     {
@@ -279,6 +299,12 @@ export function VoicemailPage() {
               <Pencil className="mr-2 h-4 w-4" />
               Edit
             </DropdownMenuItem>
+            {(row.original.pin_locked || row.original.failed_pin_attempts > 0) && (
+              <DropdownMenuItem onClick={() => unlockMutation.mutate(row.original.id)}>
+                <LockOpen className="mr-2 h-4 w-4" />
+                Unlock
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="text-destructive"
@@ -475,6 +501,9 @@ export function VoicemailPage() {
           searchPlaceholder="Search mailboxes..."
         />
       )}
+
+      <PinPolicyCard />
+      {isPlatformAdmin && <PlatformPinPolicyCard />}
 
       {/* Create Mailbox Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

@@ -86,6 +86,7 @@ pub mod trunk;
 pub mod trunk_report;
 pub mod video_view;
 pub mod voicemail;
+pub mod voicemail_pin;
 pub mod webinar;
 
 // Re-export commonly used types

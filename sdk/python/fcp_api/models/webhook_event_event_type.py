@@ -167,6 +167,8 @@ class WebhookEventEventType(StrEnum):
     VOICEMAIL_MESSAGE_PLAYED = "voicemail.message_played"
     VOICEMAIL_MESSAGE_RECORDED = "voicemail.message_recorded"
     VOICEMAIL_MWI_UPDATED = "voicemail.mwi_updated"
+    VOICEMAIL_PIN_LOCKED = "voicemail.pin_locked"
+    VOICEMAIL_PIN_UNLOCKED = "voicemail.pin_unlocked"
     VOICEMAIL_TRANSCRIBED = "voicemail.transcribed"
     WEBHOOK_TEST = "webhook.test"
 

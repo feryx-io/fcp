@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { cn } from '@/lib/utils'
+import { cn, formatDateTime } from '@/lib/utils'
 import { me } from '@/api/endpoints'
 import { GreetingChoiceFields } from '@/components/GreetingChoice'
 import type { VoicemailMessage, MeMailbox, GreetingResponse } from '@/types'
@@ -752,8 +752,12 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
         attach_audio: attachAudio,
       })
       onUpdate(updated)
+      const unlocked = Boolean(pin) && mailbox.pin_locked && !updated.pin_locked
       setPin('')
-      setMsg({ type: 'success', text: 'Voicemail settings updated.' })
+      setMsg({
+        type: 'success',
+        text: unlocked ? 'Voicemail settings updated. Your mailbox is unlocked.' : 'Voicemail settings updated.',
+      })
     } catch (err) {
       setMsg({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update' })
     } finally {
@@ -778,6 +782,14 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
             </div>
           )}
 
+          {mailbox.pin_locked && (
+            <div className="rounded-md bg-destructive/15 p-3 text-sm text-destructive" role="alert">
+              Your mailbox is locked after too many wrong PINs at a phone
+              {mailbox.pin_locked_until ? `, until ${formatDateTime(mailbox.pin_locked_until)}` : ''}.
+              Set a new PIN below to unlock it.
+            </div>
+          )}
+
           {/* PIN */}
           <div className="space-y-2">
             <Label htmlFor="pin">Voicemail PIN</Label>
@@ -786,11 +798,14 @@ function SettingsTab({ mailbox, onUpdate }: { mailbox: MeMailbox; onUpdate: (mb:
               type="password"
               value={pin}
               onChange={(e) => setPin(e.target.value)}
-              placeholder="Enter new PIN (4-8 digits)"
-              pattern="[0-9]{4,8}"
+              placeholder="Enter new PIN"
+              pattern="[0-9]{4,16}"
+              inputMode="numeric"
               className="w-48"
             />
-            <p className="text-xs text-muted-foreground">Leave blank to keep current PIN.</p>
+            <p className="text-xs text-muted-foreground">
+              Leave blank to keep your current PIN. Your organisation may refuse an easy PIN such as 1234 or 1111.
+            </p>
           </div>
 
           {/* Email notifications */}

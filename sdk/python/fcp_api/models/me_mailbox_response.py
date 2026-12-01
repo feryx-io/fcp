@@ -35,11 +35,15 @@ class MeMailboxResponse:
             greeting_name (str): The name a personalized greeting says: `full_name`, `display_name`
                 or `recorded`.
             greeting_heard (str): What callers hear now: `standard`, `personalized` or `own`.
+            pin_locked (bool): Locked after too many wrong PINs at the phone; setting a new PIN
+                here unlocks it (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3).
             email_address (None | str | Unset):
             retention_days (int | None | Unset):
             greeting_choice (None | str | Unset): The greeting chosen: `standard`, `personalized` or `own`; `null` is
                 the default — personalized with a first and last name, standard
                 otherwise.
+            pin_locked_until (None | str | Unset): When the lock ends (RFC 3339); none while locked: until a new PIN or
+                an administrator.
      """
 
     id: str
@@ -51,9 +55,11 @@ class MeMailboxResponse:
     attach_audio: bool
     greeting_name: str
     greeting_heard: str
+    pin_locked: bool
     email_address: None | str | Unset = UNSET
     retention_days: int | None | Unset = UNSET
     greeting_choice: None | str | Unset = UNSET
+    pin_locked_until: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -79,6 +85,8 @@ class MeMailboxResponse:
 
         greeting_heard = self.greeting_heard
 
+        pin_locked = self.pin_locked
+
         email_address: None | str | Unset
         if isinstance(self.email_address, Unset):
             email_address = UNSET
@@ -97,6 +105,12 @@ class MeMailboxResponse:
         else:
             greeting_choice = self.greeting_choice
 
+        pin_locked_until: None | str | Unset
+        if isinstance(self.pin_locked_until, Unset):
+            pin_locked_until = UNSET
+        else:
+            pin_locked_until = self.pin_locked_until
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -110,6 +124,7 @@ class MeMailboxResponse:
             "attach_audio": attach_audio,
             "greeting_name": greeting_name,
             "greeting_heard": greeting_heard,
+            "pin_locked": pin_locked,
         })
         if email_address is not UNSET:
             field_dict["email_address"] = email_address
@@ -117,6 +132,8 @@ class MeMailboxResponse:
             field_dict["retention_days"] = retention_days
         if greeting_choice is not UNSET:
             field_dict["greeting_choice"] = greeting_choice
+        if pin_locked_until is not UNSET:
+            field_dict["pin_locked_until"] = pin_locked_until
 
         return field_dict
 
@@ -142,6 +159,8 @@ class MeMailboxResponse:
         greeting_name = d.pop("greeting_name")
 
         greeting_heard = d.pop("greeting_heard")
+
+        pin_locked = d.pop("pin_locked")
 
         def _parse_email_address(data: object) -> None | str | Unset:
             if data is None:
@@ -173,6 +192,16 @@ class MeMailboxResponse:
         greeting_choice = _parse_greeting_choice(d.pop("greeting_choice", UNSET))
 
 
+        def _parse_pin_locked_until(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        pin_locked_until = _parse_pin_locked_until(d.pop("pin_locked_until", UNSET))
+
+
         me_mailbox_response = cls(
             id=id,
             extension=extension,
@@ -183,9 +212,11 @@ class MeMailboxResponse:
             attach_audio=attach_audio,
             greeting_name=greeting_name,
             greeting_heard=greeting_heard,
+            pin_locked=pin_locked,
             email_address=email_address,
             retention_days=retention_days,
             greeting_choice=greeting_choice,
+            pin_locked_until=pin_locked_until,
         )
 
 

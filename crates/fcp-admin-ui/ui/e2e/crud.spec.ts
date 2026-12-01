@@ -97,7 +97,7 @@ test("a mailbox's greeting is chosen", async ({ page, api }) => {
   expect(user.status(), await user.text()).toBe(201)
   const made = await user.json()
   const mailbox = await api.post('/api/v1/voicemail/mailboxes', {
-    data: { tenant_id: made.tenant_id, user_id: made.id, pin: '4321' },
+    data: { tenant_id: made.tenant_id, user_id: made.id, pin: '4829' },
   })
   expect(mailbox.status(), await mailbox.text()).toBe(201)
   const id = (await mailbox.json()).id
@@ -123,6 +123,29 @@ test("a mailbox's greeting is chosen", async ({ page, api }) => {
   read = await (await api.get(`/api/v1/voicemail/mailboxes/${id}`)).json()
   expect(read.greeting_choice).toBe('standard')
   expect(read.greeting_heard).toBe('standard')
+})
+
+// docs/VOICEMAIL_PIN_AND_EMAIL.md V1: the tenant's PIN policy kept from the
+// Voicemail page, then given back to the platform's.
+test("the tenant's voicemail PIN policy is kept", async ({ page, api }) => {
+  await page.goto('/admin/voicemail')
+  await settled(page)
+  await expect(page.getByText('Platform default', { exact: true })).toBeVisible()
+  // The tenant's card (a platform administrator also sees the platform's).
+  await page.locator('#pin-max').fill('5')
+  await page.locator('#pin-min').fill('6')
+  await page.getByRole('button', { name: 'Save PIN policy' }).click()
+  await expect(page.getByText('Saved.').first()).toBeVisible()
+  const kept = await (await api.get('/api/v1/voicemail/pin-policy')).json()
+  expect(kept.inherited).toBe(false)
+  expect(kept.policy.max_failed_attempts).toBe(5)
+  expect(kept.policy.min_length).toBe(6)
+  // A PIN the policy refuses says why.
+  const refused = await api.post('/api/v1/voicemail/pin-check', { data: { pin: '4829' } })
+  expect((await refused.json()).reason).toContain('at least 6')
+  await page.getByRole('button', { name: "Use the platform's" }).click()
+  await expect(page.getByText("Using the platform's policy.")).toBeVisible()
+  expect((await (await api.get('/api/v1/voicemail/pin-policy')).json()).inherited).toBe(true)
 })
 
 /** Every item of a paged list (`{data, next_cursor}`). */

@@ -188,6 +188,17 @@ call lands, and shipped up with the site's other lockouts.
 
 V1 and E1 do not depend on each other.
 
+**Done.** V1 (v0.25.711): `fcp_core::voicemail_pin` (the policy, `check`, trivial
+PINs, `PinLock`), the tenant's `voicemail_pin` and `platform_policies`, the lock
+in `voicemail_pin_locks` counted under a row lock (migration 175),
+`VoicemailService::verify_pin` answering `PinCheck`, the access loop taking its
+tries from the policy and playing `vm_locked`, `voicemail.pin_locked` and
+`voicemail.pin_unlocked`, the routes of §3 for the policy, unlock and pin-check,
+every PIN set through the policy with a new PIN lifting a lock, the Voicemail
+page's Locked badge, Unlock and PIN policy cards, and the user's page saying
+the mailbox is locked; proved by `a_mailbox_locks_after_wrong_pins_and_is_unlocked`
+and, over SIP, `wrong_pins_at_the_phone_lock_the_mailbox`.
+
 ## 5. Questions
 
 1. **Where the policy lives.** Recommended: per tenant, with a platform

@@ -98,7 +98,7 @@ impl App {
                 Method::POST,
                 "/api/v1/voicemail/mailboxes",
                 Some(json!({ "tenant_id": self.tenant_a, "user_id": user,
-                             "line_binding_id": binding.json["id"], "pin": "4321" })),
+                             "line_binding_id": binding.json["id"], "pin": "4829" })),
             )
             .await;
         assert_eq!(mailbox.status, StatusCode::CREATED, "{}", mailbox.text);
@@ -267,7 +267,7 @@ async fn an_administrator_reads_and_marks_a_mailboxs_messages() {
     app.finish().await;
 }
 
-/// A mailbox's PIN is four to eight digits and kept hashed, whoever sets
+/// A mailbox's PIN is checked against the tenant's policy and kept hashed, whoever sets
 /// it; a caller at the phone still gets in with it.
 #[tokio::test]
 async fn a_mailbox_pin_is_checked_and_kept_hashed() {
@@ -275,7 +275,7 @@ async fn a_mailbox_pin_is_checked_and_kept_hashed() {
     let (_, mailbox) = app.user_with_mailbox("pia", "+15550010011").await;
     let stored = app.storage.get_mailbox(&mailbox).await.unwrap().unwrap();
     assert!(stored.pin.starts_with("$2"), "hashed when made");
-    assert!(stored.verify_pin("4321"));
+    assert!(stored.verify_pin("4829"));
 
     let jwt = session(&app, "pia").await;
     for pin in ["12", "12ab", "123456789", ""] {
@@ -318,12 +318,221 @@ async fn a_mailbox_pin_is_checked_and_kept_hashed() {
     let stored = app.storage.get_mailbox(&mailbox).await.unwrap().unwrap();
     assert!(stored.pin.starts_with("$2"));
     assert!(stored.verify_pin("86420"));
-    assert!(!stored.verify_pin("4321"));
+    assert!(!stored.verify_pin("4829"));
     // A mailbox written before PINs were hashed still opens with its own.
     let mut legacy = stored.clone();
     legacy.pin = "2468".to_string();
     app.storage.put_mailbox(legacy.clone()).await.unwrap();
     assert!(legacy.verify_pin("2468") && !legacy.verify_pin("2469"));
+    app.finish().await;
+}
+
+/// docs/VOICEMAIL_PIN_AND_EMAIL.md V1: the tenant's PIN policy (else the
+/// platform's), PINs refused with the rule they break, a mailbox locked by
+/// wrong PINs across calls, listed as locked, opened to no PIN, and unlocked
+/// by an administrator or by the owner's new PIN.
+#[tokio::test]
+async fn a_mailbox_locks_after_wrong_pins_and_is_unlocked() {
+    use fcp_core::storage::VoicemailStore;
+    let app = require_app!();
+    let (_, mailbox) = app.user_with_mailbox("vera", "+15550010012").await;
+    let stored = app.storage.get_mailbox(&mailbox).await.unwrap().unwrap();
+
+    // The platform's default, then the tenant's own, then back.
+    let got = app
+        .admin(Method::GET, "/api/v1/voicemail/pin-policy", None)
+        .await;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.text);
+    assert_eq!(got.json["inherited"], true);
+    assert_eq!(got.json["policy"]["max_failed_attempts"], 6);
+    let platform = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/voicemail/pin-policy",
+            Some(
+                json!({ "max_failed_attempts": 4, "lockout_secs": 0, "min_length": 4,
+                         "max_length": 10, "reject_trivial": true,
+                         "reject_extension": true, "attempts_per_call": 3 }),
+            ),
+        )
+        .await;
+    assert_eq!(platform.status, StatusCode::OK, "{}", platform.text);
+    let got = app
+        .admin(Method::GET, "/api/v1/voicemail/pin-policy", None)
+        .await;
+    assert_eq!(got.json["policy"]["max_failed_attempts"], 4, "{}", got.text);
+    let own = app
+        .admin(
+            Method::PUT,
+            "/api/v1/voicemail/pin-policy",
+            Some(json!({ "max_failed_attempts": 3, "lockout_secs": 600, "min_length": 6 })),
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.text);
+    assert_eq!(own.json["inherited"], false);
+    let bad = app
+        .admin(
+            Method::PUT,
+            "/api/v1/voicemail/pin-policy",
+            Some(json!({ "max_failed_attempts": 1 })),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    // PINs under the tenant's policy: six digits, nothing trivial, not the
+    // extension; the form asks first.
+    let path = format!("/api/v1/voicemail/mailboxes/{mailbox}");
+    for (pin, why) in [
+        ("4829", "at least 6"),
+        ("123456", "easy to guess"),
+        ("111111", "easy to guess"),
+    ] {
+        let res = app
+            .admin(Method::PUT, &path, Some(json!({ "pin": pin })))
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{pin}: {}", res.text);
+        assert!(res.text.contains(why), "{pin}: {}", res.text);
+        let check = app
+            .admin(
+                Method::POST,
+                "/api/v1/voicemail/pin-check",
+                Some(json!({ "pin": pin, "mailbox_id": mailbox })),
+            )
+            .await;
+        assert_eq!(check.json["ok"], false, "{}", check.text);
+        assert!(
+            check.json["reason"].as_str().unwrap().contains(why),
+            "{}",
+            check.text
+        );
+    }
+    let check = app
+        .admin(
+            Method::POST,
+            "/api/v1/voicemail/pin-check",
+            Some(json!({ "pin": stored.extension.clone(), "mailbox_id": mailbox })),
+        )
+        .await;
+    assert_eq!(check.json["ok"], false, "{}", check.text);
+    let ok = app
+        .admin(Method::PUT, &path, Some(json!({ "pin": "482915" })))
+        .await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.text);
+
+    // Three wrong PINs across calls lock it for ten minutes.
+    let media = Arc::new(
+        fcp_media::MediaManager::new(fcp_media::MediaConfig {
+            rtp_port_start: 23200,
+            rtp_port_end: 23300,
+            ..Default::default()
+        })
+        .await
+        .unwrap(),
+    );
+    let service = fcp_voicemail::VoicemailService::new(
+        app.storage.clone() as Arc<dyn VoicemailStore>,
+        media,
+        fcp_voicemail::VoicemailConfig::default(),
+    );
+    for n in 1..=2 {
+        let wrong = service
+            .verify_pin(&app.tenant_a, &mailbox, "000001", Some("+15550001111"))
+            .await
+            .unwrap();
+        assert_eq!(wrong, fcp_voicemail::PinCheck::Wrong { remaining: 3 - n });
+    }
+    let locked = service
+        .verify_pin(&app.tenant_a, &mailbox, "000001", Some("+15550001111"))
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            locked,
+            fcp_voicemail::PinCheck::LockedNow { attempts: 3, .. }
+        ),
+        "{locked:?}"
+    );
+    // Locked: the right PIN does not open it.
+    let refused = service
+        .verify_pin(&app.tenant_a, &mailbox, "482915", None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(refused, fcp_voicemail::PinCheck::Locked { until: Some(_) }),
+        "{refused:?}"
+    );
+
+    // Listed as locked, with the count.
+    let list = app
+        .admin(Method::GET, "/api/v1/voicemail/mailboxes?locked=true", None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+    let row = list
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(mailbox))
+        .cloned()
+        .unwrap_or_else(|| panic!("listed: {}", list.text));
+    assert_eq!(row["pin_locked"], true, "{row}");
+    assert_eq!(row["failed_pin_attempts"], 3, "{row}");
+    assert!(row["pin_locked_until"].is_string(), "{row}");
+    let jwt = session(&app, "vera").await;
+    let mine = app
+        .send_as(&jwt, Method::GET, "/api/v1/me/voicemail", None)
+        .await;
+    assert_eq!(mine.json["pin_locked"], true, "{}", mine.text);
+
+    // An administrator unlocks it; the right PIN opens it again.
+    let unlock = app
+        .admin(Method::POST, &format!("{path}/unlock"), None)
+        .await;
+    assert_eq!(unlock.status, StatusCode::OK, "{}", unlock.text);
+    assert_eq!(unlock.json["pin_locked"], false, "{}", unlock.text);
+    let opened = service
+        .verify_pin(&app.tenant_a, &mailbox, "482915", None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            opened,
+            fcp_voicemail::PinCheck::Verified { weak: false, .. }
+        ),
+        "{opened:?}"
+    );
+
+    // Locked again, then the owner's new PIN unlocks it.
+    for _ in 0..3 {
+        service
+            .verify_pin(&app.tenant_a, &mailbox, "000001", None)
+            .await
+            .unwrap();
+    }
+    let set = app
+        .send_as(
+            &jwt,
+            Method::PUT,
+            "/api/v1/me/voicemail",
+            Some(json!({ "pin": "739154" })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    assert_eq!(set.json["pin_locked"], false, "{}", set.text);
+    let opened = service
+        .verify_pin(&app.tenant_a, &mailbox, "739154", None)
+        .await
+        .unwrap();
+    assert!(
+        matches!(opened, fcp_voicemail::PinCheck::Verified { .. }),
+        "{opened:?}"
+    );
+
+    // Back to the platform's policy.
+    let back = app
+        .admin(Method::DELETE, "/api/v1/voicemail/pin-policy", None)
+        .await;
+    assert_eq!(back.json["inherited"], true, "{}", back.text);
     app.finish().await;
 }
 
@@ -762,7 +971,7 @@ async fn a_mailbox_greets_callers_by_its_owners_name() {
         .admin(
             Method::POST,
             "/api/v1/voicemail/mailboxes",
-            Some(json!({ "tenant_id": app.tenant_a, "user_id": nina, "pin": "4321" })),
+            Some(json!({ "tenant_id": app.tenant_a, "user_id": nina, "pin": "4829" })),
         )
         .await;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
@@ -949,7 +1158,7 @@ async fn a_mailbox_greets_callers_by_its_owners_name() {
         .admin(
             Method::POST,
             "/api/v1/voicemail/mailboxes",
-            Some(json!({ "tenant_id": app.tenant_a, "user_id": omar, "pin": "4321" })),
+            Some(json!({ "tenant_id": app.tenant_a, "user_id": omar, "pin": "4829" })),
         )
         .await;
     assert_eq!(plain.json["greeting_heard"], "standard", "{}", plain.text);
