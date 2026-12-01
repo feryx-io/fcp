@@ -3841,6 +3841,7 @@ pub struct DynStorage {
     dial_plan_store: Option<Arc<dyn crate::dial_plan::DialPlanStore>>,
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
+    email_relay_store: Option<Arc<dyn crate::email_relay::EmailRelayStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
     parking_lot_store: Option<Arc<dyn crate::parking::ParkingLotStore>>,
@@ -3937,6 +3938,7 @@ impl DynStorage {
             dial_plan_store: None,
             storage_usage_store: None,
             sign_in_security_store: None,
+            email_relay_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -4042,6 +4044,7 @@ impl DynStorage {
             dial_plan_store: None,
             storage_usage_store: None,
             sign_in_security_store: None,
+            email_relay_store: None,
             contact_store: None,
             presence_status_store: None,
             parking_lot_store: None,
@@ -4542,6 +4545,19 @@ impl DynStorage {
         &self,
     ) -> Option<&Arc<dyn crate::sign_in_security::SignInSecurityStore>> {
         self.sign_in_security_store.as_ref()
+    }
+
+    pub fn with_email_relay_store(
+        mut self,
+        store: Arc<dyn crate::email_relay::EmailRelayStore>,
+    ) -> Self {
+        self.email_relay_store = Some(store);
+        self
+    }
+
+    /// The platform's and tenants' email relays (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
+    pub fn email_relay_store(&self) -> Option<&Arc<dyn crate::email_relay::EmailRelayStore>> {
+        self.email_relay_store.as_ref()
     }
 
     pub fn with_backup_store(mut self, store: Arc<dyn crate::backup::BackupStore>) -> Self {

@@ -790,3 +790,11 @@ export type BlockedWebSource = S['BlockedWebSource']
 export type VoicemailPinPolicy = S['VoicemailPinPolicy']
 export type PinPolicyView = S['PinPolicyView']
 export type PinCheckResponse = S['PinCheckResponse']
+
+// Email relays (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5)
+export type RelayView = S['RelayView']
+export type RelayInput = S['RelayInput']
+export type RelaySecurity = S['RelaySecurity']
+export type PlatformRelay = S['PlatformRelay']
+export type TenantRelay = S['TenantRelay']
+export type RelayTestResult = S['RelayTestResult']

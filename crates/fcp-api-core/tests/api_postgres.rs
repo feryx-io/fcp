@@ -296,6 +296,9 @@ impl App {
                     )
                     .with_sign_in_security_store(Arc::clone(&storage)
                         as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>)
+                    .with_email_relay_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>
+                    )
                     .with_contact_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::contact::ContactStore>
                     )

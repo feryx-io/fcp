@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import {
-  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert,
+  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -75,6 +75,7 @@ const navItems: NavItem[] = [
   { label: 'Backups', href: '/admin/backups', icon: Archive, section: 'System' },
   { label: 'Storage', href: '/admin/storage', icon: HardDrive, section: 'System' },
   { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, section: 'System', platformOnly: true },
+  { label: 'Email', href: '/admin/email', icon: Mail, section: 'System' },
   { label: 'Sites', href: '/admin/sites', icon: Cable, section: 'System' },
   { label: 'System Settings', href: '/admin/system-settings', icon: Settings, section: 'System' },
   { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },

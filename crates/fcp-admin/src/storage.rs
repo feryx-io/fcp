@@ -124,6 +124,7 @@ pub async fn initialize_storage(config: &StorageConfig) -> Result<StorageResult>
         .with_sign_in_security_store(
             storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
         )
+        .with_email_relay_store(storage.clone() as Arc<dyn fcp_core::email_relay::EmailRelayStore>)
         .with_contact_store(storage.clone() as Arc<dyn fcp_core::contact::ContactStore>)
         .with_parking_lot_store(storage.clone() as Arc<dyn fcp_core::parking::ParkingLotStore>)
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)

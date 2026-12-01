@@ -1,16 +1,16 @@
 //! The email channel: the notice as a message over SMTP
-//! (`docs/E911_BLOCK_2.md` §8.1).
+//! (`docs/E911_BLOCK_2.md` §8.1), through the tenant's relay
+//! (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
 
+use crate::relay::{Outgoing, Relays};
 use crate::NotificationChannel;
 use async_trait::async_trait;
 use fcp_core::e911::notify::{ContactKind, EmergencyNotice, NotifyContact};
-use lettre::message::{Mailbox, MessageBuilder};
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::client::{Tls, TlsParameters};
-use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
+use fcp_core::email_relay::{EmailRelay, RelaySecurity};
 use std::time::Duration;
 
-/// How this deployment sends email.
+/// How this deployment sends email when the database names no relay:
+/// the events server's `[notifications.smtp]`.
 #[derive(Debug, Clone)]
 pub struct SmtpSettings {
     pub host: String,
@@ -25,41 +25,42 @@ pub struct SmtpSettings {
     pub timeout: Duration,
 }
 
+impl SmtpSettings {
+    /// The file's relay in the database's terms.
+    pub fn relay(&self) -> anyhow::Result<EmailRelay> {
+        let (from_name, from_address) = match self.from.parse::<lettre::message::Mailbox>() {
+            Ok(mailbox) => (mailbox.name, mailbox.email.to_string()),
+            Err(e) => anyhow::bail!("notifications.smtp.from is not an address: {e}"),
+        };
+        Ok(EmailRelay {
+            host: self.host.clone(),
+            port: self.port,
+            security: RelaySecurity::parse(&self.encryption),
+            username: self.username.clone(),
+            password: self.password.clone(),
+            from_address,
+            from_name,
+            reply_to: None,
+        })
+    }
+}
+
 /// Sends the notice by email.
 pub struct EmailChannel {
-    transport: AsyncSmtpTransport<Tokio1Executor>,
-    from: Mailbox,
+    relays: Relays,
 }
 
 impl EmailChannel {
+    /// A channel sending through the file's relay alone.
     pub fn new(settings: &SmtpSettings) -> anyhow::Result<Self> {
-        let from: Mailbox = settings
-            .from
-            .parse()
-            .map_err(|e| anyhow::anyhow!("notifications.smtp.from is not an address: {e}"))?;
-        let mut builder = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&settings.host)
-            .port(settings.port)
-            .timeout(Some(settings.timeout));
-        builder = match settings.encryption.as_str() {
-            "none" => builder.tls(Tls::None),
-            "tls" | "implicit" | "smtps" => {
-                builder.tls(Tls::Wrapper(TlsParameters::new(settings.host.clone())?))
-            }
-            // The default: a plain connection upgraded with STARTTLS,
-            // required rather than opportunistic — an emergency notice is
-            // not sent in the clear because a server forgot to offer it.
-            _ => builder.tls(Tls::Required(TlsParameters::new(settings.host.clone())?)),
-        };
-        if let Some(username) = settings.username.clone().filter(|u| !u.is_empty()) {
-            builder = builder.credentials(Credentials::new(
-                username,
-                settings.password.clone().unwrap_or_default(),
-            ));
-        }
         Ok(Self {
-            transport: builder.build(),
-            from,
+            relays: Relays::new(None, Some(settings.relay()?), settings.timeout),
         })
+    }
+
+    /// A channel sending through the tenant's relay, else the platform's.
+    pub fn with_relays(relays: Relays) -> Self {
+        Self { relays }
     }
 }
 
@@ -74,18 +75,17 @@ impl NotificationChannel for EmailChannel {
         contact: &NotifyContact,
         notice: &EmergencyNotice,
     ) -> anyhow::Result<()> {
-        let to: Mailbox = contact
-            .target
-            .parse()
-            .map_err(|e| anyhow::anyhow!("{} is not an address: {e}", contact.target))?;
-        let message = MessageBuilder::new()
-            .from(self.from.clone())
-            .to(to)
-            .subject(notice.subject())
-            // An emergency notice is read now or not at all.
-            .header(lettre::message::header::ContentType::TEXT_PLAIN)
-            .body(notice.text())?;
-        self.transport.send(message).await?;
-        Ok(())
+        // An emergency notice is read now or not at all: plain text.
+        self.relays
+            .send(
+                &notice.tenant_id,
+                &Outgoing {
+                    to: contact.target.clone(),
+                    subject: notice.subject(),
+                    text: notice.text(),
+                    html: None,
+                },
+            )
+            .await
     }
 }

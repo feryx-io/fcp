@@ -1551,19 +1551,33 @@ async fn build_notifier(
     let mut notifier = fcp_notify::EmergencyNotifier::new(store, policy)
         .with_events(events as Arc<dyn EventPublisher>);
 
-    if let Some(smtp) = &config.smtp {
-        let settings = fcp_notify::email::SmtpSettings {
-            host: smtp.host.clone(),
-            port: smtp.port,
-            encryption: smtp.encryption.clone(),
-            username: smtp.username.clone(),
-            password: open(smtp.password.clone()).await?,
-            from: smtp.from.clone(),
-            timeout: Duration::from_secs(smtp.timeout_secs.max(1)),
-        };
-        notifier =
-            notifier.with_channel(Arc::new(fcp_notify::email::EmailChannel::new(&settings)?));
-    }
+    // Email goes out through the tenant's relay, else the platform's, both
+    // kept in the database and read at each message; the file's
+    // `[notifications.smtp]` is the relay where the database has none
+    // (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
+    let (fallback, timeout) = match &config.smtp {
+        Some(smtp) => {
+            let settings = fcp_notify::email::SmtpSettings {
+                host: smtp.host.clone(),
+                port: smtp.port,
+                encryption: smtp.encryption.clone(),
+                username: smtp.username.clone(),
+                password: open(smtp.password.clone()).await?,
+                from: smtp.from.clone(),
+                timeout: Duration::from_secs(smtp.timeout_secs.max(1)),
+            };
+            (Some(settings.relay()?), settings.timeout)
+        }
+        None => (None, Duration::from_secs(30)),
+    };
+    let relays = fcp_notify::relay::Relays::new(
+        Some(Arc::clone(&storage.pg_storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>),
+        fallback,
+        timeout,
+    );
+    notifier = notifier.with_channel(Arc::new(fcp_notify::email::EmailChannel::with_relays(
+        relays,
+    )));
     if let Some(sms) = &config.sms {
         let settings = fcp_notify::sms::SmsSettings {
             url: sms.url.clone(),

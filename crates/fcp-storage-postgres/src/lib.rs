@@ -40,6 +40,7 @@ mod contact;
 mod deletion;
 mod device_capture;
 mod dial_plan;
+mod email_relay;
 pub mod emergency;
 pub mod encryption;
 pub mod flow_trace;

@@ -145,6 +145,12 @@ pub(crate) const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "target_secret",
         json_field: None,
     },
+    // An SMTP relay's password (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5).
+    SealedColumn {
+        table: "email_relays",
+        column: "password",
+        json_field: None,
+    },
 ];
 
 /// Live encryption state for one backend instance.

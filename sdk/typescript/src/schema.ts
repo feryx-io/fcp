@@ -5870,6 +5870,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/email/relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/email/relay — the platform's relay. */
+        get: operations["email_get_platform_relay"];
+        /** PUT /system/email/relay — keep the platform's relay. */
+        put: operations["email_put_platform_relay"];
+        post?: never;
+        /**
+         * DELETE /system/email/relay — forget the platform's relay (the events
+         *     server's file, if it names one, is used again).
+         */
+        delete: operations["email_delete_platform_relay"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/email/relay/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/email/relay/test — a test email through the platform's
+         *     relay, or the one given.
+         */
+        post: operations["email_test_platform_relay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /email/relay — the tenant's own relay. */
+        get: operations["email_get_relay"];
+        /** PUT /email/relay — keep the tenant's own relay. */
+        put: operations["email_put_relay"];
+        post?: never;
+        /** DELETE /email/relay — back to the platform's relay. */
+        delete: operations["email_delete_relay"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/email/relay/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /email/relay/test — a test email through the tenant's relay (its
+         *     own, else the platform's), or the one given.
+         */
+        post: operations["email_test_relay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/sign-in-security/history/export": {
         parameters: {
             query?: never;
@@ -15483,6 +15564,10 @@ export interface components {
             call_ids?: string[];
             classes?: components["schemas"]["DataClass"][];
         };
+        /** @description The platform's relay, if it has one. */
+        PlatformRelay: {
+            relay?: components["schemas"]["RelayView"] | null;
+        };
         /** @description Which of the TTS server's providers tenants may choose. */
         PlatformSpeech: {
             providers: components["schemas"]["OfferedProvider"][];
@@ -16224,6 +16309,50 @@ export interface components {
              *     null for one written before v0.25.644 that has not re-registered.
              */
             node_id?: string | null;
+        };
+        /** @description A relay to keep or try. */
+        RelayInput: {
+            host: string;
+            /** Format: int32 */
+            port?: number;
+            security?: components["schemas"]["RelaySecurity"];
+            username?: string | null;
+            /** @description Absent or null: keep the password there is; empty: no password. */
+            password?: string | null;
+            from_address: string;
+            from_name?: string | null;
+            reply_to?: string | null;
+        };
+        /**
+         * @description How the connection to the relay is protected.
+         * @enum {string}
+         */
+        RelaySecurity: "starttls" | "tls" | "none";
+        /** @description Send a test email to `to`. */
+        RelayTestRequest: {
+            to: string;
+            relay?: components["schemas"]["RelayInput"] | null;
+        };
+        /** @description What the test came to. */
+        RelayTestResult: {
+            sent: boolean;
+            /** @description The relay's or the connection's error, when it was not sent. */
+            error?: string | null;
+        };
+        /** @description A relay as the API shows it: everything but the password. */
+        RelayView: {
+            host: string;
+            /** Format: int32 */
+            port: number;
+            security: components["schemas"]["RelaySecurity"];
+            username?: string | null;
+            /** @description A password is kept (it is never returned). */
+            has_password: boolean;
+            from_address: string;
+            from_name?: string | null;
+            reply_to?: string | null;
+            updated_by?: string | null;
+            updated_at: string;
         };
         ReleaseHoldRequest: {
             reason: string;
@@ -17768,6 +17897,15 @@ export interface components {
             require_device_credentials?: boolean;
             /** @description Where phones may fetch from (CIDRs); empty is anywhere. */
             networks?: string[];
+        };
+        /**
+         * @description A tenant's own relay, and whether the platform's is there to fall back
+         *     on.
+         */
+        TenantRelay: {
+            relay?: components["schemas"]["RelayView"] | null;
+            /** @description The platform has a relay of its own in the database. */
+            platform_relay: boolean;
         };
         /** @description Response for tenant API calls */
         TenantResponse: {
@@ -33051,6 +33189,254 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PinCheckResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_get_platform_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformRelay"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_put_platform_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_delete_platform_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformRelay"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_test_platform_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayTestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_get_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRelay"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_put_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRelay"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_delete_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRelay"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    email_test_relay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayTestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelayTestResult"];
                 };
             };
             /** @description An error */

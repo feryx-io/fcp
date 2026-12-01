@@ -498,6 +498,7 @@ from .pin_check_request import PinCheckRequest
 from .pin_check_response import PinCheckResponse
 from .pin_policy_view import PinPolicyView
 from .place_hold_request import PlaceHoldRequest
+from .platform_relay import PlatformRelay
 from .platform_speech import PlatformSpeech
 from .platform_speech_cap import PlatformSpeechCap
 from .platform_speech_cap_request import PlatformSpeechCapRequest
@@ -552,6 +553,11 @@ from .registered_response import RegisteredResponse
 from .registrant_response import RegistrantResponse
 from .registrant_token_request import RegistrantTokenRequest
 from .registration_response import RegistrationResponse
+from .relay_input import RelayInput
+from .relay_security import RelaySecurity
+from .relay_test_request import RelayTestRequest
+from .relay_test_result import RelayTestResult
+from .relay_view import RelayView
 from .release_hold_request import ReleaseHoldRequest
 from .render_device_request import RenderDeviceRequest
 from .rendered_config_response import RenderedConfigResponse
@@ -687,6 +693,7 @@ from .tenant_directory import TenantDirectory
 from .tenant_lines import TenantLines
 from .tenant_offboarding import TenantOffboarding
 from .tenant_provisioning import TenantProvisioning
+from .tenant_relay import TenantRelay
 from .tenant_response import TenantResponse
 from .tenant_restore_outcome import TenantRestoreOutcome
 from .tenant_restore_request import TenantRestoreRequest
@@ -1274,6 +1281,7 @@ __all__ = (
     "PinCheckResponse",
     "PinPolicyView",
     "PlaceHoldRequest",
+    "PlatformRelay",
     "PlatformSpeech",
     "PlatformSpeechCap",
     "PlatformSpeechCapRequest",
@@ -1328,6 +1336,11 @@ __all__ = (
     "RegistrantResponse",
     "RegistrantTokenRequest",
     "RegistrationResponse",
+    "RelayInput",
+    "RelaySecurity",
+    "RelayTestRequest",
+    "RelayTestResult",
+    "RelayView",
     "ReleaseHoldRequest",
     "RenderDeviceRequest",
     "RenderedConfigResponse",
@@ -1463,6 +1476,7 @@ __all__ = (
     "TenantLines",
     "TenantOffboarding",
     "TenantProvisioning",
+    "TenantRelay",
     "TenantResponse",
     "TenantRestored",
     "TenantRestoreOutcome",
