@@ -934,6 +934,16 @@ pub async fn update_password(
         ));
         user.sip_provisioning_password = None;
     }
+    // A new password starts with a clean count: failures typed against the
+    // old one do not count toward locking the new one, and a lock from them
+    // is lifted. A suspension is not.
+    let before = user.clone();
+    user.failed_login_attempts = 0;
+    if user.account_status == AccountStatus::Locked {
+        user.account_locked_until = None;
+        user.account_status = AccountStatus::Active;
+        user.normalize_status();
+    }
     user.updated_at = std::time::SystemTime::now();
 
     let tenant_id = user.tenant_id;
@@ -941,7 +951,8 @@ pub async fn update_password(
     let user_id_str = user.id.to_string();
 
     // Save user
-    require_storage!(state).put_user(user).await?;
+    require_storage!(state).put_user(user.clone()).await?;
+    status_changed(&state, &before, &user).await;
     // A password set by an administrator signs the user out everywhere.
     crate::v1::auth_session::revoke_sessions(&state, &user_id, None, "password reset").await;
 

@@ -290,6 +290,8 @@ pub async fn change_password(
         user.sip_provisioning_password = None;
     }
     user.password_last_reset = Some(SystemTime::now());
+    // Failures against the old password do not count toward the new one.
+    user.failed_login_attempts = 0;
     user.updated_at = SystemTime::now();
 
     let user_id = user.id;
