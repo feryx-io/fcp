@@ -76,6 +76,9 @@ export function CallingDialog({ user, onOpenChange }: { user: User | null; onOpe
             schedules={(scheduleList.data ?? []).map((s) => ({ id: s.id, name: s.name }))}
             classes={(classList.data ?? []).map((c) => ({ id: c.id, name: c.name, is_default: c.is_default }))}
             people={(people.data ?? []).map((u) => ({ id: u.id, name: u.display_name || u.username }))}
+            dialable={(people.data ?? [])
+              .filter((u) => u.extension && u.username !== user?.username)
+              .map((u) => ({ name: u.display_name || u.username, dial: u.extension as string }))}
             holdMusicPrompts={(music.data ?? []).map((p) => ({ id: p.id, name: `${p.name} (${p.category})` }))}
           />
         )}

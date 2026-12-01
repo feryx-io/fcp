@@ -1212,6 +1212,8 @@ export const config = {
 
 // Self-service (end-user portal)
 export const me = {
+  /** The tenant's people and extensions, while it shows them to its users (403 otherwise). */
+  directory: () => apiClient.getAll<components['schemas']['DirectoryEntry']>('/me/directory'),
   // Contacts: the user's own, shared with every app they sign in to
   // (docs/RECORD_AND_CONTACTS.md §3)
   listContacts: () => apiClient.getAll<PersonalContact>('/me/contacts'),

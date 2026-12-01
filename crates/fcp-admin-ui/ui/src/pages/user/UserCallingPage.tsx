@@ -4,6 +4,7 @@ import { CallingSettingsForm } from '@/components/CallingSettingsForm'
 import { me } from '@/api/endpoints'
 import { Switch } from '@/components/ui/switch'
 import type { CallingSettings, MyExecutive, UpdateCallingRequest } from '@/types'
+import type { Dialable } from '@/components/FindMeEditor'
 
 /** The user's own calling settings (docs/ENTERPRISE_CALLING.md §3.1). */
 export function UserCallingPage() {
@@ -12,12 +13,21 @@ export function UserCallingPage() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [executives, setExecutives] = useState<MyExecutive[]>([])
+  const [dialable, setDialable] = useState<Dialable[]>([])
 
   useEffect(() => {
     async function load() {
       try {
         setSettings(await me.getCalling())
         setExecutives(await me.getExecutives().catch(() => []))
+        // Find-me picks people by name from the directory, when the
+        // tenant shows it to its users; else extensions are typed.
+        const people = await me.directory().catch(() => [])
+        setDialable(
+          people
+            .filter((p) => p.dial)
+            .map((p) => ({ name: p.display_name || p.username || p.dial || '', dial: p.dial as string })),
+        )
       } catch (err) {
         setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to load' })
       } finally {
@@ -73,7 +83,7 @@ export function UserCallingPage() {
         </CardHeader>
         <CardContent>
           {settings ? (
-            <CallingSettingsForm settings={settings} onSave={handleSave} saving={saving} message={message} />
+            <CallingSettingsForm settings={settings} onSave={handleSave} saving={saving} message={message} dialable={dialable} />
           ) : (
             <p className="text-sm text-destructive">{message?.text ?? 'Settings unavailable.'}</p>
           )}

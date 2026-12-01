@@ -8,6 +8,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { FindMeEditor, type Dialable } from '@/components/FindMeEditor'
 import type { CallingSettings, ExecutiveAlert, ExecutiveFilter, FindMeStep, UpdateCallingRequest } from '@/types'
 
 const VM = 'voicemail'
@@ -103,10 +104,10 @@ export function requestOf(form: FormState): UpdateCallingRequest {
     after_hours_forward: form.after_hours_forward.trim(),
     find_me: {
       enabled: form.find_me.enabled,
-      steps: form.find_me.steps.map((st) => ({
-        ...st,
-        targets: st.targets.map((t) => t.trim()).filter(Boolean),
-      })),
+      // A step with no one to ring is left out.
+      steps: form.find_me.steps
+        .map((st) => ({ ...st, targets: st.targets.map((t) => t.trim()).filter(Boolean) }))
+        .filter((st) => st.targets.length > 0),
     },
     forward_all: forward(form.forwards.forward_all),
     forward_busy: forward(form.forwards.forward_busy),
@@ -133,6 +134,7 @@ export function CallingSettingsForm({
   schedules,
   classes,
   people,
+  dialable,
 }: {
   settings: CallingSettings
   onSave: (req: UpdateCallingRequest) => void
@@ -146,6 +148,8 @@ export function CallingSettingsForm({
   classes?: { id: string; name: string; is_default: boolean }[]
   /** The tenant's users; given, an admin names the user's assistants. */
   people?: { id: string; name: string }[]
+  /** People and extensions a find-me step may ring, picked by name. */
+  dialable?: Dialable[]
 }) {
   const [form, setForm] = useState<FormState>(() => stateOf(settings))
   useEffect(() => {
@@ -259,108 +263,12 @@ export function CallingSettingsForm({
         </div>
       )}
 
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div>
-            <Label className="text-sm font-medium">Find Me</Label>
-            <p className="text-xs text-muted-foreground">
-              When your phones are not answered, ring these one after another before the no-answer forward. Targets:
-              devices (your phones), an extension, a +number. Confirm asks whoever answers to press 1.
-            </p>
-          </div>
-          <Switch aria-label="Find Me"
-            checked={form.find_me.enabled}
-            onCheckedChange={(enabled) => setForm((prev) => ({ ...prev, find_me: { ...prev.find_me, enabled } }))}
-          />
-        </div>
-        {form.find_me.enabled && (
-          <div className="space-y-2">
-            {form.find_me.steps.map((st, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-                <span className="text-xs text-muted-foreground">Step {i + 1}</span>
-                <Input
-                  className="w-64"
-                  placeholder="devices, 2002, +15551234567"
-                  value={st.targets.join(', ')}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      find_me: {
-                        ...prev.find_me,
-                        steps: prev.find_me.steps.map((x, j) => (j === i ? { ...x, targets: e.target.value.split(',') } : x)),
-                      },
-                    }))
-                  }
-                />
-                <Input
-                  type="number"
-                  min={5}
-                  max={300}
-                  className="w-20"
-                  value={st.ring_secs}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      find_me: {
-                        ...prev.find_me,
-                        steps: prev.find_me.steps.map((x, j) => (j === i ? { ...x, ring_secs: parseInt(e.target.value) || 20 } : x)),
-                      },
-                    }))
-                  }
-                />
-                <span className="text-xs">s</span>
-                <label className="flex items-center gap-1 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={st.confirm}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        find_me: {
-                          ...prev.find_me,
-                          steps: prev.find_me.steps.map((x, j) => (j === i ? { ...x, confirm: e.target.checked } : x)),
-                        },
-                      }))
-                    }
-                  />
-                  Confirm
-                </label>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    setForm((prev) => ({
-                      ...prev,
-                      find_me: { ...prev.find_me, steps: prev.find_me.steps.filter((_, j) => j !== i) },
-                    }))
-                  }
-                >
-                  Remove
-                </Button>
-              </div>
-            ))}
-            {form.find_me.steps.length < 5 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setForm((prev) => ({
-                    ...prev,
-                    find_me: {
-                      ...prev.find_me,
-                      steps: [...prev.find_me.steps, { targets: [''], ring_secs: 20, confirm: false }],
-                    },
-                  }))
-                }
-              >
-                Add step
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
+      <FindMeEditor
+        value={form.find_me}
+        onChange={(find_me) => setForm((prev) => ({ ...prev, find_me }))}
+        dialable={dialable}
+        noAnswerSecs={form.no_answer_secs.trim() ? parseInt(form.no_answer_secs, 10) || null : null}
+      />
 
       <div className="space-y-1">
         <Label className="text-sm font-medium">Hold music</Label>
