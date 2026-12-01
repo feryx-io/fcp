@@ -464,6 +464,9 @@ pub fn create_router_with(
     router
         .layer(middleware::from_fn(shape::json_errors))
         .layer(cors)
+        // Before anything reads the client's address (the audit, sign-in
+        // limits): the peer, or the proxy's word for it.
+        .layer(middleware::from_fn(audit::client_address))
         // Each request's span has room for its tenant, recorded by
         // `TenantContext` once known (`docs/LOG_VIEWER.md` L2).
         .layer(TraceLayer::new_for_http().make_span_with(
@@ -499,7 +502,11 @@ pub async fn serve(
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     tracing::info!("API server listening on {}", bind_addr);
 
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

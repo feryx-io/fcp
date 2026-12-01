@@ -1098,7 +1098,13 @@ async fn main() -> Result<()> {
 
         let listener = tokio::net::TcpListener::bind(bind_addr).await?;
         tracing::info!("API server listening on {}", bind_addr);
-        axum::serve(listener, app).await?;
+        // With the peer's address: the client's address is worked out from
+        // it (`fcp_api_core::audit::client_address`).
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await?;
         Ok::<(), anyhow::Error>(())
     });
 

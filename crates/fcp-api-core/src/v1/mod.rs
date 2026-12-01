@@ -58,6 +58,7 @@ pub mod routing;
 pub mod schedules;
 pub mod self_service;
 pub mod sign_in_security;
+pub mod sign_in_sources;
 pub mod signup;
 pub mod sip_trace;
 pub mod sites;
@@ -524,6 +525,30 @@ pub fn router() -> Router<ApiState> {
         .route(
             "/system/sign-in-security/history",
             get(sign_in_security::history),
+        )
+        .route(
+            "/system/sign-in-security/history/export",
+            get(sign_in_security::history_export),
+        )
+        .route(
+            "/system/sign-in-security/lockouts",
+            get(sign_in_security::lockouts),
+        )
+        .route(
+            "/system/sign-in-security/lockouts/export",
+            get(sign_in_security::lockouts_export),
+        )
+        .route(
+            "/system/sign-in-security/lockouts/summary",
+            get(sign_in_security::lockout_summary),
+        )
+        .route(
+            "/system/sign-in-security/web-sources",
+            get(sign_in_security::web_sources),
+        )
+        .route(
+            "/system/sign-in-security/web-sources/:source",
+            axum::routing::delete(sign_in_security::unblock_web_source),
         )
         .route(
             "/system/sign-in-security/rules",

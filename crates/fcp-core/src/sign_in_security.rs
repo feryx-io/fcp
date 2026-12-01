@@ -363,6 +363,25 @@ mod tests {
 pub struct WebLockoutSettings {
     pub max_failed_attempts: u32,
     pub lockout_secs: u64,
+    /// Failed sign-ins from one address, whatever names it tries, within
+    /// `source_window_secs` that block it for `source_block_secs`; 0 turns
+    /// the limit off.
+    #[serde(default = "default_max_failed_per_source")]
+    pub max_failed_per_source: u32,
+    #[serde(default = "default_source_window_secs")]
+    pub source_window_secs: u64,
+    #[serde(default = "default_source_block_secs")]
+    pub source_block_secs: u64,
+}
+
+fn default_max_failed_per_source() -> u32 {
+    20
+}
+fn default_source_window_secs() -> u64 {
+    900
+}
+fn default_source_block_secs() -> u64 {
+    1800
 }
 
 impl Default for WebLockoutSettings {
@@ -370,6 +389,9 @@ impl Default for WebLockoutSettings {
         Self {
             max_failed_attempts: 5,
             lockout_secs: 1800,
+            max_failed_per_source: default_max_failed_per_source(),
+            source_window_secs: default_source_window_secs(),
+            source_block_secs: default_source_block_secs(),
         }
     }
 }
@@ -382,8 +404,92 @@ impl WebLockoutSettings {
         if !(60..=604_800).contains(&self.lockout_secs) {
             return Err("lockout_secs is 60 to 604800 (a week)".into());
         }
+        if self.max_failed_per_source > 1000 {
+            return Err("max_failed_per_source is 0 (off) to 1000".into());
+        }
+        if !(60..=86_400).contains(&self.source_window_secs) {
+            return Err("source_window_secs is 60 to 86400 (a day)".into());
+        }
+        if !(60..=604_800).contains(&self.source_block_secs) {
+            return Err("source_block_secs is 60 to 604800 (a week)".into());
+        }
         Ok(())
     }
+}
+
+/// What a web sign-in lockout locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LockoutKind {
+    /// An account, after `max_failed_attempts` wrong passwords or codes.
+    Account,
+    /// A username that names no account, locked the same way.
+    UnknownAccount,
+    /// An address, after `max_failed_per_source` failures of any names.
+    Source,
+}
+
+impl LockoutKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Account => "account",
+            Self::UnknownAccount => "unknown_account",
+            Self::Source => "source",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "account" => Some(Self::Account),
+            "unknown_account" => Some(Self::UnknownAccount),
+            "source" => Some(Self::Source),
+            _ => None,
+        }
+    }
+}
+
+/// A web sign-in lockout as it happened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockoutRecord {
+    pub kind: LockoutKind,
+    pub tenant_id: Option<crate::TenantId>,
+    pub user_id: Option<uuid::Uuid>,
+    /// The name locked (accounts), else none.
+    pub username: Option<String>,
+    /// The addresses the failures came from, most recent last; for a source
+    /// lockout, the one address.
+    pub source_ips: Vec<String>,
+    /// For a source lockout, the names it tried, most recent last.
+    pub usernames: Vec<String>,
+    pub attempts: u32,
+    /// Unix seconds.
+    pub locked_at: u64,
+    pub locked_until: u64,
+}
+
+/// A lockout as kept, with who lifted it early.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedLockout {
+    pub id: i64,
+    pub record: LockoutRecord,
+    pub unlocked_at: Option<u64>,
+    pub unlocked_by: Option<String>,
+}
+
+/// An account's, a name's or an address's lockouts taken together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockoutSummary {
+    pub kind: LockoutKind,
+    pub tenant_id: Option<crate::TenantId>,
+    /// The name (accounts) or the address (sources).
+    pub subject: String,
+    pub times: u64,
+    pub last_locked_at: u64,
+    /// Every address seen across them.
+    pub source_ips: Vec<String>,
+    /// For an address, every name it tried.
+    pub usernames: Vec<String>,
 }
 
 /// The platform's sign-in security: one row.
@@ -449,8 +555,45 @@ pub trait SignInSecurityStore: Send + Sync {
     ) -> anyhow::Result<Vec<RecordedBlock>>;
     /// Mark a source's running blocks as lifted by `by`.
     async fn mark_unblocked(&self, source: &str, by: Option<&str>) -> anyhow::Result<u64>;
+    /// How many blocks `list_blocks` would page through.
+    async fn count_blocks(&self, source: Option<&str>) -> anyhow::Result<u64>;
     /// Forget blocks made before `before` (unix seconds).
     async fn sweep_blocks(&self, before: u64) -> anyhow::Result<u64>;
+
+    /// Keep a web sign-in lockout; its id.
+    async fn record_lockout(&self, record: &LockoutRecord) -> anyhow::Result<i64>;
+    /// Lockouts newest first: of one kind, one name (any case) or one
+    /// address, before `before_id`.
+    async fn list_lockouts(
+        &self,
+        kind: Option<LockoutKind>,
+        subject: Option<&str>,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<RecordedLockout>>;
+    /// How many lockouts `list_lockouts` would page through.
+    async fn count_lockouts(
+        &self,
+        kind: Option<LockoutKind>,
+        subject: Option<&str>,
+    ) -> anyhow::Result<u64>;
+    /// Lockouts taken together by what was locked, most recently locked
+    /// first, `offset` of them skipped.
+    async fn lockout_summary(&self, offset: i64, limit: i64)
+        -> anyhow::Result<Vec<LockoutSummary>>;
+    /// How many entries `lockout_summary` has.
+    async fn count_lockout_summary(&self) -> anyhow::Result<u64>;
+    /// Mark an account's (by name and tenant) or an address's running
+    /// lockouts lifted by `by`.
+    async fn mark_lockout_lifted(
+        &self,
+        kind: LockoutKind,
+        tenant_id: Option<&crate::TenantId>,
+        subject: &str,
+        by: Option<&str>,
+    ) -> anyhow::Result<u64>;
+    /// Forget lockouts made before `before` (unix seconds).
+    async fn sweep_lockouts(&self, before: u64) -> anyhow::Result<u64>;
 
     /// Replace every rule with these (a site, from its cloud).
     async fn replace_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()>;

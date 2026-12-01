@@ -258,6 +258,36 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(SystemConfig),
     ),
     (GET, "/system/sign-in-security/history", Needs(SystemConfig)),
+    (
+        GET,
+        "/system/sign-in-security/history/export",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts/export",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/lockouts/summary",
+        Needs(SystemConfig),
+    ),
+    (
+        GET,
+        "/system/sign-in-security/web-sources",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/sign-in-security/web-sources/:source",
+        Needs(SystemConfig),
+    ),
     (GET, "/system/sign-in-security/rules", Needs(SystemConfig)),
     (POST, "/system/sign-in-security/rules", Needs(SystemConfig)),
     (

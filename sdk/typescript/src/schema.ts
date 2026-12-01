@@ -5793,6 +5793,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/sign-in-security/history/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/history/export — every block the history
+         *     holds (90 days), newest first, as CSV or JSON Lines.
+         */
+        get: operations["sign_in_security_history_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/lockouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/lockouts — every web sign-in lockout kept
+         *     (90 days), newest first.
+         */
+        get: operations["sign_in_security_lockouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/lockouts/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/lockouts/export — every lockout the
+         *     filters match, newest first, as CSV or JSON Lines.
+         */
+        get: operations["sign_in_security_lockouts_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/lockouts/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/lockouts/summary — lockouts taken together
+         *     by what was locked, most recently locked first. The cursor is
+         *     `lsum-<offset>`.
+         */
+        get: operations["sign_in_security_lockout_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/web-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/sign-in-security/web-sources — the addresses refused web
+         *     sign-in now by this admin; `DELETE …/web-sources/{source}` lifts one.
+         */
+        get: operations["sign_in_security_web_sources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/sign-in-security/web-sources/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * DELETE /system/sign-in-security/web-sources/{source} — let an address
+         *     sign in again.
+         */
+        delete: operations["sign_in_security_unblock_web_source"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/sign-in-security/rules": {
         parameters: {
             query?: never;
@@ -8567,6 +8688,17 @@ export interface components {
             reason: components["schemas"]["BlockReason"];
             rule?: components["schemas"]["RuleCover"] | null;
         };
+        /** @description An address refused web sign-in now for failing too often. */
+        BlockedWebSource: {
+            source: string;
+            /** Format: int32 */
+            failures: number;
+            /** @description The names it tried, most recent last. */
+            usernames: string[];
+            until: string;
+            /** Format: int64 */
+            secs_left: number;
+        };
         /** @description An uploaded file. */
         BrandAssetResponse: {
             /** @description Hex SHA-256: what the brand names it by. */
@@ -11142,6 +11274,58 @@ export interface components {
             failed_attempts: number;
             /** @description RFC 3339. */
             locked_until: string;
+            /**
+             * @description The addresses the failures that locked it came from, most recent
+             *     last.
+             */
+            source_ips: string[];
+        };
+        /**
+         * @description What a web sign-in lockout locked.
+         * @enum {string}
+         */
+        LockoutKind: "account" | "unknown_account" | "source";
+        /** @description An account's, a name's or an address's lockouts taken together. */
+        LockoutSummaryView: {
+            kind: components["schemas"]["LockoutKind"];
+            tenant_id?: string | null;
+            /** @description The name (lower-cased) or the address. */
+            subject: string;
+            /**
+             * Format: int64
+             * @description How many times it was locked in the history kept (90 days).
+             */
+            times: number;
+            last_locked_at: string;
+            /** @description Every address its failures came from. */
+            source_ips: string[];
+            /** @description For an address, every name it tried. */
+            usernames: string[];
+        };
+        /** @description A web sign-in lockout as kept. */
+        LockoutView: {
+            /** @description `lockout-<n>`. */
+            id: string;
+            kind: components["schemas"]["LockoutKind"];
+            tenant_id?: string | null;
+            user_id?: string | null;
+            /** @description The name locked (accounts and unknown names). */
+            username?: string | null;
+            /** @description The addresses the failures came from, most recent last. */
+            source_ips: string[];
+            /** @description For an address, the names it tried. */
+            usernames: string[];
+            /** Format: int32 */
+            attempts: number;
+            locked_at: string;
+            locked_until: string;
+            /**
+             * Format: int64
+             * @description Seconds left, for a lockout running now.
+             */
+            secs_left?: number | null;
+            unlocked_at?: string | null;
+            unlocked_by?: string | null;
         };
         /** @description A service's level, as set from here for now. */
         LogLevel: {
@@ -11888,6 +12072,26 @@ export interface components {
                  */
                 reason: components["schemas"]["BlockReason"];
                 rule?: components["schemas"]["RuleCover"] | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_BlockedWebSource: {
+            data: {
+                source: string;
+                /** Format: int32 */
+                failures: number;
+                /** @description The names it tried, most recent last. */
+                usernames: string[];
+                until: string;
+                /** Format: int64 */
+                secs_left: number;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -12909,6 +13113,71 @@ export interface components {
                 failed_attempts: number;
                 /** @description RFC 3339. */
                 locked_until: string;
+                /**
+                 * @description The addresses the failures that locked it came from, most recent
+                 *     last.
+                 */
+                source_ips: string[];
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_LockoutSummaryView: {
+            data: {
+                kind: components["schemas"]["LockoutKind"];
+                tenant_id?: string | null;
+                /** @description The name (lower-cased) or the address. */
+                subject: string;
+                /**
+                 * Format: int64
+                 * @description How many times it was locked in the history kept (90 days).
+                 */
+                times: number;
+                last_locked_at: string;
+                /** @description Every address its failures came from. */
+                source_ips: string[];
+                /** @description For an address, every name it tried. */
+                usernames: string[];
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_LockoutView: {
+            data: {
+                /** @description `lockout-<n>`. */
+                id: string;
+                kind: components["schemas"]["LockoutKind"];
+                tenant_id?: string | null;
+                user_id?: string | null;
+                /** @description The name locked (accounts and unknown names). */
+                username?: string | null;
+                /** @description The addresses the failures came from, most recent last. */
+                source_ips: string[];
+                /** @description For an address, the names it tried. */
+                usernames: string[];
+                /** Format: int32 */
+                attempts: number;
+                locked_at: string;
+                locked_until: string;
+                /**
+                 * Format: int64
+                 * @description Seconds left, for a lockout running now.
+                 */
+                secs_left?: number | null;
+                unlocked_at?: string | null;
+                unlocked_by?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -18657,6 +18926,17 @@ export interface components {
             max_failed_attempts: number;
             /** Format: int64 */
             lockout_secs: number;
+            /**
+             * Format: int32
+             * @description Failed sign-ins from one address, whatever names it tries, within
+             *     `source_window_secs` that block it for `source_block_secs`; 0 turns
+             *     the limit off.
+             */
+            max_failed_per_source?: number;
+            /** Format: int64 */
+            source_window_secs?: number;
+            /** Format: int64 */
+            source_block_secs?: number;
         };
         /** @description What one delivery attempt came to. */
         WebhookDeliveryOutcome: {
@@ -32386,6 +32666,206 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Page_BlockView"];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_history_export: {
+        parameters: {
+            query?: {
+                /** @description One address's blocks. */
+                source?: string;
+                /** @description `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The blocks as CSV or JSON Lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_lockouts: {
+        parameters: {
+            query?: {
+                /** @description `account`, `unknown_account` or `source`. */
+                kind?: string;
+                /** @description One name (any case) or one address. */
+                subject?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LockoutView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_lockouts_export: {
+        parameters: {
+            query?: {
+                /** @description `account`, `unknown_account` or `source`. */
+                kind?: string;
+                /** @description One name (any case) or one address. */
+                subject?: string;
+                limit?: number;
+                cursor?: string;
+                /** @description For the export: `csv` (the default) or `jsonl`. */
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lockouts as CSV or JSON Lines */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_lockout_summary: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LockoutSummaryView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_web_sources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BlockedWebSource"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sign_in_security_unblock_web_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {

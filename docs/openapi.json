@@ -18706,6 +18706,326 @@
         }
       }
     },
+    "/api/v1/system/sign-in-security/history/export": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/history/export — every block the history\nholds (90 days), newest first, as CSV or JSON Lines.",
+        "operationId": "sign_in_security_history_export",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "description": "One address's blocks.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The blocks as CSV or JSON Lines",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/lockouts": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/lockouts — every web sign-in lockout kept\n(90 days), newest first.",
+        "operationId": "sign_in_security_lockouts",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`account`, `unknown_account` or `source`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "One name (any case) or one address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LockoutView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/lockouts/export": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/lockouts/export — every lockout the\nfilters match, newest first, as CSV or JSON Lines.",
+        "operationId": "sign_in_security_lockouts_export",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`account`, `unknown_account` or `source`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "One name (any case) or one address.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "For the export: `csv` (the default) or `jsonl`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lockouts as CSV or JSON Lines",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/lockouts/summary": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/lockouts/summary — lockouts taken together\nby what was locked, most recently locked first. The cursor is\n`lsum-<offset>`.",
+        "operationId": "sign_in_security_lockout_summary",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LockoutSummaryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/web-sources": {
+      "get": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "GET /system/sign-in-security/web-sources — the addresses refused web\nsign-in now by this admin; `DELETE …/web-sources/{source}` lifts one.",
+        "operationId": "sign_in_security_web_sources",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BlockedWebSource"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/sign-in-security/web-sources/{source}": {
+      "delete": {
+        "tags": [
+          "sign-in-security"
+        ],
+        "summary": "DELETE /system/sign-in-security/web-sources/{source} — let an address\nsign in again.",
+        "operationId": "sign_in_security_unblock_web_source",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/sign-in-security/rules": {
       "get": {
         "tags": [
@@ -27377,6 +27697,42 @@
           }
         }
       },
+      "BlockedWebSource": {
+        "type": "object",
+        "description": "An address refused web sign-in now for failing too often.",
+        "required": [
+          "source",
+          "failures",
+          "usernames",
+          "until",
+          "secs_left"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names it tried, most recent last."
+          },
+          "until": {
+            "type": "string"
+          },
+          "secs_left": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "BrandAssetResponse": {
         "type": "object",
         "description": "An uploaded file.",
@@ -35356,7 +35712,8 @@
           "username",
           "tenant_id",
           "failed_attempts",
-          "locked_until"
+          "locked_until",
+          "source_ips"
         ],
         "properties": {
           "user_id": {
@@ -35375,6 +35732,159 @@
           "locked_until": {
             "type": "string",
             "description": "RFC 3339."
+          },
+          "source_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses the failures that locked it came from, most recent\nlast."
+          }
+        }
+      },
+      "LockoutKind": {
+        "type": "string",
+        "description": "What a web sign-in lockout locked.",
+        "enum": [
+          "account",
+          "unknown_account",
+          "source"
+        ]
+      },
+      "LockoutSummaryView": {
+        "type": "object",
+        "description": "An account's, a name's or an address's lockouts taken together.",
+        "required": [
+          "kind",
+          "subject",
+          "times",
+          "last_locked_at",
+          "source_ips",
+          "usernames"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LockoutKind"
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "description": "The name (lower-cased) or the address."
+          },
+          "times": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it was locked in the history kept (90 days).",
+            "minimum": 0
+          },
+          "last_locked_at": {
+            "type": "string"
+          },
+          "source_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every address its failures came from."
+          },
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For an address, every name it tried."
+          }
+        }
+      },
+      "LockoutView": {
+        "type": "object",
+        "description": "A web sign-in lockout as kept.",
+        "required": [
+          "id",
+          "kind",
+          "source_ips",
+          "usernames",
+          "attempts",
+          "locked_at",
+          "locked_until"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`lockout-<n>`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LockoutKind"
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name locked (accounts and unknown names)."
+          },
+          "source_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses the failures came from, most recent last."
+          },
+          "usernames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For an address, the names it tried."
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "locked_at": {
+            "type": "string"
+          },
+          "locked_until": {
+            "type": "string"
+          },
+          "secs_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds left, for a lockout running now.",
+            "minimum": 0
+          },
+          "unlocked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unlocked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -37408,6 +37918,70 @@
                       "type": "null"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_BlockedWebSource": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An address refused web sign-in now for failing too often.",
+              "required": [
+                "source",
+                "failures",
+                "usernames",
+                "until",
+                "secs_left"
+              ],
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "failures": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "usernames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The names it tried, most recent last."
+                },
+                "until": {
+                  "type": "string"
+                },
+                "secs_left": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
                 }
               }
             }
@@ -40649,7 +41223,8 @@
                 "username",
                 "tenant_id",
                 "failed_attempts",
-                "locked_until"
+                "locked_until",
+                "source_ips"
               ],
               "properties": {
                 "user_id": {
@@ -40668,6 +41243,206 @@
                 "locked_until": {
                   "type": "string",
                   "description": "RFC 3339."
+                },
+                "source_ips": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The addresses the failures that locked it came from, most recent\nlast."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_LockoutSummaryView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account's, a name's or an address's lockouts taken together.",
+              "required": [
+                "kind",
+                "subject",
+                "times",
+                "last_locked_at",
+                "source_ips",
+                "usernames"
+              ],
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/LockoutKind"
+                },
+                "tenant_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "subject": {
+                  "type": "string",
+                  "description": "The name (lower-cased) or the address."
+                },
+                "times": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "How many times it was locked in the history kept (90 days).",
+                  "minimum": 0
+                },
+                "last_locked_at": {
+                  "type": "string"
+                },
+                "source_ips": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Every address its failures came from."
+                },
+                "usernames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "For an address, every name it tried."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_LockoutView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A web sign-in lockout as kept.",
+              "required": [
+                "id",
+                "kind",
+                "source_ips",
+                "usernames",
+                "attempts",
+                "locked_at",
+                "locked_until"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`lockout-<n>`."
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/LockoutKind"
+                },
+                "tenant_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "user_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The name locked (accounts and unknown names)."
+                },
+                "source_ips": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The addresses the failures came from, most recent last."
+                },
+                "usernames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "For an address, the names it tried."
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "locked_at": {
+                  "type": "string"
+                },
+                "locked_until": {
+                  "type": "string"
+                },
+                "secs_left": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Seconds left, for a lockout running now.",
+                  "minimum": 0
+                },
+                "unlocked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unlocked_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -57650,6 +58425,22 @@
             "minimum": 0
           },
           "lockout_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "max_failed_per_source": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Failed sign-ins from one address, whatever names it tries, within\n`source_window_secs` that block it for `source_block_secs`; 0 turns\nthe limit off.",
+            "minimum": 0
+          },
+          "source_window_secs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "source_block_secs": {
             "type": "integer",
             "format": "int64",
             "minimum": 0

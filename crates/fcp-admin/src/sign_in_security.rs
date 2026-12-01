@@ -216,6 +216,14 @@ async fn sweep(state: &ApiState) {
         ),
         Err(e) => warn!(error = %e, "Sign-in security: the history was not swept"),
     }
+    match store.sweep_lockouts(before).await {
+        Ok(0) => {}
+        Ok(n) => info!(
+            removed = n,
+            "Sign-in security: lockouts past 90 days forgotten"
+        ),
+        Err(e) => warn!(error = %e, "Sign-in security: the lockouts were not swept"),
+    }
     if let Err(e) = fcp_api_core::v1::sign_in_security::publish_all(state).await {
         warn!(error = ?e, "Sign-in security: the rules were not re-handed");
     }

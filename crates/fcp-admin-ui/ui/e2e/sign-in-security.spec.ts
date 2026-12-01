@@ -98,10 +98,26 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   }
   await page.reload()
   await settled(page)
-  const locked = page.getByRole('row', { name: /lockedout/ })
+  // Where the failures came from: this browser's address.
+  const locked = page.getByRole('table', { name: 'Locked accounts' }).getByRole('row', { name: /lockedout/ })
   await expect(locked).toBeVisible()
+  await expect(locked).toContainText(/127\.0\.0\.1|::1/)
+  // Kept in the lockout history, counted once, with the address.
+  const history = page.getByRole('table', { name: 'Lockouts by account or address' }).getByRole('row', { name: /lockedout/ })
+  await expect(history).toContainText('Account')
+  await expect(history).toContainText(/127\.0\.0\.1|::1/)
   await page.getByRole('button', { name: 'Unlock lockedout' }).click()
   await expect(page.getByText('No account is locked.')).toBeVisible()
+
+  // Every lockout, ten a page, lifted by the administrator.
+  await page.getByRole('combobox', { name: 'Show' }).click()
+  await page.getByRole('option', { name: 'Every lockout' }).click()
+  await page.getByRole('combobox', { name: 'Every lockout: rows per page' }).click()
+  await page.getByRole('option', { name: '10', exact: true }).click()
+  await page.getByLabel('Search by name or address').fill('lockedout')
+  const row = page.getByRole('table', { name: 'Every lockout' }).getByRole('row', { name: /lockedout/ })
+  await expect(row).toContainText(/Lifted by/)
+  await expect(page.getByText(/^Page 1 of 1 · 1 in all$/)).toBeVisible()
 
   // The limits as they were.
   const back = await api.put('/api/v1/system/sign-in-security', { data: before })
