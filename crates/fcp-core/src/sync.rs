@@ -58,6 +58,10 @@ pub const SYNC_TABLES: &[&str] = &[
     // and ships them up.
     "presence_statuses",
     "user_presence",
+    // The tenant's own email relay (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7),
+    // its password sealed again with the site's key; the site's voicemail
+    // email goes out through it.
+    "email_relays",
     // Parking lots (docs/PARKING.md phase 4); a site parks in its own Redis.
     "parking_lots",
     // The tenant's speech and its own vendor accounts

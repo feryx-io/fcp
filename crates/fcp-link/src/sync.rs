@@ -29,6 +29,9 @@ use tracing::{debug, info, warn};
 pub struct SiteStores {
     pub storage: Arc<DynStorage>,
     pub flows: Arc<dyn FlowStore>,
+    /// The site's Postgres itself, for what takes its stores one by one
+    /// (the voicemail mailer).
+    pub postgres: Arc<PostgresStorage>,
 }
 
 /// Open the site's Postgres — its schema brought up to date, as every
@@ -89,6 +92,10 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         .with_sign_in_security_store(
             storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
         )
+        .with_email_relay_store(storage.clone() as Arc<dyn fcp_core::email_relay::EmailRelayStore>)
+        .with_email_delivery_store(
+            storage.clone() as Arc<dyn fcp_core::email_delivery::EmailDeliveryStore>
+        )
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)
         .with_presence_status_store(
             storage.clone() as Arc<dyn fcp_core::presence_status::PresenceStatusStore>
@@ -98,7 +105,8 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         );
     Ok(SiteStores {
         storage: Arc::new(dyn_storage),
-        flows: storage as Arc<dyn FlowStore>,
+        flows: storage.clone() as Arc<dyn FlowStore>,
+        postgres: storage,
     })
 }
 
@@ -457,6 +465,20 @@ impl Syncer {
                 }
                 None => warn!(table, id, "No speech store at the site; skipped"),
             },
+            // The tenant's own relay (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7):
+            // its password, opened by the cloud, sealed here with the
+            // site's own key as it is written.
+            "email_relays" => match storage.email_relay_store() {
+                Some(store) => {
+                    let synced: fcp_core::email_relay::SyncedRelay = parse!();
+                    if synced.tenant_id == self.tenant {
+                        store
+                            .put_email_relay(Some(&self.tenant), &synced.relay, Some("cloud"))
+                            .await?
+                    }
+                }
+                None => warn!(table, id, "No email relay store at the site; skipped"),
+            },
             "speech_accounts" => match storage.speech_account_store() {
                 Some(store) => {
                     let account: fcp_core::speech::SpeechAccount = parse!();
@@ -708,6 +730,11 @@ impl Syncer {
             "tenant_speech" => {
                 if let Some(store) = storage.speech_store() {
                     store.delete_tenant_speech(&self.tenant).await?;
+                }
+            }
+            "email_relays" => {
+                if let Some(store) = storage.email_relay_store() {
+                    store.delete_email_relay(Some(&self.tenant)).await?;
                 }
             }
             "speech_accounts" => {

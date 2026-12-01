@@ -126,6 +126,22 @@ impl EmailRelay {
     }
 }
 
+/// A tenant's own relay as it crosses a site's link
+/// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7), its password opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncedRelay {
+    pub tenant_id: TenantId,
+    pub relay: EmailRelay,
+}
+
+/// The platform's relay as a site's heartbeat is told it: none when the
+/// platform has none, so a site forgets one removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformRelayDown {
+    #[serde(default)]
+    pub relay: Option<EmailRelay>,
+}
+
 /// A relay as kept.
 #[derive(Debug, Clone)]
 pub struct StoredRelay {

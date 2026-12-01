@@ -208,6 +208,12 @@ pub struct HeartbeatResponse {
     /// §2.7); none where none is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voicemail_pin_policy: Option<fcp_core::voicemail_pin::VoicemailPinPolicy>,
+    /// The platform's email relay, its password opened for the link's
+    /// mutual TLS: a site's tenants without their own send through it
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7). Absent where no relay
+    /// store is kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_relay: Option<fcp_core::email_relay::PlatformRelayDown>,
 }
 
 /// One error shape for the link: a status and a sentence.
@@ -504,12 +510,27 @@ async fn heartbeat(
                 None
             }
         };
+    // The platform's relay (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7); a
+    // tenant's own travels in its slice.
+    let email_relay = match state.storage.email_relay_store() {
+        Some(store) => match store.get_email_relay(None).await {
+            Ok(platform) => Some(fcp_core::email_relay::PlatformRelayDown {
+                relay: platform.map(|p| p.relay),
+            }),
+            Err(e) => {
+                warn!(error = %e, "Could not read the email relay for a site");
+                None
+            }
+        },
+        None => None,
+    };
     Ok(Json(HeartbeatResponse {
         ok: true,
         heartbeat_interval_secs: state.config.heartbeat_interval_secs,
         protocol: LINK_PROTOCOL,
         sign_in_security,
         voicemail_pin_policy,
+        email_relay,
     }))
 }
 
@@ -1394,6 +1415,18 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("group_members", &m.row_id(), &m)?);
         }
     }
+    // The tenant's own email relay, its password opened for the link's
+    // mutual TLS and sealed again by the site (docs/VOICEMAIL_PIN_AND_EMAIL.md
+    // §2.7).
+    if let Some(store) = storage.email_relay_store() {
+        if let Some(own) = store.get_email_relay(Some(tenant)).await? {
+            let synced = fcp_core::email_relay::SyncedRelay {
+                tenant_id: *tenant,
+                relay: own.relay,
+            };
+            items.push(item("email_relays", &tenant.to_string(), &synced)?);
+        }
+    }
     // The tenant's speech and its accounts, keys opened for the link's
     // mutual TLS and sealed again by the site (docs/TENANT_SPEECH.md S5).
     if let Some(store) = storage.speech_store() {
@@ -1634,6 +1667,19 @@ async fn object_now(
         },
         "speech_accounts" => match (storage.speech_account_store(), id.parse()) {
             (Some(store), Ok(id)) => same_tenant!(store.get_speech_account(tenant, &id).await?),
+            _ => None,
+        },
+        "email_relays" => match storage.email_relay_store() {
+            Some(store) if id == tenant.to_string() => store
+                .get_email_relay(Some(tenant))
+                .await?
+                .map(|own| {
+                    serde_json::to_value(fcp_core::email_relay::SyncedRelay {
+                        tenant_id: *tenant,
+                        relay: own.relay,
+                    })
+                })
+                .transpose()?,
             _ => None,
         },
         "site_speech_caps" => match storage.speech_usage_store() {

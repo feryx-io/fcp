@@ -64,6 +64,13 @@ pub enum AudioSource {
     /// The path the message names, on a volume shared with the voicemail
     /// nodes.
     Local,
+    /// The path the message names with `from` read as `to`: the voicemail
+    /// nodes' volume mounted elsewhere here (a site's link reads the call
+    /// manager's `/app/data` at its own mount point).
+    Rebased {
+        from: std::path::PathBuf,
+        to: std::path::PathBuf,
+    },
 }
 
 impl AudioSource {
@@ -80,6 +87,21 @@ impl AudioSource {
     async fn fetch(&self, message: &VoicemailMessage) -> anyhow::Result<Vec<u8>> {
         match self {
             Self::Local => Ok(tokio::fs::read(&message.recording_path).await?),
+            Self::Rebased { from, to } => {
+                let path = std::path::Path::new(&message.recording_path);
+                if path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    anyhow::bail!("the message's path climbs out of its directory");
+                }
+                let path = match path.strip_prefix(from) {
+                    Ok(rest) => to.join(rest),
+                    Err(_) if path.is_relative() => to.join(path),
+                    Err(_) => anyhow::bail!("the message's audio is not under {}", from.display()),
+                };
+                Ok(tokio::fs::read(path).await?)
+            }
             Self::Admin {
                 base_url,
                 token,
