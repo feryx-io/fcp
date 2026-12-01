@@ -953,6 +953,12 @@ pub async fn update_password(
     // Save user
     require_storage!(state).put_user(user.clone()).await?;
     status_changed(&state, &before, &user).await;
+    // A lock lifted by the reset is lifted in the lockout history too.
+    if before.account_status == AccountStatus::Locked {
+        lockout_lifted(&state, &user, &identity.actor()).await;
+    } else {
+        crate::v1::sign_in_sources::forget_name(Some(&user.tenant_id), &user.username);
+    }
     // A password set by an administrator signs the user out everywhere.
     crate::v1::auth_session::revoke_sessions(&state, &user_id, None, "password reset").await;
 
