@@ -428,6 +428,13 @@ pub enum LockoutKind {
     UnknownAccount,
     /// An address, after `max_failed_per_source` failures of any names.
     Source,
+    /// A voicemail mailbox, after its policy's wrong PINs across calls
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.3): the extension as the name,
+    /// the calling numbers as the addresses.
+    VoicemailPin,
+    /// A user's hoteling PIN (`*88`), the same way (§2.8): the username as
+    /// the name, the host phones as the addresses.
+    HotelingPin,
 }
 
 impl LockoutKind {
@@ -436,6 +443,8 @@ impl LockoutKind {
             Self::Account => "account",
             Self::UnknownAccount => "unknown_account",
             Self::Source => "source",
+            Self::VoicemailPin => "voicemail_pin",
+            Self::HotelingPin => "hoteling_pin",
         }
     }
 
@@ -444,6 +453,8 @@ impl LockoutKind {
             "account" => Some(Self::Account),
             "unknown_account" => Some(Self::UnknownAccount),
             "source" => Some(Self::Source),
+            "voicemail_pin" => Some(Self::VoicemailPin),
+            "hoteling_pin" => Some(Self::HotelingPin),
             _ => None,
         }
     }
@@ -465,7 +476,8 @@ pub struct LockoutRecord {
     pub attempts: u32,
     /// Unix seconds.
     pub locked_at: u64,
-    pub locked_until: u64,
+    /// None: until someone unlocks it (a PIN policy's `lockout_secs` of 0).
+    pub locked_until: Option<u64>,
 }
 
 /// A lockout as kept, with who lifted it early.
@@ -475,6 +487,9 @@ pub struct RecordedLockout {
     pub record: LockoutRecord,
     pub unlocked_at: Option<u64>,
     pub unlocked_by: Option<String>,
+    /// The site it happened at, for one shipped up its link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_id: Option<String>,
 }
 
 /// An account's, a name's or an address's lockouts taken together.
@@ -604,6 +619,27 @@ pub trait SignInSecurityStore: Send + Sync {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, String, BlockRecord)>>;
+    /// This deployment's own lockouts written or lifted since `after` (a
+    /// `ship_seq`), oldest first: what a site's link ships up
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
+    async fn lockouts_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, RecordedLockout)>> {
+        let _ = (after, limit);
+        Ok(Vec::new())
+    }
+    /// Keep a site's lockout under its own id there, or bring a kept one
+    /// up to date (lifted since).
+    async fn record_site_lockout(
+        &self,
+        site_id: &str,
+        lockout: &RecordedLockout,
+    ) -> anyhow::Result<()> {
+        let _ = (site_id, lockout);
+        anyhow::bail!("lockouts are not kept here")
+    }
 }
 
 /// What a site's link is told of the platform's sign-in security with each

@@ -443,6 +443,7 @@ use utoipa::{Modify, OpenApi};
         crate::v1::voicemail_pin::get_platform_policy,
         crate::v1::voicemail_pin::put_platform_policy,
         crate::v1::voicemail_pin::unlock_mailbox,
+        crate::v1::voicemail_pin::unlock_user_pin,
         crate::v1::voicemail_pin::pin_check,
         crate::v1::email_relay::get_platform_relay,
         crate::v1::email_relay::put_platform_relay,

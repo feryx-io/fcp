@@ -75,6 +75,8 @@ class WebhookEventEventType(StrEnum):
     FLOW_WAITING_FOR_INPUT = "flow.waiting_for_input"
     HOTELING_LOGIN = "hoteling.login"
     HOTELING_LOGOUT = "hoteling.logout"
+    HOTELING_PIN_LOCKED = "hoteling.pin_locked"
+    HOTELING_PIN_UNLOCKED = "hoteling.pin_unlocked"
     IVR_GATHER_TIMEOUT = "ivr.gather_timeout"
     IVR_INPUT_GATHERED = "ivr.input_gathered"
     IVR_PROMPT_COMPLETED = "ivr.prompt_completed"

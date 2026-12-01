@@ -3314,6 +3314,76 @@ async fn a_guest_logs_in_on_a_host_and_the_host_is_theirs() {
     stack.finish().await;
 }
 
+/// Wrong hoteling PINs across calls lock the login under the tenant's PIN
+/// policy (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8): three in a call lock
+/// it and the node hangs up; the next call's right PIN logs nobody in; the
+/// lock is in the sign-in history with the host phone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_hoteling_pins_lock_the_login() {
+    use fcp_core::sign_in_security::{LockoutKind, SignInSecurityStore};
+    let stack = stack_or_skip!();
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let bob_id = set_pin(&stack, &bob, "582947").await;
+    let storage = stack.seed.storage();
+    let mut tenant = fcp_core::TenantStore::get_tenant(storage, &stack.seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    tenant.voicemail_pin = Some(fcp_core::voicemail_pin::VoicemailPinPolicy {
+        max_failed_attempts: 3,
+        attempts_per_call: 3,
+        lockout_secs: 600,
+        ..Default::default()
+    });
+    fcp_core::TenantStore::put_tenant(storage, tenant)
+        .await
+        .unwrap();
+    let device = host_device(&stack, "lobby").await;
+    let host = Phone::new("lobby", HOST_PASSWORD, REALM, stack.sip)
+        .await
+        .expect("host binds");
+    assert_eq!(host.register().await.unwrap(), 200);
+
+    let login = log_in(
+        &stack,
+        &host,
+        &[("1002", "111111"), ("1002", "222222"), ("1002", "333333")],
+    )
+    .await;
+    if !login.ended(Duration::from_secs(30)).await {
+        stack
+            .fail("the node did not hang up after three wrong PINs", &host)
+            .await;
+    }
+    let lock = fcp_core::storage::VoicemailStore::user_pin_lock(storage, &bob_id.to_string())
+        .await
+        .unwrap()
+        .expect("counted");
+    assert!(lock.is_locked(std::time::SystemTime::now()), "{lock:?}");
+    assert_eq!(lock.failed_attempts, 3, "{lock:?}");
+
+    // Locked: the right PIN logs nobody in.
+    let login = log_in(&stack, &host, &[("1002", "582947")]).await;
+    if !login.ended(Duration::from_secs(30)).await {
+        stack.fail("a locked login was not hung up on", &host).await;
+    }
+    assert!(
+        session_of(&stack, &bob_id).await.is_none(),
+        "a locked PIN logged Bob in"
+    );
+    let kept = storage
+        .list_lockouts(Some(LockoutKind::HotelingPin), Some("bob"), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        kept[0].record.source_ips,
+        vec![device.id.to_string()],
+        "{kept:?}"
+    );
+    stack.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hoteling_session_runs_out() {
     let Some(stack) = Stack::start_with("[pbx]\nhoteling_sweep_secs = 1\n").await else {

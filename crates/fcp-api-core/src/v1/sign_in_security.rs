@@ -1012,11 +1012,16 @@ pub struct LockoutView {
     pub usernames: Vec<String>,
     pub attempts: u32,
     pub locked_at: String,
-    pub locked_until: String,
-    /// Seconds left, for a lockout running now.
+    /// None: until someone unlocks it (a PIN policy's `lockout_secs` of 0).
+    pub locked_until: Option<String>,
+    /// Running now: not run out and not lifted.
+    pub running: bool,
+    /// Seconds left, for a lockout running now with an end.
     pub secs_left: Option<u64>,
     pub unlocked_at: Option<String>,
     pub unlocked_by: Option<String>,
+    /// The site it happened at, for one shipped up its link.
+    pub site_id: Option<String>,
 }
 
 fn lockout_view(l: fcp_core::sign_in_security::RecordedLockout, now: u64) -> LockoutView {
@@ -1033,17 +1038,23 @@ fn lockout_view(l: fcp_core::sign_in_security::RecordedLockout, now: u64) -> Loc
         usernames: r.usernames,
         attempts: r.attempts,
         locked_at: rfc3339(r.locked_at),
-        locked_until: rfc3339(r.locked_until),
-        secs_left: (l.unlocked_at.is_none() && r.locked_until > now).then(|| r.locked_until - now),
+        locked_until: r.locked_until.map(rfc3339),
+        running: l.unlocked_at.is_none() && r.locked_until.is_none_or(|until| until > now),
+        secs_left: r
+            .locked_until
+            .filter(|until| l.unlocked_at.is_none() && *until > now)
+            .map(|until| until - now),
         unlocked_at: l.unlocked_at.map(rfc3339),
         unlocked_by: l.unlocked_by,
+        site_id: l.site_id,
     }
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct LockoutQuery {
-    /// `account`, `unknown_account` or `source`.
+    /// `account`, `unknown_account`, `source`, `voicemail_pin` or
+    /// `hoteling_pin`.
     pub kind: Option<String>,
     /// One name (any case) or one address.
     pub subject: Option<String>,
@@ -1057,7 +1068,9 @@ fn lockout_kind(kind: Option<&str>) -> Result<Option<LockoutKind>, ApiError> {
     match kind.map(str::trim).filter(|k| !k.is_empty()) {
         None => Ok(None),
         Some(k) => LockoutKind::parse(k).map(Some).ok_or_else(|| {
-            ApiError::BadRequest("kind is account, unknown_account or source".into())
+            ApiError::BadRequest(
+                "kind is account, unknown_account, source, voicemail_pin or hoteling_pin".into(),
+            )
         }),
     }
 }
@@ -1152,7 +1165,7 @@ pub async fn lockouts_export(
     let mut body = String::new();
     if !jsonl {
         body.push_str(
-            "id,kind,tenant_id,username,source_ips,usernames_tried,attempts,locked_at,locked_until,unlocked_at,unlocked_by\n",
+            "id,kind,tenant_id,username,source_ips,usernames_tried,attempts,locked_at,locked_until,unlocked_at,unlocked_by,site_id\n",
         );
     }
     let mut before = None;
@@ -1179,9 +1192,10 @@ pub async fn lockouts_export(
                     v.usernames.join(" "),
                     v.attempts.to_string(),
                     v.locked_at.clone(),
-                    v.locked_until.clone(),
+                    opt(&v.locked_until),
                     opt(&v.unlocked_at),
                     opt(&v.unlocked_by),
+                    opt(&v.site_id),
                 ]));
             }
         }

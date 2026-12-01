@@ -785,6 +785,10 @@ pub fn router() -> Router<ApiState> {
         )
         .route("/users/:username/password", put(users::update_password))
         .route("/users/:username/unlock", post(users::unlock_user))
+        .route(
+            "/users/:username/pin/unlock",
+            post(voicemail_pin::unlock_user_pin),
+        )
         .route("/users/:username/restore", post(users::restore_user))
         .route("/users/:username/purge", post(users::purge_user))
         .route(

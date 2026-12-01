@@ -65,6 +65,11 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // The tenant's dial plan (docs/LOCATION_DIAL_PLANS.md L4); a location's
     // is under `locations`.
     "dial-plan",
+    // The tenant's PIN policy and the platform's default
+    // (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7): the cloud's; a PIN check, a
+    // lock and its unlock are the site's own.
+    "voicemail/pin-policy",
+    "system/voicemail/pin-policy",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced
@@ -81,6 +86,11 @@ pub fn synced_resource(path: &str) -> Option<&'static str> {
     }
     if resource == "system/sign-in-security" && path.starts_with("system/sign-in-security/blocked")
     {
+        return None;
+    }
+    // A lock is counted where the call or sign-in lands: lifting it is the
+    // site's own (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7).
+    if resource == "users" && path.ends_with("/unlock") {
         return None;
     }
     Some(resource)
@@ -148,6 +158,13 @@ mod tests {
         );
         assert_eq!(synced_resource("parking/calls/4320/retrieve"), None);
         assert_eq!(synced_resource("speech/settings"), Some("speech/settings"));
+        assert_eq!(
+            synced_resource("voicemail/pin-policy"),
+            Some("voicemail/pin-policy")
+        );
+        assert_eq!(synced_resource("users/alice/pin/unlock"), None);
+        assert_eq!(synced_resource("users/alice/unlock"), None);
+        assert_eq!(synced_resource("voicemail/mailboxes/mb-1/unlock"), None);
         assert_eq!(
             synced_resource("system/sign-in-security"),
             Some("system/sign-in-security")

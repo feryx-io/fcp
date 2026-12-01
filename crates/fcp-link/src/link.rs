@@ -51,6 +51,11 @@ struct HeartbeatResponse {
     /// S4), kept in the site's database for its admin to hand its nodes.
     #[serde(default)]
     sign_in_security: Option<fcp_core::sign_in_security::SignInSecurityDown>,
+    /// The platform's default PIN policy
+    /// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7), kept for the site's
+    /// tenants without their own.
+    #[serde(default)]
+    voicemail_pin_policy: Option<fcp_core::voicemail_pin::VoicemailPinPolicy>,
 }
 
 /// What `/status` shows.
@@ -703,6 +708,26 @@ impl Link {
         }
     }
 
+    /// Keep the platform's default PIN policy in the site's database when
+    /// it differs (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
+    async fn keep_pin_policy(&self, policy: &fcp_core::voicemail_pin::VoicemailPinPolicy) {
+        use fcp_core::storage::VoicemailStore;
+        let Some(storage) = self.stores.as_ref().map(|s| s.storage.clone()) else {
+            return;
+        };
+        match storage.platform_voicemail_pin_policy().await {
+            Ok(held) if held.as_ref() == Some(policy) => {}
+            Ok(_) => match storage
+                .put_platform_voicemail_pin_policy(policy, Some("cloud"))
+                .await
+            {
+                Ok(()) => info!("The PIN policy taken from the cloud"),
+                Err(e) => warn!(error = %e, "Could not keep the cloud's PIN policy"),
+            },
+            Err(e) => warn!(error = %e, "Could not read the site's PIN policy"),
+        }
+    }
+
     /// Keep the cloud's sign-in limits and rules in the site's database
     /// when they differ from what it has; the site's admin hands them to
     /// its nodes (`docs/SIGN_IN_SECURITY.md` S4).
@@ -905,6 +930,9 @@ impl Link {
         let answer: HeartbeatResponse = response.json().await.context("reading the answer")?;
         if let Some(down) = &answer.sign_in_security {
             self.keep_sign_in_security(down).await;
+        }
+        if let Some(policy) = &answer.voicemail_pin_policy {
+            self.keep_pin_policy(policy).await;
         }
         let interval = Duration::from_secs(answer.heartbeat_interval_secs.max(1));
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());

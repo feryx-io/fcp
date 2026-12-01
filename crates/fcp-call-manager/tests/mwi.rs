@@ -388,6 +388,90 @@ async fn wrong_pins_at_the_phone_lock_the_mailbox() {
     db.drop_db().await;
 }
 
+/// A PIN set before the policy opens the mailbox once more and is then
+/// changed before the messages (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.4): a
+/// trivial new PIN is refused with the reason, a good one typed twice is
+/// kept, and the old one no longer opens it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_weak_pin_is_changed_at_the_phone_before_the_messages() {
+    let (Some(db), Some(redis)) = (TestDatabase::create().await, private_redis_url()) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (service, sip) = node(db.url(), &redis, dir.path()).await;
+
+    let alice = seed.user("alice", "Alice-pw-2026!", "1001").await;
+    let storage = seed.storage();
+    let row = storage
+        .get_user_in_tenant("alice", &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let number = fcp_core::PhoneNumber::new("+15125550304".into(), seed.tenant_id).unwrap();
+    let binding = fcp_core::LineBinding::new(
+        number.id,
+        Some(row.id),
+        fcp_core::BindingType::User,
+        seed.tenant_id,
+    );
+    // 1234: a run, refused by the default policy, kept from before it.
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        row.id,
+        binding.id,
+        "alice".into(),
+        fcp_core::VoicemailMailbox::hashed_pin("1234").unwrap(),
+    );
+    let mailbox_id = mailbox.id.to_string();
+    storage.put_phone_number(number).await.unwrap();
+    storage.put_line_binding(binding).await.unwrap();
+    storage.put_mailbox(mailbox).await.unwrap();
+
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+
+    let call = phone.call("*98").await.unwrap();
+    call.answered(SOON).await.expect("voicemail access answers");
+    key(&call, "1234#").await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // Too easy: refused, and asked again.
+    key(&call, "1111#").await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    key(&call, "582947#").await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    key(&call, "582947#").await;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let changed = loop {
+        let kept = fcp_core::storage::VoicemailStore::get_mailbox(storage, &mailbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        if kept.verify_pin("582947") {
+            break kept;
+        }
+        if std::time::Instant::now() > deadline {
+            let logs = service.kill().await;
+            panic!("the new PIN was not kept\n{logs}");
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    assert!(!changed.verify_pin("1234"), "the old PIN still opens it");
+    assert!(!changed.verify_pin("1111"), "the refused PIN was kept");
+    // The call goes on to the messages, not hung up.
+    assert!(
+        !call.ended(Duration::from_secs(2)).await,
+        "the call ended after the PIN was changed"
+    );
+    call.hangup().await.ok();
+    let _ = service.stop().await;
+    db.drop_db().await;
+}
+
 /// Key `digits` into the call once the node is listening for them.
 async fn key(call: &fcp_testkit::Call, digits: &str) {
     tokio::time::sleep(Duration::from_millis(800)).await;

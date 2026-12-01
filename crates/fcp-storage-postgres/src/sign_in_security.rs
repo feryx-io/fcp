@@ -242,7 +242,7 @@ impl SignInSecurityStore for PostgresStorage {
         .bind(&record.usernames)
         .bind(record.attempts.min(i32::MAX as u32) as i32)
         .bind(at(record.locked_at))
-        .bind(at(record.locked_until))
+        .bind(record.locked_until.map(at))
         .fetch_one(self.writes())
         .await?)
     }
@@ -256,7 +256,7 @@ impl SignInSecurityStore for PostgresStorage {
     ) -> anyhow::Result<Vec<RecordedLockout>> {
         let rows = sqlx::query(
             "SELECT id, kind, tenant_id, user_id, username, source_ips, usernames, attempts,
-                    locked_at, locked_until, unlocked_at, unlocked_by
+                    locked_at, locked_until, unlocked_at, unlocked_by, site_id
                FROM sign_in_lockouts
               WHERE ($1::text IS NULL OR kind = $1)
                 AND ($2::text IS NULL OR lower(username) = lower($2) OR $2 = ANY(source_ips))
@@ -270,30 +270,7 @@ impl SignInSecurityStore for PostgresStorage {
         .bind(limit)
         .fetch_all(self.reads())
         .await?;
-        rows.into_iter()
-            .map(|row| {
-                let kind: String = row.try_get("kind")?;
-                let tenant: Option<uuid::Uuid> = row.try_get("tenant_id")?;
-                let unlocked: Option<DateTime<Utc>> = row.try_get("unlocked_at")?;
-                Ok(RecordedLockout {
-                    id: row.try_get("id")?,
-                    record: LockoutRecord {
-                        kind: LockoutKind::parse(&kind)
-                            .ok_or_else(|| anyhow::anyhow!("lockout kind {kind}"))?,
-                        tenant_id: tenant.map(TenantId::from_uuid),
-                        user_id: row.try_get("user_id")?,
-                        username: row.try_get("username")?,
-                        source_ips: row.try_get("source_ips")?,
-                        usernames: row.try_get("usernames")?,
-                        attempts: row.try_get::<i32, _>("attempts")?.max(0) as u32,
-                        locked_at: secs(row.try_get("locked_at")?),
-                        locked_until: secs(row.try_get("locked_until")?),
-                    },
-                    unlocked_at: unlocked.map(secs),
-                    unlocked_by: row.try_get("unlocked_by")?,
-                })
-            })
-            .collect()
+        rows.iter().map(lockout_from_row).collect()
     }
 
     async fn count_lockouts(
@@ -392,7 +369,7 @@ impl SignInSecurityStore for PostgresStorage {
         let done = sqlx::query(
             "UPDATE sign_in_lockouts SET unlocked_at = now(), unlocked_by = $4
               WHERE kind = $1
-                AND locked_until > now() AND unlocked_at IS NULL
+                AND (locked_until IS NULL OR locked_until > now()) AND unlocked_at IS NULL
                 AND CASE WHEN kind = 'source' THEN source_ips[1] = $3
                          ELSE tenant_id IS NOT DISTINCT FROM $2
                               AND lower(username) = lower($3) END",
@@ -486,4 +463,85 @@ impl SignInSecurityStore for PostgresStorage {
             })
             .collect()
     }
+
+    async fn lockouts_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(i64, RecordedLockout)>> {
+        let rows = sqlx::query(
+            "SELECT ship_seq, id, kind, tenant_id, user_id, username, source_ips, usernames,
+                    attempts, locked_at, locked_until, unlocked_at, unlocked_by, site_id
+               FROM sign_in_lockouts
+              WHERE site_id IS NULL AND ship_seq > $1
+              ORDER BY ship_seq LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit as i64)
+        .fetch_all(self.reads())
+        .await?;
+        rows.iter()
+            .map(|row| Ok((row.try_get("ship_seq")?, lockout_from_row(row)?)))
+            .collect()
+    }
+
+    async fn record_site_lockout(
+        &self,
+        site_id: &str,
+        lockout: &RecordedLockout,
+    ) -> anyhow::Result<()> {
+        let r = &lockout.record;
+        sqlx::query(
+            "INSERT INTO sign_in_lockouts
+                 (kind, tenant_id, user_id, username, source_ips, usernames, attempts,
+                  locked_at, locked_until, unlocked_at, unlocked_by, site_id, site_lockout_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+             ON CONFLICT (site_id, site_lockout_id) WHERE site_id IS NOT NULL DO UPDATE SET
+                 locked_until = EXCLUDED.locked_until,
+                 unlocked_at = EXCLUDED.unlocked_at,
+                 unlocked_by = EXCLUDED.unlocked_by",
+        )
+        .bind(r.kind.as_str())
+        .bind(r.tenant_id.map(|t| *t.as_uuid()))
+        .bind(r.user_id)
+        .bind(&r.username)
+        .bind(&r.source_ips)
+        .bind(&r.usernames)
+        .bind(r.attempts.min(i32::MAX as u32) as i32)
+        .bind(at(r.locked_at))
+        .bind(r.locked_until.map(at))
+        .bind(lockout.unlocked_at.map(at))
+        .bind(&lockout.unlocked_by)
+        .bind(site_id)
+        .bind(lockout.id)
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+}
+
+/// A `sign_in_lockouts` row as kept.
+fn lockout_from_row(row: &sqlx::postgres::PgRow) -> anyhow::Result<RecordedLockout> {
+    let kind: String = row.try_get("kind")?;
+    let tenant: Option<uuid::Uuid> = row.try_get("tenant_id")?;
+    let unlocked: Option<DateTime<Utc>> = row.try_get("unlocked_at")?;
+    let until: Option<DateTime<Utc>> = row.try_get("locked_until")?;
+    Ok(RecordedLockout {
+        id: row.try_get("id")?,
+        record: LockoutRecord {
+            kind: LockoutKind::parse(&kind)
+                .ok_or_else(|| anyhow::anyhow!("lockout kind {kind}"))?,
+            tenant_id: tenant.map(TenantId::from_uuid),
+            user_id: row.try_get("user_id")?,
+            username: row.try_get("username")?,
+            source_ips: row.try_get("source_ips")?,
+            usernames: row.try_get("usernames")?,
+            attempts: row.try_get::<i32, _>("attempts")?.max(0) as u32,
+            locked_at: secs(row.try_get("locked_at")?),
+            locked_until: until.map(secs),
+        },
+        unlocked_at: unlocked.map(secs),
+        unlocked_by: row.try_get("unlocked_by")?,
+        site_id: row.try_get("site_id")?,
+    })
 }

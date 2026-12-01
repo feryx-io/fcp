@@ -54,7 +54,7 @@ pub(crate) async fn lock_lifted(state: &ApiState, mailbox: &VoicemailMailbox, by
     let Some(storage) = state.storage.as_ref() else {
         return;
     };
-    if let Ok(true) = storage.clear_pin_lock(&mailbox.id).await {
+    if let Ok(true) = storage.clear_pin_lock(&mailbox.id, Some(by)).await {
         tracing::info!(mailbox = %mailbox.id, by, "A voicemail mailbox's lock was lifted");
         state
             .publish_event(fcp_events::PlatformEvent::Voicemail(
@@ -67,6 +67,110 @@ pub(crate) async fn lock_lifted(state: &ApiState, mailbox: &VoicemailMailbox, by
             ))
             .await;
     }
+}
+
+/// A user's hoteling PIN checked against `tenant`'s policy (their
+/// extension refused) and hashed (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8).
+pub(crate) async fn checked_user_pin(
+    state: &ApiState,
+    tenant: &TenantId,
+    pin: &str,
+    extension: Option<&str>,
+) -> Result<String, ApiError> {
+    let storage = require_storage!(state);
+    let policy = storage
+        .voicemail_pin_policy(tenant)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    policy
+        .check(pin, extension)
+        .map_err(|rule| ApiError::BadRequest(capitalise(&rule.to_string())))?;
+    VoicemailMailbox::hashed_pin(pin).map_err(ApiError::BadRequest)
+}
+
+/// A user's hoteling PIN changed or its lock lifted by `by`: its wrong
+/// PINs forgotten, and the lifting told when it was locked.
+pub(crate) async fn user_lock_lifted(state: &ApiState, user: &fcp_core::User, by: &str) {
+    let Some(storage) = state.storage.as_ref() else {
+        return;
+    };
+    if let Ok(true) = storage
+        .clear_user_pin_lock(&user.id.to_string(), Some(by))
+        .await
+    {
+        tracing::info!(user = %user.username, by, "A user's hoteling PIN lock was lifted");
+        state
+            .publish_event(fcp_events::PlatformEvent::User(
+                fcp_events::UserEvent::HotelingPinUnlocked {
+                    tenant_id: user.tenant_id,
+                    user_id: user.id.to_string(),
+                    by: by.to_string(),
+                    timestamp: SystemTime::now(),
+                },
+            ))
+            .await;
+    }
+}
+
+/// Each user's hoteling PIN lock filled in.
+pub(crate) async fn with_user_locks(
+    state: &ApiState,
+    tenant: &TenantId,
+    users: &mut [crate::v1::users::UserResponse],
+) -> Result<(), ApiError> {
+    let storage = require_storage!(state);
+    let locks = storage
+        .list_user_pin_locks(tenant)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let now = SystemTime::now();
+    for u in users.iter_mut() {
+        if let Some((_, lock)) = locks.iter().find(|(id, _)| *id == u.id) {
+            let locked = lock.is_locked(now);
+            u.hoteling_pin_locked = locked;
+            u.hoteling_pin_locked_until = locked
+                .then_some(lock.locked_until)
+                .flatten()
+                .map(crate::time::format_system_time);
+        }
+    }
+    Ok(())
+}
+
+/// POST /users/{username}/pin/unlock — lift a user's hoteling PIN lock and
+/// forget its wrong PINs.
+#[utoipa::path(
+    post,
+    path = "/api/v1/users/{username}/pin/unlock",
+    tag = "users",
+    operation_id = "users_unlock_pin",
+    params(("username" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = crate::v1::users::UserResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn unlock_user_pin(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path(username): Path<String>,
+) -> Result<Json<crate::v1::users::UserResponse>, ApiError> {
+    let storage = require_storage!(state);
+    let user = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        storage.as_ref(),
+        &username,
+        &tenant.0,
+    )
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?
+    .filter(|u| u.tenant_id == tenant.0)
+    .ok_or_else(|| ApiError::NotFound(format!("User '{username}' not found")))?;
+    user_lock_lifted(&state, &user, &identity.actor()).await;
+    let mut view = [crate::v1::users::UserResponse::from(user)];
+    with_user_locks(&state, &tenant.0, &mut view).await?;
+    let [view] = view;
+    Ok(Json(view))
 }
 
 /// Each mailbox's wrong PINs and lock filled in.

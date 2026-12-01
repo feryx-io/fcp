@@ -148,6 +148,36 @@ pub enum PinRule {
     Trivial,
 }
 
+impl PinRule {
+    /// What a caller choosing a PIN at the phone is told: the system
+    /// prompt's name and the words spoken when it has no recording.
+    pub fn prompt(&self) -> (&'static str, String) {
+        match self {
+            Self::Digits | Self::TooShort(_) => (
+                "vm_pin_too_short",
+                match self {
+                    Self::TooShort(n) => format!("That pin is too short. Use at least {n} digits."),
+                    _ => "That pin is too short.".to_string(),
+                },
+            ),
+            Self::TooLong(n) => (
+                "vm_pin_too_long",
+                format!("That pin is too long. Use at most {n} digits."),
+            ),
+            Self::Extension => (
+                "vm_pin_is_extension",
+                "A pin cannot be your extension.".to_string(),
+            ),
+            Self::Trivial => (
+                "vm_pin_too_easy",
+                "That pin is too easy to guess. Avoid repeated digits, runs like 1 2 3 4, \
+                 and repeated groups."
+                    .to_string(),
+            ),
+        }
+    }
+}
+
 impl std::fmt::Display for PinRule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

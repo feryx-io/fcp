@@ -521,6 +521,8 @@ const KIND_LABEL: Record<LockoutKind, string> = {
   account: 'Account',
   unknown_account: 'No such account',
   source: 'Address',
+  voicemail_pin: 'Voicemail PIN',
+  hoteling_pin: 'Hoteling PIN',
 }
 
 function LockoutHistoryCard() {
@@ -539,8 +541,9 @@ function LockoutHistoryCard() {
           <div>
             <CardTitle className="flex items-center gap-2"><History className="h-5 w-5" /> Lockout history</CardTitle>
             <CardDescription>
-              Every web sign-in lockout, kept 90 days: accounts, names with no account, and addresses, with where the
-              failures came from.
+              Every lockout, kept 90 days: web accounts, names with no account and addresses, with where the
+              failures came from; voicemail mailboxes by extension and hoteling PINs by user, with the numbers or
+              phones the wrong PINs came from.
             </CardDescription>
           </div>
           <ExportButtons label="the lockout history" onExport={(format) => signInSecurity.exportLockouts(format, filter)} />
@@ -564,6 +567,8 @@ function LockoutHistoryCard() {
                   <SelectItem value="account">Accounts</SelectItem>
                   <SelectItem value="unknown_account">No such account</SelectItem>
                   <SelectItem value="source">Addresses</SelectItem>
+                  <SelectItem value="voicemail_pin">Voicemail PINs</SelectItem>
+                  <SelectItem value="hoteling_pin">Hoteling PINs</SelectItem>
                 </SelectContent>
               </Select>
               <Input aria-label="Search by name or address" placeholder="Search by name or address" className="max-w-xs font-mono"
@@ -627,14 +632,19 @@ function LockoutHistoryCard() {
                     <TableCell>{formatDateTime(l.locked_at)}</TableCell>
                     <TableCell><Badge variant="outline">{KIND_LABEL[l.kind]}</Badge></TableCell>
                     <TableCell className="font-mono text-xs">{l.username ?? l.source_ips[0] ?? ''}</TableCell>
-                    <TableCell className="font-mono text-xs">{l.tenant_id ?? ''}</TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {l.tenant_id ?? ''}
+                      {l.site_id && <span className="block text-muted-foreground">at site {l.site_id}</span>}
+                    </TableCell>
                     <TableCell>{l.attempts}</TableCell>
                     <TableCell className="font-mono text-xs">{l.source_ips.join(', ')}</TableCell>
                     <TableCell className="font-mono text-xs">{l.usernames.join(', ')}</TableCell>
                     <TableCell>
                       {l.unlocked_at
                         ? <span>Lifted by {l.unlocked_by ?? 'someone'}</span>
-                        : formatDateTime(l.locked_until)}
+                        : l.locked_until
+                          ? formatDateTime(l.locked_until)
+                          : <span>Until unlocked</span>}
                     </TableCell>
                   </TableRow>
                 ))}

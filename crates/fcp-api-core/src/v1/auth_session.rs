@@ -1007,7 +1007,7 @@ fn note_failure(
                 usernames: blocked.usernames,
                 attempts: blocked.failures,
                 locked_at: fcp_core::sign_in_security::unix(now),
-                locked_until: fcp_core::sign_in_security::unix(blocked.until),
+                locked_until: Some(fcp_core::sign_in_security::unix(blocked.until)),
             },
         );
     }
@@ -1036,7 +1036,7 @@ fn record_name_lockout(
             usernames: Vec::new(),
             attempts,
             locked_at: fcp_core::sign_in_security::unix(now),
-            locked_until: fcp_core::sign_in_security::unix(until),
+            locked_until: Some(fcp_core::sign_in_security::unix(until)),
         },
     );
 }

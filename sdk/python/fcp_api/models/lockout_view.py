@@ -32,13 +32,15 @@ class LockoutView:
             usernames (list[str]): For an address, the names it tried.
             attempts (int):
             locked_at (str):
-            locked_until (str):
+            running (bool): Running now: not run out and not lifted.
             tenant_id (None | str | Unset):
             user_id (None | str | Unset):
             username (None | str | Unset): The name locked (accounts and unknown names).
-            secs_left (int | None | Unset): Seconds left, for a lockout running now.
+            locked_until (None | str | Unset): None: until someone unlocks it (a PIN policy's `lockout_secs` of 0).
+            secs_left (int | None | Unset): Seconds left, for a lockout running now with an end.
             unlocked_at (None | str | Unset):
             unlocked_by (None | str | Unset):
+            site_id (None | str | Unset): The site it happened at, for one shipped up its link.
      """
 
     id: str
@@ -47,13 +49,15 @@ class LockoutView:
     usernames: list[str]
     attempts: int
     locked_at: str
-    locked_until: str
+    running: bool
     tenant_id: None | str | Unset = UNSET
     user_id: None | str | Unset = UNSET
     username: None | str | Unset = UNSET
+    locked_until: None | str | Unset = UNSET
     secs_left: int | None | Unset = UNSET
     unlocked_at: None | str | Unset = UNSET
     unlocked_by: None | str | Unset = UNSET
+    site_id: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -77,7 +81,7 @@ class LockoutView:
 
         locked_at = self.locked_at
 
-        locked_until = self.locked_until
+        running = self.running
 
         tenant_id: None | str | Unset
         if isinstance(self.tenant_id, Unset):
@@ -97,6 +101,12 @@ class LockoutView:
         else:
             username = self.username
 
+        locked_until: None | str | Unset
+        if isinstance(self.locked_until, Unset):
+            locked_until = UNSET
+        else:
+            locked_until = self.locked_until
+
         secs_left: int | None | Unset
         if isinstance(self.secs_left, Unset):
             secs_left = UNSET
@@ -115,6 +125,12 @@ class LockoutView:
         else:
             unlocked_by = self.unlocked_by
 
+        site_id: None | str | Unset
+        if isinstance(self.site_id, Unset):
+            site_id = UNSET
+        else:
+            site_id = self.site_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -125,7 +141,7 @@ class LockoutView:
             "usernames": usernames,
             "attempts": attempts,
             "locked_at": locked_at,
-            "locked_until": locked_until,
+            "running": running,
         })
         if tenant_id is not UNSET:
             field_dict["tenant_id"] = tenant_id
@@ -133,12 +149,16 @@ class LockoutView:
             field_dict["user_id"] = user_id
         if username is not UNSET:
             field_dict["username"] = username
+        if locked_until is not UNSET:
+            field_dict["locked_until"] = locked_until
         if secs_left is not UNSET:
             field_dict["secs_left"] = secs_left
         if unlocked_at is not UNSET:
             field_dict["unlocked_at"] = unlocked_at
         if unlocked_by is not UNSET:
             field_dict["unlocked_by"] = unlocked_by
+        if site_id is not UNSET:
+            field_dict["site_id"] = site_id
 
         return field_dict
 
@@ -164,7 +184,7 @@ class LockoutView:
 
         locked_at = d.pop("locked_at")
 
-        locked_until = d.pop("locked_until")
+        running = d.pop("running")
 
         def _parse_tenant_id(data: object) -> None | str | Unset:
             if data is None:
@@ -194,6 +214,16 @@ class LockoutView:
             return cast(None | str | Unset, data)
 
         username = _parse_username(d.pop("username", UNSET))
+
+
+        def _parse_locked_until(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        locked_until = _parse_locked_until(d.pop("locked_until", UNSET))
 
 
         def _parse_secs_left(data: object) -> int | None | Unset:
@@ -226,6 +256,16 @@ class LockoutView:
         unlocked_by = _parse_unlocked_by(d.pop("unlocked_by", UNSET))
 
 
+        def _parse_site_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        site_id = _parse_site_id(d.pop("site_id", UNSET))
+
+
         lockout_view = cls(
             id=id,
             kind=kind,
@@ -233,13 +273,15 @@ class LockoutView:
             usernames=usernames,
             attempts=attempts,
             locked_at=locked_at,
-            locked_until=locked_until,
+            running=running,
             tenant_id=tenant_id,
             user_id=user_id,
             username=username,
+            locked_until=locked_until,
             secs_left=secs_left,
             unlocked_at=unlocked_at,
             unlocked_by=unlocked_by,
+            site_id=site_id,
         )
 
 

@@ -236,6 +236,9 @@ export const users = {
     apiClient.delete<void>(`/users/${encodeURIComponent(username)}/digest-password`),
   unlock: (username: string) =>
     apiClient.post<User>(`/users/${encodeURIComponent(username)}/unlock`),
+  /** Lift a user's hoteling PIN lock (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.8). */
+  unlockPin: (username: string) =>
+    apiClient.post<User>(`/users/${encodeURIComponent(username)}/pin/unlock`),
   restore: (username: string) =>
     apiClient.post<User>(`/users/${encodeURIComponent(username)}/restore`),
   purge: (username: string) =>
