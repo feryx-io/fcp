@@ -2030,6 +2030,55 @@ async fn login_lockout_after_repeated_failures() {
     app.finish().await;
 }
 
+#[tokio::test]
+async fn a_password_reset_starts_a_clean_count() {
+    let app = require_app!();
+    app.create_user_with_role("resetty", "end_user").await;
+    const NEW: &str = "N3w-Str0ng-Passw0rd!";
+    let reset = |password: &'static str| json!({ "password": password });
+
+    // Four failures, then an administrator sets a new password: the old
+    // failures do not count toward the new one.
+    for _ in 0..4 {
+        let res = app.login("resetty", "wrong").await;
+        assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text);
+    }
+    let set = app
+        .admin(
+            Method::PUT,
+            "/api/v1/users/resetty/password",
+            Some(reset(NEW)),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.text);
+    let typo = app.login("resetty", "wrong").await;
+    assert_eq!(typo.status, StatusCode::UNAUTHORIZED, "{}", typo.text);
+    let ok = app.login("resetty", NEW).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.text);
+
+    // A lock is lifted by a reset.
+    for _ in 0..5 {
+        app.login("resetty", "wrong").await;
+    }
+    let locked = app.login("resetty", NEW).await;
+    assert_eq!(locked.status, StatusCode::FORBIDDEN, "{}", locked.text);
+    let set = app
+        .admin(
+            Method::PUT,
+            "/api/v1/users/resetty/password",
+            Some(reset(PASSWORD)),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.text);
+    let user = app.admin(Method::GET, "/api/v1/users/resetty", None).await;
+    assert_eq!(user.json["account_status"], "active", "{}", user.text);
+    assert_eq!(user.json["failed_login_attempts"], 0, "{}", user.text);
+    let ok = app.login("resetty", PASSWORD).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.text);
+
+    app.finish().await;
+}
+
 // ─── Database API tokens ─────────────────────────────────────────────────
 
 #[tokio::test]
