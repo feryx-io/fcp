@@ -1,6 +1,6 @@
 # Cloud PSTN providers (D8 finding 85)
 
-Designed 2026-12-01. D8 asked for Twilio and Telnyx in the admin: connect an
+Designed 2026-12-01; every recommendation in §7 agreed 2026-12-02. D8 asked for Twilio and Telnyx in the admin: connect an
 account, buy numbers or bring in the ones already on it, and have calls work
 without a visit to the provider's console.
 
@@ -386,6 +386,8 @@ emergency address, call 933, then release. The findings are written down.
   that one is an implementation and a stand-in.
 
 ## 7. Questions
+
+All eleven agreed on their recommendations (2026-12-02).
 
 1. **Who may connect an account?** (a) The platform, offered to tenants as
    speech providers are, and each tenant its own; (b) the platform only;
