@@ -27,6 +27,7 @@ pub mod media;
 pub mod oidc;
 pub mod pg_pair;
 pub mod phone;
+pub mod pstn;
 pub mod push;
 pub mod redirection;
 pub mod s3;

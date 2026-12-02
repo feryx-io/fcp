@@ -63,3 +63,7 @@ forge-rtp = { path = "../../external/forge-media/crates/forge-rtp" }
 forge-bwe = { path = "../../external/forge-media/crates/forge-bwe" }
 forge-codecs = { path = "../../external/forge-media/crates/forge-codecs" }
 forge-dtmf = { path = "../../external/forge-media/crates/forge-dtmf" }
+
+[dev-dependencies]
+# The stand-ins' own tests call them as FCP will.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
