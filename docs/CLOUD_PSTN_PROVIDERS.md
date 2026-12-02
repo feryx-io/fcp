@@ -323,6 +323,31 @@ provider can be tested live without spending money, and Twilio's test
 credentials cannot reach trunking. Base URLs go in `[pstn.providers]` so tests
 point them at the stand-ins.
 
+*Done (v0.25.721):* `crates/fcp-testkit/src/pstn.rs`.
+- **`StandInTwilio`** serves the 2010-04-01 API, Elastic SIP Trunking and
+  Pricing on one URL, under Basic auth with the Auth Token or an API key. It
+  covers:
+  - available numbers with their `address_requirements`, prices, and buying
+    with an address where one is required;
+  - owned numbers with paging, `TrunkSid` taking a number from where it rang,
+    and release;
+  - addresses;
+  - emergency registration that is changed only by clearing first;
+  - trunks, origination URLs (no `sips:`, at most 10), and credential lists
+    with Twilio's password rule.
+- **`StandInTelnyx`** serves API v2 under a bearer key. It covers:
+  - search with `cost_information`, and number orders pending until
+    `settle()`;
+  - owned numbers by page and filter;
+  - credential and FQDN connections (SRTP only over TLS; a connection with
+    numbers on it cannot be deleted) and outbound voice profiles (US and CA
+    by default);
+  - addresses, `enable_emergency`, and CNAM listings.
+- **For tests,** both stand-ins have `throttle`, `refuse_next`, the
+  provider's emergency failures, and the request log.
+- **Proved** by `crates/fcp-testkit/tests/pstn.rs`.
+- `[pstn.providers]` lands with its first reader, in P1.
+
 **P1 — Accounts.**
 - Migration 180: `pstn_accounts`, with credentials in `SEALED_COLUMNS`.
 - `fcp_core::pstn`.
