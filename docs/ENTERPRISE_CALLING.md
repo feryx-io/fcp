@@ -535,6 +535,16 @@ the treatment. A call whose media is not anchored cannot be asked, and
 its answer stands. `*60` and `*61` turn find-me on and off; the Calling
 page and dialog edit the steps.
 
+The editor (v0.25.718, D8 finding 78): `FindMeEditor` in the user's Calling
+page and the admin's Calling Settings dialog — each step's targets as
+chips (my phones, someone picked by name from `/me/directory` or, for an
+administrator, the tenant's users, an extension, a `+number`), checked as
+they are added (voicemail, flows, queues and outside numbers without a `+`
+refused with why), the ring time, "ask whoever answers to press 1",
+reorder and remove, and a sentence saying what will happen; a step left
+with no one is not saved. Anvil's Settings › Forwarding › Find me and its
+CLI's `findme` (v0.2.115) edit the same steps.
+
 `Diversion` (v0.25.389): a forward or a find-me step placed back into
 this node names the call it forwards for (`X-FCP-Forwarded-For`), and
 the original call keeps why it was forwarded (`Call.forward_reason`).
