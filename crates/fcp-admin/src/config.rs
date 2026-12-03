@@ -120,6 +120,10 @@ pub struct AdminConfig {
     /// (docs/DEVELOPER_SURFACE.md §3, phase 5).
     #[serde(default)]
     pub webhooks: WebhooksConfig,
+    /// Cloud PSTN providers (`docs/CLOUD_PSTN_PROVIDERS.md`): where their
+    /// APIs answer (`[pstn.providers]`).
+    #[serde(default)]
+    pub pstn: fcp_core::PstnConfig,
 }
 
 /// `[webhooks]`: how the admin sends a tenant's test deliveries and
@@ -890,6 +894,11 @@ pub fn validate_config(config: &AdminConfig) -> Result<()> {
         .map_err(anyhow::Error::msg)?;
     config.api.firmware.validate().map_err(anyhow::Error::msg)?;
     config.api.captures.validate().map_err(anyhow::Error::msg)?;
+    config
+        .pstn
+        .providers
+        .validate()
+        .map_err(anyhow::Error::msg)?;
     if let Some(cloud) = &config.api.managed_by {
         let cloud = cloud.trim();
         if !(cloud.starts_with("https://") || cloud.starts_with("http://")) {

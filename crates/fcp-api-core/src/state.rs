@@ -168,6 +168,8 @@ pub struct ApiState {
 
     /// Where vendors' redirection services answer (`[api.redirection]`).
     pub redirection: fcp_core::ApiRedirectionConfig,
+    /// Cloud PSTN providers: where their APIs answer (`[pstn]`).
+    pub pstn: fcp_core::PstnConfig,
 
     /// Where firmware images are kept (`[api.firmware]`).
     pub firmware: fcp_core::ApiFirmwareConfig,
@@ -304,6 +306,7 @@ impl ApiState {
             provisioning_require_https: true,
             provisioning: fcp_core::ApiProvisioningConfig::default(),
             redirection: fcp_core::ApiRedirectionConfig::default(),
+            pstn: fcp_core::PstnConfig::default(),
             firmware: fcp_core::ApiFirmwareConfig::default(),
             firmware_files: None,
             capture_files: None,
@@ -529,6 +532,12 @@ impl ApiState {
     ) -> Self {
         self.capture_files = Some(files);
         self.capture_staging = staging;
+        self
+    }
+
+    /// Where the cloud PSTN providers' APIs answer.
+    pub fn with_pstn_config(mut self, config: fcp_core::PstnConfig) -> Self {
+        self.pstn = config;
         self
     }
 

@@ -1063,6 +1063,8 @@ struct TelnyxData {
     /// as stored: the body asked for, with Telnyx's own fields added.
     connections: BTreeMap<String, Value>,
     profiles: BTreeMap<String, Value>,
+    /// An FQDN connection's inbound targets (`/v2/fqdns`).
+    fqdns: BTreeMap<String, Value>,
     addresses: BTreeMap<String, Value>,
     emergency_refused: Vec<String>,
     requests: Vec<Request>,
@@ -1397,6 +1399,18 @@ impl StandInTelnyx {
             .collect()
     }
 
+    /// The FQDNs (an FQDN connection's inbound targets), as stored.
+    pub fn fqdns(&self) -> Vec<Value> {
+        self.state
+            .data
+            .lock()
+            .unwrap()
+            .fqdns
+            .values()
+            .cloned()
+            .collect()
+    }
+
     /// The addresses, as stored.
     pub fn addresses(&self) -> Vec<Value> {
         self.state
@@ -1715,6 +1729,7 @@ async fn telnyx_route(
                         );
                     }
                     let c = d.connections.remove(&id).unwrap();
+                    d.fqdns.retain(|_, f| f["connection_id"] != json!(id));
                     Json(json!({"data": c})).into_response()
                 }
                 _ => telnyx_not_found(),
@@ -1759,6 +1774,44 @@ async fn telnyx_route(
                 _ => telnyx_not_found(),
             }
         }
+
+        ("GET", ["v2", "fqdns"]) => {
+            let on = first(&q, "filter[connection_id]");
+            let items: Vec<Value> = d
+                .fqdns
+                .values()
+                .filter(|f| on.is_none_or(|c| f["connection_id"] == json!(c)))
+                .cloned()
+                .collect();
+            Json(telnyx_page(items, &q)).into_response()
+        }
+        ("POST", ["v2", "fqdns"]) => {
+            let Some(connection) = text(&b, "connection_id") else {
+                return telnyx_error(422, "10015", "Invalid connection_id", "connection_id is required.");
+            };
+            match d.connections.get(&connection) {
+                Some(c) if c["record_type"] == "fqdn_connection" => {}
+                _ => return telnyx_error(422, "10015", "Invalid connection_id", "No such FQDN connection."),
+            }
+            let Some(fqdn) = text(&b, "fqdn") else {
+                return telnyx_error(422, "10015", "Invalid fqdn", "fqdn is required.");
+            };
+            let id = telnyx_id();
+            let f = json!({
+                "id": id,
+                "record_type": "fqdn",
+                "connection_id": connection,
+                "fqdn": fqdn,
+                "port": b.get("port").and_then(|p| p.as_u64()).unwrap_or(5060),
+                "dns_record_type": text(&b, "dns_record_type").unwrap_or_else(|| "a".into()),
+            });
+            d.fqdns.insert(id, f.clone());
+            (StatusCode::CREATED, Json(json!({"data": f}))).into_response()
+        }
+        ("DELETE", ["v2", "fqdns", id]) => match d.fqdns.remove(*id) {
+            Some(f) => Json(json!({"data": f})).into_response(),
+            None => telnyx_not_found(),
+        },
 
         ("GET", ["v2", "addresses"]) => {
             let items: Vec<Value> = d.addresses.values().cloned().collect();

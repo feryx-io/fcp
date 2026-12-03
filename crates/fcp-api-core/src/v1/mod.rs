@@ -50,6 +50,7 @@ pub mod phone_numbers;
 pub mod presence;
 pub mod prompts;
 pub mod provisioning;
+pub mod pstn;
 pub mod queue_config;
 pub mod queues;
 pub mod rate_plans;
@@ -563,6 +564,37 @@ pub fn router() -> Router<ApiState> {
                 .delete(email_relay::delete_relay),
         )
         .route("/email/relay/test", post(email_relay::test_relay))
+        // Cloud PSTN providers (docs/CLOUD_PSTN_PROVIDERS.md §4).
+        .route(
+            "/system/pstn/accounts",
+            get(pstn::list_platform_accounts).post(pstn::create_platform_account),
+        )
+        .route(
+            "/system/pstn/accounts/:id",
+            get(pstn::get_platform_account)
+                .put(pstn::put_platform_account)
+                .delete(pstn::delete_platform_account),
+        )
+        .route(
+            "/system/pstn/accounts/:id/check",
+            post(pstn::check_platform_account),
+        )
+        .route("/system/pstn/accounts/:id/tenants", get(pstn::list_offers))
+        .route(
+            "/system/pstn/accounts/:id/tenants/:tenant",
+            put(pstn::put_offer).delete(pstn::delete_offer),
+        )
+        .route(
+            "/pstn/accounts",
+            get(pstn::list_accounts).post(pstn::create_account),
+        )
+        .route(
+            "/pstn/accounts/:id",
+            get(pstn::get_account)
+                .put(pstn::put_account)
+                .delete(pstn::delete_account),
+        )
+        .route("/pstn/accounts/:id/check", post(pstn::check_account))
         // What was sent (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.6).
         .route(
             "/system/email/deliveries",

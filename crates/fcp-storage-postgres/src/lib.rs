@@ -57,6 +57,7 @@ mod presence_status;
 pub mod primary_health;
 pub mod prompt;
 mod provisioning;
+mod pstn;
 pub mod questions;
 pub mod recording;
 pub mod rtmp;

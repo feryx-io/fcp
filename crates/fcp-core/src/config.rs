@@ -822,6 +822,11 @@ pub struct ApiConfig {
     /// (`docs/CALL_DIAGNOSTICS.md` §3).
     #[serde(default)]
     pub captures: ApiCapturesConfig,
+
+    /// Cloud PSTN providers (`[pstn]` on the admin,
+    /// `docs/CLOUD_PSTN_PROVIDERS.md`).
+    #[serde(default)]
+    pub pstn: PstnConfig,
 }
 
 /// `[api.captures]`: where captures uploaded by apps are kept — a
@@ -990,6 +995,88 @@ fn default_yealink_rps_url() -> String {
 
 fn default_poly_ztp_url() -> String {
     "https://ztpconsole.polycom.com/inboundservlet/GenericServlet".to_string()
+}
+
+/// `[pstn]` on the admin: cloud PSTN providers
+/// (`docs/CLOUD_PSTN_PROVIDERS.md`). Set by the operator.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PstnConfig {
+    /// Where the providers' APIs answer.
+    #[serde(default)]
+    pub providers: PstnProvidersConfig,
+}
+
+/// `[pstn.providers]`: where Twilio's and Telnyx's APIs answer. The
+/// defaults are the providers' own; tests point them at
+/// `fcp_testkit::pstn`'s stand-ins. Set by the operator, never by a
+/// tenant, so an account cannot point FCP at an address of its choosing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PstnProvidersConfig {
+    /// Twilio's 2010-04-01 API (accounts, numbers, addresses, credential
+    /// lists).
+    #[serde(default = "default_twilio_api_url")]
+    pub twilio_api_url: String,
+    /// Twilio's Elastic SIP Trunking API.
+    #[serde(default = "default_twilio_trunking_url")]
+    pub twilio_trunking_url: String,
+    /// Twilio's Pricing API.
+    #[serde(default = "default_twilio_pricing_url")]
+    pub twilio_pricing_url: String,
+    /// Telnyx's API (requests go to `/v2/…` under it).
+    #[serde(default = "default_telnyx_api_url")]
+    pub telnyx_api_url: String,
+}
+
+fn default_twilio_api_url() -> String {
+    "https://api.twilio.com".to_string()
+}
+
+fn default_twilio_trunking_url() -> String {
+    "https://trunking.twilio.com".to_string()
+}
+
+fn default_twilio_pricing_url() -> String {
+    "https://pricing.twilio.com".to_string()
+}
+
+fn default_telnyx_api_url() -> String {
+    "https://api.telnyx.com".to_string()
+}
+
+impl Default for PstnProvidersConfig {
+    fn default() -> Self {
+        Self {
+            twilio_api_url: default_twilio_api_url(),
+            twilio_trunking_url: default_twilio_trunking_url(),
+            twilio_pricing_url: default_twilio_pricing_url(),
+            telnyx_api_url: default_telnyx_api_url(),
+        }
+    }
+}
+
+impl PstnProvidersConfig {
+    /// Every URL an http(s) URL.
+    pub fn validate(&self) -> Result<(), String> {
+        for (key, url) in [
+            ("pstn.providers.twilio_api_url", &self.twilio_api_url),
+            (
+                "pstn.providers.twilio_trunking_url",
+                &self.twilio_trunking_url,
+            ),
+            (
+                "pstn.providers.twilio_pricing_url",
+                &self.twilio_pricing_url,
+            ),
+            ("pstn.providers.telnyx_api_url", &self.telnyx_api_url),
+        ] {
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(format!("{key} must be an http(s) URL, not {url:?}"));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for ApiRedirectionConfig {
@@ -1292,6 +1379,7 @@ impl Default for ApiConfig {
             redirection: ApiRedirectionConfig::default(),
             firmware: ApiFirmwareConfig::default(),
             captures: ApiCapturesConfig::default(),
+            pstn: PstnConfig::default(),
         }
     }
 }
@@ -1319,6 +1407,7 @@ impl ApiConfig {
         self.provisioning.validate()?;
         self.redirection.validate()?;
         self.firmware.validate()?;
+        self.pstn.providers.validate()?;
         Ok(())
     }
 }

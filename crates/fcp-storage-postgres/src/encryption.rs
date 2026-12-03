@@ -151,6 +151,13 @@ pub(crate) const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "password",
         json_field: None,
     },
+    // A cloud PSTN provider account's credentials, one JSON document
+    // (docs/CLOUD_PSTN_PROVIDERS.md §3.1).
+    SealedColumn {
+        table: "pstn_accounts",
+        column: "credentials",
+        json_field: None,
+    },
 ];
 
 /// Live encryption state for one backend instance.

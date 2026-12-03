@@ -419,6 +419,7 @@ async fn main() -> Result<()> {
         redirection: config.api.redirection.clone(),
         firmware: config.api.firmware.clone(),
         captures: config.api.captures.clone(),
+        pstn: config.pstn.clone(),
     };
     // The realm digest hashes are computed in, the registrars' (`[sip]
     // realm`, else the call managers' from the operational configuration);
