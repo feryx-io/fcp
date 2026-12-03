@@ -88,6 +88,29 @@ pub fn ranges(state: &ApiState, kind: PstnProviderKind) -> Vec<String> {
         .unwrap_or_else(|| signalling_ranges(kind))
 }
 
+/// The caller IDs the provider accepts on the connection (§3.5): Twilio's
+/// are the account's numbers, Telnyx takes any.
+async fn owned_numbers(
+    account: &PstnAccount,
+    p: &dyn crate::pstn::PstnProvider,
+) -> Result<Option<Vec<String>>, ApiError> {
+    match account.provider {
+        PstnProviderKind::Twilio => {
+            let mut numbers: Vec<String> = p
+                .list_numbers()
+                .await
+                .map_err(provider_error)?
+                .into_iter()
+                .map(|n| n.phone_number)
+                .collect();
+            numbers.sort();
+            numbers.dedup();
+            Ok(Some(numbers))
+        }
+        PstnProviderKind::Telnyx => Ok(None),
+    }
+}
+
 /// What the account's connection should be, with these credentials.
 fn spec(
     state: &ApiState,
@@ -118,6 +141,7 @@ fn trunk_for(
     spec: &ConnectionSpec,
     termination_host: &str,
     ranges: Vec<String>,
+    owned_numbers: Option<Vec<String>>,
     existing: Option<Trunk>,
 ) -> Trunk {
     let mut trunk = existing.unwrap_or_else(|| {
@@ -156,6 +180,7 @@ fn trunk_for(
     trunk.site_id = None;
     trunk.link = None;
     trunk.pstn_account_id = Some(account.id.clone());
+    trunk.owned_numbers = owned_numbers;
     if trunk.description.is_none() {
         trunk.description = Some(format!(
             "Made by the {} account's connection; repaired, not edited",
@@ -297,11 +322,13 @@ pub async fn make(state: &ApiState, account: &PstnAccount) -> Result<PstnConnect
         .await
         .map_err(provider_error)?;
     let made = described(account, state, &refs).await?;
+    let owned = owned_numbers(account, p.as_ref()).await?;
     let trunk = trunk_for(
         account,
         &spec,
         &made.termination_host,
         ranges(state, account.provider),
+        owned,
         None,
     );
     if let Err(e) = keep_trunk(state, &trunk).await {
@@ -378,9 +405,21 @@ pub async fn look(
             })
             .unwrap_or_default(),
         ranges(state, account.provider),
+        trunk.as_ref().and_then(|t| t.owned_numbers.clone()),
         trunk.clone(),
     );
     found.extend(trunk_drift(&expected, trunk.as_ref()));
+    // The numbers the provider accepts as caller ID are kept current: not
+    // drift, but what the trunk needs to know (§3.5).
+    if let Some(mut have) = trunk.filter(|_| account.provider == PstnProviderKind::Twilio) {
+        let p = provider(&state.pstn.providers, &account.credentials);
+        let owned = owned_numbers(account, p.as_ref()).await?;
+        if owned != have.owned_numbers {
+            have.owned_numbers = owned;
+            have.updated_at = SystemTime::now();
+            keep_trunk(state, &have).await?;
+        }
+    }
     store(state)?
         .set_pstn_connection_drift(&account.id, &found)
         .await
@@ -413,11 +452,13 @@ pub async fn repair(
         .await
         .map_err(provider_error)?;
     let have = described(account, state, &refs).await?;
+    let owned = owned_numbers(account, p.as_ref()).await?;
     let fixed = trunk_for(
         account,
         &spec,
         &have.termination_host,
         ranges(state, account.provider),
+        owned,
         trunk,
     );
     keep_trunk(state, &fixed).await?;
@@ -592,6 +633,7 @@ mod tests {
             &spec,
             "fcp-x.pstn.twilio.com",
             vec!["54.172.60.0/30".into()],
+            Some(vec!["+15125550100".into()]),
             None,
         );
         assert_eq!(t.tenant_id, None);

@@ -41,6 +41,10 @@ class TenantCalling:
                 for silence; unset is the tenant's first hold-music prompt, else
                 the node's built-in music. A holder's or a number's own choice
                 comes first.
+            main_number (None | str | Unset): The tenant's main number, in E.164: one of its own, presented when a
+                carrier refuses the caller ID a call would carry and the call has no
+                forwarding user whose number it accepts
+                (`docs/CLOUD_PSTN_PROVIDERS.md` §3.5).
      """
 
     country: None | str | Unset = UNSET
@@ -48,6 +52,7 @@ class TenantCalling:
     destination_overrides: list[DestinationOverride] | Unset = UNSET
     hoteling_session_hours: int | None | Unset = UNSET
     hold_music: None | str | Unset = UNSET
+    main_number: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -89,6 +94,12 @@ class TenantCalling:
         else:
             hold_music = self.hold_music
 
+        main_number: None | str | Unset
+        if isinstance(self.main_number, Unset):
+            main_number = UNSET
+        else:
+            main_number = self.main_number
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -104,6 +115,8 @@ class TenantCalling:
             field_dict["hoteling_session_hours"] = hoteling_session_hours
         if hold_music is not UNSET:
             field_dict["hold_music"] = hold_music
+        if main_number is not UNSET:
+            field_dict["main_number"] = main_number
 
         return field_dict
 
@@ -165,12 +178,23 @@ class TenantCalling:
         hold_music = _parse_hold_music(d.pop("hold_music", UNSET))
 
 
+        def _parse_main_number(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        main_number = _parse_main_number(d.pop("main_number", UNSET))
+
+
         tenant_calling = cls(
             country=country,
             timezone=timezone,
             destination_overrides=destination_overrides,
             hoteling_session_hours=hoteling_session_hours,
             hold_music=hold_music,
+            main_number=main_number,
         )
 
 

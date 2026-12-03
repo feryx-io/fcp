@@ -16,6 +16,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS trunks_platform_name
 -- the trunks API. An account is not removed while its connection is.
 ALTER TABLE trunks ADD COLUMN IF NOT EXISTS pstn_account_id TEXT
     REFERENCES pstn_accounts(id);
+-- The caller IDs the provider accepts on this trunk (§3.5): a Twilio
+-- connection's trunk keeps the account's numbers; null is any.
+ALTER TABLE trunks ADD COLUMN IF NOT EXISTS owned_numbers TEXT[];
 
 CREATE TABLE IF NOT EXISTS pstn_connections (
     account_id  TEXT PRIMARY KEY REFERENCES pstn_accounts(id) ON DELETE CASCADE,

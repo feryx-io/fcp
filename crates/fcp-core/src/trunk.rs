@@ -765,6 +765,12 @@ pub struct Trunk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pstn_account_id: Option<String>,
 
+    /// The caller IDs the carrier accepts (`docs/CLOUD_PSTN_PROVIDERS.md`
+    /// §3.5): a Twilio connection's trunk keeps the account's numbers, and
+    /// a caller ID outside them is replaced at egress. `None` is any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owned_numbers: Option<Vec<String>>,
+
     /// Outbound caller ID override (replaces the From user/display).
     #[serde(default)]
     pub caller_id_override: Option<String>,
@@ -860,6 +866,7 @@ impl Default for Trunk {
             egress_number_transform: None,
             send_e164: false,
             pstn_account_id: None,
+            owned_numbers: None,
             caller_id_override: None,
             from_domain: None,
             session_timer_secs: 0,

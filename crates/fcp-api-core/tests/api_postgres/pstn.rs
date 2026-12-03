@@ -438,6 +438,57 @@ async fn a_connection_is_both_halves_made_and_kept_together() {
     let listed = app.admin(Method::GET, "/api/v1/trunks", None).await;
     assert!(!listed.text.contains(trunk_id.as_str()), "{}", listed.text);
 
+    // Twilio takes only the account's own numbers as caller ID (§3.5): the
+    // trunk knows them, and a look keeps them current.
+    assert_eq!(trunk.owned_numbers, Some(vec![]));
+    twilio.own("+15125550100", None);
+    let checked = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/pstn/accounts/{platform}/check"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        checked.json["connection"]["drift"],
+        json!([]),
+        "{}",
+        checked.text
+    );
+    let trunk = app.storage.get_trunk(&trunk_id).await.unwrap().unwrap();
+    assert_eq!(trunk.owned_numbers, Some(vec!["+15125550100".to_string()]));
+
+    // The tenant's main number, presented when nothing else is accepted,
+    // is one of its own.
+    let tenant = format!("/api/v1/tenants/{}", app.tenant_a);
+    let main = |n: &str| json!({ "calling": { "main_number": n } });
+    let refused = app
+        .admin(Method::PUT, &tenant, Some(main("+15125550100")))
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+    assert!(
+        refused.text.contains("not one of the tenant's numbers"),
+        "{}",
+        refused.text
+    );
+    let bad = app
+        .admin(Method::PUT, &tenant, Some(main("5125550100")))
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let number = app
+        .admin(
+            Method::POST,
+            "/api/v1/phone-numbers",
+            Some(json!({ "e164": "+15125550100", "tenant_id": app.tenant_a })),
+        )
+        .await;
+    assert_eq!(number.status, StatusCode::CREATED, "{}", number.text);
+    let set = app
+        .admin(Method::PUT, &tenant, Some(main("+1 512 555 0100")))
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    assert_eq!(set.json["calling"]["main_number"], "+15125550100");
+
     // The account cannot go while its connection is there.
     let gone = app
         .admin(
@@ -539,6 +590,9 @@ async fn a_connection_is_both_halves_made_and_kept_together() {
         .to_string();
     assert_eq!(telnyx.connections().len(), 1);
     assert_eq!(telnyx.fqdns().len(), 2);
+    let read = app.send_as(&ta, Method::GET, &own_conn, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["provider_ids"]["connection_id"], connection_id);
     let tenant_trunk = made.json["trunk_id"].as_str().unwrap().to_string();
     let shown = app
         .admin(Method::GET, &format!("/api/v1/trunks/{tenant_trunk}"), None)

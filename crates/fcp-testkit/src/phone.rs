@@ -206,6 +206,31 @@ struct Inner {
     /// The realm to challenge a REGISTER with before accepting it; unset
     /// (the default) takes every REGISTER as it comes.
     challenge_realm: std::sync::Mutex<Option<String>>,
+    /// The account a new INVITE must prove with a digest, as a carrier's
+    /// termination does ([`Phone::challenge_invites`]); unset takes every
+    /// INVITE.
+    invite_account: std::sync::Mutex<Option<InviteAccount>>,
+    /// The usernames that answered an INVITE challenge, in order.
+    invite_usernames: std::sync::Mutex<Vec<String>>,
+}
+
+/// The realm, username and password a challenged INVITE must prove.
+#[derive(Clone)]
+struct InviteAccount {
+    realm: String,
+    username: String,
+    password: String,
+}
+
+/// A digest parameter's value in an `Authorization`-style header.
+fn digest_param(header: &str, name: &str) -> Option<String> {
+    let rest = header.split_once(' ').map_or(header, |(_, r)| r);
+    rest.split(',').find_map(|part| {
+        let (k, v) = part.trim().split_once('=')?;
+        k.trim()
+            .eq_ignore_ascii_case(name)
+            .then(|| v.trim().trim_matches('"').to_string())
+    })
 }
 
 impl Inner {
@@ -320,6 +345,7 @@ impl Inner {
                     from: None,
                     filter: None,
                     destination: None,
+                    credentials: None,
                 }
             }
             None => sip_uac::InviteOptions {
@@ -328,6 +354,7 @@ impl Inner {
                 from: None,
                 filter: None,
                 destination: None,
+                credentials: None,
             },
         };
         let handle = Arc::new(
@@ -951,6 +978,8 @@ impl Phone {
             uas: OnceLock::new(),
             registrations: std::sync::Mutex::new(Vec::new()),
             challenge_realm: std::sync::Mutex::new(None),
+            invite_account: std::sync::Mutex::new(None),
+            invite_usernames: std::sync::Mutex::new(Vec::new()),
             uac: OnceLock::new(),
             auto_answer: std::sync::atomic::AtomicBool::new(false),
             follow_refers: std::sync::atomic::AtomicBool::new(false),
@@ -1333,6 +1362,27 @@ impl Phone {
     /// carrier does, so a test can see which credentials answered.
     pub fn challenge_registrations(&self, realm: &str) {
         *self.inner.challenge_realm.lock().expect("challenge realm") = Some(realm.to_string());
+    }
+
+    /// Challenge every new INVITE with a 407 in `realm` and accept only one
+    /// whose digest proves `username` and `password` (MD5, RFC 2617, no
+    /// qop): a carrier's termination, which a test stands in for to see a
+    /// trunk call out with its own account. A wrong answer is 403.
+    pub fn challenge_invites(&self, realm: &str, username: &str, password: &str) {
+        *self.inner.invite_account.lock().expect("invite account") = Some(InviteAccount {
+            realm: realm.to_string(),
+            username: username.to_string(),
+            password: password.to_string(),
+        });
+    }
+
+    /// The usernames whose digest an INVITE challenge accepted, in order.
+    pub fn invite_usernames(&self) -> Vec<String> {
+        self.inner
+            .invite_usernames
+            .lock()
+            .expect("invite usernames")
+            .clone()
     }
 
     /// The next incoming call; `None` at the deadline.
@@ -1931,6 +1981,52 @@ impl UasRequestHandler for Handler {
                 handle.send_final(response).await;
             }
             return Ok(());
+        }
+
+        // A carrier's termination: a digest first.
+        let account = self
+            .0
+            .invite_account
+            .lock()
+            .expect("invite account")
+            .clone();
+        if let Some(account) = account {
+            let auth =
+                sip_parse::header(request.headers(), "Proxy-Authorization").map(|v| v.to_string());
+            let Some(auth) = auth else {
+                let mut challenge =
+                    UserAgentServer::create_response(request, 407, "Proxy Authentication Required");
+                let _ = challenge.headers_mut().push(
+                    smol_str::SmolStr::new("Proxy-Authenticate"),
+                    smol_str::SmolStr::new(format!(
+                        "Digest realm=\"{}\", nonce=\"{}\", algorithm=MD5",
+                        account.realm,
+                        uuid::Uuid::new_v4().simple()
+                    )),
+                );
+                uas.prepare_response(&mut challenge, ctx).await;
+                handle.send_final(challenge).await;
+                return Ok(());
+            };
+            let p = |name: &str| digest_param(&auth, name).unwrap_or_default();
+            let hex = |text: String| format!("{:x}", md5::compute(text));
+            let ha1 = hex(format!(
+                "{}:{}:{}",
+                account.username, account.realm, account.password
+            ));
+            let ha2 = hex(format!("INVITE:{}", p("uri")));
+            let expected = hex(format!("{ha1}:{}:{ha2}", p("nonce")));
+            if p("username") != account.username || p("response") != expected {
+                let mut refused = UserAgentServer::create_response(request, 403, "Forbidden");
+                uas.prepare_response(&mut refused, ctx).await;
+                handle.send_final(refused).await;
+                return Ok(());
+            }
+            self.0
+                .invite_usernames
+                .lock()
+                .expect("invite usernames")
+                .push(account.username);
         }
 
         // A new call: media, the answer built now (so the 180 carries

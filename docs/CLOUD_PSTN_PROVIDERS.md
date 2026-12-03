@@ -466,6 +466,43 @@ and adds the caller ID rule.
   (`a_connection_is_both_halves_made_and_kept_together`, against both
   stand-ins) and `fcp-sbc-core`'s trunk set tests.
 
+*P2b done (v0.25.725, siphon-rs v2026.12.03):*
+- **A trunk calls out with its own account.** Until now, a call manager
+  answered a carrier's 401 or 407 only with credentials from its own
+  `[[trunks]]`, read once at startup and looked up by the challenge's
+  realm. A trunk kept in the database (every tenant trunk, and every
+  connection's) could not authenticate, and two accounts at one carrier
+  share its realm, so a realm cannot choose between them. siphon-uac 0.10.0
+  adds `InviteOptions::credentials`. Each trunk leg's `TrunkEgress` carries
+  its trunk's account (`TrunkAccount`, its password never printed), and so
+  does each emergency attempt; they answer the challenge to that INVITE.
+- **The caller ID rule (§3.5, Q8).** A connection's Twilio trunk keeps the
+  account's numbers (`trunks.owned_numbers`, in migration 181), written
+  when it is made or repaired and refreshed by each look. Telnyx takes any
+  caller ID, so its trunks keep none. At egress, `TrunkEgress::keep_to_owned`
+  replaces a caller ID outside them with the forwarding user's own number
+  when the carrier accepts it (the forward's `Diversion` already names
+  them), else the tenant's main number with the original in
+  `Diversion: …;reason=unknown`. With neither accepted, the leg goes as it
+  is. Emergency calls and withheld callers are left alone.
+- **The tenant's main number** is `TenantCalling::main_number` (decided
+  2026-12-03, over a setting on the account: a platform account is shared
+  by tenants). It is E.164, and the API refuses one that is not the
+  tenant's own.
+- **The test phone stands in for a carrier's termination:**
+  `Phone::challenge_invites(realm, username, password)` answers a 407 and
+  accepts only a digest that proves the account.
+- **Proved by** `fcp-call-manager/tests/trunks.rs`
+  (`a_provider_connections_trunk_carries_calls_both_ways`):
+  - a platform trunk kept with no tenant, on a node with no `[[trunks]]`,
+    challenged and answered with its own account;
+  - the main number presented, with Alice's in a `Diversion`, and the
+    forwarder's number on Bob's forward;
+  - a call from the provider's range taken as Acme's on that trunk.
+
+  Also by `trunk_egress`'s unit tests and siphon-uac's
+  `an_invites_own_credentials_answer_its_challenge`.
+
 **P3 — Numbers.**
 - Migration 182: the `phone_numbers` columns.
 - Search with requirements and prices; buying (Twilio synchronous, Telnyx

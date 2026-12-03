@@ -368,6 +368,8 @@ pub struct EmergencyAttempt {
     /// Which trunk that is (`docs/TENANT_TRUNKS.md` §4).
     pub trunk_id: Option<fcp_core::TrunkId>,
     pub delivery: Vec<LocationDelivery>,
+    /// The trunk's own account, answering its carrier's challenge.
+    pub account: Option<crate::trunk_egress::TrunkAccount>,
 }
 
 impl EmergencyAttempt {
@@ -382,6 +384,10 @@ impl EmergencyAttempt {
             trunk: route.trunk_name(),
             trunk_id: route.trunk_id(),
             delivery,
+            account: route
+                .trunk
+                .as_deref()
+                .and_then(crate::trunk_egress::TrunkAccount::of),
         }
     }
 
@@ -494,6 +500,10 @@ pub fn attempt_invite(
             filter: None,
             // A trunk's address, its name kept in the Request-URI.
             destination: crate::trunk_egress::take_destination(&attempt.target).1,
+            credentials: attempt
+                .account
+                .as_ref()
+                .map(crate::trunk_egress::TrunkAccount::pair),
         },
         delivered,
     )
@@ -933,6 +943,7 @@ mod tests {
             trunk: Some("psap".into()),
             trunk_id: None,
             delivery: delivery.to_vec(),
+            account: None,
         }
     }
 

@@ -5487,6 +5487,7 @@ fn row_to_trunk(row: sqlx::postgres::PgRow) -> Result<Trunk> {
         egress_number_transform,
         send_e164: row.try_get("send_e164").unwrap_or(false),
         pstn_account_id: row.try_get("pstn_account_id")?,
+        owned_numbers: row.try_get("owned_numbers")?,
         caller_id_override: row.try_get("caller_id_override")?,
         from_domain: row.try_get("from_domain")?,
         session_timer_secs: row.try_get::<i32, _>("session_timer_secs")?.max(0) as u32,
@@ -5566,7 +5567,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id, owned_numbers
              FROM trunks WHERE id = $1",
         )
         .bind(id.to_string())
@@ -5594,7 +5595,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id, owned_numbers
              FROM trunks WHERE tenant_id = $1
              ORDER BY priority, name",
         )
@@ -5627,7 +5628,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id, owned_numbers
              FROM trunks
              ORDER BY tenant_id, priority, name",
         )
@@ -5656,8 +5657,8 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51)
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id, owned_numbers)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51, $52)
              ON CONFLICT (id) DO UPDATE SET
                 name = EXCLUDED.name,
                 enabled = EXCLUDED.enabled,
@@ -5706,6 +5707,7 @@ impl TrunkStore for PostgresStorage {
                 link_end = EXCLUDED.link_end,
                 send_e164 = EXCLUDED.send_e164,
                 pstn_account_id = EXCLUDED.pstn_account_id,
+                owned_numbers = EXCLUDED.owned_numbers,
                 updated_at = EXCLUDED.updated_at",
         )
         .bind(trunk.id.to_string())
@@ -5788,6 +5790,7 @@ impl TrunkStore for PostgresStorage {
         }))
         .bind(trunk.send_e164)
         .bind(&trunk.pstn_account_id)
+        .bind(&trunk.owned_numbers)
         .execute(self.writes())
         .await?;
 

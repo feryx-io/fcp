@@ -18452,6 +18452,13 @@ export interface components {
              *     comes first.
              */
             hold_music?: string | null;
+            /**
+             * @description The tenant's main number, in E.164: one of its own, presented when a
+             *     carrier refuses the caller ID a call would carry and the call has no
+             *     forwarding user whose number it accepts
+             *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.5).
+             */
+            main_number?: string | null;
         };
         /**
          * @description A tenant's word on captures from its people's apps: off unless it turns
