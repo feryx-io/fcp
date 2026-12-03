@@ -595,6 +595,26 @@ pub fn router() -> Router<ApiState> {
                 .delete(pstn::delete_account),
         )
         .route("/pstn/accounts/:id/check", post(pstn::check_account))
+        .route(
+            "/system/pstn/accounts/:id/connection",
+            get(pstn::get_platform_connection)
+                .post(pstn::make_platform_connection)
+                .delete(pstn::remove_platform_connection),
+        )
+        .route(
+            "/system/pstn/accounts/:id/connection/repair",
+            post(pstn::repair_platform_connection),
+        )
+        .route(
+            "/pstn/accounts/:id/connection",
+            get(pstn::get_connection)
+                .post(pstn::make_connection)
+                .delete(pstn::remove_connection),
+        )
+        .route(
+            "/pstn/accounts/:id/connection/repair",
+            post(pstn::repair_connection),
+        )
         // What was sent (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.6).
         .route(
             "/system/email/deliveries",

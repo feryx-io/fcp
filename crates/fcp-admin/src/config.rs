@@ -121,7 +121,8 @@ pub struct AdminConfig {
     #[serde(default)]
     pub webhooks: WebhooksConfig,
     /// Cloud PSTN providers (`docs/CLOUD_PSTN_PROVIDERS.md`): where their
-    /// APIs answer (`[pstn.providers]`).
+    /// APIs answer (`[pstn.providers]`), FCP's edge as they reach it
+    /// (`edge_uris`, `tls`) and their signalling ranges (`[pstn.ranges]`).
     #[serde(default)]
     pub pstn: fcp_core::PstnConfig,
 }
@@ -899,6 +900,7 @@ pub fn validate_config(config: &AdminConfig) -> Result<()> {
         .providers
         .validate()
         .map_err(anyhow::Error::msg)?;
+    config.pstn.validate().map_err(anyhow::Error::msg)?;
     if let Some(cloud) = &config.api.managed_by {
         let cloud = cloud.trim();
         if !(cloud.starts_with("https://") || cloud.starts_with("http://")) {

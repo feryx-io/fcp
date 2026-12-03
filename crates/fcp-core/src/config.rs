@@ -1005,6 +1005,70 @@ pub struct PstnConfig {
     /// Where the providers' APIs answer.
     #[serde(default)]
     pub providers: PstnProvidersConfig,
+    /// FCP's SIP edge as providers reach it, in order
+    /// (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the
+    /// proxy in front of the call managers (§3.3). No connection is made
+    /// without it.
+    #[serde(default)]
+    pub edge_uris: Vec<String>,
+    /// TLS and SRTP to providers. Unset, on when every edge URI asks for
+    /// TLS (Q4); an account's own `tls` overrides either.
+    #[serde(default)]
+    pub tls: Option<bool>,
+    /// The providers' signalling ranges, in place of the lists FCP ships
+    /// (`fcp_core::pstn::signalling_ranges`).
+    #[serde(default)]
+    pub ranges: PstnRangesConfig,
+}
+
+/// `[pstn.ranges]`: where each provider's calls come from, as CIDRs or
+/// addresses, when the built-in lists are not right for a deployment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PstnRangesConfig {
+    #[serde(default)]
+    pub twilio: Option<Vec<String>>,
+    #[serde(default)]
+    pub telnyx: Option<Vec<String>>,
+}
+
+impl PstnConfig {
+    /// Whether a connection asks for TLS and SRTP, given an account's own
+    /// say (§3.3, Q4).
+    pub fn tls_for(&self, account: Option<bool>) -> bool {
+        account.or(self.tls).unwrap_or_else(|| {
+            !self.edge_uris.is_empty()
+                && self.edge_uris.iter().all(|u| {
+                    let u = u.to_ascii_lowercase();
+                    u.starts_with("sips:") || u.contains(";transport=tls")
+                })
+        })
+    }
+
+    /// Check the edge URIs and ranges as read from the file.
+    pub fn validate(&self) -> Result<(), String> {
+        for uri in &self.edge_uris {
+            let lower = uri.trim().to_ascii_lowercase();
+            if !(lower.starts_with("sip:") || lower.starts_with("sips:")) {
+                return Err(format!(
+                    "[pstn] edge_uris: {uri} is not a SIP URI (sip:host:port;transport=tls)"
+                ));
+            }
+        }
+        for (name, list) in [
+            ("twilio", &self.ranges.twilio),
+            ("telnyx", &self.ranges.telnyx),
+        ] {
+            for range in list.iter().flatten() {
+                if range.parse::<ipnetwork::IpNetwork>().is_err() {
+                    return Err(format!(
+                        "[pstn.ranges] {name}: {range} is not a CIDR or address"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `[pstn.providers]`: where Twilio's and Telnyx's APIs answer. The

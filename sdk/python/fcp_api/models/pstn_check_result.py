@@ -14,6 +14,7 @@ from typing import cast
 if TYPE_CHECKING:
   from ..models.pstn_account_info import PstnAccountInfo
   from ..models.pstn_account_view import PstnAccountView
+  from ..models.pstn_connection_view import PstnConnectionView
 
 
 
@@ -30,10 +31,12 @@ class PstnCheckResult:
         Attributes:
             account (PstnAccountView): An account as the API shows it: never its credentials.
             info (None | PstnAccountInfo | Unset):
+            connection (None | PstnConnectionView | Unset):
      """
 
     account: PstnAccountView
     info: None | PstnAccountInfo | Unset = UNSET
+    connection: None | PstnConnectionView | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -43,6 +46,7 @@ class PstnCheckResult:
     def to_dict(self) -> dict[str, Any]:
         from ..models.pstn_account_info import PstnAccountInfo # noqa: PLC0415
         from ..models.pstn_account_view import PstnAccountView # noqa: PLC0415
+        from ..models.pstn_connection_view import PstnConnectionView # noqa: PLC0415
         account = self.account.to_dict()
 
         info: dict[str, Any] | None | Unset
@@ -53,6 +57,14 @@ class PstnCheckResult:
         else:
             info = self.info
 
+        connection: dict[str, Any] | None | Unset
+        if isinstance(self.connection, Unset):
+            connection = UNSET
+        elif isinstance(self.connection, PstnConnectionView):
+            connection = self.connection.to_dict()
+        else:
+            connection = self.connection
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -61,6 +73,8 @@ class PstnCheckResult:
         })
         if info is not UNSET:
             field_dict["info"] = info
+        if connection is not UNSET:
+            field_dict["connection"] = connection
 
         return field_dict
 
@@ -70,6 +84,7 @@ class PstnCheckResult:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.pstn_account_info import PstnAccountInfo # noqa: PLC0415
         from ..models.pstn_account_view import PstnAccountView # noqa: PLC0415
+        from ..models.pstn_connection_view import PstnConnectionView # noqa: PLC0415
         d = dict(src_dict)
         account = PstnAccountView.from_dict(d.pop("account"))
 
@@ -96,9 +111,30 @@ class PstnCheckResult:
         info = _parse_info(d.pop("info", UNSET))
 
 
+        def _parse_connection(data: object) -> None | PstnConnectionView | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                connection_type_0 = PstnConnectionView.from_dict(data)
+
+
+
+                return connection_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | PstnConnectionView | Unset, data)
+
+        connection = _parse_connection(d.pop("connection", UNSET))
+
+
         pstn_check_result = cls(
             account=account,
             info=info,
+            connection=connection,
         )
 
 

@@ -5349,7 +5349,7 @@ fn row_to_trunk(row: sqlx::postgres::PgRow) -> Result<Trunk> {
     };
 
     let id_str: String = row.try_get("id")?;
-    let tenant_id_str: String = row.try_get("tenant_id")?;
+    let tenant_id_str: Option<String> = row.try_get("tenant_id")?;
     let created_at: DateTime<Utc> = row.try_get("created_at")?;
     let updated_at: DateTime<Utc> = row.try_get("updated_at")?;
     let direction = row
@@ -5384,9 +5384,11 @@ fn row_to_trunk(row: sqlx::postgres::PgRow) -> Result<Trunk> {
 
     Ok(Trunk {
         id: TrunkId::from_string(id_str),
-        // A stored trunk always belongs to a tenant; only the platform
-        // trunks a node reads from its own TOML have none.
-        tenant_id: Some(TenantId::from_str(&tenant_id_str).unwrap_or_else(|_| TenantId::nil())),
+        // A stored trunk without a tenant is the platform's, made by a
+        // platform provider account's connection
+        // (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2).
+        tenant_id: tenant_id_str
+            .map(|t| TenantId::from_str(&t).unwrap_or_else(|_| TenantId::nil())),
         name: row.try_get("name")?,
         enabled: row.try_get("enabled")?,
         direction,
@@ -5484,6 +5486,7 @@ fn row_to_trunk(row: sqlx::postgres::PgRow) -> Result<Trunk> {
         },
         egress_number_transform,
         send_e164: row.try_get("send_e164").unwrap_or(false),
+        pstn_account_id: row.try_get("pstn_account_id")?,
         caller_id_override: row.try_get("caller_id_override")?,
         from_domain: row.try_get("from_domain")?,
         session_timer_secs: row.try_get::<i32, _>("session_timer_secs")?.max(0) as u32,
@@ -5563,7 +5566,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
              FROM trunks WHERE id = $1",
         )
         .bind(id.to_string())
@@ -5591,7 +5594,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
              FROM trunks WHERE tenant_id = $1
              ORDER BY priority, name",
         )
@@ -5624,7 +5627,7 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id
              FROM trunks
              ORDER BY tenant_id, priority, name",
         )
@@ -5653,8 +5656,8 @@ impl TrunkStore for PostgresStorage {
                     created_at, updated_at, emergency_capable,
                     strip_prefixes, srtp_suites, allow_transcoding,
                     stir_verify_mode, stir_sign_mode, stir_attestation,
-                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50)
+                    stir_max_iat_age_secs, emergency_location, inbound_sources, site_id, link_end, send_e164, pstn_account_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51)
              ON CONFLICT (id) DO UPDATE SET
                 name = EXCLUDED.name,
                 enabled = EXCLUDED.enabled,
@@ -5702,15 +5705,13 @@ impl TrunkStore for PostgresStorage {
                 site_id = EXCLUDED.site_id,
                 link_end = EXCLUDED.link_end,
                 send_e164 = EXCLUDED.send_e164,
+                pstn_account_id = EXCLUDED.pstn_account_id,
                 updated_at = EXCLUDED.updated_at",
         )
         .bind(trunk.id.to_string())
-        .bind(
-            trunk
-                .tenant_id
-                .map(|t| t.to_string())
-                .context("a platform trunk has no tenant and cannot be stored")?,
-        )
+        // A platform trunk (no tenant) is made only by a platform account's
+        // connection (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2).
+        .bind(trunk.tenant_id.map(|t| t.to_string()))
         .bind(&trunk.name)
         .bind(trunk.enabled)
         .bind(trunk.direction.to_string())
@@ -5786,6 +5787,7 @@ impl TrunkStore for PostgresStorage {
             fcp_core::LinkEnd::Site => "site",
         }))
         .bind(trunk.send_e164)
+        .bind(&trunk.pstn_account_id)
         .execute(self.writes())
         .await?;
 

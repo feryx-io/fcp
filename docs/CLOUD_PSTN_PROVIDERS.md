@@ -412,8 +412,62 @@ point them at the stand-ins.
   arrive at FCP from the provider's range and are taken, and calls go out with
   the generated credentials.
 
+P2 is done in two parts: P2a makes the two halves, P2b proves them with calls
+and adds the caller ID rule.
+
+*P2a done (v0.25.724):*
+- **Migration 181:** `trunks.tenant_id` may be null (a platform trunk, one
+  name each among the platform's), `trunks.pstn_account_id` (the account
+  whose connection keeps the trunk; an account is not removed before its
+  connection), and `pstn_connections` (the provider's object ids, FCP's
+  `trunk_id`, the last look's `drift`). The sync journal skips a row with
+  no tenant, so a platform trunk never reaches a site.
+- **Every node loads the platform's stored trunks** beside its own
+  `[[trunks]]` (`TrunkSet::platform()`), for routing out and for knowing
+  calls in. The cloud SBC keeps, besides the sites' links, the platform's
+  stored trunks and every trunk a connection made, a tenant's included:
+  the provider sends a connection's calls to the edge, which must know
+  them.
+- **`[pstn]` on the admin:** `edge_uris` (no connection without them;
+  checked as SIP URIs), `tls` (unset: on when every edge URI asks for TLS),
+  and `[pstn.ranges]` `twilio`/`telnyx` replacing the built-in lists.
+- **The built-in ranges** (`fcp_core::pstn::signalling_ranges`), every
+  region together, as the providers published them on 2026-12-03:
+  - **Twilio:** the eight /30 signalling gateways.
+  - **Telnyx:** the proxies of each region, plus the Middle East's
+    addresses from before and after its move on 2026-12-09 and the /24
+    Telnyx asks to be allowed there.
+- **`fcp_api_core::pstn_connection`:**
+  - **`make`:** the provider's half with new digest credentials
+    (`fcp<id><random>`, 28 characters with both cases and digits), then
+    FCP's trunk. The trunk dials the termination host the provider
+    reports, takes calls from the ranges, and has `send_e164`,
+    `emergency_capable`, TLS with SRTP required when `tls`, and the
+    account's id. If the trunk cannot be kept, the provider's half is taken
+    back.
+  - **`look`:** the provider's drift (`drift()`) plus FCP's (the trunk
+    gone, disabled, dialling elsewhere, other credentials, other ranges,
+    TLS), each named and kept.
+  - **`repair`:** the provider's objects are reused where they are still
+    there and the trunk is rewritten. A trunk that is gone is made again
+    with new credentials, because Twilio keeps a username's first password.
+  - **`remove`:** both halves, refused while the provider has numbers on
+    the connection.
+- **Routes:** `GET`/`POST`/`DELETE` `…/accounts/{id}/connection` and
+  `POST …/connection/repair`, under `/system/pstn` for the platform's
+  accounts and `/pstn` (`pstn_manage`) for a tenant's own. An account's
+  `…/check` looks at its connection too, once the credentials work. The
+  trunks API shows `pstn_account_id` and refuses to change or delete such
+  a trunk (409); a copy of one is the tenant's own.
+- **The sweep:** `fcp-admin` looks at every connection of an account that
+  is not failing, once an hour under `fcp:pstn-drift`. It keeps what
+  differs and changes nothing.
+- **Proved by** `api_postgres/pstn.rs`
+  (`a_connection_is_both_halves_made_and_kept_together`, against both
+  stand-ins) and `fcp-sbc-core`'s trunk set tests.
+
 **P3 — Numbers.**
-- Migration 181: the `phone_numbers` columns.
+- Migration 182: the `phone_numbers` columns.
 - Search with requirements and prices; buying (Twilio synchronous, Telnyx
   orders swept); import with confirmation of moves; release and detach.
 - The tenant's `max_numbers` on a platform account.

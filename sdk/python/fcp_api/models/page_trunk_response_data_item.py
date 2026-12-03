@@ -70,6 +70,9 @@ class PageTrunkResponseDataItem:
             caller_id_override (None | str | Unset):
             from_domain (None | str | Unset):
             prepend_digits (None | str | Unset):
+            pstn_account_id (None | str | Unset): The provider account whose connection made this trunk
+                (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by
+                repairing the connection.
             description (None | str | Unset):
             outbound_proxy (None | str | Unset):
             trunk_group (None | str | Unset):
@@ -123,6 +126,7 @@ class PageTrunkResponseDataItem:
     caller_id_override: None | str | Unset = UNSET
     from_domain: None | str | Unset = UNSET
     prepend_digits: None | str | Unset = UNSET
+    pstn_account_id: None | str | Unset = UNSET
     description: None | str | Unset = UNSET
     outbound_proxy: None | str | Unset = UNSET
     trunk_group: None | str | Unset = UNSET
@@ -253,6 +257,12 @@ class PageTrunkResponseDataItem:
         else:
             prepend_digits = self.prepend_digits
 
+        pstn_account_id: None | str | Unset
+        if isinstance(self.pstn_account_id, Unset):
+            pstn_account_id = UNSET
+        else:
+            pstn_account_id = self.pstn_account_id
+
         description: None | str | Unset
         if isinstance(self.description, Unset):
             description = UNSET
@@ -348,6 +358,8 @@ class PageTrunkResponseDataItem:
             field_dict["from_domain"] = from_domain
         if prepend_digits is not UNSET:
             field_dict["prepend_digits"] = prepend_digits
+        if pstn_account_id is not UNSET:
+            field_dict["pstn_account_id"] = pstn_account_id
         if description is not UNSET:
             field_dict["description"] = description
         if outbound_proxy is not UNSET:
@@ -518,6 +530,16 @@ class PageTrunkResponseDataItem:
         prepend_digits = _parse_prepend_digits(d.pop("prepend_digits", UNSET))
 
 
+        def _parse_pstn_account_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        pstn_account_id = _parse_pstn_account_id(d.pop("pstn_account_id", UNSET))
+
+
         def _parse_description(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -625,6 +647,7 @@ class PageTrunkResponseDataItem:
             caller_id_override=caller_id_override,
             from_domain=from_domain,
             prepend_digits=prepend_digits,
+            pstn_account_id=pstn_account_id,
             description=description,
             outbound_proxy=outbound_proxy,
             trunk_group=trunk_group,

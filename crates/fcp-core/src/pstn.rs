@@ -3,9 +3,10 @@
 //! tenants it names) or a tenant for itself — with their credentials
 //! sealed at rest and never returned.
 
-use crate::TenantId;
+use crate::{TenantId, TrunkId};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 /// A provider FCP can drive.
@@ -292,6 +293,65 @@ pub struct PstnOffer {
     pub updated_at: SystemTime,
 }
 
+/// Where a provider's calls come from (§3.2), as its own pages publish
+/// them, every region together: a connection's trunk takes calls from
+/// these. `[pstn.ranges]` replaces a list.
+///
+/// - Twilio: the Elastic SIP Trunking signalling gateways
+///   (twilio.com/docs/sip-trunking/ip-addresses, read 2026-12-03).
+/// - Telnyx: the SIP proxies of every region (sip.telnyx.com, read
+///   2026-12-03), with the Middle East's addresses from before and after
+///   its move on 2026-12-09 and the /24 Telnyx asks to be allowed there.
+pub fn signalling_ranges(provider: PstnProviderKind) -> Vec<String> {
+    let ranges: &[&str] = match provider {
+        PstnProviderKind::Twilio => &[
+            "54.172.60.0/30",    // North America, Virginia
+            "54.244.51.0/30",    // North America, Oregon
+            "54.171.127.192/30", // Europe, Ireland
+            "35.156.191.128/30", // Europe, Frankfurt
+            "54.65.63.192/30",   // Asia-Pacific, Tokyo
+            "54.169.127.128/30", // Asia-Pacific, Singapore
+            "54.252.254.64/30",  // Asia-Pacific, Sydney
+            "177.71.206.192/30", // South America, São Paulo
+        ],
+        PstnProviderKind::Telnyx => &[
+            "192.76.120.10/32", // US
+            "64.16.250.10/32",
+            "185.246.41.140/32", // Europe
+            "185.246.41.141/32",
+            "103.115.244.145/32", // Australia
+            "103.115.244.146/32",
+            "192.76.120.31/32", // Canada
+            "64.16.250.13/32",
+            "185.246.42.128/32", // Middle East, until 2026-12-09
+            "185.246.42.129/32",
+            "185.246.43.0/24",    // Middle East
+            "103.115.244.158/32", // Asia
+            "103.115.244.159/32",
+        ],
+    };
+    ranges.iter().map(|r| r.to_string()).collect()
+}
+
+/// An account's connection (§3.2): the provider's half by the ids of what
+/// was made, and FCP's half, the trunk. The trunk holds the credentials FCP
+/// calls out with, sealed as any trunk's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PstnConnection {
+    pub account_id: String,
+    /// The provider's objects: Twilio `trunk_sid`, `credential_list_sid`;
+    /// Telnyx `connection_id`, `outbound_voice_profile_id`.
+    pub refs: BTreeMap<String, String>,
+    /// FCP's trunk; `None` once it is gone, which a repair makes again.
+    pub trunk_id: Option<TrunkId>,
+    /// What the last look found different from what the connection should
+    /// be, each named; empty when it matched.
+    pub drift: Vec<String>,
+    pub checked_at: Option<SystemTime>,
+    pub created_at: SystemTime,
+    pub updated_at: SystemTime,
+}
+
 /// The store's refusal of a name the owner already uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameTaken(pub String);
@@ -342,6 +402,26 @@ pub trait PstnAccountStore: Send + Sync {
 
     /// Withdraw an offer; whether there was one.
     async fn delete_pstn_offer(&self, account_id: &str, tenant: &TenantId) -> anyhow::Result<bool>;
+
+    /// An account's connection, when it has one.
+    async fn get_pstn_connection(&self, account_id: &str)
+        -> anyhow::Result<Option<PstnConnection>>;
+
+    /// Every connection, for the drift sweep.
+    async fn list_pstn_connections(&self) -> anyhow::Result<Vec<PstnConnection>>;
+
+    /// Keep a connection, made or changed.
+    async fn put_pstn_connection(&self, connection: &PstnConnection) -> anyhow::Result<()>;
+
+    /// What a look at the connection found.
+    async fn set_pstn_connection_drift(
+        &self,
+        account_id: &str,
+        drift: &[String],
+    ) -> anyhow::Result<()>;
+
+    /// Forget a connection; whether there was one.
+    async fn delete_pstn_connection(&self, account_id: &str) -> anyhow::Result<bool>;
 }
 
 #[cfg(test)]
@@ -401,6 +481,17 @@ mod tests {
         };
         assert!(!format!("{t:?}").contains("KEYsecret"));
         assert_eq!(t.public_ref(), None);
+    }
+
+    #[test]
+    fn the_built_in_ranges_are_ranges() {
+        for kind in [PstnProviderKind::Twilio, PstnProviderKind::Telnyx] {
+            let ranges = signalling_ranges(kind);
+            assert!(!ranges.is_empty());
+            for r in ranges {
+                assert!(r.parse::<ipnetwork::IpNetwork>().is_ok(), "{r}");
+            }
+        }
     }
 
     #[test]

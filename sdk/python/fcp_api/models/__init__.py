@@ -539,6 +539,8 @@ from .pstn_account_settings import PstnAccountSettings
 from .pstn_account_status import PstnAccountStatus
 from .pstn_account_view import PstnAccountView
 from .pstn_check_result import PstnCheckResult
+from .pstn_connection_view import PstnConnectionView
+from .pstn_connection_view_provider_ids import PstnConnectionViewProviderIds
 from .pstn_credentials_input import PstnCredentialsInput
 from .pstn_offer_input import PstnOfferInput
 from .pstn_offer_terms import PstnOfferTerms
@@ -1342,6 +1344,8 @@ __all__ = (
     "PstnAccountStatus",
     "PstnAccountView",
     "PstnCheckResult",
+    "PstnConnectionView",
+    "PstnConnectionViewProviderIds",
     "PstnCredentialsInput",
     "PstnOfferInput",
     "PstnOfferTerms",
