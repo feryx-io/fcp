@@ -53,6 +53,7 @@ pub mod porting;
 pub mod presence_status;
 pub mod prompt;
 pub mod provisioning;
+pub mod pstn;
 pub mod push;
 pub mod qa;
 pub mod queue_config;
@@ -103,8 +104,8 @@ pub use crate::codec::{AudioCodec, Codec, CodecPreferences, VideoCodec};
 pub use crate::config::{
     ApiCapturesConfig, ApiConfig, ApiFirmwareConfig, ApiProvisioningConfig, ApiRateLimitConfig,
     ApiRedirectionConfig, ApiSessionConfig, ApiSsoConfig, FcpConfig, FirmwareS3Config, LogFormat,
-    NodeConfig, ObservabilityConfig, RegistrarConfig, StorageBackend, StorageConfig,
-    TransportConfig,
+    NodeConfig, ObservabilityConfig, PstnConfig, PstnProvidersConfig, RegistrarConfig,
+    StorageBackend, StorageConfig, TransportConfig,
 };
 pub use crate::config_store::{
     get_config_with_tenant_fallback, load_or_seed_config, reconcile_with_seed,

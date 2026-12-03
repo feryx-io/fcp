@@ -137,6 +137,17 @@ impl App {
         self
     }
 
+    /// The app with the cloud PSTN providers' APIs where `config` says:
+    /// the stand-ins (`docs/CLOUD_PSTN_PROVIDERS.md`).
+    fn with_pstn(mut self, providers: fcp_core::PstnProvidersConfig) -> Self {
+        let api_config = ApiConfig {
+            pstn: fcp_core::PstnConfig { providers },
+            ..test_api_config()
+        };
+        self.router = create_router(self.state.clone(), &api_config);
+        self
+    }
+
     /// The app keeping firmware images in `dir` (`docs/PROVISIONING.md` §11).
     fn with_firmware(mut self, dir: &std::path::Path) -> Self {
         let api_config = ApiConfig {
@@ -298,6 +309,9 @@ impl App {
                         as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>)
                     .with_email_relay_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>
+                    )
+                    .with_pstn_account_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::pstn::PstnAccountStore>
                     )
                     .with_email_delivery_store(Arc::clone(&storage)
                         as Arc<dyn fcp_core::email_delivery::EmailDeliveryStore>)
@@ -18962,6 +18976,9 @@ mod conferences;
 
 #[path = "api_postgres/voicemail.rs"]
 mod voicemail;
+
+#[path = "api_postgres/pstn.rs"]
+mod pstn;
 
 #[path = "api_postgres/platform.rs"]
 mod platform;

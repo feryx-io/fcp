@@ -358,6 +358,50 @@ point them at the stand-ins.
 - The account routes and `pstn_manage`.
 - Proved against the stand-ins.
 
+*Done (v0.25.722):*
+- **Migration 180:** `pstn_accounts` (credentials one sealed JSON document,
+  in `SEALED_COLUMNS`; one name per owner) and `pstn_account_tenants` (a
+  platform account's offers: `may_buy`, `max_numbers`).
+- **`fcp_core::pstn`:** `PstnCredentials` (Twilio by Auth Token or API key,
+  Telnyx by key; checked, never in `Debug`), `PstnAccountSettings`
+  (`allowed_countries`, default US and CA; `tls` to override `[pstn]`),
+  `PstnAccountStore`. `[pstn.providers]` on the admin
+  (`fcp_core::PstnProvidersConfig`, the providers' own URLs by default).
+- **`fcp_api_core::pstn`:** the `PstnProvider` trait, with
+  `remove_connection` beside the methods above, and `drift()` naming each
+  difference between a connection and what it should be.
+  - **Twilio** sends to the 2010-04-01 API, Elastic SIP Trunking and
+    Pricing. Pricing is read on each search; the daily cache is P3's.
+  - **Telnyx**'s connection is an **FQDN connection** with digest
+    credentials for outbound and FCP's edge as its FQDNs (`/v2/fqdns`, added
+    to the stand-in), so inbound needs no registration (Q3).
+  - A 429 is waited out (`Retry-After`, else 250 ms doubling) three times.
+  - A refusal is the provider's words prefixed with its name ("Twilio:
+    Authenticate").
+  - A Telnyx address takes the name's first word and the rest as the person;
+    P4 may give it a contact.
+- **Routes:** `/system/pstn/accounts` (platform administrators) and
+  `/pstn/accounts` (`pstn_manage`, held by `tenant_admin` alone, Q7).
+  - Making an account, or giving it new credentials, asks the provider
+    first: credentials it refuses are a 400 in its words, and nothing is
+    kept. A provider that cannot answer leaves the account `unchecked` with
+    the reason.
+  - A tenant lists its own accounts, then the platform's offered to it, each
+    with its `offer` and without its SID or settings. Changing, removing or
+    checking one of the platform's through the tenant's routes is 403.
+  - The platform's accounts are checked at `/system/pstn/accounts/{id}/check`,
+    not through the tenant's route. Offers are listed and withdrawn under
+    `…/tenants`.
+- **Events:** the `pstn.*` events, `pstn.account_failing` among them, come
+  in P3 with the rest.
+- **Proved by:**
+  - `fcp-api-core/tests/pstn_providers.rs`, every method against both
+    stand-ins: throttling, refusals, idempotent and repaired connections,
+    Twilio's clear-then-set, and Telnyx refusing to delete a connection with
+    numbers on it;
+  - `api_postgres/pstn.rs`, the routes: the check, offers, tenant isolation,
+    and the roles.
+
 **P2 — Connections.**
 - Platform trunks in the database, loaded by every node.
 - `[pstn] edge_uris`, `tls` and the provider ranges.

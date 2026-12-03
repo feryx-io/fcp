@@ -168,6 +168,11 @@ administrators among them.
 came with parking lots. `super_admin`, `tenant_admin` and `telecom_admin`
 hold both; `department_admin` and `read_only` hold `parking_read`.
 
+`pstn_manage` (`/pstn/accounts`, `docs/CLOUD_PSTN_PROVIDERS.md`) came
+with cloud PSTN providers. Only `super_admin` and `tenant_admin` hold it:
+a provider account spends the tenant's money, and buying a number spends
+it the moment it is clicked.
+
 A user's group roles count wherever their own role does: a session's
 permissions are what their own role and their groups' hold together,
 and a token they make may carry what any of those roles' tokens may.

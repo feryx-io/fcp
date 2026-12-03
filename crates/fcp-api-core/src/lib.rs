@@ -22,6 +22,7 @@ pub mod oidc;
 pub mod openapi;
 pub mod page;
 pub mod people_presence;
+pub mod pstn;
 pub mod rate_limit;
 pub mod redirection;
 pub mod route_log;
@@ -316,6 +317,7 @@ pub fn create_router_with(
         .with_provisioning_require_https(api_config.provisioning_require_https)
         .with_provisioning_config(api_config.provisioning.clone())
         .with_redirection_config(api_config.redirection.clone())
+        .with_pstn_config(api_config.pstn.clone())
         .with_firmware_config(api_config.firmware.clone())
         .with_captures_config(&api_config.captures);
 

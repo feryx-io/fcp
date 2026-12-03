@@ -408,6 +408,10 @@ from .page_presence_response import PagePresenceResponse
 from .page_presence_response_data_item import PagePresenceResponseDataItem
 from .page_prompt_response import PagePromptResponse
 from .page_prompt_response_data_item import PagePromptResponseDataItem
+from .page_pstn_account_view import PagePstnAccountView
+from .page_pstn_account_view_data_item import PagePstnAccountViewDataItem
+from .page_pstn_offer_view import PagePstnOfferView
+from .page_pstn_offer_view_data_item import PagePstnOfferViewDataItem
 from .page_queue_config_response import PageQueueConfigResponse
 from .page_queue_config_response_data_item import PageQueueConfigResponseDataItem
 from .page_queue_response import PageQueueResponse
@@ -529,6 +533,17 @@ from .prompt_response import PromptResponse
 from .provider_check import ProviderCheck
 from .provider_settings import ProviderSettings
 from .provisioning_key_response import ProvisioningKeyResponse
+from .pstn_account_info import PstnAccountInfo
+from .pstn_account_input import PstnAccountInput
+from .pstn_account_settings import PstnAccountSettings
+from .pstn_account_status import PstnAccountStatus
+from .pstn_account_view import PstnAccountView
+from .pstn_check_result import PstnCheckResult
+from .pstn_credentials_input import PstnCredentialsInput
+from .pstn_offer_input import PstnOfferInput
+from .pstn_offer_terms import PstnOfferTerms
+from .pstn_offer_view import PstnOfferView
+from .pstn_provider_kind import PstnProviderKind
 from .purge_report import PurgeReport
 from .purge_response import PurgeResponse
 from .push_result_response import PushResultResponse
@@ -1196,6 +1211,10 @@ __all__ = (
     "PagePresenceResponseDataItem",
     "PagePromptResponse",
     "PagePromptResponseDataItem",
+    "PagePstnAccountView",
+    "PagePstnAccountViewDataItem",
+    "PagePstnOfferView",
+    "PagePstnOfferViewDataItem",
     "PageQueueConfigResponse",
     "PageQueueConfigResponseDataItem",
     "PageQueueResponse",
@@ -1317,6 +1336,17 @@ __all__ = (
     "ProviderCheck",
     "ProviderSettings",
     "ProvisioningKeyResponse",
+    "PstnAccountInfo",
+    "PstnAccountInput",
+    "PstnAccountSettings",
+    "PstnAccountStatus",
+    "PstnAccountView",
+    "PstnCheckResult",
+    "PstnCredentialsInput",
+    "PstnOfferInput",
+    "PstnOfferTerms",
+    "PstnOfferView",
+    "PstnProviderKind",
     "PurgeReport",
     "PurgeResponse",
     "PushResultResponse",

@@ -19287,6 +19287,680 @@
         }
       }
     },
+    "/api/v1/system/pstn/accounts": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /system/pstn/accounts — the platform's accounts.",
+        "operationId": "pstn_list_platform_accounts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /system/pstn/accounts — connect a platform account.",
+        "operationId": "pstn_create_platform_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PstnAccountInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /system/pstn/accounts/{id} — one of the platform's accounts.",
+        "operationId": "pstn_get_platform_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "PUT /system/pstn/accounts/{id} — change one of the platform's accounts.",
+        "operationId": "pstn_put_platform_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PstnAccountInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "DELETE /system/pstn/accounts/{id} — forget one of the platform's\naccounts, and every offer of it.",
+        "operationId": "pstn_delete_platform_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/check": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /system/pstn/accounts/{id}/check — ask the provider whether the\nplatform account's credentials work.",
+        "operationId": "pstn_check_platform_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnCheckResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/tenants": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /system/pstn/accounts/{id}/tenants — who a platform account is\noffered to.",
+        "operationId": "pstn_list_offers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PstnOfferView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/tenants/{tenant}": {
+      "put": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "PUT /system/pstn/accounts/{id}/tenants/{tenant} — offer a platform\naccount to a tenant, or change the terms.",
+        "operationId": "pstn_put_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "The tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PstnOfferInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnOfferView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "DELETE /system/pstn/accounts/{id}/tenants/{tenant} — withdraw a\nplatform account from a tenant.",
+        "operationId": "pstn_delete_offer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tenant",
+            "in": "path",
+            "description": "The tenant",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Withdrawn"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /pstn/accounts — the tenant's own accounts, and the platform's\noffered to it (read-only, with their terms).",
+        "operationId": "pstn_list_accounts",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/accounts — connect the tenant's own account.",
+        "operationId": "pstn_create_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PstnAccountInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /pstn/accounts/{id} — one of the tenant's accounts, or a platform\naccount offered to it.",
+        "operationId": "pstn_get_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "PUT /pstn/accounts/{id} — change one of the tenant's own accounts.",
+        "operationId": "pstn_put_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PstnAccountInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnAccountView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "DELETE /pstn/accounts/{id} — forget one of the tenant's own accounts.",
+        "operationId": "pstn_delete_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Forgotten"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}/check": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/accounts/{id}/check — ask the provider whether one of the\ntenant's own accounts' credentials work.",
+        "operationId": "pstn_check_account",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnCheckResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/email/deliveries": {
       "get": {
         "tags": [
@@ -44674,6 +45348,181 @@
           }
         }
       },
+      "Page_PstnAccountView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An account as the API shows it: never its credentials.",
+              "required": [
+                "id",
+                "provider",
+                "name",
+                "status",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The tenant that pays; none is the platform's."
+                },
+                "provider": {
+                  "$ref": "#/components/schemas/PstnProviderKind"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "account_ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "What names the account without opening it: Twilio's account SID\n(and API key SID). Not shown to a tenant for the platform's."
+                },
+                "settings": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PstnAccountSettings",
+                      "description": "Not shown to a tenant for the platform's accounts."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "$ref": "#/components/schemas/PstnAccountStatus"
+                },
+                "status_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it is failing or unchecked, in the provider's words."
+                },
+                "checked_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                },
+                "offer": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PstnOfferTerms",
+                      "description": "For a tenant, a platform account offered to it, and on what terms."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_PstnOfferView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A tenant a platform account is offered to.",
+              "required": [
+                "account_id",
+                "tenant_id",
+                "may_buy",
+                "updated_at"
+              ],
+              "properties": {
+                "account_id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "may_buy": {
+                  "type": "boolean"
+                },
+                "max_numbers": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_QueueConfigResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -50384,6 +51233,334 @@
             "format": "date-time"
           }
         }
+      },
+      "PstnAccountInfo": {
+        "type": "object",
+        "description": "What a check of the account found.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account's name at the provider."
+          },
+          "balance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its balance, where the provider says."
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PstnAccountInput": {
+        "type": "object",
+        "description": "An account to make or change.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnProviderKind",
+                "description": "Required to make one; cannot be changed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "credentials": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnCredentialsInput",
+                "description": "Required to make one; left out of a change, the kept ones stay."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnAccountSettings",
+                "description": "Left out, the defaults (US and CA) or what is kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PstnAccountSettings": {
+        "type": "object",
+        "description": "What an account is set to do, beside its credentials.",
+        "properties": {
+          "allowed_countries": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ISO 3166 alpha-2 codes a connection on this account may call (the\nprovider's outbound allow-list; classes of service still apply)."
+          },
+          "tls": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "TLS and SRTP to the provider: unset follows `[pstn]` (on when every\nedge URI is TLS), set overrides it (Q4)."
+          }
+        }
+      },
+      "PstnAccountStatus": {
+        "type": "string",
+        "description": "Whether the account's credentials last worked.",
+        "enum": [
+          "unchecked",
+          "ok",
+          "failing"
+        ]
+      },
+      "PstnAccountView": {
+        "type": "object",
+        "description": "An account as the API shows it: never its credentials.",
+        "required": [
+          "id",
+          "provider",
+          "name",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tenant that pays; none is the platform's."
+          },
+          "provider": {
+            "$ref": "#/components/schemas/PstnProviderKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "account_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What names the account without opening it: Twilio's account SID\n(and API key SID). Not shown to a tenant for the platform's."
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnAccountSettings",
+                "description": "Not shown to a tenant for the platform's accounts."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PstnAccountStatus"
+          },
+          "status_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is failing or unchecked, in the provider's words."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "offer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnOfferTerms",
+                "description": "For a tenant, a platform account offered to it, and on what terms."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PstnCheckResult": {
+        "type": "object",
+        "description": "What a check came to.",
+        "required": [
+          "account"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/PstnAccountView"
+          },
+          "info": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnAccountInfo",
+                "description": "What the provider said of the account, when it answered."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PstnCredentialsInput": {
+        "type": "object",
+        "description": "An account's credentials as written: for Twilio the account SID with\nits Auth Token, or with an API key SID and its secret; for Telnyx an\nAPI key.",
+        "properties": {
+          "account_sid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auth_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key_sid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key_secret": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Telnyx's API v2 key."
+          }
+        }
+      },
+      "PstnOfferInput": {
+        "type": "object",
+        "description": "The terms to offer a platform account on.",
+        "properties": {
+          "may_buy": {
+            "type": "boolean",
+            "description": "The tenant may buy numbers from it (default true)."
+          },
+          "max_numbers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many numbers it may hold there; none is no limit.",
+            "minimum": 0
+          }
+        }
+      },
+      "PstnOfferTerms": {
+        "type": "object",
+        "description": "The terms a platform account is offered to a tenant on.",
+        "required": [
+          "may_buy"
+        ],
+        "properties": {
+          "may_buy": {
+            "type": "boolean",
+            "description": "The tenant may buy numbers from it."
+          },
+          "max_numbers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many numbers the tenant may hold on it; none is no limit.",
+            "minimum": 0
+          }
+        }
+      },
+      "PstnOfferView": {
+        "type": "object",
+        "description": "A tenant a platform account is offered to.",
+        "required": [
+          "account_id",
+          "tenant_id",
+          "may_buy",
+          "updated_at"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "may_buy": {
+            "type": "boolean"
+          },
+          "max_numbers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "PstnProviderKind": {
+        "type": "string",
+        "description": "A provider FCP can drive.",
+        "enum": [
+          "twilio",
+          "telnyx"
+        ]
       },
       "PurgeReport": {
         "type": "object",

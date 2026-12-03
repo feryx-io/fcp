@@ -5971,6 +5971,173 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/pstn/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/pstn/accounts — the platform's accounts. */
+        get: operations["pstn_list_platform_accounts"];
+        put?: never;
+        /** POST /system/pstn/accounts — connect a platform account. */
+        post: operations["pstn_create_platform_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/pstn/accounts/{id} — one of the platform's accounts. */
+        get: operations["pstn_get_platform_account"];
+        /** PUT /system/pstn/accounts/{id} — change one of the platform's accounts. */
+        put: operations["pstn_put_platform_account"];
+        post?: never;
+        /**
+         * DELETE /system/pstn/accounts/{id} — forget one of the platform's
+         *     accounts, and every offer of it.
+         */
+        delete: operations["pstn_delete_platform_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/pstn/accounts/{id}/check — ask the provider whether the
+         *     platform account's credentials work.
+         */
+        post: operations["pstn_check_platform_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/tenants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/pstn/accounts/{id}/tenants — who a platform account is
+         *     offered to.
+         */
+        get: operations["pstn_list_offers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/tenants/{tenant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * PUT /system/pstn/accounts/{id}/tenants/{tenant} — offer a platform
+         *     account to a tenant, or change the terms.
+         */
+        put: operations["pstn_put_offer"];
+        post?: never;
+        /**
+         * DELETE /system/pstn/accounts/{id}/tenants/{tenant} — withdraw a
+         *     platform account from a tenant.
+         */
+        delete: operations["pstn_delete_offer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /pstn/accounts — the tenant's own accounts, and the platform's
+         *     offered to it (read-only, with their terms).
+         */
+        get: operations["pstn_list_accounts"];
+        put?: never;
+        /** POST /pstn/accounts — connect the tenant's own account. */
+        post: operations["pstn_create_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /pstn/accounts/{id} — one of the tenant's accounts, or a platform
+         *     account offered to it.
+         */
+        get: operations["pstn_get_account"];
+        /** PUT /pstn/accounts/{id} — change one of the tenant's own accounts. */
+        put: operations["pstn_put_account"];
+        post?: never;
+        /** DELETE /pstn/accounts/{id} — forget one of the tenant's own accounts. */
+        delete: operations["pstn_delete_account"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /pstn/accounts/{id}/check — ask the provider whether one of the
+         *     tenant's own accounts' credentials work.
+         */
+        post: operations["pstn_check_account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/email/deliveries": {
         parameters: {
             query?: never;
@@ -14182,6 +14349,55 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_PstnAccountView: {
+            data: {
+                id: string;
+                /** @description The tenant that pays; none is the platform's. */
+                tenant_id?: string | null;
+                provider: components["schemas"]["PstnProviderKind"];
+                name: string;
+                /**
+                 * @description What names the account without opening it: Twilio's account SID
+                 *     (and API key SID). Not shown to a tenant for the platform's.
+                 */
+                account_ref?: string | null;
+                settings?: components["schemas"]["PstnAccountSettings"] | null;
+                status: components["schemas"]["PstnAccountStatus"];
+                /** @description Why it is failing or unchecked, in the provider's words. */
+                status_reason?: string | null;
+                checked_at?: string | null;
+                created_by?: string | null;
+                created_at: string;
+                updated_at: string;
+                offer?: components["schemas"]["PstnOfferTerms"] | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_PstnOfferView: {
+            data: {
+                account_id: string;
+                tenant_id: string;
+                may_buy: boolean;
+                /** Format: int32 */
+                max_numbers?: number | null;
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_QueueConfigResponse: {
             data: {
                 id: string;
@@ -16127,6 +16343,113 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /** @description What a check of the account found. */
+        PstnAccountInfo: {
+            /** @description The account's name at the provider. */
+            name?: string | null;
+            /** @description Its balance, where the provider says. */
+            balance?: string | null;
+            currency?: string | null;
+        };
+        /** @description An account to make or change. */
+        PstnAccountInput: {
+            provider?: components["schemas"]["PstnProviderKind"] | null;
+            name: string;
+            credentials?: components["schemas"]["PstnCredentialsInput"] | null;
+            settings?: components["schemas"]["PstnAccountSettings"] | null;
+        };
+        /** @description What an account is set to do, beside its credentials. */
+        PstnAccountSettings: {
+            /**
+             * @description ISO 3166 alpha-2 codes a connection on this account may call (the
+             *     provider's outbound allow-list; classes of service still apply).
+             */
+            allowed_countries?: string[];
+            /**
+             * @description TLS and SRTP to the provider: unset follows `[pstn]` (on when every
+             *     edge URI is TLS), set overrides it (Q4).
+             */
+            tls?: boolean | null;
+        };
+        /**
+         * @description Whether the account's credentials last worked.
+         * @enum {string}
+         */
+        PstnAccountStatus: "unchecked" | "ok" | "failing";
+        /** @description An account as the API shows it: never its credentials. */
+        PstnAccountView: {
+            id: string;
+            /** @description The tenant that pays; none is the platform's. */
+            tenant_id?: string | null;
+            provider: components["schemas"]["PstnProviderKind"];
+            name: string;
+            /**
+             * @description What names the account without opening it: Twilio's account SID
+             *     (and API key SID). Not shown to a tenant for the platform's.
+             */
+            account_ref?: string | null;
+            settings?: components["schemas"]["PstnAccountSettings"] | null;
+            status: components["schemas"]["PstnAccountStatus"];
+            /** @description Why it is failing or unchecked, in the provider's words. */
+            status_reason?: string | null;
+            checked_at?: string | null;
+            created_by?: string | null;
+            created_at: string;
+            updated_at: string;
+            offer?: components["schemas"]["PstnOfferTerms"] | null;
+        };
+        /** @description What a check came to. */
+        PstnCheckResult: {
+            account: components["schemas"]["PstnAccountView"];
+            info?: components["schemas"]["PstnAccountInfo"] | null;
+        };
+        /**
+         * @description An account's credentials as written: for Twilio the account SID with
+         *     its Auth Token, or with an API key SID and its secret; for Telnyx an
+         *     API key.
+         */
+        PstnCredentialsInput: {
+            account_sid?: string | null;
+            auth_token?: string | null;
+            api_key_sid?: string | null;
+            api_key_secret?: string | null;
+            /** @description Telnyx's API v2 key. */
+            api_key?: string | null;
+        };
+        /** @description The terms to offer a platform account on. */
+        PstnOfferInput: {
+            /** @description The tenant may buy numbers from it (default true). */
+            may_buy?: boolean;
+            /**
+             * Format: int32
+             * @description How many numbers it may hold there; none is no limit.
+             */
+            max_numbers?: number | null;
+        };
+        /** @description The terms a platform account is offered to a tenant on. */
+        PstnOfferTerms: {
+            /** @description The tenant may buy numbers from it. */
+            may_buy: boolean;
+            /**
+             * Format: int32
+             * @description How many numbers the tenant may hold on it; none is no limit.
+             */
+            max_numbers?: number | null;
+        };
+        /** @description A tenant a platform account is offered to. */
+        PstnOfferView: {
+            account_id: string;
+            tenant_id: string;
+            may_buy: boolean;
+            /** Format: int32 */
+            max_numbers?: number | null;
+            updated_at: string;
+        };
+        /**
+         * @description A provider FCP can drive.
+         * @enum {string}
+         */
+        PstnProviderKind: "twilio" | "telnyx";
         /** @description What a purge did, counted. */
         PurgeReport: {
             /** Format: int64 */
@@ -33668,6 +33991,501 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelayTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_list_platform_accounts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_create_platform_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PstnAccountInput"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_get_platform_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_put_platform_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PstnAccountInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_delete_platform_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_check_platform_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnCheckResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_list_offers: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PstnOfferView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_put_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+                /** @description The tenant */
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PstnOfferInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnOfferView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_delete_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+                /** @description The tenant */
+                tenant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Withdrawn */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_list_accounts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_create_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PstnAccountInput"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_get_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_put_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PstnAccountInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnAccountView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_delete_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forgotten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_check_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnCheckResult"];
                 };
             };
             /** @description An error */

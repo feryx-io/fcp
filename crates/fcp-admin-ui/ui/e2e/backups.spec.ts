@@ -46,9 +46,15 @@ test('a platform administrator sets up an off-site destination', async ({ page, 
   await page.getByRole('button', { name: 'Test Off site' }).click()
   await page.getByRole('button', { name: 'Back up Off site now' }).click()
   await settled(page)
-  const runs = await (await api.get('/api/v1/system/backups/runs')).json()
-  const list = runs.data ?? runs
-  expect(list.map((r: { kind: string }) => r.kind).sort()).toEqual(['backup', 'test'])
+  // Both asks are written by the time their buttons settle, but not always
+  // by the time the list is read: wait for the second.
+  await expect
+    .poll(async () => {
+      const runs = await (await api.get('/api/v1/system/backups/runs')).json()
+      const list = runs.data ?? runs
+      return list.map((r: { kind: string }) => r.kind).sort()
+    })
+    .toEqual(['backup', 'test'])
   await expect(page.getByRole('row', { name: /Test · test/ })).toContainText('Waiting')
 
   // Edited without its key: the key stays.

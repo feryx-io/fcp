@@ -267,6 +267,10 @@ pub enum Permission {
     ParkingRead,
     /// Making, changing and removing parking lots.
     ParkingManage,
+    /// Cloud PSTN provider accounts and buying numbers from them
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md`, Q7): buying spends the tenant's
+    /// money the moment it is clicked, so it is the tenant administrator's.
+    PstnManage,
 }
 
 impl FromStr for Permission {
@@ -346,6 +350,7 @@ impl FromStr for Permission {
             "group_manage" => Ok(Self::GroupManage),
             "parking_read" => Ok(Self::ParkingRead),
             "parking_manage" => Ok(Self::ParkingManage),
+            "pstn_manage" => Ok(Self::PstnManage),
             "scim_provision" => Ok(Self::ScimProvision),
             other => Err(format!("unknown permission: {}", other)),
         }
@@ -428,6 +433,7 @@ impl Permission {
         Self::ScimProvision,
         Self::ParkingRead,
         Self::ParkingManage,
+        Self::PstnManage,
     ];
 
     /// The area a permission belongs to, for grouping it in a picker.
@@ -483,6 +489,7 @@ impl Permission {
             Self::BrandingManage => "Branding",
             Self::GroupRead | Self::GroupManage => "Groups",
             Self::ParkingRead | Self::ParkingManage => "Parking",
+            Self::PstnManage => "Phone numbers",
             Self::ScimProvision => "SCIM provisioning",
         }
     }
@@ -562,6 +569,7 @@ impl Permission {
             Self::GroupManage => "group_manage",
             Self::ParkingRead => "parking_read",
             Self::ParkingManage => "parking_manage",
+            Self::PstnManage => "pstn_manage",
             Self::ScimProvision => "scim_provision",
         }
     }
@@ -641,6 +649,7 @@ impl Permission {
             Self::GroupManage => "Manage Groups",
             Self::ParkingRead => "View Parking",
             Self::ParkingManage => "Manage Parking",
+            Self::PstnManage => "Manage PSTN Providers",
             Self::ScimProvision => "Provision Users (SCIM)",
         }
     }
@@ -754,6 +763,11 @@ impl UserRole {
             (TenantAdmin | TelecomAdmin, ParkingRead | ParkingManage, _) => true,
             (DepartmentAdmin | ReadOnly, ParkingRead, _) => true,
             (_, ParkingRead | ParkingManage, _) => false,
+
+            // Provider accounts spend the tenant's money: its administrator
+            // alone (Q7).
+            (TenantAdmin, PstnManage, _) => true,
+            (_, PstnManage, _) => false,
 
             // A tenant's routing rules are its call policy — barring premium
             // numbers, sending international calls to a trunk group — and

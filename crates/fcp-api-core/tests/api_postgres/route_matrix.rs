@@ -237,6 +237,35 @@ async fn seed_tenant_b(app: &App) -> Seeded {
             .expect("capture");
         ids.insert("/captures", format!("cap-{}", id.simple()));
     }
+    // B's own provider account, kept directly: through the route it would
+    // be checked with the real provider (docs/CLOUD_PSTN_PROVIDERS.md).
+    {
+        use fcp_core::pstn::{
+            PstnAccount, PstnAccountSettings, PstnAccountStatus, PstnAccountStore, PstnCredentials,
+            PstnProviderKind,
+        };
+        let account = PstnAccount {
+            id: PstnAccount::new_id(),
+            tenant_id: Some(b),
+            provider: PstnProviderKind::Telnyx,
+            name: "Bravo Telnyx".into(),
+            credentials: PstnCredentials::Telnyx {
+                api_key: "KEYbravo".into(),
+            },
+            settings: PstnAccountSettings::default(),
+            status: PstnAccountStatus::Unchecked,
+            status_reason: None,
+            checked_at: None,
+            created_by: Some("seed".into()),
+            created_at: std::time::SystemTime::now(),
+            updated_at: std::time::SystemTime::now(),
+        };
+        app.storage
+            .put_pstn_account(&account)
+            .await
+            .expect("pstn account");
+        ids.insert("/pstn/accounts", account.id);
+    }
 
     let trunk = make_in_b(
         app,
@@ -807,6 +836,11 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
     if path.starts_with("/system/sign-in-security/") {
         return Some(
             "the platform's sign-in security (docs/SIGN_IN_SECURITY.md): addresses and rules, no tenant's",
+        );
+    }
+    if path.starts_with("/system/pstn/") {
+        return Some(
+            "the platform's provider accounts (docs/CLOUD_PSTN_PROVIDERS.md): no tenant's",
         );
     }
     if path.starts_with("/system/speech/caps/") {

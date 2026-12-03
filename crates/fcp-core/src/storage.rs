@@ -3871,6 +3871,7 @@ pub struct DynStorage {
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     email_relay_store: Option<Arc<dyn crate::email_relay::EmailRelayStore>>,
+    pstn_account_store: Option<Arc<dyn crate::pstn::PstnAccountStore>>,
     email_delivery_store: Option<Arc<dyn crate::email_delivery::EmailDeliveryStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
     presence_status_store: Option<Arc<dyn crate::presence_status::PresenceStatusStore>>,
@@ -3969,6 +3970,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            pstn_account_store: None,
             email_delivery_store: None,
             contact_store: None,
             presence_status_store: None,
@@ -4076,6 +4078,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            pstn_account_store: None,
             email_delivery_store: None,
             contact_store: None,
             presence_status_store: None,
@@ -4577,6 +4580,19 @@ impl DynStorage {
         &self,
     ) -> Option<&Arc<dyn crate::sign_in_security::SignInSecurityStore>> {
         self.sign_in_security_store.as_ref()
+    }
+
+    /// Cloud PSTN provider accounts (`docs/CLOUD_PSTN_PROVIDERS.md`).
+    pub fn with_pstn_account_store(
+        mut self,
+        store: Arc<dyn crate::pstn::PstnAccountStore>,
+    ) -> Self {
+        self.pstn_account_store = Some(store);
+        self
+    }
+
+    pub fn pstn_account_store(&self) -> Option<&Arc<dyn crate::pstn::PstnAccountStore>> {
+        self.pstn_account_store.as_ref()
     }
 
     pub fn with_email_relay_store(
