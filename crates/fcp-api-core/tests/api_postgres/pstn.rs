@@ -811,9 +811,19 @@ async fn numbers_are_searched_for_and_bought_onto_the_connection() {
             Some("1.15".to_string())
         ))
     );
-    let audit = app
+    // The audit row is written after the response, in its own task.
+    let mut audit = app
         .admin(Method::GET, "/api/v1/audit-log?limit=20", None)
         .await;
+    for _ in 0..50 {
+        if audit.text.contains("+15125550101") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        audit = app
+            .admin(Method::GET, "/api/v1/audit-log?limit=20", None)
+            .await;
+    }
     assert!(
         audit.text.contains("+15125550101") && audit.text.contains("1.15"),
         "{}",
