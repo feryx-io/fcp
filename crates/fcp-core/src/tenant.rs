@@ -494,6 +494,12 @@ pub struct TenantCalling {
     /// comes first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold_music: Option<String>,
+    /// The tenant's main number, in E.164: one of its own, presented when a
+    /// carrier refuses the caller ID a call would carry and the call has no
+    /// forwarding user whose number it accepts
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_number: Option<String>,
 }
 
 impl TenantCalling {
@@ -516,6 +522,14 @@ impl TenantCalling {
         }
         for o in &self.destination_overrides {
             o.validate()?;
+        }
+        if let Some(n) = &self.main_number {
+            let digits = n.strip_prefix('+').unwrap_or("");
+            if !(8..=15).contains(&digits.len()) || !digits.chars().all(|c| c.is_ascii_digit()) {
+                return Err(format!(
+                    "main_number `{n}` is not an E.164 number (+15125550100)"
+                ));
+            }
         }
         if let Some(hours) = self.hoteling_session_hours {
             if !(1..=crate::hoteling::MAX_SESSION_HOURS).contains(&hours) {

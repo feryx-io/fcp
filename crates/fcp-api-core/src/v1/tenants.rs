@@ -309,7 +309,25 @@ async fn normalize_calling(
         .timezone
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
+    calling.main_number = calling
+        .main_number
+        .map(|n| n.trim().replace([' ', '-', '(', ')'], ""))
+        .filter(|n| !n.is_empty());
     calling.validate().map_err(ApiError::BadRequest)?;
+    // The main number is one of the tenant's own.
+    if let (Some(n), Some(storage)) = (&calling.main_number, state.storage.as_ref()) {
+        use fcp_core::storage::PhoneNumberStore;
+        let own = storage
+            .get_phone_number_by_e164(n)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?
+            .is_some_and(|p| &p.tenant_id == tenant);
+        if !own {
+            return Err(ApiError::BadRequest(format!(
+                "main_number {n} is not one of the tenant's numbers"
+            )));
+        }
+    }
     Ok(calling)
 }
 

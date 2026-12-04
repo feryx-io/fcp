@@ -8310,6 +8310,15 @@ impl SipMessageHandler {
                 } else {
                     self.diversion_of(&call_id).await
                 };
+                // What a carrier that takes only its own numbers presents
+                // when the caller's is not one (`docs/CLOUD_PSTN_PROVIDERS.md`
+                // §3.5): read only when such a trunk may carry the leg.
+                let main_number =
+                    if emergency || !route_trunks.iter().any(|r| r.trunk.owned_numbers.is_some()) {
+                        None
+                    } else {
+                        self.tenant_main_number(&call_id).await
+                    };
                 for target in &mut target_contacts {
                     if let Some(route) = answering_trunk(&route_trunks, &target.uri) {
                         target.egress = crate::trunk_egress::TrunkEgress::of(
@@ -8328,6 +8337,15 @@ impl SipMessageHandler {
                                 &route.trunk,
                                 number,
                                 reason,
+                                self.uas.local_uri.host(),
+                            );
+                        }
+                        if !emergency {
+                            target.egress.keep_to_owned(
+                                &route.trunk,
+                                line.as_deref().or(caller.as_deref()),
+                                diversion.as_ref().map(|(n, _)| n.as_str()),
+                                main_number.as_deref(),
                                 self.uas.local_uri.host(),
                             );
                         }
@@ -8719,6 +8737,11 @@ impl SipMessageHandler {
             // INVITE (`docs/TENANT_TRUNKS.md` §6).
             filter: egress.request_filter(header_rules.as_ref()),
             destination: destination.clone(),
+            // The trunk's own account answers its challenge.
+            credentials: egress
+                .credentials
+                .as_ref()
+                .map(crate::trunk_egress::TrunkAccount::pair),
         };
 
         // Add 5-second timeout for each INVITE to prevent TLS hangs
@@ -18246,6 +18269,19 @@ impl SipMessageHandler {
     /// and why (`docs/ENTERPRISE_CALLING.md` §3.6): the number the caller
     /// dialed, else the first number of the user the call was for. `None`
     /// for a call that forwards for nobody, or a user with no number.
+    /// The call's tenant's main number (`TenantCalling::main_number`).
+    async fn tenant_main_number(&self, call_id: &fcp_b2bua_core::CallId) -> Option<String> {
+        let storage = self.storage.as_ref()?;
+        let tenant = self.call_manager.get_call(call_id)?.tenant_id;
+        match storage.get_tenant(&tenant).await {
+            Ok(t) => t?.calling.main_number,
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "Failed to read the tenant's main number");
+                None
+            }
+        }
+    }
+
     async fn diversion_of(
         &self,
         call_id: &fcp_b2bua_core::CallId,

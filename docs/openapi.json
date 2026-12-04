@@ -19961,6 +19961,320 @@
         }
       }
     },
+    "/api/v1/system/pstn/accounts/{id}/connection": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /system/pstn/accounts/{id}/connection — the platform account's connection, as last looked at.",
+        "operationId": "pstn_get_platform_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /system/pstn/accounts/{id}/connection — make the platform account's connection: the\nprovider's trunk to FCP's edge and FCP's trunk to the provider.",
+        "operationId": "pstn_make_platform_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "DELETE /system/pstn/accounts/{id}/connection — remove both halves of the platform account's\nconnection; refused while numbers are on it.",
+        "operationId": "pstn_remove_platform_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/connection/repair": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /system/pstn/accounts/{id}/connection/repair — put both halves of the platform account's\nconnection back as they should be.",
+        "operationId": "pstn_repair_platform_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}/connection": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /pstn/accounts/{id}/connection — one of the tenant's own accounts' connection, as last looked at.",
+        "operationId": "pstn_get_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/accounts/{id}/connection — make one of the tenant's own accounts' connection: the\nprovider's trunk to FCP's edge and FCP's trunk to the provider.",
+        "operationId": "pstn_make_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "DELETE /pstn/accounts/{id}/connection — remove both halves of one of the tenant's own accounts'\nconnection; refused while numbers are on it.",
+        "operationId": "pstn_remove_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}/connection/repair": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/accounts/{id}/connection/repair — put both halves of one of the tenant's own accounts'\nconnection back as they should be.",
+        "operationId": "pstn_repair_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PstnConnectionView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/email/deliveries": {
       "get": {
         "tags": [
@@ -48636,6 +48950,13 @@
                   "type": "boolean",
                   "description": "Numbers go to this trunk in E.164, before its digit plan."
                 },
+                "pstn_account_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The provider account whose connection made this trunk\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by\nrepairing the connection."
+                },
                 "cps_limit": {
                   "type": "integer",
                   "format": "int32"
@@ -51441,6 +51762,72 @@
                 "type": "null"
               }
             ]
+          },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PstnConnectionView",
+                "description": "The account's connection, looked at again, when it has one and the\ncredentials work."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PstnConnectionView": {
+        "type": "object",
+        "description": "An account's connection (§3.2): the provider's objects, FCP's trunk,\nand what differs from what they should be.",
+        "required": [
+          "account_id",
+          "name",
+          "provider_ids",
+          "drift",
+          "created_at"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The provider's name for it (`fcp-<id>`), and Twilio's trunk domain."
+          },
+          "trunk_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "FCP's trunk; none once it is gone, which a repair makes again."
+          },
+          "provider_ids": {
+            "type": "object",
+            "description": "The provider's objects by id (`trunk_sid`, `credential_list_sid`;\n`connection_id`, `outbound_voice_profile_id`).",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each difference the last look found; empty when it matched."
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -56678,6 +57065,13 @@
               "null"
             ],
             "description": "The tenant's hold music (`docs/ENTERPRISE_CALLING.md` §3.3.1): a\nprompt of the tenant, or [`HOLD_MUSIC_NONE`](crate::calling::HOLD_MUSIC_NONE)\nfor silence; unset is the tenant's first hold-music prompt, else\nthe node's built-in music. A holder's or a number's own choice\ncomes first."
+          },
+          "main_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tenant's main number, in E.164: one of its own, presented when a\ncarrier refuses the caller ID a call would carry and the call has no\nforwarding user whose number it accepts\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.5)."
           }
         }
       },
@@ -57529,6 +57923,13 @@
           "send_e164": {
             "type": "boolean",
             "description": "Numbers go to this trunk in E.164, before its digit plan."
+          },
+          "pstn_account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider account whose connection made this trunk\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by\nrepairing the connection."
           },
           "cps_limit": {
             "type": "integer",

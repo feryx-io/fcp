@@ -23,6 +23,7 @@ pub mod openapi;
 pub mod page;
 pub mod people_presence;
 pub mod pstn;
+pub mod pstn_connection;
 pub mod rate_limit;
 pub mod redirection;
 pub mod route_log;

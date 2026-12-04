@@ -2967,3 +2967,174 @@ async fn a_shared_lines_held_call_on_one_node_is_picked_up_through_the_other() {
     let _ = second.kill().await;
     first.finish().await;
 }
+
+/// A trunk a cloud PSTN provider's connection made
+/// (`docs/CLOUD_PSTN_PROVIDERS.md` P2): the platform's, kept in the
+/// database with no tenant. Every node routes by it; it calls out with its
+/// own account, which only it holds (a realm is the carrier's, shared by
+/// every account there); it takes calls from the provider's ranges; and it
+/// presents only numbers the carrier accepts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_connections_trunk_carries_calls_both_ways() {
+    use fcp_core::pstn::{
+        PstnAccount, PstnAccountSettings, PstnAccountStatus, PstnAccountStore, PstnCredentials,
+        PstnProviderKind,
+    };
+    use fcp_core::storage::{CredentialStore, TenantStore};
+    use fcp_core::CallingStore;
+    const USERNAME: &str = "fcp0123ab9f3c1";
+    const PASSWORD: &str = "Generated7Password9Xyz";
+    let carrier = Carrier::new("twilio-termination").await;
+    carrier
+        .phone
+        .challenge_invites("sip.twilio.com", USERNAME, PASSWORD);
+    let mut stack = stack_or_skip!(&[]);
+    let acme = stack.seed.tenant_id;
+    let storage = stack.seed.storage();
+
+    // The account and the platform's trunk its connection made.
+    let now = std::time::SystemTime::now();
+    let account = PstnAccount {
+        id: PstnAccount::new_id(),
+        tenant_id: None,
+        provider: PstnProviderKind::Twilio,
+        name: "Platform Twilio".into(),
+        credentials: PstnCredentials::Twilio {
+            account_sid: "AC0".into(),
+            api_key_sid: None,
+            secret: "token".into(),
+        },
+        settings: PstnAccountSettings::default(),
+        status: PstnAccountStatus::Ok,
+        status_reason: None,
+        checked_at: None,
+        created_by: None,
+        created_at: now,
+        updated_at: now,
+    };
+    storage.put_pstn_account(&account).await.unwrap();
+    let trunk_id = stack
+        .seed
+        .trunk_with(acme, "Twilio Platform", carrier.port(), |t| {
+            t.tenant_id = None;
+            t.direction = fcp_core::TrunkDirection::Bidirectional;
+            t.credentials = Some(fcp_core::trunk::TrunkCredentials {
+                username: USERNAME.into(),
+                password: PASSWORD.into(),
+                realm: None,
+            });
+            // The provider's ranges: here, where the stand-in calls from.
+            t.inbound_sources = vec!["127.0.0.1/32".into()];
+            t.send_e164 = true;
+            t.pstn_account_id = Some(account.id.clone());
+            t.owned_numbers = Some(vec!["+15125550100".into(), "+15125550811".into()]);
+        })
+        .await;
+
+    // Acme's main number is one the account holds; Alice's line is not.
+    let mut tenant = storage.get_tenant(&acme).await.unwrap().unwrap();
+    tenant.calling.main_number = Some("+15125550100".into());
+    storage.put_tenant(tenant).await.unwrap();
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    line_and_class(&stack, &alice, "+15185550144", None).await;
+    line_and_class(&stack, &bob, "+15125550811", None).await;
+    seed_answered_number(&stack, acme, "+15125550111").await;
+    tokio::time::sleep(REFRESHED).await;
+
+    // Out: challenged, answered with the trunk's own account, and under
+    // the main number, Alice's own in a Diversion.
+    let alice_phone = stack.phone(&alice).await;
+    let call = alice_phone
+        .call_with_headers("+15125559999", &Caller::new(acme, "alice").headers())
+        .await
+        .unwrap();
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        let why = format!(
+            "the call never reached the provider; it is {:?}",
+            call.phase()
+        );
+        stack.fail(&why).await;
+    };
+    assert_eq!(carrier.phone.invite_usernames(), [USERNAME]);
+    assert!(incoming.request_uri().contains("+15125559999"));
+    let from = incoming.header("From").unwrap_or_default();
+    assert!(from.contains("+15125550100@"), "From: {from}");
+    let diversion = incoming.header("Diversion").unwrap_or_default();
+    assert!(
+        diversion.contains("+15185550144@") && diversion.contains("reason=unknown"),
+        "Diversion: {diversion:?}"
+    );
+    incoming.reject(486, "Busy Here").await.unwrap();
+    assert_eq!(call.failed(SOON).await, Some(486));
+
+    // A forward by Bob, whose number the account holds, goes under his.
+    let bob_id = stack
+        .seed
+        .storage()
+        .get_user_in_tenant(&bob.username, &acme)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let mut settings = fcp_core::CallingSettings::defaults(acme, bob_id);
+    settings.forward_all = Some(fcp_core::CallTarget::Number("+15125559999".into()));
+    stack
+        .seed
+        .storage()
+        .put_calling_settings(settings)
+        .await
+        .unwrap();
+    let call = alice_phone
+        .call_with_headers(&bob.extension, &Caller::new(acme, "alice").headers())
+        .await
+        .unwrap();
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        let why = format!("the forward never left; it is {:?}", call.phase());
+        stack.fail(&why).await;
+    };
+    let from = incoming.header("From").unwrap_or_default();
+    assert!(from.contains("+15125550811@"), "From: {from}");
+    let diversion = incoming.header("Diversion").unwrap_or_default();
+    assert!(
+        diversion.contains("+15125550811@") && diversion.contains("reason=unconditional"),
+        "Diversion: {diversion:?}"
+    );
+    incoming.reject(486, "Busy Here").await.unwrap();
+    let _ = call.failed(SOON).await;
+
+    // In: a call from the provider's range to Acme's number is taken, on
+    // the platform's trunk, as Acme's.
+    let from_provider = Phone::new("twilio-origination", "x", "sip.twilio.com", stack.sip)
+        .await
+        .expect("provider phone binds");
+    let call = from_provider.call("+15125550111").await.unwrap();
+    if call.answered(SOON).await.is_err() {
+        let why = format!(
+            "the provider's call was not answered; it is {:?}",
+            call.phase()
+        );
+        stack.fail(&why).await;
+    }
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    // Its record names the platform's trunk and Acme.
+    let deadline = tokio::time::Instant::now() + SOON;
+    let inbound = loop {
+        let records = stack.seed.cdrs(None, 1, SOON).await;
+        let found = records
+            .iter()
+            .find(|r| r.from_uri.contains("twilio-origination"))
+            .cloned();
+        match found {
+            Some(r) => break r,
+            None if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(200)).await
+            }
+            None => panic!("no record of the provider's call: {records:#?}"),
+        }
+    };
+    assert_eq!(inbound.tenant_id, acme);
+    assert_eq!(inbound.trunk_id, Some(trunk_id));
+
+    stack.finish().await;
+}

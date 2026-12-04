@@ -6138,6 +6138,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/pstn/accounts/{id}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/pstn/accounts/{id}/connection — the platform account's connection, as last looked at. */
+        get: operations["pstn_get_platform_connection"];
+        put?: never;
+        /**
+         * POST /system/pstn/accounts/{id}/connection — make the platform account's connection: the
+         *     provider's trunk to FCP's edge and FCP's trunk to the provider.
+         */
+        post: operations["pstn_make_platform_connection"];
+        /**
+         * DELETE /system/pstn/accounts/{id}/connection — remove both halves of the platform account's
+         *     connection; refused while numbers are on it.
+         */
+        delete: operations["pstn_remove_platform_connection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/connection/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/pstn/accounts/{id}/connection/repair — put both halves of the platform account's
+         *     connection back as they should be.
+         */
+        post: operations["pstn_repair_platform_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /pstn/accounts/{id}/connection — one of the tenant's own accounts' connection, as last looked at. */
+        get: operations["pstn_get_connection"];
+        put?: never;
+        /**
+         * POST /pstn/accounts/{id}/connection — make one of the tenant's own accounts' connection: the
+         *     provider's trunk to FCP's edge and FCP's trunk to the provider.
+         */
+        post: operations["pstn_make_connection"];
+        /**
+         * DELETE /pstn/accounts/{id}/connection — remove both halves of one of the tenant's own accounts'
+         *     connection; refused while numbers are on it.
+         */
+        delete: operations["pstn_remove_connection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}/connection/repair": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /pstn/accounts/{id}/connection/repair — put both halves of one of the tenant's own accounts'
+         *     connection back as they should be.
+         */
+        post: operations["pstn_repair_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/email/deliveries": {
         parameters: {
             query?: never;
@@ -15429,6 +15519,12 @@ export interface components {
                 prepend_digits?: string | null;
                 /** @description Numbers go to this trunk in E.164, before its digit plan. */
                 send_e164: boolean;
+                /**
+                 * @description The provider account whose connection made this trunk
+                 *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by
+                 *     repairing the connection.
+                 */
+                pstn_account_id?: string | null;
                 /** Format: int32 */
                 cps_limit: number;
                 description?: string | null;
@@ -16402,6 +16498,31 @@ export interface components {
         PstnCheckResult: {
             account: components["schemas"]["PstnAccountView"];
             info?: components["schemas"]["PstnAccountInfo"] | null;
+            connection?: components["schemas"]["PstnConnectionView"] | null;
+        };
+        /**
+         * @description An account's connection (§3.2): the provider's objects, FCP's trunk,
+         *     and what differs from what they should be.
+         */
+        PstnConnectionView: {
+            account_id: string;
+            /** @description The provider's name for it (`fcp-<id>`), and Twilio's trunk domain. */
+            name: string;
+            /** @description FCP's trunk; none once it is gone, which a repair makes again. */
+            trunk_id?: string | null;
+            /**
+             * @description The provider's objects by id (`trunk_sid`, `credential_list_sid`;
+             *     `connection_id`, `outbound_voice_profile_id`).
+             */
+            provider_ids: {
+                [key: string]: string;
+            };
+            /** @description Each difference the last look found; empty when it matched. */
+            drift: string[];
+            /** Format: date-time */
+            checked_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         /**
          * @description An account's credentials as written: for Twilio the account SID with
@@ -18331,6 +18452,13 @@ export interface components {
              *     comes first.
              */
             hold_music?: string | null;
+            /**
+             * @description The tenant's main number, in E.164: one of its own, presented when a
+             *     carrier refuses the caller ID a call would carry and the call has no
+             *     forwarding user whose number it accepts
+             *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.5).
+             */
+            main_number?: string | null;
         };
         /**
          * @description A tenant's word on captures from its people's apps: off unless it turns
@@ -18715,6 +18843,12 @@ export interface components {
             prepend_digits?: string | null;
             /** @description Numbers go to this trunk in E.164, before its digit plan. */
             send_e164: boolean;
+            /**
+             * @description The provider account whose connection made this trunk
+             *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by
+             *     repairing the connection.
+             */
+            pstn_account_id?: string | null;
             /** Format: int32 */
             cps_limit: number;
             description?: string | null;
@@ -34486,6 +34620,258 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PstnCheckResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_get_platform_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_make_platform_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_remove_platform_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_repair_platform_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_get_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_make_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_remove_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_repair_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PstnConnectionView"];
                 };
             };
             /** @description An error */

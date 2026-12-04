@@ -69,6 +69,11 @@ pub struct TrunkResponse {
     pub prepend_digits: Option<String>,
     /// Numbers go to this trunk in E.164, before its digit plan.
     pub send_e164: bool,
+    /// The provider account whose connection made this trunk
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by
+    /// repairing the connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pstn_account_id: Option<String>,
     pub cps_limit: i32,
     pub description: Option<String>,
     pub srtp_mode: String,
@@ -148,6 +153,7 @@ impl From<Trunk> for TrunkResponse {
                 .map(|x| x.prepend.clone())
                 .filter(|p| !p.is_empty()),
             send_e164: t.send_e164,
+            pstn_account_id: t.pstn_account_id.clone(),
             cps_limit: t.cps_limit as i32,
             description: t.description,
             srtp_mode: t.srtp.mode.as_str().to_string(),
@@ -742,6 +748,17 @@ pub(crate) async fn announce_trunk_change(state: &ApiState, entity_id: &str, ten
         .await;
 }
 
+/// A trunk a provider connection made is changed and removed through its
+/// account (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2).
+fn provider_managed(trunk: &Trunk) -> Result<(), ApiError> {
+    match &trunk.pstn_account_id {
+        Some(account) => Err(ApiError::Conflict(format!(
+            "This trunk belongs to provider account {account}'s connection: repair or remove the connection instead"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// A trunk that names a site runs at one of the tenant's own
 /// (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
 async fn site_is_the_tenants(
@@ -844,6 +861,7 @@ pub async fn update_trunk(
         return Err(ApiError::NotFound("Trunk not found".to_string()));
     }
 
+    provider_managed(&trunk)?;
     if let Some(name) = req.name.clone() {
         trunk.name = name;
     }
@@ -899,6 +917,7 @@ pub async fn delete_trunk(
         return Err(ApiError::NotFound("Trunk not found".to_string()));
     }
 
+    provider_managed(&trunk)?;
     info!(trunk_name = %trunk.name, trunk_id = %trunk.id, "Deleting SIP trunk");
 
     storage
@@ -994,6 +1013,8 @@ pub async fn clone_trunk(
     clone.id = fcp_core::TrunkId::new();
     clone.name = format!("{} (copy)", clone.name);
     clone.tenant_id = Some(tenant.0);
+    // A copy is the tenant's own, whatever made the original.
+    clone.pstn_account_id = None;
     clone.enabled = false; // Disable clone by default
     let now = SystemTime::now();
     clone.created_at = now;

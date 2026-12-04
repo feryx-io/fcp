@@ -62,6 +62,47 @@ pub struct TrunkEgress {
     pub header_rules: Vec<String>,
     /// The caller's identity is withheld: the From says `Anonymous`.
     pub anonymous: bool,
+    /// The trunk's own digest credentials, answering the carrier's
+    /// challenge to this INVITE: a realm alone cannot tell one account at a
+    /// carrier from another (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2).
+    pub credentials: Option<TrunkAccount>,
+}
+
+/// A trunk's own account at its carrier: what answers the carrier's
+/// challenge to an INVITE on it (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2). A
+/// realm alone cannot tell one account at a carrier from another. Never
+/// printed with its password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TrunkAccount {
+    pub username: String,
+    pub password: String,
+}
+
+impl TrunkAccount {
+    /// The trunk's account, when it has credentials.
+    pub fn of(trunk: &Trunk) -> Option<Self> {
+        trunk
+            .credentials
+            .as_ref()
+            .filter(|c| !c.username.is_empty())
+            .map(|c| Self {
+                username: c.username.clone(),
+                password: c.password.clone(),
+            })
+    }
+
+    /// As an INVITE takes it (`sip_uac::InviteOptions::credentials`).
+    pub fn pair(&self) -> (String, String) {
+        (self.username.clone(), self.password.clone())
+    }
+}
+
+impl std::fmt::Debug for TrunkAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrunkAccount")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The From URI of a withheld caller (RFC 3323 §4.1.1.3).
@@ -118,6 +159,7 @@ impl TrunkEgress {
             offer_telephone_event: matches!(trunk.dtmf.mode, TrunkDtmfMode::Relay),
             header_rules: trunk.header_rules.clone(),
             anonymous: false,
+            credentials: TrunkAccount::of(trunk),
         }
     }
 
@@ -172,6 +214,68 @@ impl TrunkEgress {
         ));
     }
 
+    /// Keep to the caller IDs the carrier accepts
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.5, Q8). A trunk with
+    /// `owned_numbers` (a Twilio connection's) refuses any other; a caller
+    /// ID outside them is replaced by the forwarding user's own number
+    /// (`forwarded_by`, when the call was diverted and the carrier accepts
+    /// it), else the tenant's main number. The caller ID replaced goes in
+    /// a `Diversion`, unless the call was diverted, when the forwarding
+    /// user's is there already. With neither accepted, the leg is left as
+    /// it is and the carrier says no.
+    ///
+    /// An emergency call's callback number and a withheld caller are left
+    /// alone.
+    pub fn keep_to_owned(
+        &mut self,
+        trunk: &Trunk,
+        caller_from: Option<&str>,
+        forwarded_by: Option<&str>,
+        main_number: Option<&str>,
+        host: &str,
+    ) {
+        let Some(owned) = &trunk.owned_numbers else {
+            return;
+        };
+        if self.anonymous {
+            return;
+        }
+        let presented = self.from.as_deref().or(caller_from);
+        let (user, from_host) = split_uri(presented);
+        let accepted = |n: &str| owned.iter().any(|o| same_number(o, n));
+        if user.as_deref().is_some_and(accepted) {
+            return;
+        }
+        let Some(replacement) = forwarded_by
+            .filter(|n| accepted(n))
+            .or(main_number.filter(|n| accepted(n)))
+        else {
+            return;
+        };
+        let host = trunk
+            .from_domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(str::to_string)
+            .or(from_host)
+            .unwrap_or_else(|| host.to_string());
+        let uri = format!("sip:{replacement}@{host}");
+        self.headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("P-Asserted-Identity"));
+        self.headers
+            .insert(0, ("P-Asserted-Identity".to_string(), format!("<{uri}>")));
+        if forwarded_by.is_none() {
+            if let Some(original) = user {
+                self.headers.push((
+                    "Diversion".to_string(),
+                    format!("<sip:{original}@{host}>;reason=unknown;counter=1"),
+                ));
+            }
+        }
+        self.from = Some(uri);
+    }
+
     /// Nothing: a leg that no trunk carries.
     pub fn none() -> Self {
         Self {
@@ -180,6 +284,7 @@ impl TrunkEgress {
             offer_telephone_event: true,
             header_rules: Vec::new(),
             anonymous: false,
+            credentials: None,
         }
     }
 
@@ -440,6 +545,12 @@ fn trunk_from(trunk: &Trunk, caller_from: Option<&str>) -> Option<String> {
     Some(format!("sip:{user}@{host}"))
 }
 
+/// Whether two numbers are the same, `+` or not.
+fn same_number(a: &str, b: &str) -> bool {
+    let digits = |n: &str| n.trim().trim_start_matches('+').to_string();
+    !a.trim().is_empty() && digits(a) == digits(b)
+}
+
 /// The user and host of a SIP URI, in whatever shape it arrived
 /// (`sip:alice@example.com`, `<sip:alice@example.com>`, `alice@host`).
 fn split_uri(uri: Option<&str>) -> (Option<String>, Option<String>) {
@@ -564,6 +675,109 @@ mod tests {
 
     fn trunk() -> Trunk {
         Trunk::new("carrier-a".to_string(), TenantId::new())
+    }
+
+    fn twilio() -> Trunk {
+        let mut t = trunk();
+        t.owned_numbers = Some(vec!["+15125550100".into(), "+15125550811".into()]);
+        t
+    }
+
+    #[test]
+    fn a_trunks_account_answers_its_challenge_and_is_never_printed() {
+        let mut t = trunk();
+        t.credentials = Some(fcp_core::trunk::TrunkCredentials {
+            username: "fcpabc123".into(),
+            password: "Secret1234".into(),
+            realm: None,
+        });
+        let egress = TrunkEgress::of(&t, None, false);
+        assert_eq!(
+            egress.credentials.as_ref().map(TrunkAccount::pair),
+            Some(("fcpabc123".to_string(), "Secret1234".to_string()))
+        );
+        assert!(!format!("{egress:?}").contains("Secret1234"));
+        assert_eq!(TrunkEgress::of(&trunk(), None, false).credentials, None);
+    }
+
+    #[test]
+    fn an_owned_caller_id_goes_as_it_is() {
+        let mut egress = TrunkEgress::of(&twilio(), Some("sip:+15125550811@pbx.local"), false);
+        egress.keep_to_owned(
+            &twilio(),
+            Some("sip:+15125550811@pbx.local"),
+            None,
+            Some("+15125550100"),
+            "pbx.local",
+        );
+        assert_eq!(egress.from, None);
+        assert_eq!(header(&egress, "Diversion"), None);
+        // A trunk that takes any caller ID is never touched.
+        let mut any = TrunkEgress::of(&trunk(), Some("sip:+447700900123@pbx.local"), false);
+        any.keep_to_owned(
+            &trunk(),
+            Some("sip:+447700900123@pbx.local"),
+            None,
+            Some("+15125550100"),
+            "pbx.local",
+        );
+        assert_eq!(any.from, None);
+    }
+
+    #[test]
+    fn a_forward_presents_the_forwarding_users_number() {
+        // A caller from outside, forwarded by +15125550811 to a mobile: the
+        // From becomes the forwarder's, whose Diversion says why.
+        let t = twilio();
+        let caller = Some("sip:+447700900123@pbx.local");
+        let mut egress = TrunkEgress::of(&t, caller, false);
+        egress.divert(&t, "+15125550811", "unconditional", "pbx.local");
+        egress.keep_to_owned(
+            &t,
+            caller,
+            Some("+15125550811"),
+            Some("+15125550100"),
+            "pbx.local",
+        );
+        assert_eq!(egress.from.as_deref(), Some("sip:+15125550811@pbx.local"));
+        assert_eq!(
+            header(&egress, "P-Asserted-Identity"),
+            Some("<sip:+15125550811@pbx.local>")
+        );
+        assert_eq!(
+            header(&egress, "Diversion"),
+            Some("<sip:+15125550811@pbx.local>;reason=unconditional;counter=1")
+        );
+    }
+
+    #[test]
+    fn otherwise_the_main_number_with_the_original_in_diversion() {
+        // A line on another carrier's number leaving by the Twilio trunk.
+        let t = twilio();
+        let caller = Some("sip:+15125559999@pbx.local");
+        let mut egress = TrunkEgress::of(&t, caller, false);
+        egress.keep_to_owned(&t, caller, None, Some("+15125550100"), "pbx.local");
+        assert_eq!(egress.from.as_deref(), Some("sip:+15125550100@pbx.local"));
+        assert_eq!(
+            header(&egress, "Diversion"),
+            Some("<sip:+15125559999@pbx.local>;reason=unknown;counter=1")
+        );
+        // A forwarder or main number the carrier does not accept either is
+        // no help: the leg goes as it is.
+        let mut none = TrunkEgress::of(&t, caller, false);
+        none.keep_to_owned(
+            &t,
+            caller,
+            Some("+15125550000"),
+            Some("+15125550001"),
+            "pbx.local",
+        );
+        assert_eq!(none.from, None);
+        // A withheld caller stays withheld.
+        let mut withheld = TrunkEgress::of(&t, caller, false);
+        withheld.withhold(caller);
+        withheld.keep_to_owned(&t, caller, None, Some("+15125550100"), "pbx.local");
+        assert_eq!(withheld.from.as_deref(), Some(ANONYMOUS_URI));
     }
 
     #[test]

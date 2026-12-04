@@ -1,13 +1,13 @@
-//! Cloud PSTN provider accounts (`docs/CLOUD_PSTN_PROVIDERS.md` §3.1,
-//! migration 180).
+//! Cloud PSTN provider accounts and their connections
+//! (`docs/CLOUD_PSTN_PROVIDERS.md` §3.1–§3.2, migrations 180–181).
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use fcp_core::pstn::{
     NameTaken, PstnAccount, PstnAccountSettings, PstnAccountStatus, PstnAccountStore,
-    PstnCredentials, PstnOffer,
+    PstnConnection, PstnCredentials, PstnOffer,
 };
-use fcp_core::TenantId;
+use fcp_core::{TenantId, TrunkId};
 use sqlx::postgres::PgRow;
 use sqlx::Row;
 
@@ -44,6 +44,27 @@ impl PostgresStorage {
             updated_at: updated_at.into(),
         })
     }
+}
+
+const CONNECTION_COLUMNS: &str =
+    "account_id, refs, trunk_id, drift, checked_at, created_at, updated_at";
+
+fn connection_of(row: &PgRow) -> anyhow::Result<PstnConnection> {
+    let refs: serde_json::Value = row.try_get("refs")?;
+    let drift: serde_json::Value = row.try_get("drift")?;
+    let trunk: Option<String> = row.try_get("trunk_id")?;
+    let checked_at: Option<DateTime<Utc>> = row.try_get("checked_at")?;
+    let created_at: DateTime<Utc> = row.try_get("created_at")?;
+    let updated_at: DateTime<Utc> = row.try_get("updated_at")?;
+    Ok(PstnConnection {
+        account_id: row.try_get("account_id")?,
+        refs: serde_json::from_value(refs).unwrap_or_default(),
+        trunk_id: trunk.map(TrunkId::from_string),
+        drift: serde_json::from_value(drift).unwrap_or_default(),
+        checked_at: checked_at.map(Into::into),
+        created_at: created_at.into(),
+        updated_at: updated_at.into(),
+    })
 }
 
 fn offer_of(row: &PgRow) -> anyhow::Result<PstnOffer> {
@@ -206,6 +227,74 @@ impl PstnAccountStore for PostgresStorage {
         .bind(tenant.to_string())
         .execute(self.writes())
         .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn get_pstn_connection(
+        &self,
+        account_id: &str,
+    ) -> anyhow::Result<Option<PstnConnection>> {
+        let row = sqlx::query(&format!(
+            "SELECT {CONNECTION_COLUMNS} FROM pstn_connections WHERE account_id = $1"
+        ))
+        .bind(account_id)
+        .fetch_optional(self.reads())
+        .await?;
+        row.as_ref().map(connection_of).transpose()
+    }
+
+    async fn list_pstn_connections(&self) -> anyhow::Result<Vec<PstnConnection>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {CONNECTION_COLUMNS} FROM pstn_connections ORDER BY account_id"
+        ))
+        .fetch_all(self.reads())
+        .await?;
+        rows.iter().map(connection_of).collect()
+    }
+
+    async fn put_pstn_connection(&self, c: &PstnConnection) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO pstn_connections
+                 (account_id, refs, trunk_id, drift, checked_at, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, now())
+             ON CONFLICT (account_id) DO UPDATE SET
+                 refs = EXCLUDED.refs,
+                 trunk_id = EXCLUDED.trunk_id,
+                 drift = EXCLUDED.drift,
+                 checked_at = EXCLUDED.checked_at,
+                 updated_at = now()",
+        )
+        .bind(&c.account_id)
+        .bind(serde_json::to_value(&c.refs)?)
+        .bind(c.trunk_id.as_ref().map(|t| t.to_string()))
+        .bind(serde_json::to_value(&c.drift)?)
+        .bind(c.checked_at.map(DateTime::<Utc>::from))
+        .bind(DateTime::<Utc>::from(c.created_at))
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
+    async fn set_pstn_connection_drift(
+        &self,
+        account_id: &str,
+        drift: &[String],
+    ) -> anyhow::Result<()> {
+        sqlx::query(
+            "UPDATE pstn_connections SET drift = $2, checked_at = now() WHERE account_id = $1",
+        )
+        .bind(account_id)
+        .bind(serde_json::to_value(drift)?)
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_pstn_connection(&self, account_id: &str) -> anyhow::Result<bool> {
+        let done = sqlx::query("DELETE FROM pstn_connections WHERE account_id = $1")
+            .bind(account_id)
+            .execute(self.writes())
+            .await?;
         Ok(done.rows_affected() > 0)
     }
 }

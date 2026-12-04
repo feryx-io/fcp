@@ -61,6 +61,10 @@ struct TenantTrunks {
 pub struct TrunkSet {
     /// This node's own `[[trunks]]`, in the order it read them.
     platform: Vec<Arc<Trunk>>,
+    /// The platform's trunks kept in the database, as of the last refresh:
+    /// made by a platform provider account's connection
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.2), shared as `platform` is.
+    stored_platform: RwLock<Vec<Arc<Trunk>>>,
     /// Every tenant's trunks, as of the last refresh.
     tenants: RwLock<HashMap<TenantId, TenantTrunks>>,
     /// Where each trunk that takes inbound calls takes them from, most
@@ -108,6 +112,7 @@ impl TrunkSet {
         };
         let set = Self {
             platform: trunks.into_iter().map(Arc::new).collect(),
+            stored_platform: RwLock::new(Vec::new()),
             tenants: RwLock::new(HashMap::new()),
             inbound: RwLock::new(Vec::new()),
             resolved: RwLock::new(HashMap::new()),
@@ -343,7 +348,7 @@ impl TrunkSet {
     pub fn for_tenant(&self, tenant: Option<TenantId>) -> Vec<Arc<Trunk>> {
         let Some(tenant) = tenant else {
             // A call with no tenant is the platform's own.
-            return self.platform.clone();
+            return self.platform();
         };
         let (mut trunks, fallback) = match self.tenants.read() {
             Ok(tenants) => match tenants.get(&tenant) {
@@ -361,14 +366,14 @@ impl TrunkSet {
         let site = self.site();
         trunks.retain(|t| t.routes_from(site));
         if fallback {
-            trunks.extend(self.platform.iter().cloned());
+            trunks.extend(self.platform());
         }
         trunks
     }
 
     /// Every trunk this node routes by, for health probing and status.
     pub fn all(&self) -> Vec<Arc<Trunk>> {
-        let mut all = self.platform.clone();
+        let mut all = self.platform();
         if let Ok(tenants) = self.tenants.read() {
             for entry in tenants.values() {
                 all.extend(entry.trunks.iter().cloned());
@@ -382,9 +387,14 @@ impl TrunkSet {
         self.all().into_iter().find(|t| t.key() == key)
     }
 
-    /// This node's own trunks.
-    pub fn platform(&self) -> &[Arc<Trunk>] {
-        &self.platform
+    /// The platform's trunks: this node's own `[[trunks]]`, then those
+    /// kept in the database.
+    pub fn platform(&self) -> Vec<Arc<Trunk>> {
+        let mut platform = self.platform.clone();
+        if let Ok(stored) = self.stored_platform.read() {
+            platform.extend(stored.iter().cloned());
+        }
+        platform
     }
 
     /// `tenant`'s least-cost routes, when it has any in force. Each entry's
@@ -454,8 +464,17 @@ impl TrunkSet {
         trunks: Vec<Trunk>,
         fallback: &HashMap<TenantId, bool>,
     ) -> usize {
+        // The cloud SBC keeps the sites' links, the platform's stored
+        // trunks, and the trunks a provider connection made: a provider
+        // sends a connection's calls to the edge (§3.3), which must know
+        // them for what they are.
         let trunks: Vec<Trunk> = if self.link_peers_only {
-            trunks.into_iter().filter(|t| t.is_link_peer()).collect()
+            trunks
+                .into_iter()
+                .filter(|t| {
+                    t.is_link_peer() || t.tenant_id.is_none() || t.pstn_account_id.is_some()
+                })
+                .collect()
         } else {
             trunks
         };
@@ -470,8 +489,13 @@ impl TrunkSet {
             *held = site;
         }
         let mut by_tenant: HashMap<TenantId, TenantTrunks> = HashMap::new();
+        let mut stored_platform = Vec::new();
         for trunk in trunks {
             let Some(tenant) = trunk.tenant_id else {
+                // A platform trunk runs at the cloud, never at a site.
+                if trunk.site_id.is_none() && !trunk.is_link_peer() {
+                    stored_platform.push(Arc::new(trunk));
+                }
                 continue;
             };
             let entry = by_tenant.entry(tenant).or_insert_with(|| TenantTrunks {
@@ -494,6 +518,10 @@ impl TrunkSet {
         match self.tenants.write() {
             Ok(mut tenants) => *tenants = by_tenant,
             Err(e) => warn!(error = %e, "Trunk set lock poisoned; tenant trunks not refreshed"),
+        }
+        match self.stored_platform.write() {
+            Ok(mut held) => *held = stored_platform,
+            Err(e) => warn!(error = %e, "Trunk set lock poisoned; platform trunks not refreshed"),
         }
         self.rebuild_inbound();
         count
@@ -674,6 +702,55 @@ mod tests {
         let b = TenantId::new();
         set.set_tenant_trunks(Vec::new(), &HashMap::from([(b, false)]));
         assert!(set.for_tenant(Some(b)).is_empty());
+    }
+
+    #[test]
+    fn the_platforms_stored_trunks_join_its_own() {
+        // A platform provider account's connection makes a trunk with no
+        // tenant in the database (docs/CLOUD_PSTN_PROVIDERS.md §3.2): every
+        // tenant shares it as it shares the node's own.
+        let a = TenantId::new();
+        let set = TrunkSet::platform_only(vec![trunk("shared", None)]);
+        let mut twilio = inbound("twilio", None, &["54.172.60.0/30"]);
+        twilio.id = fcp_core::TrunkId::new();
+        twilio.pstn_account_id = Some("pstn-1".into());
+        set.set_tenant_trunks(
+            vec![twilio, trunk("acme-carrier", Some(a))],
+            &HashMap::new(),
+        );
+        let names = |v: Vec<Arc<Trunk>>| v.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(set.platform()), ["shared", "twilio"]);
+        assert_eq!(
+            names(set.for_tenant(Some(a))),
+            ["acme-carrier", "shared", "twilio"]
+        );
+        assert_eq!(names(set.for_tenant(None)), ["shared", "twilio"]);
+        assert_eq!(names(set.inbound_from(ip("54.172.60.2"))), ["twilio"]);
+
+        // The next read without it forgets it.
+        set.set_tenant_trunks(Vec::new(), &HashMap::new());
+        assert_eq!(names(set.platform()), ["shared"]);
+        assert!(set.inbound_from(ip("54.172.60.2")).is_empty());
+    }
+
+    #[test]
+    fn the_cloud_sbc_keeps_what_a_provider_sends_to_it() {
+        // The edge a provider reaches (§3.3) must know the trunks provider
+        // connections made, a tenant's included; other tenant trunks stay
+        // with the call managers.
+        let a = TenantId::new();
+        let set = TrunkSet::platform_only(Vec::new()).link_peers_only();
+        let mut telnyx = inbound("telnyx", Some(a), &["192.76.120.10/32"]);
+        telnyx.pstn_account_id = Some("pstn-2".into());
+        let mut platform = inbound("twilio", None, &["54.172.60.0/30"]);
+        platform.pstn_account_id = Some("pstn-1".into());
+        set.set_tenant_trunks(
+            vec![telnyx, platform, inbound("own", Some(a), &["10.9.9.0/24"])],
+            &HashMap::new(),
+        );
+        assert_eq!(set.inbound_from(ip("192.76.120.10")).len(), 1);
+        assert_eq!(set.inbound_from(ip("54.172.60.1")).len(), 1);
+        assert!(set.inbound_from(ip("10.9.9.9")).is_empty());
     }
 
     fn inbound(name: &str, tenant: Option<TenantId>, sources: &[&str]) -> Trunk {

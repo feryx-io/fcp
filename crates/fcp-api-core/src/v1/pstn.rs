@@ -1,6 +1,8 @@
 //! Cloud PSTN provider accounts (`docs/CLOUD_PSTN_PROVIDERS.md` §3.1, §4,
 //! P1): the platform's accounts and the tenants each is offered to, a
-//! tenant's own accounts, and a check of an account's credentials.
+//! tenant's own accounts, and a check of an account's credentials; and each
+//! account's connection (§3.2, P2), made, looked at, repaired and removed
+//! as both halves at once (`crate::pstn_connection`).
 //! Credentials are written, never read back; leaving them out of an update
 //! keeps the ones there are.
 
@@ -14,10 +16,11 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use fcp_core::pstn::{
     validate_name, NameTaken, PstnAccount, PstnAccountSettings, PstnAccountStatus,
-    PstnAccountStore, PstnCredentials, PstnOffer, PstnProviderKind,
+    PstnAccountStore, PstnConnection, PstnCredentials, PstnOffer, PstnProviderKind,
 };
 use fcp_core::{TenantId, TenantStore};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -197,6 +200,43 @@ pub struct PstnCheckResult {
     pub account: PstnAccountView,
     /// What the provider said of the account, when it answered.
     pub info: Option<PstnAccountInfo>,
+    /// The account's connection, looked at again, when it has one and the
+    /// credentials work.
+    pub connection: Option<PstnConnectionView>,
+}
+
+/// An account's connection (§3.2): the provider's objects, FCP's trunk,
+/// and what differs from what they should be.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PstnConnectionView {
+    pub account_id: String,
+    /// The provider's name for it (`fcp-<id>`), and Twilio's trunk domain.
+    pub name: String,
+    /// FCP's trunk; none once it is gone, which a repair makes again.
+    pub trunk_id: Option<String>,
+    /// The provider's objects by id (`trunk_sid`, `credential_list_sid`;
+    /// `connection_id`, `outbound_voice_profile_id`).
+    pub provider_ids: BTreeMap<String, String>,
+    /// Each difference the last look found; empty when it matched.
+    pub drift: Vec<String>,
+    #[serde(with = "crate::time::rfc3339_opt")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub checked_at: Option<SystemTime>,
+    #[serde(with = "crate::time::rfc3339")]
+    #[schema(value_type = String, format = DateTime)]
+    pub created_at: SystemTime,
+}
+
+fn connection_view(account: &PstnAccount, c: PstnConnection) -> PstnConnectionView {
+    PstnConnectionView {
+        account_id: c.account_id,
+        name: crate::pstn_connection::connection_name(account),
+        trunk_id: c.trunk_id.map(|t| t.to_string()),
+        provider_ids: c.refs,
+        drift: c.drift,
+        checked_at: c.checked_at,
+        created_at: c.created_at,
+    }
 }
 
 /// Ask the provider about the credentials: what it says, or why not. A
@@ -307,6 +347,22 @@ async fn change(
     kept(state, &account.id).await.map(view)
 }
 
+/// An account is removed only once its connection is: the provider's
+/// half would otherwise be left behind, ringing nowhere.
+async fn no_connection(state: &ApiState, id: &str) -> Result<(), ApiError> {
+    if store(state)?
+        .get_pstn_connection(id)
+        .await
+        .map_err(internal)?
+        .is_some()
+    {
+        return Err(ApiError::Conflict(
+            "The account has a connection; remove it first".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn kept(state: &ApiState, id: &str) -> Result<PstnAccount, ApiError> {
     store(state)?
         .get_pstn_account(id)
@@ -354,9 +410,30 @@ async fn check(state: &ApiState, account: PstnAccount) -> Result<PstnCheckResult
             "PSTN provider account checked"
         );
     }
+    // The connection is looked at too, once the credentials let FCP in.
+    let connection = match store(state)?
+        .get_pstn_connection(&account.id)
+        .await
+        .map_err(internal)?
+    {
+        Some(c) if status == PstnAccountStatus::Ok => {
+            let drift = crate::pstn_connection::look(state, &account, &c).await?;
+            Some(connection_view(
+                &account,
+                PstnConnection {
+                    drift,
+                    checked_at: Some(SystemTime::now()),
+                    ..c
+                },
+            ))
+        }
+        Some(c) => Some(connection_view(&account, c)),
+        None => None,
+    };
     Ok(PstnCheckResult {
         account: view(kept(state, &account.id).await?),
         info,
+        connection,
     })
 }
 
@@ -481,6 +558,7 @@ pub async fn delete_platform_account(
 ) -> Result<StatusCode, ApiError> {
     require_platform(&identity)?;
     platform_account(&state, &id).await?;
+    no_connection(&state, &id).await?;
     store(&state)?
         .delete_pstn_account(&id)
         .await
@@ -861,6 +939,7 @@ pub async fn delete_account(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     not_the_platforms(&state, &tenant.0, &id).await?;
+    no_connection(&state, &id).await?;
     store(&state)?
         .delete_pstn_account(&id)
         .await
@@ -889,4 +968,222 @@ pub async fn check_account(
 ) -> Result<Json<PstnCheckResult>, ApiError> {
     let account = not_the_platforms(&state, &tenant.0, &id).await?;
     Ok(Json(check(&state, account).await?))
+}
+
+// ───────────────────────── Connections ─────────────────────────
+
+/// The account's connection, or 404.
+async fn connection_of(
+    state: &ApiState,
+    account: &PstnAccount,
+) -> Result<PstnConnection, ApiError> {
+    store(state)?
+        .get_pstn_connection(&account.id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| {
+            ApiError::NotFound(format!("Provider account {} has no connection", account.id))
+        })
+}
+
+/// GET /system/pstn/accounts/{id}/connection — the platform account's connection, as last looked at.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_get_platform_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn get_platform_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<PstnConnectionView>, ApiError> {
+    let _ = &identity;
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    Ok(Json(connection_view(&account, c)))
+}
+
+/// POST /system/pstn/accounts/{id}/connection — make the platform account's connection: the
+/// provider's trunk to FCP's edge and FCP's trunk to the provider.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_make_platform_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 201, description = "Made", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn make_platform_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<PstnConnectionView>), ApiError> {
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let c = crate::pstn_connection::make(&state, &account).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection made by request");
+    Ok((StatusCode::CREATED, Json(connection_view(&account, c))))
+}
+
+/// POST /system/pstn/accounts/{id}/connection/repair — put both halves of the platform account's
+/// connection back as they should be.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/pstn/accounts/{id}/connection/repair",
+    tag = "pstn",
+    operation_id = "pstn_repair_platform_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn repair_platform_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<PstnConnectionView>, ApiError> {
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    let repaired = crate::pstn_connection::repair(&state, &account, &c).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection repaired by request");
+    Ok(Json(connection_view(&account, repaired)))
+}
+
+/// DELETE /system/pstn/accounts/{id}/connection — remove both halves of the platform account's
+/// connection; refused while numbers are on it.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_remove_platform_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn remove_platform_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    crate::pstn_connection::remove(&state, &account, &c).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection removed by request");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /pstn/accounts/{id}/connection — one of the tenant's own accounts' connection, as last looked at.
+#[utoipa::path(
+    get,
+    path = "/api/v1/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_get_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn get_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+) -> Result<Json<PstnConnectionView>, ApiError> {
+    let _ = &identity;
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    Ok(Json(connection_view(&account, c)))
+}
+
+/// POST /pstn/accounts/{id}/connection — make one of the tenant's own accounts' connection: the
+/// provider's trunk to FCP's edge and FCP's trunk to the provider.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_make_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 201, description = "Made", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn make_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<PstnConnectionView>), ApiError> {
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let c = crate::pstn_connection::make(&state, &account).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection made by request");
+    Ok((StatusCode::CREATED, Json(connection_view(&account, c))))
+}
+
+/// POST /pstn/accounts/{id}/connection/repair — put both halves of one of the tenant's own accounts'
+/// connection back as they should be.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pstn/accounts/{id}/connection/repair",
+    tag = "pstn",
+    operation_id = "pstn_repair_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = PstnConnectionView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn repair_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+) -> Result<Json<PstnConnectionView>, ApiError> {
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    let repaired = crate::pstn_connection::repair(&state, &account, &c).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection repaired by request");
+    Ok(Json(connection_view(&account, repaired)))
+}
+
+/// DELETE /pstn/accounts/{id}/connection — remove both halves of one of the tenant's own accounts'
+/// connection; refused while numbers are on it.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/pstn/accounts/{id}/connection",
+    tag = "pstn",
+    operation_id = "pstn_remove_connection",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 204, description = "Removed"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn remove_connection(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let c = connection_of(&state, &account).await?;
+    crate::pstn_connection::remove(&state, &account, &c).await?;
+    tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection removed by request");
+    Ok(StatusCode::NO_CONTENT)
 }

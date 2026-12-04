@@ -139,9 +139,18 @@ impl App {
 
     /// The app with the cloud PSTN providers' APIs where `config` says:
     /// the stand-ins (`docs/CLOUD_PSTN_PROVIDERS.md`).
-    fn with_pstn(mut self, providers: fcp_core::PstnProvidersConfig) -> Self {
+    fn with_pstn(self, providers: fcp_core::PstnProvidersConfig) -> Self {
+        self.with_pstn_config(fcp_core::PstnConfig {
+            providers,
+            ..Default::default()
+        })
+    }
+
+    /// The app with all of `[pstn]` as `pstn` says: the providers, FCP's
+    /// edge and their ranges.
+    fn with_pstn_config(mut self, pstn: fcp_core::PstnConfig) -> Self {
         let api_config = ApiConfig {
-            pstn: fcp_core::PstnConfig { providers },
+            pstn,
             ..test_api_config()
         };
         self.router = create_router(self.state.clone(), &api_config);
