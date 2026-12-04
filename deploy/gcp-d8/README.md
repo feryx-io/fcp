@@ -18,6 +18,10 @@ registry token is needed. `setup.sh`:
 - makes every `change-me` secret in `.env` random, once, into
   `/opt/d8/secrets.env`, sets `HOST_IP` to the address and runs the
   `nightly` images (`FCP_IMAGE_TAG=<sha> bash up.sh …` for another);
+- puts `/opt/d8/settings.env` (`NAME=value` lines written by hand) into
+  `.env` as it is: settings that are not secrets and must outlive an
+  upgrade, such as the key manager and the recovery key
+  (`docs/KEY_MANAGEMENT_GUIDE.md`);
 - points the provisioning URL and the WebRTC join URL at the name;
 - adds `/opt/d8/push/push.toml` to the call manager's configuration when
   it exists, with `/opt/d8/push` mounted at `/var/lib/fcp/push`;

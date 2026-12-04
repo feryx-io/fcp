@@ -43,6 +43,9 @@ age-keygen -o fcp-recovery.key      # keep this file offline; it prints the publ
 FCP_RECOVERY_RECIPIENT=age1…        # in .env
 ```
 
+On D8, settings like this one go in `/opt/d8/settings.env` instead, which
+`setup.sh` puts into `.env` on every run: an upgrade unpacks a fresh `.env`.
+
 ## 1. Local
 
 This is what the compose stack does out of the box. The `certs` service
