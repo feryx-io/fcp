@@ -23,6 +23,7 @@ pub mod cluster;
 pub mod compose;
 pub mod cut;
 pub mod db;
+pub mod key_managers;
 pub mod media;
 pub mod oidc;
 pub mod pg_pair;

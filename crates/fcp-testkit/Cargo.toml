@@ -37,6 +37,8 @@ sha2 = { version = "0.10", features = ["oid"] }
 # The stand-in Yealink RPS checks requests signed HMAC-SHA256 over a body MD5.
 hmac = "0.12"
 md5 = "0.7"
+# The stand-in key managers encrypt for real, as fcp-crypto does.
+aes-gcm = "0.11"
 # HTTPS in the HTTP helpers and the phone over SIPS, with a CA of the test's.
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
@@ -67,3 +69,6 @@ forge-dtmf = { path = "../../external/forge-media/crates/forge-dtmf" }
 [dev-dependencies]
 # The stand-ins' own tests call them as FCP will.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# The AWS stand-ins are called through AWS's own SDK, over its wire format.
+aws-sdk-kms = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
+aws-sdk-secretsmanager = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
