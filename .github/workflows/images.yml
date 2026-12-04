@@ -96,7 +96,7 @@ jobs:
     # After the build, or alone against a tag already pushed.
     if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: read
@@ -289,6 +289,92 @@ jobs:
           COMPOSE_DIR=$PWD/site scripts/backup.sh "$RUNNER_TEMP/site-backup"
           cat "$RUNNER_TEMP/site-backup/manifest"
           grep -q 'link-data' "$RUNNER_TEMP/site-backup/manifest"
+      # docs/KEY_MANAGEMENT.md K3b: the stack again, its master key in Cloud
+      # KMS (the stand-in, on this runner's address as Cloud KMS and as the
+      # metadata server) with a recovery key. A call; a backup that holds no
+      # key; a restore that opens the ring through the key (--check-kek); a
+      # call. Then the key manager gone, the keys recovered under a new local
+      # key with the recovery identity, and a call on the old secrets.
+      - name: Under Cloud KMS
+        run: |
+          if [ -f site/cloud-ca.crt ]; then (cd site && docker compose down -v) || true; rm -f site/cloud-ca.crt; fi
+          docker compose down -v
+          ip=$(hostname -I | awk '{print $1}')
+          (cd ../.. && cargo build --quiet -p fcp-testkit --example stand_in_kms)
+          ../../target/debug/examples/stand_in_kms 0.0.0.0:18443 "$ip" \
+            "$RUNNER_TEMP/kms.env" "$RUNNER_TEMP/recovery.key" > "$RUNNER_TEMP/kms.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/kms.pid"
+          for _ in $(seq 1 30); do [ -s "$RUNNER_TEMP/kms.env" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/kms.env"
+          cp .env "$RUNNER_TEMP/local.env"
+          cat "$RUNNER_TEMP/kms.env" >> .env
+          docker compose config --quiet
+          docker compose up -d --no-build
+          scripts/wait-healthy.sh 300
+          docker run --rm -v docker-compose_fcp-certs:/certs:ro alpine:3.20 cat /certs/ca.crt > "$RUNNER_TEMP/ca.crt"
+          if docker run --rm -v docker-compose_fcp-certs:/certs:ro alpine:3.20 test -e /certs/master.key; then
+            echo "the certs service made a master key under KMS"; exit 1
+          fi
+          admin_token=$(grep '^FCP_ADMIN_AUTH_TOKEN=' .env | cut -d= -f2-)
+          curl -fsS -H "Authorization: Bearer $admin_token" http://127.0.0.1:8080/api/v1/system/encryption \
+            | jq -e '.provider == "gcp-kms" and (.kek_id | startswith("gcp-kms:")) and (.recovery_recipient | startswith("age1"))'
+      - name: A call under Cloud KMS
+        working-directory: .
+        env:
+          FCP_LIVE_STACK: fresh
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+        run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      - name: Back up, drop, restore under Cloud KMS
+        run: |
+          scripts/backup.sh "$RUNNER_TEMP/kms-backup"
+          cat "$RUNNER_TEMP/kms-backup/manifest"
+          grep -q '^kek_id = gcp-kms:' "$RUNNER_TEMP/kms-backup/manifest"
+          if tar -tzf "$RUNNER_TEMP/kms-backup/fcp-certs.tar.gz" | grep -q master.key; then
+            echo "the backup holds a master key"; exit 1
+          fi
+          docker compose down -v
+          scripts/restore.sh "$RUNNER_TEMP/kms-backup" --no-up
+          docker compose up -d --no-build
+          scripts/wait-healthy.sh 300
+      - name: A call through the stack restored under Cloud KMS
+        working-directory: .
+        env:
+          FCP_LIVE_STACK: restored
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+        run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      - name: The key manager gone, the keys recovered
+        run: |
+          kill "$(cat "$RUNNER_TEMP/kms.pid")"
+          docker compose stop
+          # A new local key: the shipped .env, the recovery recipient kept.
+          cp "$RUNNER_TEMP/local.env" .env
+          grep '^FCP_RECOVERY_RECIPIENT=' "$RUNNER_TEMP/kms.env" >> .env
+          docker compose up -d --no-build postgres
+          docker compose up --no-build certs
+          docker run --rm -v docker-compose_fcp-certs:/certs:ro alpine:3.20 test -e /certs/master.key
+          for _ in $(seq 1 60); do
+            docker compose exec -T postgres pg_isready -h 127.0.0.1 -U fcp -d fcp >/dev/null 2>&1 && break
+            sleep 1
+          done
+          # Without the key manager, nothing opens the ring …
+          if docker compose run --rm --no-deps -T fcp-admin /app/fcp-admin --check-kek; then
+            echo "the ring opened without its KEK"; exit 1
+          fi
+          # … until the recovery identity puts every key under the new one.
+          docker compose run --rm --no-deps -T -v "$RUNNER_TEMP/recovery.key:/recovery.key:ro" \
+            fcp-admin /app/fcp-admin --recover /recovery.key
+          docker compose run --rm --no-deps -T fcp-admin /app/fcp-admin --check-kek
+          docker compose up -d --no-build
+          scripts/wait-healthy.sh 300
+          admin_token=$(grep '^FCP_ADMIN_AUTH_TOKEN=' .env | cut -d= -f2-)
+          curl -fsS -H "Authorization: Bearer $admin_token" http://127.0.0.1:8080/api/v1/system/encryption \
+            | jq -e '.provider == "local" and (.kek_id | startswith("local:"))'
+      - name: A call on the recovered secrets
+        working-directory: .
+        env:
+          FCP_LIVE_STACK: restored
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+        run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
       - name: The stack's logs
         if: failure()
         run: |
@@ -305,6 +391,7 @@ jobs:
           path: |
             ${{ runner.temp }}/stack.log
             ${{ runner.temp }}/site.log
+            ${{ runner.temp }}/kms.log
           if-no-files-found: ignore
       - name: Down
         if: always()

@@ -197,6 +197,52 @@ until then. Both clouds' automatic key rotation keeps older key versions
 decryptable behind the same key name and needs none of this. Moving to
 another KMS key, or between local and KMS, does.
 
+**The recovery key** is a second way back to the secrets that does not
+depend on the KEK. Losing the KEK loses every secret:
+- a destroyed KMS key version (Cloud KMS keeps one 30 days by default, AWS
+  7 to 30 days);
+- a closed cloud account or a lost project;
+- a local `master.key` lost with no copy.
+
+To set one up:
+
+1. Make an age key pair off the box, and keep the file it writes offline,
+   as a downloaded master key would be kept:
+   ```bash
+   age-keygen -o fcp-recovery.key      # prints "Public key: age1…"
+   ```
+2. Give every service the public half: `FCP_RECOVERY_RECIPIENT=age1…`
+   (compose's `.env`), and restart.
+
+From then on:
+- Every data encryption key is also wrapped to that recipient, in
+  `data_encryption_keys.recovery_wrapped`, by the first node that loads
+  the ring with it set. That includes keys made before it was set, and
+  every key made after.
+- A new recipient wraps every key again.
+- The private half never touches the box.
+- `GET /api/v1/system/encryption` and the Backups page show the recipient.
+
+To recover, with the KEK gone:
+
+1. Point every service at a new KEK: a new local key, or another KMS key.
+   In compose, set `.env` back to `local` and start the `certs` service,
+   which makes a new `master.key`.
+2. Run the recovery once against the database, with the services stopped:
+   ```bash
+   docker compose up -d postgres
+   docker compose run --rm --no-deps -v $PWD/fcp-recovery.key:/recovery.key:ro \
+     fcp-admin /app/fcp-admin --recover /recovery.key
+   ```
+   - It unwraps each key with the identity and wraps it under the new KEK.
+   - It prints how many it recovered and the id of any it could not open.
+   - It exits 1 if any are left.
+   - The values sealed with the keys are untouched.
+3. Start the stack. Remove the identity file from the box.
+
+The recovery key works with a local master key too, as a second way back
+besides the downloaded key.
+
 **Backups**: the database alone is not enough to read secrets. Keep the master
 key (or KMS key access) in your recovery plan. Under KMS a restore needs the
 restoring host's account granted on the key, and checks it before anything

@@ -63,6 +63,10 @@ x-encryption: &encryption
   FCP_AWS_KMS_KEY_ID:
   FCP_PREVIOUS_AWS_KMS_KEY_ID:
   FCP_KEK_CHECK_SECS:
+  # The recovery key's public half (age1…), whose private half is kept off
+  # the box: every data encryption key is also wrapped to it, the way back
+  # if the KEK is lost (docs/ENCRYPTION.md, "The recovery key").
+  FCP_RECOVERY_RECIPIENT:
   # Credentials: on a GCE VM or an EC2 instance, its own account (nothing
   # to set). Elsewhere, a Google key file put in the certs volume and named
   # here as /var/lib/fcp/certs/<file>.json, or AWS's access key variables.

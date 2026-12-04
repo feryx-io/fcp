@@ -201,6 +201,21 @@ function SnapshotsDialog({ destination, onClose }: { destination: BackupDestinat
 }
 
 /** The master key, downloaded once wrapped in a passphrase (Q4). */
+/** Whether a recovery key is set (docs/ENCRYPTION.md, "The recovery key"). */
+function RecoveryKeyLine({ recipient }: { recipient?: string | null }) {
+  return recipient ? (
+    <div>
+      <span className="text-muted-foreground">Recovery key: </span>
+      <code className="break-all">{recipient}</code>
+    </div>
+  ) : (
+    <div className="text-muted-foreground">
+      No recovery key: set <code>FCP_RECOVERY_RECIPIENT</code> to have a way back to the secrets that does not depend
+      on this key.
+    </div>
+  )
+}
+
 function KeyCard() {
   const queryClient = useQueryClient()
   const status = useQuery({ queryKey: ['backups', 'key'], queryFn: backups.keyStatus })
@@ -237,10 +252,15 @@ function KeyCard() {
               : `The master key is in ${s.provider === 'gcp-kms' ? 'Cloud KMS' : 'AWS KMS'} and never leaves it. A restore opens the key ring through the same key, so the restoring system's account must be granted on it.`}
           </CardDescription>
         </CardHeader>
-        {s.kms_key && (
-          <CardContent className="text-sm">
-            <span className="text-muted-foreground">Key: </span>
-            <code className="break-all">{s.kms_key}</code>
+        {s.provider !== 'none' && (
+          <CardContent className="space-y-1 text-sm">
+            {s.kms_key && (
+              <div>
+                <span className="text-muted-foreground">Key: </span>
+                <code className="break-all">{s.kms_key}</code>
+              </div>
+            )}
+            <RecoveryKeyLine recipient={s.recovery_recipient} />
           </CardContent>
         )}
       </Card>
@@ -266,6 +286,7 @@ function KeyCard() {
           ? 'Not downloaded yet.'
           : `Downloaded ${formatDateTime(s.last_exported_at!)} by ${s.last_exported_by}.`}
         {' '}Key {s.kek_id}.
+        <RecoveryKeyLine recipient={s.recovery_recipient} />
       </CardContent>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

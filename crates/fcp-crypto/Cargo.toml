@@ -16,6 +16,9 @@ gcp-kms = ["dep:google-cloud-kms-v1", "dep:google-cloud-auth", "dep:bytes"]
 
 [dependencies]
 aes-gcm = "0.11"
+# The recovery key (docs/KEY_MANAGEMENT.md §3.3): every DEK also wrapped to
+# an age recipient whose private half is kept off the box.
+age = "0.11"
 anyhow.workspace = true
 async-trait = "0.1"
 base64 = "0.22"

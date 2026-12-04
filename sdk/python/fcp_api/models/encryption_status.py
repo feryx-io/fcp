@@ -31,6 +31,8 @@ class EncryptionStatus:
             sealed_columns (list[str]): `table.column` names that are sealed.
             kek_id (None | str | Unset): Identifier of the key-encryption key wrapping the DEKs.
             active_key_id (None | str | Unset): DEK used for new writes.
+            recovery_recipient (None | str | Unset): The recovery key's public half (`age1…`) every key is also wrapped
+                to, when one is set (`FCP_RECOVERY_RECIPIENT`).
      """
 
     enabled: bool
@@ -39,6 +41,7 @@ class EncryptionStatus:
     sealed_columns: list[str]
     kek_id: None | str | Unset = UNSET
     active_key_id: None | str | Unset = UNSET
+    recovery_recipient: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -70,6 +73,12 @@ class EncryptionStatus:
         else:
             active_key_id = self.active_key_id
 
+        recovery_recipient: None | str | Unset
+        if isinstance(self.recovery_recipient, Unset):
+            recovery_recipient = UNSET
+        else:
+            recovery_recipient = self.recovery_recipient
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -83,6 +92,8 @@ class EncryptionStatus:
             field_dict["kek_id"] = kek_id
         if active_key_id is not UNSET:
             field_dict["active_key_id"] = active_key_id
+        if recovery_recipient is not UNSET:
+            field_dict["recovery_recipient"] = recovery_recipient
 
         return field_dict
 
@@ -121,6 +132,16 @@ class EncryptionStatus:
         active_key_id = _parse_active_key_id(d.pop("active_key_id", UNSET))
 
 
+        def _parse_recovery_recipient(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        recovery_recipient = _parse_recovery_recipient(d.pop("recovery_recipient", UNSET))
+
+
         encryption_status = cls(
             enabled=enabled,
             provider=provider,
@@ -128,6 +149,7 @@ class EncryptionStatus:
             sealed_columns=sealed_columns,
             kek_id=kek_id,
             active_key_id=active_key_id,
+            recovery_recipient=recovery_recipient,
         )
 
 

@@ -27,10 +27,12 @@
 
 pub mod cipher;
 pub mod kek;
+pub mod recovery;
 pub mod settings;
 
 pub use cipher::{FieldCipher, Opened, SEALED_PREFIX};
 pub use kek::{Kek, LocalKek, MASTER_KEY_LEN};
+pub use recovery::{RecoveryIdentity, RecoveryRecipient};
 pub use settings::EncryptionSettings;
 
 #[cfg(feature = "aws-kms")]

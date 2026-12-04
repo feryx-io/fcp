@@ -160,6 +160,32 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if let Some(file) = &cli.recover {
+        let identity = std::fs::read_to_string(file)
+            .with_context(|| format!("reading the recovery identity {}", file.display()))?;
+        return match fcp_storage_postgres::PostgresStorage::recover_key_ring(
+            &config.storage.database_url,
+            &identity,
+        )
+        .await
+        {
+            Ok(report) => {
+                println!(
+                    "recovered {} keys; {} already under this KEK; unreadable: {:?}",
+                    report.rewrapped, report.already_current, report.unreadable
+                );
+                if report.unreadable.is_empty() {
+                    Ok(())
+                } else {
+                    std::process::exit(1)
+                }
+            }
+            Err(e) => {
+                eprintln!("the key ring could not be recovered: {e:#}");
+                std::process::exit(1);
+            }
+        };
+    }
     if cli.check_kek {
         return match fcp_storage_postgres::PostgresStorage::check_key_ring(
             &config.storage.database_url,

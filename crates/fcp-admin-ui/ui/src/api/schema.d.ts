@@ -11277,6 +11277,11 @@ export interface components {
             key_ids: string[];
             /** @description `table.column` names that are sealed. */
             sealed_columns: string[];
+            /**
+             * @description The recovery key's public half (`age1…`) every key is also wrapped
+             *     to, when one is set (`FCP_RECOVERY_RECIPIENT`).
+             */
+            recovery_recipient?: string | null;
         };
         EngineBudget: {
             /** Format: int32 */
@@ -11825,6 +11830,12 @@ export interface components {
              *     environment names it; a restore needs its account granted on it.
              */
             kms_key?: string | null;
+            /**
+             * @description The recovery key's public half (`age1…`) every key is also wrapped
+             *     to, when `FCP_RECOVERY_RECIPIENT` is set; its private half is kept
+             *     off the box and opens the keys without the KEK.
+             */
+            recovery_recipient?: string | null;
             /** @description When this KEK was last downloaded; until then the page asks for it. */
             last_exported_at?: string | null;
             last_exported_by?: string | null;

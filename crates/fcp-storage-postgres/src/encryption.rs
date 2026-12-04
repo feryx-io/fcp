@@ -7,7 +7,7 @@
 
 use anyhow::{bail, Context, Result};
 use fcp_core::encryption::{EncryptionStatus, ReencryptReport, RewrapReport};
-use fcp_crypto::{CryptoError, FieldCipher, Kek};
+use fcp_crypto::{CryptoError, FieldCipher, Kek, RecoveryRecipient};
 use sqlx::{Pool, Postgres, Row};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -167,6 +167,9 @@ pub(crate) struct EncryptionState {
     /// The KEK the deployment is moving from, while it moves: it unwraps
     /// the keys it wrapped until [`EncryptionState::rewrap`] moves them.
     previous: Option<Arc<dyn Kek>>,
+    /// The recovery key's public half (`FCP_RECOVERY_RECIPIENT`): every
+    /// key this process can unwrap is also wrapped to it.
+    recovery: Option<RecoveryRecipient>,
     provider: &'static str,
     cipher: RwLock<FieldCipher>,
 }
@@ -202,10 +205,13 @@ impl EncryptionState {
         provider: &'static str,
         wait: Duration,
     ) -> Result<Self> {
+        let recovery = RecoveryRecipient::from_env()?;
         let started = Instant::now();
         let mut delay = Duration::from_millis(500);
         let cipher = loop {
-            match load_or_create_ring(pool, kek.as_ref(), previous.as_deref()).await {
+            match load_or_create_ring(pool, kek.as_ref(), previous.as_deref(), recovery.as_ref())
+                .await
+            {
                 Ok(cipher) => break cipher,
                 Err(e) if kek_unavailable(&e) && started.elapsed() + delay < wait => {
                     warn!(
@@ -241,6 +247,7 @@ impl EncryptionState {
         Ok(Self {
             kek,
             previous,
+            recovery,
             provider,
             cipher: RwLock::new(cipher),
         })
@@ -272,9 +279,14 @@ impl EncryptionState {
 
     /// Re-read the key ring from the database.
     pub async fn refresh(&self, pool: &Pool<Postgres>) -> Result<()> {
-        let cipher = load_ring(pool, self.kek.as_ref(), self.previous.as_deref())
-            .await?
-            .context("data encryption key ring is empty")?;
+        let cipher = load_ring(
+            pool,
+            self.kek.as_ref(),
+            self.previous.as_deref(),
+            self.recovery.as_ref(),
+        )
+        .await?
+        .context("data encryption key ring is empty")?;
         *self.cipher.write().expect("cipher lock") = cipher;
         Ok(())
     }
@@ -296,6 +308,7 @@ impl EncryptionState {
             active_key_id: Some(cipher.active_key_id().to_string()),
             key_ids: cipher.key_ids(),
             sealed_columns: SEALED_COLUMNS.iter().map(|c| c.name()).collect(),
+            recovery_recipient: self.recovery.as_ref().map(|r| r.as_str().to_string()),
         }
     }
 
@@ -516,6 +529,63 @@ impl fcp_core::service_health::KekStatus for KekWatch {
     }
 }
 
+/// Wrap every key the ring holds under `kek`, unwrapping each with the
+/// recovery identity (`docs/KEY_MANAGEMENT.md` §3.3): the way back when the
+/// KEK that wrapped them is gone. Needs no ring loaded, as the old KEK
+/// cannot open it. A key already under `kek` is left; a key never wrapped
+/// to the recovery key, or wrapped to another recipient than the
+/// identity's, is reported unreadable and left as it was.
+pub async fn recover(
+    pool: &Pool<Postgres>,
+    kek: &dyn Kek,
+    identity: &fcp_crypto::RecoveryIdentity,
+) -> Result<RewrapReport> {
+    let rows = sqlx::query(
+        "SELECT id, kek_id, recovery_wrapped FROM data_encryption_keys ORDER BY created_at",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut report = RewrapReport::default();
+    for row in rows {
+        let id: String = row.get("id");
+        let kek_id: String = row.get("kek_id");
+        if kek_id == kek.id() {
+            report.already_current += 1;
+            continue;
+        }
+        let Some(sealed) = row.get::<Option<Vec<u8>>, _>("recovery_wrapped") else {
+            warn!(key_id = %id, "A data encryption key never wrapped to the recovery key");
+            report.unreadable.push(id);
+            continue;
+        };
+        let dek = match identity.unwrap(&sealed) {
+            Ok(dek) => dek,
+            Err(e) => {
+                warn!(key_id = %id, error = %e, "The recovery identity does not open a data encryption key");
+                report.unreadable.push(id);
+                continue;
+            }
+        };
+        let rewrapped = kek
+            .wrap_dek(&dek)
+            .await
+            .with_context(|| format!("wrapping data encryption key {id}"))?;
+        sqlx::query(
+            "UPDATE data_encryption_keys SET wrapped_key = $1, kek_id = $2
+              WHERE id = $3 AND kek_id = $4",
+        )
+        .bind(&rewrapped)
+        .bind(kek.id())
+        .bind(&id)
+        .bind(&kek_id)
+        .execute(pool)
+        .await?;
+        info!(key_id = %id, from = %kek_id, to = kek.id(), "Data encryption key recovered");
+        report.rewrapped += 1;
+    }
+    Ok(report)
+}
+
 /// Whether an error is the key manager not answering, anywhere in its chain.
 fn kek_unavailable(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
@@ -531,12 +601,13 @@ async fn load_or_create_ring(
     pool: &Pool<Postgres>,
     kek: &dyn Kek,
     previous: Option<&dyn Kek>,
+    recovery: Option<&RecoveryRecipient>,
 ) -> Result<FieldCipher> {
-    match load_ring(pool, kek, previous).await? {
+    match load_ring(pool, kek, previous, recovery).await? {
         Some(cipher) => Ok(cipher),
         None => {
             create_first_dek(pool, kek).await?;
-            load_ring(pool, kek, previous)
+            load_ring(pool, kek, previous, recovery)
                 .await?
                 .context("data encryption key ring empty after creating the first key")
         }
@@ -545,13 +616,16 @@ async fn load_or_create_ring(
 
 /// Read every DEK, unwrap with `kek` (or, for a key it wrapped, with
 /// `previous`), and build the cipher. `None` when the table is empty.
+/// With a recovery recipient, a key not yet wrapped to it is wrapped now.
 async fn load_ring(
     pool: &Pool<Postgres>,
     kek: &dyn Kek,
     previous: Option<&dyn Kek>,
+    recovery: Option<&RecoveryRecipient>,
 ) -> Result<Option<FieldCipher>> {
     let rows = sqlx::query(
-        "SELECT id, kek_id, wrapped_key, active FROM data_encryption_keys ORDER BY created_at",
+        "SELECT id, kek_id, wrapped_key, active, recovery_recipient
+           FROM data_encryption_keys ORDER BY created_at",
     )
     .fetch_all(pool)
     .await?;
@@ -592,6 +666,26 @@ async fn load_ring(
             .unwrap_dek(&wrapped)
             .await
             .with_context(|| format!("unwrapping data encryption key {id}"))?;
+        if let Some(recovery) = recovery {
+            let wrapped_to: Option<String> = row.get("recovery_recipient");
+            if wrapped_to.as_deref() != Some(recovery.as_str()) {
+                let sealed = recovery.wrap(&dek)?;
+                sqlx::query(
+                    "UPDATE data_encryption_keys
+                        SET recovery_wrapped = $1, recovery_recipient = $2
+                      WHERE id = $3",
+                )
+                .bind(&sealed)
+                .bind(recovery.as_str())
+                .bind(&id)
+                .execute(pool)
+                .await
+                .with_context(|| {
+                    format!("wrapping data encryption key {id} to the recovery key")
+                })?;
+                info!(key_id = %id, recipient = recovery.as_str(), "Data encryption key wrapped to the recovery key");
+            }
+        }
         keys.push((id.clone(), dek));
         if is_active {
             active = Some(id);
