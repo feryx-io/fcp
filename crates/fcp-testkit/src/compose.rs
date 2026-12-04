@@ -71,8 +71,20 @@ fn binary_for(dockerfile: &str) -> Option<(&'static str, &'static str)> {
 fn interpolate(s: &str, vars: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     let mut rest = s;
-    while let Some(i) = rest.find("${") {
+    while let Some(i) = rest.find('$') {
         out.push_str(&rest[..i]);
+        // `$$` is a literal `$`, as compose reads it: FCP expands what
+        // follows (`$${FCP_DATABASE_PASSWORD}`) itself at startup.
+        if rest[i + 1..].starts_with('$') {
+            out.push('$');
+            rest = &rest[i + 2..];
+            continue;
+        }
+        if !rest[i + 1..].starts_with('{') {
+            out.push('$');
+            rest = &rest[i + 1..];
+            continue;
+        }
         let after = &rest[i + 2..];
         let Some(j) = after.find('}') else {
             out.push_str(&rest[i..]);
@@ -423,7 +435,12 @@ mod tests {
             .env
             .iter()
             .any(|(k, v)| k == "FCP_CALL_MANAGER_DATABASE_URL"
-                && v.contains(&stack.dotenv("POSTGRES_PASSWORD"))));
+                && v.contains(":${FCP_DATABASE_PASSWORD}@")));
+        let password = stack.dotenv("POSTGRES_PASSWORD");
+        assert!(cm
+            .env
+            .iter()
+            .any(|(k, v)| k == "FCP_DATABASE_PASSWORD" && *v == password));
     }
 
     /// The blocks merged into services (`<<: [*otlp, *encryption]`) reach
@@ -433,14 +450,23 @@ mod tests {
     fn merged_blocks_reach_every_service_that_takes_them() {
         for stack in [ComposeStack::load(), ComposeStack::load_site()] {
             let admin = stack.service("fcp-admin");
-            let get = |k: &str| admin.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let get = |k: &str| {
+                admin
+                    .env
+                    .iter()
+                    .find(|(n, _)| n == k)
+                    .map(|(_, v)| v.clone())
+            };
             assert_eq!(get("FCP_ENCRYPTION_PROVIDER").as_deref(), Some("local"));
             assert_eq!(
                 get("FCP_MASTER_KEY_FILE").as_deref(),
                 Some("/var/lib/fcp/certs/master.key")
             );
             assert_eq!(get("FCP_GCP_KMS_KEY"), None, "unset in .env, not passed");
-            assert!(admin.env.iter().all(|(k, v)| k != "<<" && v != "null" && v != "~"));
+            assert!(admin
+                .env
+                .iter()
+                .all(|(k, v)| k != "<<" && v != "null" && v != "~"));
         }
     }
 

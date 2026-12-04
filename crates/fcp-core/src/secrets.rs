@@ -163,8 +163,8 @@ pub fn resolve_value(label: &str, value: &str) -> anyhow::Result<String> {
 }
 
 /// Every environment variable whose value is a reference, other than a
-/// `*_FILE` one, replaced by the secret it names, fetched together. Returns
-/// the names resolved. To be called before any other thread reads the
+/// `*_FILE` one, replaced by the secret it names, fetched together; then
+/// every `FCP_*` variable's `${NAME}` expanded. Returns the names resolved. To be called before any other thread reads the
 /// environment: at the top of `main`, before the runtime starts.
 pub fn resolve_environment() -> anyhow::Result<Vec<String>> {
     let mut wanted = Vec::new();
@@ -186,7 +186,35 @@ pub fn resolve_environment() -> anyhow::Result<Vec<String>> {
         std::env::set_var(&name, value);
         names.push(name);
     }
+    expand_fcp_variables()?;
     Ok(names)
+}
+
+/// Every `FCP_*` variable's `${NAME}` replaced by the variable it names, now
+/// that references are read, so one secret can be part of a longer value:
+/// compose passes `postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp`
+/// with `FCP_DATABASE_PASSWORD` a reference. `$${…}` is a literal `${…}`; a
+/// name that is not set refuses startup, naming both variables. Other
+/// variables are left as they are.
+fn expand_fcp_variables() -> anyhow::Result<()> {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let mut expanded = Vec::new();
+    for (name, value) in std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+    {
+        if !name.starts_with("FCP_") || !value.contains('$') {
+            continue;
+        }
+        let out = crate::config::resolve_references(&value, &name, &lookup)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        if out != value {
+            expanded.push((name, out));
+        }
+    }
+    for (name, value) in expanded {
+        std::env::set_var(name, value);
+    }
+    Ok(())
 }
 
 /// A file FCP reads itself (a master key, an APNs key, a service account):

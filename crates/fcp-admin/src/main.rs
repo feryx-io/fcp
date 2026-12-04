@@ -109,6 +109,12 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
+    if !cli.secret_to_file.is_empty() {
+        for spec in &cli.secret_to_file {
+            write_secret_file(spec)?;
+        }
+        return Ok(());
+    }
 
     // Load configuration
     let mut config =
@@ -1466,6 +1472,35 @@ async fn shutdown_signal() {
         _ = ctrl_c => info!("Received Ctrl+C"),
         _ = terminate => info!("Received SIGTERM"),
     }
+}
+
+/// `--secret-to-file NAME=PATH`: the variable's value (a reference already
+/// read in its place at startup) written to `PATH`, readable by all, since
+/// the reader is another container's user (`postgres`, uid 70). Compose
+/// mounts the file's directory as tmpfs, shared with that container alone.
+fn write_secret_file(spec: &str) -> Result<()> {
+    let (name, path) = spec
+        .split_once('=')
+        .with_context(|| format!("--secret-to-file takes NAME=PATH, not {spec:?}"))?;
+    let value = std::env::var(name).with_context(|| format!("{name} is not set"))?;
+    if value.is_empty() {
+        anyhow::bail!("{name} is empty");
+    }
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    // Made read-only below, so a second run replaces it rather than
+    // writing into it.
+    let _ = std::fs::remove_file(path);
+    std::fs::write(path, value.as_bytes()).with_context(|| format!("writing {path}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444))
+            .with_context(|| format!("setting {path}'s mode"))?;
+    }
+    println!("wrote {name} to {path}");
+    Ok(())
 }
 
 #[cfg(test)]

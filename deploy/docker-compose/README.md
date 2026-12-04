@@ -60,6 +60,7 @@ bridge services reach them through `host.docker.internal`.
 | `postgres` (user `fcp`, database `fcp`) | bridge | 5432 |
 | `redis` | bridge | 6379 |
 | `certs` — runs once: the CA, every certificate and the master key into `fcp-certs` | — | — |
+| `secrets` — writes Postgres's password and Prometheus's scrape tokens onto tmpfs volumes for them (each may be a secret manager reference in `.env`) and stays up holding them | — | — |
 | `fcp-admin` — the API and the admin UI at `/admin/` | bridge | 8080 |
 | `fcp-api-gateway` — the public face of the admin | bridge | 8000 |
 | `fcp-events-server` | bridge | 8081 |
@@ -177,6 +178,12 @@ curl -s -X POST -H "Authorization: Bearer $FCP_ADMIN_AUTH_TOKEN" http://localhos
 
 Rotation is `POST …/encryption/rotate` and then, once every service has
 restarted or refreshed, `reencrypt` again (`docs/ENCRYPTION.md`).
+
+The master key may instead be in Cloud KMS or AWS KMS, and `.env`'s secrets
+(Postgres's password, every token) may be references to Google Secret
+Manager or AWS Secrets Manager, so the box holds nothing secret:
+`docs/KEY_MANAGEMENT_GUIDE.md` takes each choice in turn, and
+`scripts/secrets-to-manager.sh` moves the secrets.
 
 **The key can be in Cloud KMS or AWS KMS** instead of `master.key`. Set
 `FCP_ENCRYPTION_PROVIDER` (`gcp-kms` or `aws-kms`) and the key in `.env`;

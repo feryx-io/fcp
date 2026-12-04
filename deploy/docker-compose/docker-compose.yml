@@ -46,6 +46,15 @@ x-otlp: &otlp
   OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
   FCP_LOG_OTLP_LEVEL: ${FCP_LOG_OTLP_LEVEL:-info}
 
+# What every service that opens the database takes: Postgres's password,
+# which its database URL reads back as `$${FCP_DATABASE_PASSWORD}` (FCP
+# expands `${NAME}` in its own variables at startup). It may be a secret
+# manager reference (`gcp-sm://…`, `aws-sm://…`, docs/KEY_MANAGEMENT.md
+# §3.4): each service reads it before it starts, and the `secrets` service
+# writes it for `postgres`.
+x-database: &database
+  FCP_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+
 # Encryption at rest (docs/ENCRYPTION.md, docs/KEY_MANAGEMENT.md), the same
 # for every service that opens the database. `local` (the default) seals
 # under master.key in the certs volume; `gcp-kms` or `aws-kms` under a key
@@ -55,10 +64,14 @@ x-otlp: &otlp
 # (/var/lib/fcp/certs/master.key) or a previous KMS key names the old one.
 x-encryption: &encryption
   FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
-  FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
+  # The local key: the certs volume's, or a secret manager reference
+  # (gcp-sm://…, aws-sm://…) holding it, which the certs service then
+  # leaves unmade (docs/KEY_MANAGEMENT_GUIDE.md, "Local + secret manager").
+  FCP_MASTER_KEY_FILE: ${FCP_MASTER_KEY_FILE:-/var/lib/fcp/certs/master.key}
   FCP_PREVIOUS_MASTER_KEY_FILE:
   FCP_GCP_KMS_KEY:
   FCP_GCP_KMS_ENDPOINT:
+  FCP_GCP_SECRET_MANAGER_ENDPOINT:
   FCP_PREVIOUS_GCP_KMS_KEY:
   FCP_AWS_KMS_KEY_ID:
   FCP_PREVIOUS_AWS_KMS_KEY_ID:
@@ -79,17 +92,60 @@ x-encryption: &encryption
   AWS_ENDPOINT_URL_KMS:
 
 services:
+  # Postgres's password for the postgres container, read from .env's
+  # POSTGRES_PASSWORD (a reference read from its secret manager) onto a
+  # tmpfs volume only postgres mounts, and the tokens Prometheus scrapes
+  # with onto another only Prometheus mounts. The postgres image reads the file
+  # on every start and a tmpfs volume empties when nothing mounts it, so
+  # this stays up holding it, and writes it again after a reboot.
+  secrets:
+    image: ghcr.io/feryx-io/fcp-admin:${FCP_IMAGE_TAG:-local}
+    container_name: fcp-secrets
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        /app/fcp-admin --secret-to-file POSTGRES_PASSWORD=/run/fcp-secrets/postgres-password
+        --secret-to-file FCP_ADMIN_AUTH_TOKEN=/run/fcp-scrape/admin
+        --secret-to-file FCP_CALL_MANAGER_API_TOKEN=/run/fcp-scrape/call-manager
+        --secret-to-file FCP_CONFERENCE_AUTH_TOKEN=/run/fcp-scrape/conference
+        --secret-to-file FCP_WEBRTC_GW_AUTH_TOKENS=/run/fcp-scrape/webrtc-gw
+        && exec sleep infinity
+    init: true
+    environment:
+      <<: *encryption
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
+      FCP_CALL_MANAGER_API_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
+      FCP_CONFERENCE_AUTH_TOKEN: ${FCP_CONFERENCE_AUTH_TOKEN}
+      FCP_WEBRTC_GW_AUTH_TOKENS: ${FCP_WEBRTC_GW_AUTH_TOKENS}
+    volumes:
+      - fcp-secrets:/run/fcp-secrets
+      - fcp-scrape:/run/fcp-scrape
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/fcp-scrape/webrtc-gw"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     container_name: fcp-postgres
     environment:
       POSTGRES_USER: fcp
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Written by the `secrets` service, so .env may name it in a secret
+      # manager: the postgres image cannot read a reference.
+      POSTGRES_PASSWORD_FILE: /run/fcp-secrets/postgres-password
       POSTGRES_DB: fcp
     ports:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - fcp-secrets:/run/fcp-secrets:ro
+    depends_on:
+      secrets:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fcp -d fcp"]
       interval: 5s
@@ -126,6 +182,7 @@ services:
     entrypoint: ["/bin/sh", "/make-certs.sh"]
     environment:
       FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
+      FCP_MASTER_KEY_FILE: ${FCP_MASTER_KEY_FILE:-}
       HOST_IP: ${HOST_IP}
     volumes:
       - ./scripts/make-certs.sh:/make-certs.sh:ro
@@ -155,11 +212,11 @@ services:
       # server and the call manager.
       - voicemail-data:/var/lib/fcp/voicemail
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_ADMIN_LOG_FORMAT: pretty
       HOST_IP: ${HOST_IP}
-      FCP_ADMIN_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_ADMIN_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
       FCP_ADMIN_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_ADMIN_BACKUP_TOKEN: ${FCP_BACKUP_API_TOKEN}
@@ -196,7 +253,7 @@ services:
     volumes:
       - ./configs/fcp-api-gateway.toml:/app/fcp-api-gateway.toml:ro
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_GATEWAY_LOG_FORMAT: pretty
     depends_on:
@@ -225,12 +282,12 @@ services:
       - ./configs/fcp-events-server.toml:/app/fcp-events-server.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_EVENTS_LOG_FORMAT: pretty
       FCP_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       # Tenants' webhooks are read from Postgres, their secrets sealed at rest.
-      FCP_EVENTS_WEBHOOK_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_EVENTS_WEBHOOK_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       # Emergency notification calls are placed by the call manager.
       FCP_EVENTS_NOTIFY_CALL_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
       # Voicemail emails link to the admin at this address.
@@ -270,12 +327,12 @@ services:
       # The voicemail server's messages, which *98 here plays and deletes.
       - voicemail-data:/var/lib/fcp/voicemail
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_CALL_MANAGER_LOG_FORMAT: pretty
       FCP_CALL_MANAGER_PUBLIC_IP: ${HOST_IP}
       HOST_IP: ${HOST_IP}
-      FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_CALL_MANAGER_API_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
       FCP_CALL_MANAGER_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_CALL_MANAGER_TTS_REMOTE_TOKEN: ${FCP_TTS_AUTH_TOKENS}
@@ -312,11 +369,11 @@ services:
       - prompts:/app/data/prompts:ro
       - ./configs/announcements:/var/fcp/conference/announcements:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_CONFERENCE_LOG_FORMAT: pretty
       FCP_CONFERENCE_PUBLIC_IP: ${HOST_IP}
-      FCP_CONFERENCE_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_CONFERENCE_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_CONFERENCE_AUTH_TOKEN: ${FCP_CONFERENCE_AUTH_TOKEN}
       FCP_CONFERENCE_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_CONFERENCE_JOIN_SECRET: ${FCP_CONFERENCE_JOIN_SECRET}
@@ -350,7 +407,7 @@ services:
       - ./configs/fcp-webrtc-gw.toml:/app/fcp-webrtc-gw.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_WEBRTC_GW_LOG_FORMAT: pretty
       FCP_WEBRTC_GW_PUBLIC_IP: ${HOST_IP}
@@ -383,7 +440,7 @@ services:
       - media-recordings:/var/lib/fcp/media/recordings
       - media-prompts:/var/lib/fcp/media/prompts
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_MEDIA_LOG_FORMAT: pretty
       FCP_MEDIA_PUBLIC_IP: ${HOST_IP}
@@ -412,11 +469,11 @@ services:
       - ./configs/fcp-jobs.toml:/app/fcp-jobs.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_JOBS_LOG_FORMAT: pretty
       FCP_JOBS_WORKERS: 4
-      FCP_JOBS_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_JOBS_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -454,9 +511,9 @@ services:
       - media-prompts:/data/media-prompts:ro
       - prompts:/data/prompts:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
-      FCP_BACKUP_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_BACKUP_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_BACKUP_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_BACKUP_API_TOKEN: ${FCP_BACKUP_API_TOKEN}
     depends_on:
@@ -485,11 +542,11 @@ services:
       - fcp-certs:/var/lib/fcp/certs:ro
       - prompts:/app/data/prompts:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_IVR_LOG_FORMAT: pretty
       FCP_IVR_PUBLIC_IP: ${HOST_IP}
-      FCP_IVR_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_IVR_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_IVR_API_TOKEN: ${FCP_IVR_API_TOKEN}
       FCP_IVR_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_IVR_TTS_REMOTE_TOKEN: ${FCP_TTS_AUTH_TOKENS}
@@ -522,11 +579,11 @@ services:
       - voicemail-data:/var/lib/fcp/voicemail
       - prompts:/app/data/prompts:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_VOICEMAIL_LOG_FORMAT: pretty
       FCP_VOICEMAIL_PUBLIC_IP: ${HOST_IP}
-      FCP_VOICEMAIL_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_VOICEMAIL_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_VOICEMAIL_API_TOKEN: ${FCP_VOICEMAIL_API_TOKEN}
       FCP_VOICEMAIL_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
     depends_on:
@@ -556,9 +613,9 @@ services:
       - ./configs/fcp-presence-server.toml:/app/fcp-presence-server.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
-      FCP_PRESENCE_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_PRESENCE_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_PRESENCE_API_TOKEN: ${FCP_PRESENCE_API_TOKEN}
     depends_on:
       certs:
@@ -587,13 +644,13 @@ services:
       - ./configs/fcp-sbc.toml:/app/fcp-sbc.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_SBC_LOG_FORMAT: pretty
       FCP_SBC_BIND: 0.0.0.0:5078
       FCP_SBC_HEALTH_BIND: 0.0.0.0:8094
       FCP_SBC_HEALTH_API_TOKEN: ${FCP_SBC_HEALTH_API_TOKEN}
-      FCP_SBC_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_SBC_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
     depends_on:
       certs:
         condition: service_completed_successfully
@@ -628,12 +685,12 @@ services:
       # The master key, to open tenants' own vendor keys.
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_TTS_LOG_FORMAT: pretty
       FCP_TTS_AUTH_TOKENS: ${FCP_TTS_AUTH_TOKENS}
       # Tenants' speech settings (docs/TENANT_SPEECH.md).
-      FCP_TTS_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_TTS_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       # Tenants' own accounts are sealed with the deployment's key (S3).
     depends_on:
       certs:
@@ -701,10 +758,10 @@ services:
       - ./configs/fcp-registrar.toml:/app/fcp-registrar.toml:ro
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_REGISTRAR_LOG_FORMAT: pretty
-      FCP_REGISTRAR_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_REGISTRAR_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_REGISTRAR_API_TOKEN: ${FCP_REGISTRAR_API_TOKEN}
     depends_on:
       certs:
@@ -732,6 +789,11 @@ services:
         target: /etc/prometheus/prometheus.yml
     volumes:
       - prometheus-data:/prometheus
+      # The scrape tokens, written by the `secrets` service.
+      - fcp-scrape:/run/fcp-scrape:ro
+    depends_on:
+      secrets:
+        condition: service_healthy
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -821,7 +883,7 @@ configs:
           metrics_path: /metrics
           authorization:
             type: Bearer
-            credentials: ${FCP_ADMIN_AUTH_TOKEN}
+            credentials_file: /run/fcp-scrape/admin
           static_configs:
             - targets: ['fcp-admin:8080']
               labels: { service: admin }
@@ -839,7 +901,7 @@ configs:
           metrics_path: /metrics
           authorization:
             type: Bearer
-            credentials: ${FCP_CALL_MANAGER_API_TOKEN}
+            credentials_file: /run/fcp-scrape/call-manager
           static_configs:
             - targets: ['host.docker.internal:8084']
               labels: { service: call-manager }
@@ -847,7 +909,7 @@ configs:
           metrics_path: /metrics
           authorization:
             type: Bearer
-            credentials: ${FCP_CONFERENCE_AUTH_TOKEN}
+            credentials_file: /run/fcp-scrape/conference
           static_configs:
             - targets: ['host.docker.internal:8090']
               labels: { service: conference }
@@ -855,7 +917,7 @@ configs:
           metrics_path: /metrics/prometheus
           authorization:
             type: Bearer
-            credentials: ${FCP_WEBRTC_GW_AUTH_TOKENS}
+            credentials_file: /run/fcp-scrape/webrtc-gw
           static_configs:
             - targets: ['host.docker.internal:8095']
               labels: { service: webrtc-gw }
@@ -864,6 +926,18 @@ configs:
             - targets: ['prometheus:9090']
 
 volumes:
+  # Postgres's password, in memory only.
+  fcp-secrets:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m
+  # Prometheus's scrape tokens, in memory only.
+  fcp-scrape:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m
   postgres-data:
   fcp-certs:
   voicemail-data:

@@ -103,10 +103,20 @@ KMS=0
 case "$KEK_ID" in
     "") say "the key ring was empty when the backup was taken (encryption had not run); the key restores unchecked" ;;
     local:*)
-        KEY_FINGERPRINT="$(key_fingerprint)"
-        [ "$KEY_FINGERPRINT" = "$KEK_ID" ] \
-            || fail "the master key in fcp-certs.tar.gz is $KEY_FINGERPRINT but the manifest's key ring names $KEK_ID; this key cannot open this dump's secrets, and no service would start with it"
-        say "the master key is the one the key ring names ($KEK_ID)"
+        case "${FCP_MASTER_KEY_FILE:-}" in
+            gcp-sm://*|aws-sm://*)
+                # The key is in a secret manager, not the backup: checked as
+                # a KMS key is, by the admin once the database is back.
+                KMS=1
+                say "the master key is $FCP_MASTER_KEY_FILE; this host's access to it is checked once the database is restored"
+                ;;
+            *)
+                KEY_FINGERPRINT="$(key_fingerprint)"
+                [ "$KEY_FINGERPRINT" = "$KEK_ID" ] \
+                    || fail "the master key in fcp-certs.tar.gz is $KEY_FINGERPRINT but the manifest's key ring names $KEK_ID; this key cannot open this dump's secrets, and no service would start with it"
+                say "the master key is the one the key ring names ($KEK_ID)"
+                ;;
+        esac
         ;;
     gcp-kms:*|aws-kms:*)
         KMS=1

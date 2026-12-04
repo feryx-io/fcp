@@ -36,6 +36,15 @@ x-otlp: &otlp
   OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
   FCP_LOG_OTLP_LEVEL: ${FCP_LOG_OTLP_LEVEL:-info}
 
+# What every service that opens the database takes: Postgres's password,
+# which its database URL reads back as `$${FCP_DATABASE_PASSWORD}` (FCP
+# expands `${NAME}` in its own variables at startup). It may be a secret
+# manager reference (`gcp-sm://…`, `aws-sm://…`, docs/KEY_MANAGEMENT.md
+# §3.4): each service reads it before it starts, and the `secrets` service
+# writes it for `postgres`.
+x-database: &database
+  FCP_DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+
 # Encryption at rest (docs/ENCRYPTION.md, docs/KEY_MANAGEMENT.md), the same
 # for every service that opens the database. `local` (the default) seals
 # under master.key in the certs volume; `gcp-kms` or `aws-kms` under a key
@@ -45,10 +54,14 @@ x-otlp: &otlp
 # (/var/lib/fcp/certs/master.key) or a previous KMS key names the old one.
 x-encryption: &encryption
   FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
-  FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
+  # The local key: the certs volume's, or a secret manager reference
+  # (gcp-sm://…, aws-sm://…) holding it, which the certs service then
+  # leaves unmade (docs/KEY_MANAGEMENT_GUIDE.md, "Local + secret manager").
+  FCP_MASTER_KEY_FILE: ${FCP_MASTER_KEY_FILE:-/var/lib/fcp/certs/master.key}
   FCP_PREVIOUS_MASTER_KEY_FILE:
   FCP_GCP_KMS_KEY:
   FCP_GCP_KMS_ENDPOINT:
+  FCP_GCP_SECRET_MANAGER_ENDPOINT:
   FCP_PREVIOUS_GCP_KMS_KEY:
   FCP_AWS_KMS_KEY_ID:
   FCP_PREVIOUS_AWS_KMS_KEY_ID:
@@ -69,17 +82,48 @@ x-encryption: &encryption
   AWS_ENDPOINT_URL_KMS:
 
 services:
+  # Postgres's password for the postgres container, read from .env's
+  # POSTGRES_PASSWORD (a reference read from its secret manager) onto a
+  # tmpfs volume only postgres mounts. The postgres image reads the file
+  # on every start and a tmpfs volume empties when nothing mounts it, so
+  # this stays up holding it, and writes it again after a reboot.
+  secrets:
+    image: ghcr.io/feryx-io/fcp-admin:${FCP_IMAGE_TAG:-local}
+    container_name: site-secrets
+    command:
+      - /bin/sh
+      - -c
+      - /app/fcp-admin --secret-to-file POSTGRES_PASSWORD=/run/fcp-secrets/postgres-password && exec sleep infinity
+    init: true
+    environment:
+      <<: *encryption
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - fcp-secrets:/run/fcp-secrets
+    healthcheck:
+      test: ["CMD", "test", "-s", "/run/fcp-secrets/postgres-password"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     container_name: site-postgres
     environment:
       POSTGRES_USER: fcp
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Written by the `secrets` service, so .env may name it in a secret
+      # manager: the postgres image cannot read a reference.
+      POSTGRES_PASSWORD_FILE: /run/fcp-secrets/postgres-password
       POSTGRES_DB: fcp
     ports:
       - "15432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - fcp-secrets:/run/fcp-secrets:ro
+    depends_on:
+      secrets:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fcp -d fcp"]
       interval: 5s
@@ -114,6 +158,7 @@ services:
     entrypoint: ["/bin/sh", "/make-certs.sh"]
     environment:
       FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
+      FCP_MASTER_KEY_FILE: ${FCP_MASTER_KEY_FILE:-}
       HOST_IP: ${HOST_IP}
       CERT_SERVICES: fcp-call-manager
     volumes:
@@ -142,11 +187,11 @@ services:
       # phones (docs/PROVISIONING.md §11).
       - site-firmware:/var/lib/fcp/firmware:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_ADMIN_LOG_FORMAT: pretty
       FCP_CLOUD_ADMIN_URL: ${FCP_CLOUD_ADMIN_URL}
-      FCP_ADMIN_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_ADMIN_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
       FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
       FCP_ADMIN_BACKUP_TOKEN: ${FCP_BACKUP_API_TOKEN}
@@ -183,11 +228,11 @@ services:
       - call-manager-data:/app/data
       - prompts:/app/data/prompts
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_CALL_MANAGER_LOG_FORMAT: pretty
       FCP_CALL_MANAGER_PUBLIC_IP: ${HOST_IP}
-      FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:15432/fcp
+      FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:15432/fcp
       FCP_CALL_MANAGER_API_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
     depends_on:
       certs:
@@ -230,13 +275,13 @@ services:
       - call-manager-data:/var/lib/fcp/call-manager:ro
       - site-firmware:/var/lib/fcp/firmware
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_LINK_LOG_FORMAT: pretty
       FCP_LINK_CLOUD_URL: ${FCP_LINK_CLOUD_URL}
       FCP_LINK_LINK_URL: ${FCP_LINK_LINK_URL}
       FCP_LINK_ENROLLMENT_TOKEN: ${FCP_LINK_ENROLLMENT_TOKEN}
-      FCP_LINK_SITE_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_LINK_SITE_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -274,9 +319,9 @@ services:
       - link-data:/data/link:ro
       - prompts:/data/prompts:ro
     environment:
-      <<: [*otlp, *encryption]
+      <<: [*otlp, *encryption, *database]
       RUST_LOG: info
-      FCP_BACKUP_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
+      FCP_BACKUP_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_BACKUP_API_TOKEN: ${FCP_BACKUP_API_TOKEN}
     depends_on:
       certs:
@@ -292,6 +337,12 @@ services:
     restart: unless-stopped
 
 volumes:
+  # Postgres's password, in memory only.
+  fcp-secrets:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m
   backup-data:
   site-firmware:
   postgres-data:
