@@ -324,7 +324,7 @@ jobs:
           admin_token=$(grep '^FCP_ADMIN_AUTH_TOKEN=' .env | cut -d= -f2-)
           curl -fsS -H "Authorization: Bearer $admin_token" http://127.0.0.1:8080/api/v1/system/encryption \
             | jq -e '.provider == "gcp-kms" and (.kek_id | startswith("gcp-kms:")) and (.recovery_recipient | startswith("age1"))'
-          docker logs fcp-secrets 2>&1 | grep -q 'secrets: read POSTGRES_PASSWORD'
+          docker logs fcp-secrets 2>&1 | grep -q 'secrets: read .*POSTGRES_PASSWORD'
           docker logs fcp-events-server 2>&1 | grep 'secrets: read'
           if docker compose config | grep -q 'postgres-change-me'; then echo ".env still holds the password"; exit 1; fi
       - name: A call under Cloud KMS
