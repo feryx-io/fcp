@@ -111,7 +111,10 @@ impl ComposeStack {
         let root = repo_root();
         let dir = root.join(rel);
         let text = std::fs::read_to_string(dir.join("docker-compose.yml")).expect("compose file");
-        let doc: serde_yaml::Value = serde_yaml::from_str(&text).expect("compose yaml");
+        let mut doc: serde_yaml::Value = serde_yaml::from_str(&text).expect("compose yaml");
+        // `<<: [*otlp, *encryption]`: serde_yaml leaves merge keys as they
+        // are written; compose applies them.
+        doc.apply_merge().expect("compose merge keys");
         let dotenv = crate::smoke::compose_env_at(rel);
         let mut vars: BTreeMap<String, String> = dotenv.iter().cloned().collect();
         vars.insert("HOST_IP".into(), "127.0.0.1".into());
@@ -153,6 +156,12 @@ impl ComposeStack {
                 for (k, v) in e {
                     let k = k.as_str().unwrap_or_default().to_string();
                     let v = match v {
+                        // A key without a value is passed only when `.env`
+                        // (or the shell) sets it, as compose does.
+                        serde_yaml::Value::Null => match vars.get(&k) {
+                            Some(set) => set.clone(),
+                            None => continue,
+                        },
                         serde_yaml::Value::String(s) => s.clone(),
                         other => serde_yaml::to_string(other)
                             .unwrap_or_default()
@@ -415,6 +424,24 @@ mod tests {
             .iter()
             .any(|(k, v)| k == "FCP_CALL_MANAGER_DATABASE_URL"
                 && v.contains(&stack.dotenv("POSTGRES_PASSWORD"))));
+    }
+
+    /// The blocks merged into services (`<<: [*otlp, *encryption]`) reach
+    /// them, and a key without a value is passed only when set, as compose
+    /// does: the stack test ran with encryption off when they did not.
+    #[test]
+    fn merged_blocks_reach_every_service_that_takes_them() {
+        for stack in [ComposeStack::load(), ComposeStack::load_site()] {
+            let admin = stack.service("fcp-admin");
+            let get = |k: &str| admin.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            assert_eq!(get("FCP_ENCRYPTION_PROVIDER").as_deref(), Some("local"));
+            assert_eq!(
+                get("FCP_MASTER_KEY_FILE").as_deref(),
+                Some("/var/lib/fcp/certs/master.key")
+            );
+            assert_eq!(get("FCP_GCP_KMS_KEY"), None, "unset in .env, not passed");
+            assert!(admin.env.iter().all(|(k, v)| k != "<<" && v != "null" && v != "~"));
+        }
     }
 
     #[test]
