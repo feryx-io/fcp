@@ -155,6 +155,12 @@ pub struct SignInSubject {
     pub tenant_id: Option<TenantId>,
 }
 
+/// What a handler wants its audit row to say beyond the route: put on
+/// its response, it is the row's `detail` (a purchase's numbers and the
+/// prices shown, `docs/CLOUD_PSTN_PROVIDERS.md` §3.4). Never a secret.
+#[derive(Clone, Debug)]
+pub struct AuditDetail(pub serde_json::Value);
+
 /// The tenant a request acted on, put on its response by a handler that
 /// knows better than the route (a tenant just made), or by a platform-only
 /// router (`require_platform_admin`): the audit row is filed under it
@@ -307,7 +313,11 @@ pub async fn audit_requests(State(state): State<ApiState>, req: Request, next: N
         .and_then(|i| i.tenant_id().copied())
         .or_else(|| sign_in.as_ref().and_then(|s| s.tenant_id));
 
-    let detail = route_detail(&method, &template, &path);
+    let detail = response
+        .extensions()
+        .get::<AuditDetail>()
+        .map(|d| d.0.clone())
+        .or_else(|| route_detail(&method, &template, &path));
     let event = AuditEvent {
         id: 0,
         tenant_id,

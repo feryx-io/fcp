@@ -11369,7 +11369,7 @@
         "tags": [
           "phone_numbers"
         ],
-        "summary": "Release a phone number back to the pool.\nPOST /phone-numbers/:id/release",
+        "summary": "Release a phone number back to the pool; a cloud PSTN provider's\nnumber back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with\nthe number typed back as `confirm` and `pstn_manage`.\nPOST /phone-numbers/:id/release",
         "operationId": "phone_numbers_release_phone_number",
         "parameters": [
           {
@@ -11381,6 +11381,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReleaseNumber"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Released"
@@ -20275,6 +20291,364 @@
         }
       }
     },
+    "/api/v1/pstn/numbers/search": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /pstn/numbers/search — numbers for sale on an account, each with\nwhat buying it needs and its price.",
+        "operationId": "pstn_search_numbers",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "description": "The account to search on: the tenant's own, or the platform's\noffered to it.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "description": "ISO 3166 alpha-2; `US` when unset.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`local` (the default), `toll_free` or `mobile`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/NumberKind"
+            }
+          },
+          {
+            "name": "area_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "contains",
+            "in": "query",
+            "description": "Digits the number contains.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "locality",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many candidates, 1–50; 20 when unset.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Candidate"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/numbers": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/numbers — buy numbers on an account onto its connection.",
+        "operationId": "pstn_buy_numbers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuyNumbers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Bought or ordered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoughtNumbers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/phone-numbers/{id}/detach": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /phone-numbers/{id}/detach — forget a provider's number in FCP\nand leave it at the provider, still on the account (§3.4).",
+        "operationId": "pstn_detach_number",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Detached"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/numbers": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /system/pstn/accounts/{id}/numbers — every number the platform\naccount holds, beside what FCP knows of each.",
+        "operationId": "pstn_list_platform_account_numbers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HeldNumber"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/pstn/accounts/{id}/numbers/import": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /system/pstn/accounts/{id}/numbers/import — bring numbers the\nplatform account holds into the tenants named, on its connection.",
+        "operationId": "pstn_import_platform_account_numbers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportNumbers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PhoneNumberResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}/numbers": {
+      "get": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "GET /pstn/accounts/{id}/numbers — every number one of the tenant's own\naccounts holds, beside what FCP knows of each.",
+        "operationId": "pstn_list_account_numbers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HeldNumber"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pstn/accounts/{id}/numbers/import": {
+      "post": {
+        "tags": [
+          "pstn"
+        ],
+        "summary": "POST /pstn/accounts/{id}/numbers/import — bring numbers one of the\ntenant's own accounts holds into the tenant, on its connection.",
+        "operationId": "pstn_import_account_numbers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportNumbers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Imported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PhoneNumberResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/email/deliveries": {
       "get": {
         "tags": [
@@ -28328,6 +28702,16 @@
           }
         }
       },
+      "AddressRequirement": {
+        "type": "string",
+        "description": "What buying a number asks for beside money (§3.4).",
+        "enum": [
+          "none",
+          "any",
+          "local",
+          "foreign"
+        ]
+      },
       "AgentLoginRequest": {
         "type": "object",
         "description": "Agent login request body.",
@@ -29646,6 +30030,28 @@
           }
         }
       },
+      "BoughtNumbers": {
+        "type": "object",
+        "description": "A purchase's outcome: each number as FCP now has it.",
+        "required": [
+          "numbers"
+        ],
+        "properties": {
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The order to follow, when the provider delivers later (Telnyx)."
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhoneNumberResponse"
+            }
+          }
+        }
+      },
       "BrandAssetResponse": {
         "type": "object",
         "description": "An uploaded file.",
@@ -29994,6 +30400,39 @@
           },
           "removed": {
             "type": "boolean"
+          }
+        }
+      },
+      "BuyNumbers": {
+        "type": "object",
+        "description": "A purchase.",
+        "required": [
+          "account_id",
+          "numbers"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumberToBuy"
+            }
+          },
+          "address_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's address for numbers that need one, already there."
+          },
+          "bundle_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A regulatory bundle or requirement group already approved at the\nprovider (Q5)."
           }
         }
       },
@@ -30489,6 +30928,57 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "Candidate": {
+        "type": "object",
+        "description": "A number for sale.",
+        "required": [
+          "phone_number",
+          "kind",
+          "address_required"
+        ],
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "E.164 with its `+`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NumberKind"
+          },
+          "locality": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address_required": {
+            "$ref": "#/components/schemas/AddressRequirement"
+          },
+          "monthly_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upfront_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -36695,6 +37185,40 @@
           }
         }
       },
+      "HeldNumber": {
+        "type": "object",
+        "description": "A number an account holds, beside what FCP knows of it (§3.4).",
+        "required": [
+          "phone_number",
+          "provider_number_id",
+          "in_fcp",
+          "on_connection"
+        ],
+        "properties": {
+          "phone_number": {
+            "type": "string"
+          },
+          "provider_number_id": {
+            "type": "string",
+            "description": "The provider's id for it."
+          },
+          "in_fcp": {
+            "type": "string",
+            "description": "`here` (FCP has it, on this account), `elsewhere` (FCP has it,\ntyped in or on another account) or `new`."
+          },
+          "on_connection": {
+            "type": "boolean",
+            "description": "Whether it rings on the account's connection now."
+          },
+          "rings_elsewhere": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where it rings instead (another trunk or connection, an app or URL):\nimporting it takes it from there, so the import must confirm."
+          }
+        }
+      },
       "HoldRequest": {
         "type": "object",
         "description": "Who is put on hold.",
@@ -37056,6 +37580,25 @@
             "items": {
               "$ref": "#/components/schemas/DeviceResponse"
             }
+          }
+        }
+      },
+      "ImportNumbers": {
+        "type": "object",
+        "description": "An import.",
+        "required": [
+          "numbers"
+        ],
+        "properties": {
+          "numbers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NumberToImport"
+            }
+          },
+          "confirm_moves": {
+            "type": "boolean",
+            "description": "Take numbers that ring somewhere else now onto the connection; they\nstop ringing there."
           }
         }
       },
@@ -39182,6 +39725,65 @@
           }
         }
       },
+      "NumberKind": {
+        "type": "string",
+        "description": "A kind of number.",
+        "enum": [
+          "local",
+          "toll_free",
+          "mobile"
+        ]
+      },
+      "NumberToBuy": {
+        "type": "object",
+        "description": "One number to buy, with the price the buyer was shown.",
+        "required": [
+          "phone_number"
+        ],
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "E.164, as the search gave it."
+          },
+          "monthly_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upfront_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "NumberToImport": {
+        "type": "object",
+        "description": "One number to import, and on a platform account whose tenant it is.",
+        "required": [
+          "phone_number"
+        ],
+        "properties": {
+          "phone_number": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tenant it goes to: required on the platform's routes, the\ncaller's own on a tenant's."
+          }
+        }
+      },
       "NumberUsageResponse": {
         "type": "object",
         "description": "Per-number usage response.",
@@ -40395,6 +40997,85 @@
                 "reported_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_Candidate": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A number for sale.",
+              "required": [
+                "phone_number",
+                "kind",
+                "address_required"
+              ],
+              "properties": {
+                "phone_number": {
+                  "type": "string",
+                  "description": "E.164 with its `+`."
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/NumberKind"
+                },
+                "locality": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "region": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "address_required": {
+                  "$ref": "#/components/schemas/AddressRequirement"
+                },
+                "monthly_cost": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "upfront_cost": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "currency": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -42617,6 +43298,68 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_HeldNumber": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A number an account holds, beside what FCP knows of it (§3.4).",
+              "required": [
+                "phone_number",
+                "provider_number_id",
+                "in_fcp",
+                "on_connection"
+              ],
+              "properties": {
+                "phone_number": {
+                  "type": "string"
+                },
+                "provider_number_id": {
+                  "type": "string",
+                  "description": "The provider's id for it."
+                },
+                "in_fcp": {
+                  "type": "string",
+                  "description": "`here` (FCP has it, on this account), `elsewhere` (FCP has it,\ntyped in or on another account) or `new`."
+                },
+                "on_connection": {
+                  "type": "boolean",
+                  "description": "Whether it rings on the account's connection now."
+                },
+                "rings_elsewhere": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where it rings instead (another trunk or connection, an app or URL):\nimporting it takes it from there, so the import must confirm."
                 }
               }
             }
@@ -45330,6 +46073,24 @@
                     "null"
                   ],
                   "description": "The site whose phones answer this number, in a hybrid deployment\n(`docs/HYBRID_CONTROL_PLANE.md` §3.6)."
+                },
+                "pstn_account_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The cloud PSTN provider account it is held on\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.4)."
+                },
+                "provider": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProviderView",
+                      "description": "What the provider says of it: its id there, where it stands, the\nprice when bought, what it can do."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "carrier": {
                   "type": [
@@ -50471,6 +51232,24 @@
             ],
             "description": "The site whose phones answer this number, in a hybrid deployment\n(`docs/HYBRID_CONTROL_PLANE.md` §3.6)."
           },
+          "pstn_account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cloud PSTN provider account it is held on\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.4)."
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderView",
+                "description": "What the provider says of it: its id there, where it stands, the\nprice when bought, what it can do."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "carrier": {
             "type": [
               "string",
@@ -51524,6 +52303,76 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProviderStateKind": {
+        "type": "string",
+        "description": "Where a provider's number stands with the provider (§3.4).",
+        "enum": [
+          "ordering",
+          "active",
+          "failed",
+          "releasing"
+        ]
+      },
+      "ProviderView": {
+        "type": "object",
+        "description": "Where a provider's number stands, as one plain object: the stored\n[`fcp_core::phone_number::ProviderDetails`] flattens a tagged enum, which\na schema can only say as an `allOf` some generators refuse.",
+        "required": [
+          "state",
+          "capabilities"
+        ],
+        "properties": {
+          "provider_number_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Twilio's `PN…`, Telnyx's id; none until delivered."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProviderStateKind"
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's order, while `ordering`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the provider would not deliver it, when `failed`."
+          },
+          "monthly_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The monthly price shown when it was bought, as the provider wrote it."
+          },
+          "upfront_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`voice`, `sms`, `mms`, `fax`, as the provider reports them."
+          }
+        }
       },
       "ProvisioningKeyResponse": {
         "type": "object",
@@ -53188,6 +54037,19 @@
         "properties": {
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "ReleaseNumber": {
+        "type": "object",
+        "description": "What a release asks for: the number typed back.",
+        "properties": {
+          "confirm": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The number, typed back: a release cannot be undone, and the\nprovider may give the number to someone else at once."
           }
         }
       },
@@ -61878,6 +62740,11 @@
               "compliance.subject_request_completed",
               "speech.cap_near",
               "speech.cap_reached",
+              "pstn.number_bought",
+              "pstn.number_failed",
+              "pstn.number_released",
+              "pstn.connection_drifted",
+              "pstn.account_failing",
               "webhook.test"
             ]
           },

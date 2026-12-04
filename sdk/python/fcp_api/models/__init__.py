@@ -2,6 +2,7 @@
 
 from .account_heard import AccountHeard
 from .add_member_request import AddMemberRequest
+from .address_requirement import AddressRequirement
 from .agent_login_request import AgentLoginRequest
 from .agent_response import AgentResponse
 from .answer_question_request import AnswerQuestionRequest
@@ -40,6 +41,7 @@ from .billing_summary_response import BillingSummaryResponse
 from .block_reason import BlockReason
 from .block_view import BlockView
 from .blocked_web_source import BlockedWebSource
+from .bought_numbers import BoughtNumbers
 from .brand_asset_response import BrandAssetResponse
 from .brand_colors import BrandColors
 from .brand_dial_plan import BrandDialPlan
@@ -49,12 +51,14 @@ from .brand_request import BrandRequest
 from .brand_response import BrandResponse
 from .brand_ringtone import BrandRingtone
 from .bundle_response import BundleResponse
+from .buy_numbers import BuyNumbers
 from .call_control_response import CallControlResponse
 from .call_info import CallInfo
 from .call_quality_report import CallQualityReport
 from .call_quality_response import CallQualityResponse
 from .caller_id_policy import CallerIdPolicy
 from .calling_response import CallingResponse
+from .candidate import Candidate
 from .cap_unit import CapUnit
 from .capture_allow_request import CaptureAllowRequest
 from .capture_allow_response import CaptureAllowResponse
@@ -200,6 +204,7 @@ from .group_response import GroupResponse
 from .group_role import GroupRole
 from .heard import Heard
 from .held_in import HeldIn
+from .held_number import HeldNumber
 from .hold_request import HoldRequest
 from .hold_response import HoldResponse
 from .hold_response_held_type_0 import HoldResponseHeldType0
@@ -209,6 +214,7 @@ from .identity_provider_response import IdentityProviderResponse
 from .import_device_row import ImportDeviceRow
 from .import_devices_request import ImportDevicesRequest
 from .import_devices_response import ImportDevicesResponse
+from .import_numbers import ImportNumbers
 from .join_role import JoinRole
 from .join_token_response import JoinTokenResponse
 from .key_export_request import KeyExportRequest
@@ -264,6 +270,9 @@ from .notification_readiness import NotificationReadiness
 from .notification_response import NotificationResponse
 from .notify_call_request import NotifyCallRequest
 from .notify_call_response import NotifyCallResponse
+from .number_kind import NumberKind
+from .number_to_buy import NumberToBuy
+from .number_to_import import NumberToImport
 from .number_usage_response import NumberUsageResponse
 from .number_validation_response import NumberValidationResponse
 from .offered_provider import OfferedProvider
@@ -295,6 +304,8 @@ from .page_call_info import PageCallInfo
 from .page_call_info_data_item import PageCallInfoDataItem
 from .page_call_quality_response import PageCallQualityResponse
 from .page_call_quality_response_data_item import PageCallQualityResponseDataItem
+from .page_candidate import PageCandidate
+from .page_candidate_data_item import PageCandidateDataItem
 from .page_capture_allow_response import PageCaptureAllowResponse
 from .page_capture_allow_response_data_item import PageCaptureAllowResponseDataItem
 from .page_capture_response import PageCaptureResponse
@@ -344,6 +355,8 @@ from .page_group_member_response import PageGroupMemberResponse
 from .page_group_member_response_data_item import PageGroupMemberResponseDataItem
 from .page_group_response import PageGroupResponse
 from .page_group_response_data_item import PageGroupResponseDataItem
+from .page_held_number import PageHeldNumber
+from .page_held_number_data_item import PageHeldNumberDataItem
 from .page_hold_response import PageHoldResponse
 from .page_hold_response_data_item import PageHoldResponseDataItem
 from .page_hold_response_data_item_held_type_0 import PageHoldResponseDataItemHeldType0
@@ -532,6 +545,8 @@ from .prompt_audio_upload import PromptAudioUpload
 from .prompt_response import PromptResponse
 from .provider_check import ProviderCheck
 from .provider_settings import ProviderSettings
+from .provider_state_kind import ProviderStateKind
+from .provider_view import ProviderView
 from .provisioning_key_response import ProvisioningKeyResponse
 from .pstn_account_info import PstnAccountInfo
 from .pstn_account_input import PstnAccountInput
@@ -581,6 +596,7 @@ from .relay_test_request import RelayTestRequest
 from .relay_test_result import RelayTestResult
 from .relay_view import RelayView
 from .release_hold_request import ReleaseHoldRequest
+from .release_number import ReleaseNumber
 from .render_device_request import RenderDeviceRequest
 from .rendered_config_response import RenderedConfigResponse
 from .require_totp import RequireTotp
@@ -807,6 +823,7 @@ from .weekly_window import WeeklyWindow
 __all__ = (
     "AccountHeard",
     "AddMemberRequest",
+    "AddressRequirement",
     "AgentLoginRequest",
     "AgentResponse",
     "AnswerQuestionRequest",
@@ -844,6 +861,7 @@ __all__ = (
     "BlockedWebSource",
     "BlockReason",
     "BlockView",
+    "BoughtNumbers",
     "BrandAssetResponse",
     "BrandColors",
     "BrandDialPlan",
@@ -854,12 +872,14 @@ __all__ = (
     "BrandRingtone",
     "BTreeMap",
     "BundleResponse",
+    "BuyNumbers",
     "CallControlResponse",
     "CallerIdPolicy",
     "CallInfo",
     "CallingResponse",
     "CallQualityReport",
     "CallQualityResponse",
+    "Candidate",
     "CaptureAllowRequest",
     "CaptureAllowResponse",
     "CaptureResponse",
@@ -1005,6 +1025,7 @@ __all__ = (
     "GroupRole",
     "Heard",
     "HeldIn",
+    "HeldNumber",
     "HoldRequest",
     "HoldResponse",
     "HoldResponseHeldType0",
@@ -1014,6 +1035,7 @@ __all__ = (
     "ImportDeviceRow",
     "ImportDevicesRequest",
     "ImportDevicesResponse",
+    "ImportNumbers",
     "JoinRole",
     "JoinTokenResponse",
     "KeyExportRequest",
@@ -1069,6 +1091,9 @@ __all__ = (
     "NotificationResponse",
     "NotifyCallRequest",
     "NotifyCallResponse",
+    "NumberKind",
+    "NumberToBuy",
+    "NumberToImport",
     "NumberUsageResponse",
     "NumberValidationResponse",
     "OfferedProvider",
@@ -1100,6 +1125,8 @@ __all__ = (
     "PageCallInfoDataItem",
     "PageCallQualityResponse",
     "PageCallQualityResponseDataItem",
+    "PageCandidate",
+    "PageCandidateDataItem",
     "PageCaptureAllowResponse",
     "PageCaptureAllowResponseDataItem",
     "PageCaptureResponse",
@@ -1149,6 +1176,8 @@ __all__ = (
     "PageGroupMemberResponseDataItem",
     "PageGroupResponse",
     "PageGroupResponseDataItem",
+    "PageHeldNumber",
+    "PageHeldNumberDataItem",
     "PageHoldResponse",
     "PageHoldResponseDataItem",
     "PageHoldResponseDataItemHeldType0",
@@ -1337,6 +1366,8 @@ __all__ = (
     "PromptResponse",
     "ProviderCheck",
     "ProviderSettings",
+    "ProviderStateKind",
+    "ProviderView",
     "ProvisioningKeyResponse",
     "PstnAccountInfo",
     "PstnAccountInput",
@@ -1386,6 +1417,7 @@ __all__ = (
     "RelayTestResult",
     "RelayView",
     "ReleaseHoldRequest",
+    "ReleaseNumber",
     "RenderDeviceRequest",
     "RenderedConfigResponse",
     "RequiredClaim",

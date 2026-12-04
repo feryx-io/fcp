@@ -119,12 +119,58 @@ pub struct PhoneNumber {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site_id: Option<SiteId>,
 
+    // ===== Provider =====
+    /// The cloud PSTN provider account this number is held on
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4); `None` for a number typed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pstn_account_id: Option<String>,
+
+    /// What the provider says of the number, beside the account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderDetails>,
+
     // ===== Audit =====
     /// Created timestamp
     pub created_at: SystemTime,
 
     /// Last modified timestamp
     pub updated_at: SystemTime,
+}
+
+/// Where a provider's number stands with the provider (§3.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProviderState {
+    /// Ordered and not yet delivered (Telnyx); the order is swept.
+    Ordering { order_id: String },
+    /// On the account.
+    Active,
+    /// The provider would not deliver it; kept until dismissed.
+    Failed { reason: String },
+    /// Being given back.
+    Releasing,
+}
+
+/// What FCP keeps of a provider's number: the provider's id for it, where
+/// it stands, its price when bought (shown, not charged: Q11) and what it
+/// can do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderDetails {
+    /// Twilio's `PN…`, Telnyx's id; none until delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_number_id: Option<String>,
+    #[serde(flatten)]
+    pub state: ProviderState,
+    /// The monthly price shown when it was bought, as the provider wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_cost: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upfront_cost: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// `voice`, `sms`, `mms`, `fax`, as the provider reports them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
 }
 
 /// Extract country code from E.164 digits (without the leading +).
@@ -376,6 +422,8 @@ impl PhoneNumber {
             tags: Vec::new(),
             location_id: None,
             site_id: None,
+            pstn_account_id: None,
+            provider: None,
             created_at: now,
             updated_at: now,
         })

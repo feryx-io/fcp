@@ -51,6 +51,7 @@ pub mod presence;
 pub mod prompts;
 pub mod provisioning;
 pub mod pstn;
+pub mod pstn_numbers;
 pub mod queue_config;
 pub mod queues;
 pub mod rate_plans;
@@ -614,6 +615,28 @@ pub fn router() -> Router<ApiState> {
         .route(
             "/pstn/accounts/:id/connection/repair",
             post(pstn::repair_connection),
+        )
+        .route("/pstn/numbers/search", get(pstn_numbers::search_numbers))
+        .route("/pstn/numbers", post(pstn_numbers::buy_numbers))
+        .route(
+            "/system/pstn/accounts/:id/numbers",
+            get(pstn::list_platform_account_numbers),
+        )
+        .route(
+            "/system/pstn/accounts/:id/numbers/import",
+            post(pstn::import_platform_account_numbers),
+        )
+        .route(
+            "/pstn/accounts/:id/numbers",
+            get(pstn::list_account_numbers),
+        )
+        .route(
+            "/pstn/accounts/:id/numbers/import",
+            post(pstn::import_account_numbers),
+        )
+        .route(
+            "/phone-numbers/:id/detach",
+            post(pstn_numbers::detach_number),
         )
         // What was sent (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.6).
         .route(

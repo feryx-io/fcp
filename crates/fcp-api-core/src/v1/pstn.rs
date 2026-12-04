@@ -350,6 +350,17 @@ async fn change(
 /// An account is removed only once its connection is: the provider's
 /// half would otherwise be left behind, ringing nowhere.
 async fn no_connection(state: &ApiState, id: &str) -> Result<(), ApiError> {
+    // Numbers first: they go before the connection can.
+    let held = store(state)?
+        .list_pstn_numbers(id)
+        .await
+        .map_err(internal)?
+        .len();
+    if held > 0 {
+        return Err(ApiError::Conflict(format!(
+            "FCP has {held} of the account's numbers; release or detach them first"
+        )));
+    }
     if store(state)?
         .get_pstn_connection(id)
         .await
@@ -401,6 +412,18 @@ async fn check(state: &ApiState, account: PstnAccount) -> Result<PstnCheckResult
         .set_pstn_account_status(&account.id, status, reason.as_deref())
         .await
         .map_err(internal)?;
+    if status == PstnAccountStatus::Failing && account.status != PstnAccountStatus::Failing {
+        crate::v1::pstn_numbers::publish(
+            state,
+            fcp_events::PstnEvent::AccountFailing {
+                tenant_id: account.tenant_id,
+                account_id: account.id.clone(),
+                reason: reason.clone().unwrap_or_default(),
+                timestamp: SystemTime::now(),
+            },
+        )
+        .await;
+    }
     if status != account.status {
         tracing::info!(
             account = %account.id,
@@ -1186,4 +1209,148 @@ pub async fn remove_connection(
     crate::pstn_connection::remove(&state, &account, &c).await?;
     tracing::info!(account = %account.id, by = %identity.actor(), "PSTN connection removed by request");
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ───────────────────────── Numbers an account holds ─────────────────────────
+
+/// The numbers an import made, as the phone numbers API shows them.
+type Imported = Page<crate::v1::phone_numbers::PhoneNumberResponse>;
+
+fn imported(kept: Vec<fcp_core::PhoneNumber>) -> Imported {
+    let total = kept.len() as u64;
+    Page::new(
+        kept.into_iter().map(Into::into).collect(),
+        None,
+        Some(total),
+    )
+}
+
+/// GET /system/pstn/accounts/{id}/numbers — every number the platform
+/// account holds, beside what FCP knows of each.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/pstn/accounts/{id}/numbers",
+    tag = "pstn",
+    operation_id = "pstn_list_platform_account_numbers",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<crate::v1::pstn_numbers::HeldNumber>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_platform_account_numbers(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<Json<Page<crate::v1::pstn_numbers::HeldNumber>>, ApiError> {
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let held = crate::v1::pstn_numbers::held_numbers(&state, &account).await?;
+    let total = held.len() as u64;
+    Ok(Json(Page::new(held, None, Some(total))))
+}
+
+/// POST /system/pstn/accounts/{id}/numbers/import — bring numbers the
+/// platform account holds into the tenants named, on its connection.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/pstn/accounts/{id}/numbers/import",
+    tag = "pstn",
+    operation_id = "pstn_import_platform_account_numbers",
+    params(("id" = String, Path, description = "The account")),
+    request_body = crate::v1::pstn_numbers::ImportNumbers,
+    responses(
+        (status = 201, description = "Imported", body = crate::page::Page<crate::v1::phone_numbers::PhoneNumberResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn import_platform_account_numbers(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+    Json(req): Json<crate::v1::pstn_numbers::ImportNumbers>,
+) -> Result<(StatusCode, Json<Imported>), ApiError> {
+    require_platform(&identity)?;
+    let account = platform_account(&state, &id).await?;
+    let tenants = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("Tenants are not stored here".into()))?;
+    let mut numbers = Vec::new();
+    for n in req.numbers {
+        let tenant = n.tenant_id.as_deref().ok_or_else(|| {
+            ApiError::BadRequest(format!(
+                "{} names no tenant_id: a platform account's numbers go to a tenant each",
+                n.phone_number
+            ))
+        })?;
+        let tenant = tenant_of(tenant)?;
+        if tenants
+            .get_tenant(&tenant)
+            .await
+            .map_err(internal)?
+            .is_none()
+        {
+            return Err(ApiError::BadRequest(format!("No tenant {tenant}")));
+        }
+        numbers.push((n.phone_number, tenant));
+    }
+    let kept =
+        crate::v1::pstn_numbers::import(&state, &account, numbers, req.confirm_moves).await?;
+    Ok((StatusCode::CREATED, Json(imported(kept))))
+}
+
+/// GET /pstn/accounts/{id}/numbers — every number one of the tenant's own
+/// accounts holds, beside what FCP knows of each.
+#[utoipa::path(
+    get,
+    path = "/api/v1/pstn/accounts/{id}/numbers",
+    tag = "pstn",
+    operation_id = "pstn_list_account_numbers",
+    params(("id" = String, Path, description = "The account")),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<crate::v1::pstn_numbers::HeldNumber>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_account_numbers(
+    State(state): State<ApiState>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+) -> Result<Json<Page<crate::v1::pstn_numbers::HeldNumber>>, ApiError> {
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let held = crate::v1::pstn_numbers::held_numbers(&state, &account).await?;
+    let total = held.len() as u64;
+    Ok(Json(Page::new(held, None, Some(total))))
+}
+
+/// POST /pstn/accounts/{id}/numbers/import — bring numbers one of the
+/// tenant's own accounts holds into the tenant, on its connection.
+#[utoipa::path(
+    post,
+    path = "/api/v1/pstn/accounts/{id}/numbers/import",
+    tag = "pstn",
+    operation_id = "pstn_import_account_numbers",
+    params(("id" = String, Path, description = "The account")),
+    request_body = crate::v1::pstn_numbers::ImportNumbers,
+    responses(
+        (status = 201, description = "Imported", body = crate::page::Page<crate::v1::phone_numbers::PhoneNumberResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn import_account_numbers(
+    State(state): State<ApiState>,
+    tenant: TenantContext,
+    Path(id): Path<String>,
+    Json(req): Json<crate::v1::pstn_numbers::ImportNumbers>,
+) -> Result<(StatusCode, Json<Imported>), ApiError> {
+    let account = not_the_platforms(&state, &tenant.0, &id).await?;
+    let numbers = req
+        .numbers
+        .into_iter()
+        .map(|n| (n.phone_number, tenant.0))
+        .collect();
+    let kept =
+        crate::v1::pstn_numbers::import(&state, &account, numbers, req.confirm_moves).await?;
+    Ok((StatusCode::CREATED, Json(imported(kept))))
 }

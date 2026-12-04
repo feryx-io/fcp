@@ -9,15 +9,20 @@ from ...types import Response, UNSET
 from ... import errors
 
 from ...models.error_response import ErrorResponse
+from ...models.release_number import ReleaseNumber
+from ...types import UNSET, Unset
 from typing import cast
 
 
 
 def _get_kwargs(
     id: str,
+    *,
+    body: None | ReleaseNumber | Unset = UNSET,
 
 ) -> dict[str, Any]:
-    
+    headers: dict[str, Any] = {}
+
 
     
 
@@ -28,7 +33,15 @@ def _get_kwargs(
         "url": "/api/v1/phone-numbers/{id}/release".format(id=quote(str(id), safe=""),),
     }
 
+    
+    if isinstance(body, ReleaseNumber):
+        _kwargs["json"] = body.to_dict()
+    else:
+        _kwargs["json"] = body
 
+    headers["Content-Type"] = "application/json"
+
+    _kwargs["headers"] = headers
     return _kwargs
 
 
@@ -59,13 +72,17 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: None | ReleaseNumber | Unset = UNSET,
 
 ) -> Response[Any | ErrorResponse]:
-    """ Release a phone number back to the pool.
+    """ Release a phone number back to the pool; a cloud PSTN provider's
+    number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+    the number typed back as `confirm` and `pstn_manage`.
     POST /phone-numbers/:id/release
 
     Args:
         id (str):
+        body (None | ReleaseNumber | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -78,6 +95,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+body=body,
 
     )
 
@@ -91,13 +109,17 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: None | ReleaseNumber | Unset = UNSET,
 
 ) -> Any | ErrorResponse | None:
-    """ Release a phone number back to the pool.
+    """ Release a phone number back to the pool; a cloud PSTN provider's
+    number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+    the number typed back as `confirm` and `pstn_manage`.
     POST /phone-numbers/:id/release
 
     Args:
         id (str):
+        body (None | ReleaseNumber | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -111,6 +133,7 @@ def sync(
     return sync_detailed(
         id=id,
 client=client,
+body=body,
 
     ).parsed
 
@@ -118,13 +141,17 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: None | ReleaseNumber | Unset = UNSET,
 
 ) -> Response[Any | ErrorResponse]:
-    """ Release a phone number back to the pool.
+    """ Release a phone number back to the pool; a cloud PSTN provider's
+    number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+    the number typed back as `confirm` and `pstn_manage`.
     POST /phone-numbers/:id/release
 
     Args:
         id (str):
+        body (None | ReleaseNumber | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,6 +164,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+body=body,
 
     )
 
@@ -150,13 +178,17 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    body: None | ReleaseNumber | Unset = UNSET,
 
 ) -> Any | ErrorResponse | None:
-    """ Release a phone number back to the pool.
+    """ Release a phone number back to the pool; a cloud PSTN provider's
+    number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+    the number typed back as `confirm` and `pstn_manage`.
     POST /phone-numbers/:id/release
 
     Args:
         id (str):
+        body (None | ReleaseNumber | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,5 +202,6 @@ async def asyncio(
     return (await asyncio_detailed(
         id=id,
 client=client,
+body=body,
 
     )).parsed

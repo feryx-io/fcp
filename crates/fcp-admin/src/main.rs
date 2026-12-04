@@ -832,6 +832,9 @@ async fn main() -> Result<()> {
     // Each PSTN provider connection compared with what it should be, once
     // an hour (docs/CLOUD_PSTN_PROVIDERS.md §3.2).
     fcp_api_core::pstn_connection::spawn_drift_sweep(api_state.clone());
+    // Numbers on order with a provider followed every 30 seconds
+    // (docs/CLOUD_PSTN_PROVIDERS.md §3.4).
+    fcp_api_core::v1::pstn_numbers::spawn_order_sweep(api_state.clone());
 
     // App devices nobody signs in as any more removed, once an hour
     // (docs/APP_SIGN_IN.md).

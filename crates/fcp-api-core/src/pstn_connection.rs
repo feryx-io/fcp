@@ -426,8 +426,51 @@ pub async fn look(
         .map_err(internal)?;
     if found != connection.drift && !found.is_empty() {
         tracing::warn!(account = %account.id, drift = ?found, "A PSTN connection has drifted");
+        crate::v1::pstn_numbers::publish(
+            state,
+            fcp_events::PstnEvent::ConnectionDrifted {
+                tenant_id: account.tenant_id,
+                account_id: account.id.clone(),
+                drift: found.clone(),
+                timestamp: SystemTime::now(),
+            },
+        )
+        .await;
     }
     Ok(found)
+}
+
+/// Bring a Twilio connection's trunk up to date with the numbers the
+/// account holds (§3.5), after numbers were bought, imported or released:
+/// a caller ID is checked against them at once, not at the next look. A
+/// failure is logged; the next look puts it right.
+pub async fn refresh_owned_numbers(state: &ApiState, account: &PstnAccount) {
+    if account.provider != PstnProviderKind::Twilio {
+        return;
+    }
+    let Ok(store) = store(state) else {
+        return;
+    };
+    let Ok(Some(connection)) = store.get_pstn_connection(&account.id).await else {
+        return;
+    };
+    let Ok(Some(mut trunk)) = trunk_of(state, connection.trunk_id.as_ref()).await else {
+        return;
+    };
+    let p = provider(&state.pstn.providers, &account.credentials);
+    match owned_numbers(account, p.as_ref()).await {
+        Ok(owned) if owned != trunk.owned_numbers => {
+            trunk.owned_numbers = owned;
+            trunk.updated_at = SystemTime::now();
+            if let Err(e) = keep_trunk(state, &trunk).await {
+                tracing::warn!(account = %account.id, error = ?e, "Could not keep the account's numbers on its trunk");
+            }
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!(account = %account.id, error = ?e, "Could not read the account's numbers for its trunk")
+        }
+    }
 }
 
 /// Put both halves back as they should be: the provider's objects reused
