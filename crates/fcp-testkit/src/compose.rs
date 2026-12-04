@@ -433,14 +433,23 @@ mod tests {
     fn merged_blocks_reach_every_service_that_takes_them() {
         for stack in [ComposeStack::load(), ComposeStack::load_site()] {
             let admin = stack.service("fcp-admin");
-            let get = |k: &str| admin.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let get = |k: &str| {
+                admin
+                    .env
+                    .iter()
+                    .find(|(n, _)| n == k)
+                    .map(|(_, v)| v.clone())
+            };
             assert_eq!(get("FCP_ENCRYPTION_PROVIDER").as_deref(), Some("local"));
             assert_eq!(
                 get("FCP_MASTER_KEY_FILE").as_deref(),
                 Some("/var/lib/fcp/certs/master.key")
             );
             assert_eq!(get("FCP_GCP_KMS_KEY"), None, "unset in .env, not passed");
-            assert!(admin.env.iter().all(|(k, v)| k != "<<" && v != "null" && v != "~"));
+            assert!(admin
+                .env
+                .iter()
+                .all(|(k, v)| k != "<<" && v != "null" && v != "~"));
         }
     }
 
