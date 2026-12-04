@@ -34378,6 +34378,39 @@
           "webinar_registrant"
         ]
       },
+      "DataKeyInfo": {
+        "type": "object",
+        "description": "One data encryption key in the ring.",
+        "required": [
+          "id",
+          "kek_id",
+          "created_at",
+          "active",
+          "recoverable"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`dek-…`."
+          },
+          "kek_id": {
+            "type": "string",
+            "description": "The KEK that wraps it now (`local:…`, `gcp-kms:…`, `aws-kms:…`):\none other than the status's `kek_id` is a key waiting for a rewrap."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When it was made (RFC 3339)."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "The key new values are sealed with."
+          },
+          "recoverable": {
+            "type": "boolean",
+            "description": "Whether it is also wrapped to the recovery key set now."
+          }
+        }
+      },
       "DatabaseSample": {
         "type": "object",
         "required": [
@@ -36154,6 +36187,13 @@
               "null"
             ],
             "description": "The recovery key's public half (`age1…`) every key is also wrapped\nto, when one is set (`FCP_RECOVERY_RECIPIENT`)."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataKeyInfo"
+            },
+            "description": "Every key in the ring as stored, oldest first: what wraps it and\nwhether the recovery key holds a copy (`docs/KEY_MANAGEMENT.md` K4)."
           }
         }
       },

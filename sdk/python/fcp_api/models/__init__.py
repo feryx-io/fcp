@@ -118,6 +118,7 @@ from .create_user_request import CreateUserRequest
 from .create_webhook_request import CreateWebhookRequest
 from .dashboard_summary import DashboardSummary
 from .data_class import DataClass
+from .data_key_info import DataKeyInfo
 from .database_sample import DatabaseSample
 from .database_view import DatabaseView
 from .dead_letter_report import DeadLetterReport
@@ -942,6 +943,7 @@ __all__ = (
     "DatabaseSample",
     "DatabaseView",
     "DataClass",
+    "DataKeyInfo",
     "DeadLetterReport",
     "DebugCallInfo",
     "DebugSummary",

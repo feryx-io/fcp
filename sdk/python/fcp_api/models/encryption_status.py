@@ -11,6 +11,8 @@ from ..types import UNSET, Unset
 from ..types import UNSET, Unset
 from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.data_key_info import DataKeyInfo
 
 
 
@@ -33,6 +35,8 @@ class EncryptionStatus:
             active_key_id (None | str | Unset): DEK used for new writes.
             recovery_recipient (None | str | Unset): The recovery key's public half (`age1…`) every key is also wrapped
                 to, when one is set (`FCP_RECOVERY_RECIPIENT`).
+            keys (list[DataKeyInfo] | Unset): Every key in the ring as stored, oldest first: what wraps it and
+                whether the recovery key holds a copy (`docs/KEY_MANAGEMENT.md` K4).
      """
 
     enabled: bool
@@ -42,6 +46,7 @@ class EncryptionStatus:
     kek_id: None | str | Unset = UNSET
     active_key_id: None | str | Unset = UNSET
     recovery_recipient: None | str | Unset = UNSET
+    keys: list[DataKeyInfo] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -49,6 +54,7 @@ class EncryptionStatus:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.data_key_info import DataKeyInfo # noqa: PLC0415
         enabled = self.enabled
 
         provider = self.provider
@@ -79,6 +85,15 @@ class EncryptionStatus:
         else:
             recovery_recipient = self.recovery_recipient
 
+        keys: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.keys, Unset):
+            keys = []
+            for keys_item_data in self.keys:
+                keys_item = keys_item_data.to_dict()
+                keys.append(keys_item)
+
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -94,6 +109,8 @@ class EncryptionStatus:
             field_dict["active_key_id"] = active_key_id
         if recovery_recipient is not UNSET:
             field_dict["recovery_recipient"] = recovery_recipient
+        if keys is not UNSET:
+            field_dict["keys"] = keys
 
         return field_dict
 
@@ -101,6 +118,7 @@ class EncryptionStatus:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.data_key_info import DataKeyInfo # noqa: PLC0415
         d = dict(src_dict)
         enabled = d.pop("enabled")
 
@@ -142,6 +160,18 @@ class EncryptionStatus:
         recovery_recipient = _parse_recovery_recipient(d.pop("recovery_recipient", UNSET))
 
 
+        _keys = d.pop("keys", UNSET)
+        keys: list[DataKeyInfo] | Unset = UNSET
+        if _keys is not UNSET:
+            keys = []
+            for keys_item_data in _keys:
+                keys_item = DataKeyInfo.from_dict(keys_item_data)
+
+
+
+                keys.append(keys_item)
+
+
         encryption_status = cls(
             enabled=enabled,
             provider=provider,
@@ -150,6 +180,7 @@ class EncryptionStatus:
             kek_id=kek_id,
             active_key_id=active_key_id,
             recovery_recipient=recovery_recipient,
+            keys=keys,
         )
 
 

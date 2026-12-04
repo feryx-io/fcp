@@ -1,8 +1,9 @@
 // The Backups page (docs/SCHEDULED_BACKUPS.md B2, B3a): a platform
 // administrator adds an SFTP destination, keeps the password made for it, asks for a test
 // and a backup (which wait for fcp-backup: none runs under this test), edits
-// it without its key, downloads a snapshot, and deletes it. Encryption at rest is off for the
-// admin under test, so the key card says nothing needs downloading.
+// it without its key, downloads a snapshot, and deletes it. The admin under test runs on a
+// local master key with a recovery key (crates/fcp-admin/tests/ui.rs), so the key card asks
+// for the key to be downloaded and names the recovery key.
 import { test, expect, admin, tenantAdmin, signIn, settled, DEFAULT_TENANT } from './fixtures'
 
 test.afterEach(async ({ troubles }) => {
@@ -17,7 +18,9 @@ test('a platform administrator sets up an off-site destination', async ({ page, 
   await expect(page).toHaveURL(/\/admin\/backups$/)
   await settled(page)
   await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible()
-  await expect(page.getByText('Encryption at rest is off')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Download your master key' })).toBeVisible()
+  await expect(page.getByText('Not downloaded yet.', { exact: false })).toBeVisible()
+  await expect(page.getByText(/age1/).first()).toBeVisible()
   await expect(page.getByText('None yet: nothing is backed up off this machine.')).toBeVisible()
   // No backup service runs under this test, so restores cannot be on.
   await expect(page.getByText('The backup service is not reachable from the admin')).toBeVisible()

@@ -138,9 +138,23 @@ POST /api/v1/system/encryption/reencrypt      # platform admin
 
 ## Operating
 
+**System › Encryption** in the admin UI, for platform administrators, shows
+all of this and does it:
+- the provider, the KEK, the active key and the recovery key;
+- every service's `kek` check (below);
+- the key ring, each key with the KEK that wraps it now (another KEK's in
+  amber, waiting for a rewrap), when it was made, and whether the recovery
+  key holds a copy;
+- the sealed columns.
+
+Rotate, Re-encrypt and Rewrap are each confirmed, and their answers shown,
+Rewrap's with any key no KEK here opens. The provider is not chosen there:
+every service must know it before it can read the database, so it is set in
+the deployment's environment.
+
 | Endpoint (platform admin) | Effect |
 |---|---|
-| `GET /api/v1/system/encryption` | provider, KEK id, active DEK, all DEK ids, sealed columns |
+| `GET /api/v1/system/encryption` | provider, KEK id, active DEK, all DEK ids, the ring's keys (`keys`: id, wrapping KEK, created, active, recoverable), sealed columns, recovery recipient |
 | `POST /api/v1/system/encryption/rotate` | new DEK becomes active; old ones stay for reads |
 | `POST /api/v1/system/encryption/reencrypt` | rewrite every plaintext or old-DEK value with the active DEK; returns counts per column |
 | `POST /api/v1/system/encryption/rewrap` | move every DEK the previous KEK wraps to the current one; returns `rewrapped`, `already_current` and the ids of any key neither KEK here unwraps (`unreadable`) |

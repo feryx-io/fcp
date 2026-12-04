@@ -506,6 +506,24 @@ key and the stack's proof.
 
 **K4 — System › Encryption.** The page of §3.3, with an e2e spec.
 
+*K4 done (v0.25.738):*
+- **The ring's rows:** `EncryptionStatus.keys` (`DataKeyInfo`: id, the KEK
+  wrapping it now, created, active, whether its recovery copy is for the
+  recipient set now), read from `data_encryption_keys` by
+  `encryption_status`.
+- **The page:** `EncryptionPage.tsx` at `/admin/encryption`, under System,
+  platform administrators only (also in the command palette). It shows the
+  provider, KEK, active key and recovery key (or how to set one), keys still
+  under another KEK, every service's `kek` check from `/system/services`,
+  the ring and the sealed columns. Rotate, Re-encrypt and Rewrap are each
+  confirmed in a dialog that explains what they do, and their answers shown.
+- **Proved:** `e2e/encryption.spec.ts`. The UI suite's admin now runs on a
+  local master key with a recovery key (`fcp-admin/tests/ui.rs`), so every
+  other spec writes its secrets sealed. A platform administrator reads the
+  ring and the admin's own KEK check, cancels a rotate and then rotates
+  (the new key active and recoverable at once), re-encrypts, and rewraps
+  with nothing to move. A tenant administrator has no page.
+
 **K5 — Secret references.**
 - `fcp_core::secrets` in every binary's `main`, and `read_file_or_secret`
   for the file secrets.

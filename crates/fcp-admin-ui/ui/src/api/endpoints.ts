@@ -881,6 +881,19 @@ export const cluster = {
   sites: () => apiClient.get<ClusterSitesResponse>('/cluster/sites'),
 }
 
+// Encryption at rest (docs/ENCRYPTION.md, docs/KEY_MANAGEMENT.md K4):
+// platform administrators only.
+export type EncryptionStatus = components['schemas']['EncryptionStatus']
+export type ReencryptReport = components['schemas']['ReencryptReport']
+export type RewrapReport = components['schemas']['RewrapReport']
+
+export const encryption = {
+  status: () => apiClient.get<EncryptionStatus>('/system/encryption'),
+  rotate: () => apiClient.post<EncryptionStatus>('/system/encryption/rotate', {}),
+  reencrypt: () => apiClient.post<ReencryptReport>('/system/encryption/reencrypt', {}),
+  rewrap: () => apiClient.post<RewrapReport>('/system/encryption/rewrap', {}),
+}
+
 // Every running service, the platform's and its sites' (docs/SERVICES.md):
 // platform administrators only.
 export type ServiceView = components['schemas']['ServiceView']

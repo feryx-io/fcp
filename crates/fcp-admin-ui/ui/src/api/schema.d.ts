@@ -10676,6 +10676,22 @@ export interface components {
          * @enum {string}
          */
         DataClass: "cdr" | "call_recording" | "conference_recording" | "voicemail" | "sip_trace" | "flow_trace" | "audit_event" | "device_capture" | "conference_chat" | "webinar_question" | "webinar_registrant";
+        /** @description One data encryption key in the ring. */
+        DataKeyInfo: {
+            /** @description `dek-…`. */
+            id: string;
+            /**
+             * @description The KEK that wraps it now (`local:…`, `gcp-kms:…`, `aws-kms:…`):
+             *     one other than the status's `kek_id` is a key waiting for a rewrap.
+             */
+            kek_id: string;
+            /** @description When it was made (RFC 3339). */
+            created_at: string;
+            /** @description The key new values are sealed with. */
+            active: boolean;
+            /** @description Whether it is also wrapped to the recovery key set now. */
+            recoverable: boolean;
+        };
         DatabaseSample: {
             /** @description RFC 3339. */
             at: string;
@@ -11282,6 +11298,11 @@ export interface components {
              *     to, when one is set (`FCP_RECOVERY_RECIPIENT`).
              */
             recovery_recipient?: string | null;
+            /**
+             * @description Every key in the ring as stored, oldest first: what wraps it and
+             *     whether the recovery key holds a copy (`docs/KEY_MANAGEMENT.md` K4).
+             */
+            keys?: components["schemas"]["DataKeyInfo"][];
         };
         EngineBudget: {
             /** Format: int32 */

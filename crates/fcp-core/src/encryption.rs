@@ -27,6 +27,27 @@ pub struct EncryptionStatus {
     /// to, when one is set (`FCP_RECOVERY_RECIPIENT`).
     #[serde(default)]
     pub recovery_recipient: Option<String>,
+    /// Every key in the ring as stored, oldest first: what wraps it and
+    /// whether the recovery key holds a copy (`docs/KEY_MANAGEMENT.md` K4).
+    #[serde(default)]
+    pub keys: Vec<DataKeyInfo>,
+}
+
+/// One data encryption key in the ring.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DataKeyInfo {
+    /// `dek-…`.
+    pub id: String,
+    /// The KEK that wraps it now (`local:…`, `gcp-kms:…`, `aws-kms:…`):
+    /// one other than the status's `kek_id` is a key waiting for a rewrap.
+    pub kek_id: String,
+    /// When it was made (RFC 3339).
+    pub created_at: String,
+    /// The key new values are sealed with.
+    pub active: bool,
+    /// Whether it is also wrapped to the recovery key set now.
+    pub recoverable: bool,
 }
 
 impl EncryptionStatus {
@@ -39,6 +60,7 @@ impl EncryptionStatus {
             key_ids: Vec::new(),
             sealed_columns: Vec::new(),
             recovery_recipient: None,
+            keys: Vec::new(),
         }
     }
 }
