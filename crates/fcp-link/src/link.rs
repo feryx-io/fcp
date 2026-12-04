@@ -579,7 +579,7 @@ impl Link {
             }
         }
         if let Some(path) = &self.config.link.enrollment_token_file {
-            let t = std::fs::read_to_string(path)
+            let t = fcp_core::secrets::read_file_or_secret_to_string(path)
                 .with_context(|| format!("reading the enrollment token from {path}"))?;
             let t = t.trim();
             if !t.is_empty() {

@@ -531,6 +531,43 @@ key and the stack's proof.
 - Proved with the stand-ins: a binary starts on references only, and refuses
   naming the variable when one is missing.
 
+*K5 done (v0.25.739):*
+- **`fcp_core::secrets`:** references parsed (`SecretRef`), one
+  process-wide `SecretFetcher`, `resolve_environment`, `resolve_value`,
+  `read_file_or_secret`, and `resolve_toml_secrets`, which `parse_toml` runs
+  after `${NAME}`. A `*_FILE` variable and a `*_file` key are left to
+  `read_file_or_secret`, which the master key file, fcp-push's APNs key and
+  FCM account, the E911 validator's `token_file` and the link's
+  `enrollment_token_file` now read through.
+- **`fcp_crypto::secrets`:** `CloudSecrets` over Google's
+  `google-cloud-secretmanager-v1` and `aws-sdk-secretsmanager`, inside the
+  existing `gcp-kms` and `aws-kms` features. Fetches run together on a
+  runtime of their own, on a thread of their own. An unavailable manager is
+  retried for `SECRETS_STARTUP_WAIT` (60 s), each attempt bounded by the time
+  left: Google's client retries on its own and one attempt outlasted the
+  wait (54 s on a 4 s wait). A refusal fails at once. Secret Manager's
+  CRC-32C is checked.
+- **`startup()`** is the first line of all sixteen services' `main` (the
+  `#[tokio::main]` ones renamed `run`), before their runtime. It exits 1 on
+  failure, naming the variable and reference; `--check-config` therefore
+  fetches too. Every service depends on fcp-crypto, and the API gateway's
+  image now builds both clouds.
+- **Docs:** `docs/SINGLE-NODE-SETUP.md` §4 "Secrets in a secret manager".
+- **Proved:**
+  - `fcp-storage-postgres/tests/secret_references.rs`, for each cloud's
+    stand-in: latest, a version, the latest enabled, by name and ARN, a JSON
+    key, a rotated secret, the environment with `*_FILE` left, the master key
+    read from a reference, TOML literals and `${NAME}` with `*_file` left,
+    bytes for a file and text required elsewhere, refusals at once naming the
+    label and reference, outages waited out, a manager that never answers
+    failing at the wait and not long after.
+  - `fcp-admin/tests/secret_references.rs`: the admin on references only (the
+    database URL from the environment, the API token as a literal, the join
+    secret through `${NAME}`); `--check-config` prints no secret; the API
+    takes the manager's token and not the reference's text; a missing secret
+    stops the binary and `--check-config` naming the variable, and a literal
+    naming its key.
+
 **K6 — Compose and the installer.** The `secrets` service for Postgres,
 `setup.sh --secrets`, `docs/KEY_MANAGEMENT_GUIDE.md` with a page per row of §4
 and the IAM policies. The nightly stack runs one of its stacks on references

@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 fcp-core = { path = "../fcp-core" }
+# Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
+fcp-crypto = { path = "../fcp-crypto" }
 fcp-cluster = { path = "../fcp-cluster" }
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 fcp-storage-redis = { path = "../fcp-storage-redis", features = ["event-bus"] }

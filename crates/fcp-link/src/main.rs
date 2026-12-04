@@ -45,8 +45,15 @@ struct AppState {
     link: Arc<Link>,
 }
 
+fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     let cli = Cli::parse();
     let mut config =
         fcp_core::config::check_stage(load_config(cli.config.as_deref()), cli.check_config)?;

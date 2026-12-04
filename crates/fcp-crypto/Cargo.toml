@@ -9,10 +9,12 @@ description = "Encryption at rest for FCP: AES-256-GCM field encryption with env
 
 [features]
 default = []
-# AWS KMS as the key-encryption-key provider (GenerateDataKey / Decrypt).
-aws-kms = ["dep:aws-config", "dep:aws-sdk-kms"]
-# Google Cloud KMS as the key-encryption-key provider (Encrypt / Decrypt).
-gcp-kms = ["dep:google-cloud-kms-v1", "dep:google-cloud-auth", "dep:bytes"]
+# AWS KMS as the key-encryption-key provider (GenerateDataKey / Decrypt),
+# and Secrets Manager for `aws-sm://` references (docs/KEY_MANAGEMENT.md §3.4).
+aws-kms = ["dep:aws-config", "dep:aws-sdk-kms", "dep:aws-sdk-secretsmanager"]
+# Google Cloud KMS as the key-encryption-key provider (Encrypt / Decrypt),
+# and Secret Manager for `gcp-sm://` references.
+gcp-kms = ["dep:google-cloud-kms-v1", "dep:google-cloud-secretmanager-v1", "dep:google-cloud-auth", "dep:bytes"]
 
 [dependencies]
 aes-gcm = "0.11"
@@ -21,6 +23,9 @@ aes-gcm = "0.11"
 age = "0.11"
 anyhow.workspace = true
 async-trait = "0.1"
+fcp-core = { path = "../fcp-core" }
+serde_json = "1"
+tokio = { workspace = true, features = ["rt", "time"] }
 base64 = "0.22"
 rand = "0.8"
 sha2 = "0.10"
@@ -42,8 +47,13 @@ aws-sdk-kms = { version = "1", optional = true, default-features = false, featur
     "rt-tokio",
     "default-https-client",
 ] }
+aws-sdk-secretsmanager = { version = "1", optional = true, default-features = false, features = [
+    "rt-tokio",
+    "default-https-client",
+] }
 
 google-cloud-kms-v1 = { version = "1", optional = true }
+google-cloud-secretmanager-v1 = { version = "1", optional = true }
 google-cloud-auth = { version = "1", optional = true }
 bytes = { workspace = true, optional = true }
 

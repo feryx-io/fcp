@@ -162,6 +162,38 @@ startup, naming the key and the variable (`--check-config` exits 1);
 `--check-config` prints shows what was resolved, masked where the key
 is a secret.
 
+**Secrets in a secret manager** (`docs/KEY_MANAGEMENT.md` §3.4). A value
+may name a secret in Google's Secret Manager or AWS Secrets Manager
+instead of holding it:
+
+```
+gcp-sm://projects/<project>/secrets/<name>                 the latest enabled version
+gcp-sm://projects/<project>/secrets/<name>/versions/<v>
+aws-sm://<name or ARN>                                     its AWSCURRENT value
+aws-sm://<name or ARN>#<json key>                          one key of a JSON secret
+```
+
+- **Where:** any environment variable a binary reads, anything a `${NAME}`
+  resolves to, or a string written in the file.
+- **When:** every binary fetches the environment's references together
+  before it starts anything else (logging `secrets: read <variables> from a
+  secret manager`), and the file's when it is loaded. A changed secret is
+  read at the next restart.
+- **Files:** a variable ending in `_FILE`, or a key ending in `_file`
+  (`FCP_MASTER_KEY_FILE`, an APNs `key_file`, an FCM
+  `service_account_file`, the E911 validator's `token_file`, the link's
+  `enrollment_token_file`), may hold a reference too: the secret is read in
+  place of the file. TLS keys stay files.
+- **Credentials** are the cloud's usual chain, as for KMS: Application
+  Default Credentials (the metadata server on a VM) with
+  `roles/secretmanager.secretAccessor` on each secret, or AWS's chain with
+  `secretsmanager:GetSecretValue`. `FCP_GCP_SECRET_MANAGER_ENDPOINT` and
+  AWS's `AWS_ENDPOINT_URL_SECRETS_MANAGER` point the clients elsewhere.
+- **Failure:** a manager that does not answer is waited for 60 seconds. A
+  secret that cannot be read stops the binary naming the variable (or key)
+  and the reference, with the manager's words; `--check-config` fetches
+  every reference, so it finds the same before a deploy.
+
 ## 5. Addresses and ports
 
 The root local files share one plan. The realm is `fcp.local`; every

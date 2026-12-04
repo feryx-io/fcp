@@ -61,8 +61,15 @@ async fn gateway_status(State(proxy_state): State<proxy::ProxyState>) -> impl In
     Json(proxy_state.health.report(&proxy_state.config))
 }
 
+fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
 

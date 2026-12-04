@@ -227,8 +227,10 @@ fn read_key_from_env(var: &str, file_var: &str) -> Result<Option<Zeroizing<Vec<u
     }
     if let Ok(path) = std::env::var(file_var) {
         if !path.trim().is_empty() {
-            let encoded = std::fs::read_to_string(&path)
-                .map_err(|e| CryptoError::Config(format!("cannot read {file_var} {path}: {e}")))?;
+            // A file, or a secret manager reference read in its place
+            // (docs/KEY_MANAGEMENT.md §3.4).
+            let encoded = fcp_core::secrets::read_file_or_secret_to_string(path.trim())
+                .map_err(|e| CryptoError::Config(format!("cannot read {file_var}: {e:#}")))?;
             return decode_master_key(&encoded).map(Some);
         }
     }

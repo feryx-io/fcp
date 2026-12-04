@@ -23,6 +23,8 @@ path = "src/main.rs"
 dhat = { version = "0.3", optional = true }
 # FCP crates
 fcp-core = { path = "../fcp-core" }
+# Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
+fcp-crypto = { path = "../fcp-crypto" }
 fcp-sip = { path = "../fcp-sip", features = ["ws"] }
 fcp-sbc-core = { path = "../fcp-sbc-core" }
 fcp-b2bua-core = { path = "../fcp-b2bua-core" }

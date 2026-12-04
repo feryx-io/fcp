@@ -14,7 +14,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY external ./external
 
-RUN cargo build --release -p fcp-api-gateway
+RUN cargo build --release -p fcp-api-gateway --features fcp-crypto/aws-kms,fcp-crypto/gcp-kms
 
 FROM debian:trixie-slim
 
