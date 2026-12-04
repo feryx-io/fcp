@@ -48,6 +48,8 @@ path = "src/main.rs"
 [dependencies]
 # FCP crates
 fcp-core = { path = "../fcp-core" }
+# Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
+fcp-crypto = { path = "../fcp-crypto" }
 fcp-cdr = { path = "../fcp-cdr" }
 fcp-sip = { path = "../fcp-sip", features = ["ws"] }
 fcp-api-core = { path = "../fcp-api-core" }

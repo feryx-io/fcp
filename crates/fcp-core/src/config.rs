@@ -231,10 +231,14 @@ pub fn resolve_toml_references(
 /// then deserialized — so a nested credential no per-field variable
 /// reaches can still come from the environment. A name the environment
 /// lacks is a refusal that names the key; bad TOML, an unknown key or a
-/// wrong type is a parse failure, as before.
+/// wrong type is a parse failure, as before. A string that is a secret
+/// manager reference (`gcp-sm://…`, `aws-sm://…`), as written or as a
+/// `${NAME}` made it, is then fetched (`crate::secrets`), except under a
+/// key ending in `_file`, where the file's reader fetches it.
 pub fn parse_toml<T: serde::de::DeserializeOwned>(text: &str) -> anyhow::Result<T> {
     let mut value: toml::Value = toml::from_str(text)?;
     resolve_toml_references(&mut value, &|name| std::env::var(name).ok())?;
+    crate::secrets::resolve_toml_secrets(&mut value)?;
     Ok(value.try_into::<T>()?)
 }
 

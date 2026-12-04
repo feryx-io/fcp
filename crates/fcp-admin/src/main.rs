@@ -98,8 +98,15 @@ impl fcp_api_core::TrunkNodeReports for ClusterTrunkReports {
     }
 }
 
+fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
 
@@ -1213,7 +1220,7 @@ async fn build_e911_validator(
 
     let token = match &config.token_file {
         Some(path) => Some(
-            std::fs::read_to_string(path)
+            fcp_core::secrets::read_file_or_secret_to_string(path)
                 .with_context(|| format!("Failed to read e911.validator.token_file {path}"))?
                 .trim()
                 .to_string(),

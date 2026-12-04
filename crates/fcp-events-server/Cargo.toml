@@ -19,6 +19,8 @@ storage-redis = ["dep:fcp-storage-redis", "dep:fcp-cluster"]
 [dependencies]
 # FCP crates
 fcp-core = { path = "../fcp-core" }
+# Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
+fcp-crypto = { path = "../fcp-crypto" }
 fcp-events = { path = "../fcp-events" }
 fcp-webhooks = { path = "../fcp-webhooks" }
 fcp-notify = { path = "../fcp-notify" }

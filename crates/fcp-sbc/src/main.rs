@@ -56,6 +56,9 @@ use registration_store::InMemoryRegistrationStore;
 const WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(WORKER_STACK_BYTES)

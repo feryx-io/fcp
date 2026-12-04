@@ -103,8 +103,15 @@ struct Cli {
     auth_tokens: Option<String>,
 }
 
+fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     // rustls 0.23 needs the process to choose a crypto provider before
     // any TLS configuration is built (the HTTPS listener's is); with more
     // than one provider in the dependency graph it will not guess.

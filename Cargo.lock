@@ -179,7 +179,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -190,7 +190,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1541,7 +1541,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "117725a109d387c937a1533ce01b450cbde6b88abceea8473c4d7a85853cda3c"
 dependencies = [
  "lazy_static",
- "windows-sys 0.48.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1550,7 +1550,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1637,7 +1637,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dec64a10a1f3012c9950a1759c99e09444a61087441a9b1ced0039c21365f859"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.2.17",
+ "cpufeatures 0.3.0",
  "proptest",
  "serde_core",
 ]
@@ -2526,7 +2526,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2658,7 +2658,7 @@ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
 name = "fcp-admin"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2676,6 +2676,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-flow",
  "fcp-media",
@@ -2710,7 +2711,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-admin-ui"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "axum 0.7.9",
  "include_dir",
@@ -2719,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-core"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "age",
  "anyhow",
@@ -2784,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-gateway"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2794,6 +2795,7 @@ dependencies = [
  "dashmap 6.1.0",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-storage-redis",
  "fcp-testkit",
  "futures-util",
@@ -2817,7 +2819,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-b2bua-core"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2841,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-backup"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2869,7 +2871,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-billing"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2885,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-call-manager"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2900,6 +2902,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-flow",
  "fcp-media",
@@ -2957,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cdr"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2988,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cli"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3021,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cluster"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3051,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-conference-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3066,6 +3069,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-media",
  "fcp-sbc-core",
@@ -3157,7 +3161,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-crypto"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "aes-gcm",
  "age",
@@ -3165,11 +3169,15 @@ dependencies = [
  "async-trait",
  "aws-config",
  "aws-sdk-kms",
+ "aws-sdk-secretsmanager",
  "base64 0.22.1",
  "bytes",
+ "fcp-core",
  "google-cloud-auth",
  "google-cloud-kms-v1",
+ "google-cloud-secretmanager-v1",
  "rand 0.8.6",
+ "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
  "tokio",
@@ -3179,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3197,7 +3205,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3207,6 +3215,7 @@ dependencies = [
  "dashmap 6.1.0",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-notify",
  "fcp-storage-postgres",
@@ -3256,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-ivr"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3268,6 +3277,7 @@ dependencies = [
  "fcp-b2bua-core",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-flow",
  "fcp-media",
@@ -3297,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-jobs"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3308,6 +3318,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-storage-postgres",
  "fcp-storage-redis",
@@ -3332,7 +3343,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-link"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -3340,6 +3351,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-flow",
  "fcp-notify",
@@ -3363,7 +3375,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-loadgen"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3425,12 +3437,13 @@ dependencies = [
 
 [[package]]
 name = "fcp-media-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "clap",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-storage-postgres",
  "fcp-storage-redis",
@@ -3449,7 +3462,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-notify"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3473,7 +3486,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-pbx"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "dashmap 6.1.0",
  "fcp-b2bua-core",
@@ -3512,7 +3525,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3540,7 +3553,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3548,6 +3561,7 @@ dependencies = [
  "clap",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-presence",
  "fcp-sbc-core",
@@ -3573,7 +3587,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-push"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3592,7 +3606,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-queue"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3614,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-registrar"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3623,6 +3637,7 @@ dependencies = [
  "clap",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-sbc-core",
  "fcp-sip",
@@ -3665,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3678,6 +3693,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-media",
  "fcp-sbc-core",
@@ -3717,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc-core"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3808,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-postgres"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "age",
  "anyhow",
@@ -3837,7 +3853,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-redis"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3858,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-testkit"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "aes-gcm",
  "age",
@@ -3914,7 +3930,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-tts-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3922,6 +3938,7 @@ dependencies = [
  "clap",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-media",
  "fcp-storage-postgres",
@@ -3959,7 +3976,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-voicemail-server"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3971,6 +3988,7 @@ dependencies = [
  "fcp-b2bua-core",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-flow",
  "fcp-media",
@@ -4003,7 +4021,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webhooks"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "fcp-core",
@@ -4023,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webrtc-gateway"
-version = "0.25.738"
+version = "0.25.739"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4035,6 +4053,7 @@ dependencies = [
  "fcp-cdr",
  "fcp-cluster",
  "fcp-core",
+ "fcp-crypto",
  "fcp-events",
  "fcp-media",
  "fcp-sbc-core",
@@ -5144,6 +5163,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "google-cloud-secretmanager-v1"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d1ea99166ff8fd58e598dd300c9987617293f942cdfec3b84880e2c9ff74110"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "google-cloud-gax",
+ "google-cloud-gax-internal",
+ "google-cloud-iam-v1",
+ "google-cloud-location",
+ "google-cloud-rpc",
+ "google-cloud-wkt",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "tracing",
+]
+
+[[package]]
 name = "google-cloud-type"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5614,7 +5653,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "system-configuration",
  "tokio",
  "tower-layer",
@@ -6942,7 +6981,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7889,7 +7928,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash 2.1.2",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -7928,9 +7967,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "tracing",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8646,7 +8685,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8714,7 +8753,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9502,7 +9541,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10143,7 +10182,7 @@ dependencies = [
  "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11552,7 +11591,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

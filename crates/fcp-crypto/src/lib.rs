@@ -28,6 +28,7 @@
 pub mod cipher;
 pub mod kek;
 pub mod recovery;
+pub mod secrets;
 pub mod settings;
 
 pub use cipher::{FieldCipher, Opened, SEALED_PREFIX};

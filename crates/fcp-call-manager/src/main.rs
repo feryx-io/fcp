@@ -77,6 +77,9 @@ fn write_heap_profile() {
 }
 
 fn main() -> Result<()> {
+    // Secrets named in a secret manager, in the environment's place
+    // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
+    fcp_crypto::secrets::startup();
     #[cfg(feature = "dhat-heap")]
     {
         let profiler = dhat::Profiler::builder()

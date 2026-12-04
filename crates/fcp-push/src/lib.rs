@@ -243,8 +243,8 @@ impl PushSender {
         let secret = |inline: &Option<String>, file: &Option<String>| -> anyhow::Result<String> {
             match (inline, file) {
                 (Some(value), _) => open(value),
-                (None, Some(path)) => std::fs::read_to_string(path)
-                    .map_err(|e| anyhow::anyhow!("reading {path}: {e}")),
+                // A file, or a secret manager reference read in its place.
+                (None, Some(path)) => fcp_core::secrets::read_file_or_secret_to_string(path),
                 (None, None) => anyhow::bail!("no key"),
             }
         };

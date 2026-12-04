@@ -64,6 +64,7 @@ pub mod routing_rule;
 pub mod sca;
 pub mod schedule;
 pub mod secret;
+pub mod secrets;
 pub mod service;
 pub mod service_health;
 pub mod service_registry;
