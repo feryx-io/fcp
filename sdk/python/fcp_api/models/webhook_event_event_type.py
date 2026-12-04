@@ -140,6 +140,8 @@ class WebhookEventEventType(StrEnum):
     SYSTEM_CLUSTER_VIEW_CHANGED = "system.cluster_view_changed"
     SYSTEM_CONFIG_CHANGED = "system.config_changed"
     SYSTEM_HEALTH_CHECK = "system.health_check"
+    SYSTEM_KEK_RECOVERED = "system.kek_recovered"
+    SYSTEM_KEK_UNREACHABLE = "system.kek_unreachable"
     SYSTEM_NODE_DRAINED = "system.node_drained"
     SYSTEM_NODE_DRAINING = "system.node_draining"
     SYSTEM_NODE_JOINED = "system.node_joined"

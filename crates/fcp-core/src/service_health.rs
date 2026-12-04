@@ -24,6 +24,32 @@ pub enum ServiceState {
     Stopping,
 }
 
+/// The process's key-encryption key as the storage that loaded the key ring
+/// last found it (`docs/KEY_MANAGEMENT.md` §3.2): answered from memory, so
+/// a beacon's beat never waits on a key manager. Registered once by the
+/// storage with [`set_kek_status`]; every service beacon reports it as its
+/// `kek` check.
+pub trait KekStatus: Send + Sync {
+    /// `Err` naming the KEK and the key manager's words while its last
+    /// check failed.
+    fn kek_status(&self) -> Result<(), String>;
+}
+
+static KEK_STATUS: std::sync::RwLock<Option<std::sync::Arc<dyn KekStatus>>> =
+    std::sync::RwLock::new(None);
+
+/// Register the process's KEK status (the last registered wins).
+pub fn set_kek_status(status: std::sync::Arc<dyn KekStatus>) {
+    if let Ok(mut s) = KEK_STATUS.write() {
+        *s = Some(status);
+    }
+}
+
+/// The process's KEK status, when encryption at rest is on.
+pub fn kek_status() -> Option<std::sync::Arc<dyn KekStatus>> {
+    KEK_STATUS.read().ok().and_then(|s| s.clone())
+}
+
 /// One thing a service depends on, as it last found it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -393,6 +393,36 @@ through `aws-sdk-kms` and `aws-sdk-secretsmanager` themselves.
 `fcp_kek_ok`. Proved by revoking the stand-in's permission under a running
 stack: calls keep working, the check fails, and the node refuses a restart.
 
+*Done (v0.25.735):*
+- **The watch:** `fcp_storage_postgres::encryption::KekWatch`, registered
+  when a key ring loads through `fcp_core::service_health::set_kek_status`.
+  It is one process-wide status, as the beacon's SIP blocks are, so every
+  binary that opens the database has the check without wiring of its own.
+  - The status answers from memory.
+  - When the last check is older than `KEK_CHECK_EVERY` (15 min, or
+    `FCP_KEK_CHECK_SECS`), asking starts one check in its own task: a
+    32-byte test key wrapped and unwrapped, within 30 s. A beat never waits
+    on KMS, and a KMS that is down is not asked on every beat.
+  - It logs a change both ways.
+- **The beacon** records it as the `kek` check, not required: degraded,
+  never unready.
+- **The admin** compares each service's stored record with its new one in
+  `ServiceRegistry::observe` (`kek_change`). It publishes
+  `system.kek_unreachable` (service, kind, host, site, error) once when the
+  check starts failing, and `system.kek_recovered` once when it answers
+  again. `fcp_kek_ok{id,kind,site}` goes on `/metrics`.
+- **Proved:**
+  - `fcp-storage-postgres/tests/kms.rs`
+    `a_running_node_notices_when_its_kek_goes`, on the AWS stand-in. Asked
+    every 100 ms, KMS is asked at most once a second. With the grant
+    revoked, the check fails naming the key and `AccessDeniedException`,
+    reads still work and a restart is refused. With the grant back, both
+    recover.
+  - `fcp-cluster/tests/kek_check.rs`: a beacon reports the check, degraded
+    and still ready.
+  - `services.rs`: once per failure and once per recovery, sites kept apart,
+    and the metric.
+
 **K3 — The deployment and backups.**
 - Compose's provider variables, and `make-certs.sh` under KMS.
 - `restore.sh` and `fcp-backup` checking KMS access in place of a fingerprint.

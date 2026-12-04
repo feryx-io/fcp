@@ -1480,6 +1480,8 @@ fn process_event_for_state(
                 | SystemEvent::BackupOverdue { .. }
                 | SystemEvent::StorageLow { .. }
                 | SystemEvent::StorageRecovered { .. }
+                | SystemEvent::KekUnreachable { .. }
+                | SystemEvent::KekRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. } => {
                     // Delivered to the tenant's webhooks and live views.

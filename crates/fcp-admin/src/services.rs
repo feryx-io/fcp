@@ -107,6 +107,40 @@ pub fn reconcile(
     out
 }
 
+/// A change in a service's key-encryption key between two records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KekChange {
+    /// Its `kek` check began failing, with why.
+    Unreachable(String),
+    /// Its `kek` check answers again.
+    Recovered,
+}
+
+/// The `kek` check of a stored record (`last`) and a new one compared
+/// (`docs/KEY_MANAGEMENT.md` K2): a check that starts failing, or a
+/// failing one that answers again. A service with no `kek` check (no
+/// encryption at rest) has no change; a first record that is already
+/// failing is one.
+pub fn kek_change(previous: Option<&serde_json::Value>, now: &ServiceRecord) -> Option<KekChange> {
+    let kek_now = now.checks.iter().find(|c| c.name == "kek")?;
+    let was_ok = previous
+        .and_then(|v| v.get("checks"))
+        .and_then(|c| c.as_array())
+        .and_then(|c| {
+            c.iter()
+                .find(|c| c.get("name").and_then(|n| n.as_str()) == Some("kek"))
+        })
+        .map(|c| c.get("ok").and_then(|o| o.as_bool()).unwrap_or(true))
+        .unwrap_or(true);
+    match (was_ok, kek_now.ok) {
+        (true, false) => Some(KekChange::Unreachable(
+            kek_now.error.clone().unwrap_or_default(),
+        )),
+        (false, true) => Some(KekChange::Recovered),
+        _ => None,
+    }
+}
+
 /// What the last look at Redis found.
 #[derive(Debug, Clone, Default)]
 struct Sweep {
@@ -145,13 +179,57 @@ impl ServiceRegistry {
         let _one = self.looking.lock().await;
         let known = self.store.list_service_instances().await?;
         let now = SystemTime::now();
+        let kek_changes: Vec<(String, KekChange)> = live
+            .iter()
+            .filter_map(|record| {
+                let before = known
+                    .iter()
+                    .find(|i| i.id == record.id && i.site_id.as_deref() == site_id);
+                kek_change(before.map(|b| &b.last), record).map(|c| (record.id.clone(), c))
+            })
+            .collect();
         for (instance, change) in reconcile(&known, site_id, live, now) {
             self.store.put_service_instance(&instance).await?;
             if let Some(change) = change {
                 self.announce(&instance, change, now).await;
             }
+            if let Some((_, kek)) = kek_changes.iter().find(|(id, _)| *id == instance.id) {
+                self.announce_kek(&instance, kek.clone(), now).await;
+            }
         }
         Ok(())
+    }
+
+    async fn announce_kek(&self, i: &ServiceInstance, change: KekChange, now: SystemTime) {
+        let event = match change {
+            KekChange::Unreachable(error) => {
+                warn!(
+                    service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, error = %error,
+                    "A service cannot use its key-encryption key"
+                );
+                SystemEvent::KekUnreachable {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    error,
+                    timestamp: now,
+                }
+            }
+            KekChange::Recovered => {
+                info!(service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, "A service's key-encryption key answers again");
+                SystemEvent::KekRecovered {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    timestamp: now,
+                }
+            }
+        };
+        if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
+            warn!(error = %e, "Failed to publish a key-encryption key change");
+        }
     }
 
     async fn announce(&self, i: &ServiceInstance, change: Change, now: SystemTime) {
@@ -714,6 +792,24 @@ impl fcp_api_core::MetricsSource for ServiceRegistry {
             }
         }
         out.push_str(
+            "# HELP fcp_kek_ok A service can use its key-encryption key (1) or not (0) (docs/KEY_MANAGEMENT.md)\n",
+        );
+        out.push_str("# TYPE fcp_kek_ok gauge\n");
+        for i in instances.iter().filter(|i| i.up) {
+            let Ok(record) = serde_json::from_value::<ServiceRecord>(i.last.clone()) else {
+                continue;
+            };
+            if let Some(c) = record.checks.iter().find(|c| c.name == "kek") {
+                out.push_str(&format!(
+                    "fcp_kek_ok{{id=\"{}\",kind=\"{}\",site=\"{}\"}} {}\n",
+                    label(&i.id),
+                    label(&i.kind),
+                    label(i.site_id.as_deref().unwrap_or("")),
+                    u8::from(c.ok)
+                ));
+            }
+        }
+        out.push_str(
             "# HELP fcp_disk_bytes A filesystem a service writes to, by node and mount (docs/STORAGE_MONITORING.md)\n",
         );
         out.push_str("# TYPE fcp_disk_bytes gauge\n");
@@ -1120,7 +1216,7 @@ mod storage_tests {
         }
         async fn put_service_instance(&self, i: &ServiceInstance) -> anyhow::Result<()> {
             let mut all = self.instances.lock().unwrap();
-            all.retain(|x| x.id != i.id);
+            all.retain(|x| !(x.id == i.id && x.site_id == i.site_id));
             all.push(i.clone());
             Ok(())
         }
@@ -1241,6 +1337,105 @@ mod storage_tests {
                 "system.storage_recovered"
             ]
         );
+    }
+
+    fn beat(id: &str, kek: Option<Result<(), &str>>) -> ServiceRecord {
+        use fcp_core::service_health::CheckResult;
+        ServiceRecord {
+            id: id.into(),
+            kind: "call_manager".into(),
+            host: "docker-01".into(),
+            version: "1".into(),
+            started_at: 0,
+            region: None,
+            member: false,
+            http_address: None,
+            sip_address: None,
+            public_url: None,
+            state: ServiceState::Serving,
+            checks: kek
+                .map(|k| CheckResult {
+                    name: "kek".into(),
+                    required: false,
+                    ok: k.is_ok(),
+                    error: k.err().map(String::from),
+                    since: 0,
+                })
+                .into_iter()
+                .collect(),
+            load: BTreeMap::new(),
+            disks: vec![],
+            beat_at: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_kek_that_stops_answering_is_told_once_and_once_when_it_answers() {
+        let store = Arc::new(Mem::default());
+        let told = Arc::new(Told::default());
+        let registry = ServiceRegistry::new(
+            Arc::clone(&store) as Arc<dyn ServiceInstanceStore>,
+            Arc::clone(&told) as Arc<dyn EventPublisher>,
+        );
+        let events = || {
+            told.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.starts_with("system.kek"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let refused =
+            "gcp-kms:projects/p/locations/l/keyRings/r/cryptoKeys/k: Encrypt: PERMISSION_DENIED";
+
+        // Answering, and a service with no encryption: nothing.
+        registry
+            .observe(None, &[beat("cm-1", Some(Ok(()))), beat("plain", None)])
+            .await
+            .unwrap();
+        registry
+            .observe(None, &[beat("cm-1", Some(Ok(()))), beat("plain", None)])
+            .await
+            .unwrap();
+        assert!(events().is_empty());
+
+        // It stops answering: said once, however many beats.
+        for _ in 0..3 {
+            registry
+                .observe(None, &[beat("cm-1", Some(Err(refused)))])
+                .await
+                .unwrap();
+        }
+        assert_eq!(events(), vec!["system.kek_unreachable"]);
+
+        // It answers again: said once.
+        for _ in 0..3 {
+            registry
+                .observe(None, &[beat("cm-1", Some(Ok(())))])
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            events(),
+            vec!["system.kek_unreachable", "system.kek_recovered"]
+        );
+
+        // A service seen first already failing is said, and a site's
+        // service is kept apart from the platform's of the same id.
+        registry
+            .observe(Some("site-1"), &[beat("cm-1", Some(Err(refused)))])
+            .await
+            .unwrap();
+        assert_eq!(events().len(), 3);
+
+        // The metric follows the last record.
+        let metrics = fcp_api_core::MetricsSource::render(&registry).await;
+        assert!(
+            metrics.contains("fcp_kek_ok{id=\"cm-1\",kind=\"call_manager\",site=\"\"} 1"),
+            "{metrics}"
+        );
+        assert!(!metrics.contains("fcp_kek_ok{id=\"plain\""), "{metrics}");
     }
 }
 

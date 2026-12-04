@@ -488,6 +488,11 @@ impl ServiceBeacon {
             }
         });
         let now = unix_now();
+        // The key-encryption key, from memory: the storage that loaded the
+        // ring probes its key manager on its own clock (K2).
+        if let Some(kek) = fcp_core::service_health::kek_status() {
+            self.health.record("kek", false, kek.kek_status(), now);
+        }
         for (c, outcome) in futures::future::join_all(runs).await {
             if let Err(e) = &outcome {
                 debug!(check = %c.name, error = %e, "Service check failing");
