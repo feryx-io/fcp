@@ -112,7 +112,7 @@ pub(crate) async fn usable_account(
 /// The account a tenant's number is held on: the tenant's own, or the
 /// platform's, which put it there by a purchase or an import. Another
 /// tenant's account is never this tenant's number's.
-async fn account_of_number(
+pub(crate) async fn account_of_number(
     state: &ApiState,
     tenant: &TenantId,
     number: &PhoneNumber,
@@ -393,6 +393,8 @@ pub async fn buy_numbers(
             upfront_cost: shown.and_then(|s| s.upfront_cost.clone()),
             currency: shown.and_then(|s| s.currency.clone()),
             capabilities: vec!["voice".to_string()],
+            emergency: None,
+            cnam_listed: None,
         });
         storage
             .put_phone_number(number.clone())
@@ -602,6 +604,8 @@ pub(crate) async fn import(
             upfront_cost: None,
             currency: None,
             capabilities: vec!["voice".to_string()],
+            emergency: None,
+            cnam_listed: None,
         });
         storage
             .put_phone_number(number.clone())
@@ -740,7 +744,8 @@ pub async fn detach_number(
 /// How often numbers on order are followed while any are (Q10).
 pub const ORDER_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Follow every number on order, every 30 seconds, one admin replica at a
+/// Follow every number on order, and every emergency registration the
+/// provider has not finished, every 30 seconds, one admin replica at a
 /// time.
 pub fn spawn_order_sweep(state: ApiState) {
     tokio::spawn(async move {
@@ -760,6 +765,7 @@ pub fn spawn_order_sweep(state: ApiState) {
                 }
             };
             sweep_orders(&state).await;
+            crate::pstn_emergency::sweep_emergency(&state).await;
             lock.release().await;
         }
     });

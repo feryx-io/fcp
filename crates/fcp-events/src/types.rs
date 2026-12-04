@@ -119,6 +119,16 @@ pub enum PstnEvent {
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
+    /// The provider refused a number's emergency address (§3.6): the
+    /// number cannot be activated until the address is corrected.
+    EmergencyRegistrationFailed {
+        tenant_id: TenantId,
+        account_id: String,
+        phone_number: String,
+        reason: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
     /// The provider refused the account's credentials.
     AccountFailing {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +146,7 @@ impl PstnEvent {
             PstnEvent::NumberBought { timestamp, .. }
             | PstnEvent::NumberFailed { timestamp, .. }
             | PstnEvent::NumberReleased { timestamp, .. }
+            | PstnEvent::EmergencyRegistrationFailed { timestamp, .. }
             | PstnEvent::ConnectionDrifted { timestamp, .. }
             | PstnEvent::AccountFailing { timestamp, .. } => *timestamp,
         }
@@ -145,7 +156,8 @@ impl PstnEvent {
         match self {
             PstnEvent::NumberBought { tenant_id, .. }
             | PstnEvent::NumberFailed { tenant_id, .. }
-            | PstnEvent::NumberReleased { tenant_id, .. } => Some(tenant_id),
+            | PstnEvent::NumberReleased { tenant_id, .. }
+            | PstnEvent::EmergencyRegistrationFailed { tenant_id, .. } => Some(tenant_id),
             PstnEvent::ConnectionDrifted { tenant_id, .. }
             | PstnEvent::AccountFailing { tenant_id, .. } => tenant_id.as_ref(),
         }
@@ -2639,6 +2651,7 @@ impl PlatformEvent {
         "pstn.number_released",
         "pstn.connection_drifted",
         "pstn.account_failing",
+        "pstn.emergency_registration_failed",
     ];
 
     pub fn event_type_name(&self) -> &'static str {
@@ -2847,6 +2860,9 @@ impl PlatformEvent {
                 PstnEvent::NumberReleased { .. } => "pstn.number_released",
                 PstnEvent::ConnectionDrifted { .. } => "pstn.connection_drifted",
                 PstnEvent::AccountFailing { .. } => "pstn.account_failing",
+                PstnEvent::EmergencyRegistrationFailed { .. } => {
+                    "pstn.emergency_registration_failed"
+                }
             },
             PlatformEvent::Trunk(e) => match e {
                 TrunkEvent::Registered { .. } => "trunk.registered",

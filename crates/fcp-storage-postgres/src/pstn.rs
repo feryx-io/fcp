@@ -327,4 +327,14 @@ impl PstnAccountStore for PostgresStorage {
         .await?;
         rows.into_iter().map(crate::row_to_phone_number).collect()
     }
+
+    async fn list_emergency_pending_numbers(&self) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {NUMBER_COLUMNS} FROM phone_numbers
+             WHERE provider->'emergency'->>'state' IN ('registering', 'unregistering') ORDER BY e164"
+        ))
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter().map(crate::row_to_phone_number).collect()
+    }
 }

@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.emergency_state import EmergencyState
 from ..models.provider_state_kind import ProviderStateKind
 from ..types import UNSET, Unset
 from typing import cast
@@ -36,6 +37,9 @@ class ProviderView:
             monthly_cost (None | str | Unset): The monthly price shown when it was bought, as the provider wrote it.
             upfront_cost (None | str | Unset):
             currency (None | str | Unset):
+            emergency (EmergencyState | None | Unset):
+            emergency_reason (None | str | Unset): Why the provider refused the emergency address.
+            cnam_listed (None | str | Unset): The caller name the provider lists for it (Telnyx).
      """
 
     state: ProviderStateKind
@@ -46,6 +50,9 @@ class ProviderView:
     monthly_cost: None | str | Unset = UNSET
     upfront_cost: None | str | Unset = UNSET
     currency: None | str | Unset = UNSET
+    emergency: EmergencyState | None | Unset = UNSET
+    emergency_reason: None | str | Unset = UNSET
+    cnam_listed: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -95,6 +102,26 @@ class ProviderView:
         else:
             currency = self.currency
 
+        emergency: None | str | Unset
+        if isinstance(self.emergency, Unset):
+            emergency = UNSET
+        elif isinstance(self.emergency, EmergencyState):
+            emergency = self.emergency.value
+        else:
+            emergency = self.emergency
+
+        emergency_reason: None | str | Unset
+        if isinstance(self.emergency_reason, Unset):
+            emergency_reason = UNSET
+        else:
+            emergency_reason = self.emergency_reason
+
+        cnam_listed: None | str | Unset
+        if isinstance(self.cnam_listed, Unset):
+            cnam_listed = UNSET
+        else:
+            cnam_listed = self.cnam_listed
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -114,6 +141,12 @@ class ProviderView:
             field_dict["upfront_cost"] = upfront_cost
         if currency is not UNSET:
             field_dict["currency"] = currency
+        if emergency is not UNSET:
+            field_dict["emergency"] = emergency
+        if emergency_reason is not UNSET:
+            field_dict["emergency_reason"] = emergency_reason
+        if cnam_listed is not UNSET:
+            field_dict["cnam_listed"] = cnam_listed
 
         return field_dict
 
@@ -190,6 +223,46 @@ class ProviderView:
         currency = _parse_currency(d.pop("currency", UNSET))
 
 
+        def _parse_emergency(data: object) -> EmergencyState | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                emergency_type_0 = EmergencyState(data)
+
+
+
+                return emergency_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(EmergencyState | None | Unset, data)
+
+        emergency = _parse_emergency(d.pop("emergency", UNSET))
+
+
+        def _parse_emergency_reason(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        emergency_reason = _parse_emergency_reason(d.pop("emergency_reason", UNSET))
+
+
+        def _parse_cnam_listed(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        cnam_listed = _parse_cnam_listed(d.pop("cnam_listed", UNSET))
+
+
         provider_view = cls(
             state=state,
             capabilities=capabilities,
@@ -199,6 +272,9 @@ class ProviderView:
             monthly_cost=monthly_cost,
             upfront_cost=upfront_cost,
             currency=currency,
+            emergency=emergency,
+            emergency_reason=emergency_reason,
+            cnam_listed=cnam_listed,
         )
 
 

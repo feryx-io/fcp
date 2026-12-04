@@ -24,6 +24,7 @@ pub mod page;
 pub mod people_presence;
 pub mod pstn;
 pub mod pstn_connection;
+pub mod pstn_emergency;
 pub mod rate_limit;
 pub mod redirection;
 pub mod route_log;

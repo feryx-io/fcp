@@ -109,6 +109,17 @@ pub struct ProviderView {
     pub currency: Option<String>,
     /// `voice`, `sms`, `mms`, `fax`, as the provider reports them.
     pub capabilities: Vec<String>,
+    /// Where the provider's registration of the emergency address stands
+    /// (§3.6); none until an address is given. Activation needs
+    /// `registered`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency: Option<fcp_core::phone_number::EmergencyState>,
+    /// Why the provider refused the emergency address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency_reason: Option<String>,
+    /// The caller name the provider lists for it (Telnyx).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cnam_listed: Option<String>,
 }
 
 /// Where a provider's number stands with the provider (§3.4).
@@ -139,6 +150,9 @@ impl From<&fcp_core::phone_number::ProviderDetails> for ProviderView {
             upfront_cost: d.upfront_cost.clone(),
             currency: d.currency.clone(),
             capabilities: d.capabilities.clone(),
+            emergency: d.emergency.as_ref().map(|e| e.state),
+            emergency_reason: d.emergency.as_ref().and_then(|e| e.reason.clone()),
+            cnam_listed: d.cnam_listed.clone(),
         }
     }
 }
@@ -539,6 +553,7 @@ pub async fn update_phone_number(
     if req.e911_callback.is_some() {
         number.e911_callback = req.e911_callback;
     }
+    let cnam_changed = req.cnam.is_some();
     if let Some(cnam) = req.cnam {
         number
             .set_cnam(cnam)
@@ -585,6 +600,16 @@ pub async fn update_phone_number(
         number.site_id = site_for_number(storage, &tenant, site).await?;
     }
 
+    // A provider's number: its emergency address registered and its caller
+    // name listed with the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.6).
+    let mut pstn_event = None;
+    if number.pstn_account_id.is_some() && number.provider.is_some() {
+        let account =
+            crate::v1::pstn_numbers::account_of_number(&state, &tenant.0, &number).await?;
+        pstn_event =
+            crate::pstn_emergency::on_change(&state, &account, &mut number, cnam_changed).await?;
+    }
+
     // Update timestamp
     number.updated_at = std::time::SystemTime::now();
 
@@ -595,6 +620,9 @@ pub async fn update_phone_number(
         .map_err(|e| ApiError::Internal(format!("Failed to update phone number: {}", e)))?;
 
     info!("Updated phone number {} ({})", number.id, number.e164);
+    if let Some(event) = pstn_event {
+        crate::v1::pstn_numbers::publish(&state, event).await;
+    }
 
     Ok(Json(number.into()))
 }

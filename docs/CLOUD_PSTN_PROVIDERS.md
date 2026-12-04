@@ -567,7 +567,7 @@ and adds the caller ID rule.
   - `pstn.account_failing` is raised when a check finds the credentials
     newly refused.
 
-  `pstn.emergency_registration_failed` comes with P4.
+  `pstn.emergency_registration_failed` came with P4.
 - **Proved by** `api_postgres/pstn.rs`:
   - `numbers_are_searched_for_and_bought_onto_the_connection`: Twilio at
     once, Telnyx ordered and swept, limits, events, audit;
@@ -577,6 +577,41 @@ and adds the caller ID rule.
 - Registration on change and its status kept.
 - The activation gate.
 - Twilio's clear-then-set; Telnyx's `cnam_listing`.
+
+**Done (v0.25.728).**
+- **Where it is kept:** `provider.emergency` on the number (no migration):
+  `registering`, `registered`, `unregistering`, `failed` with the
+  provider's reason, the provider's address id, and the address it is for
+  (`E911Address::registration_key`, folded so case and spacing are not an
+  edit). The phone number response shows `provider.emergency`,
+  `emergency_reason` and `cnam_listed`.
+- **Registration on change:** `PATCH /phone-numbers/{id}` on a provider's
+  number with a new or edited `e911_address` asks the provider
+  (`fcp_api_core::pstn_emergency::on_change`) before the number is kept,
+  under the tenant's name, the country as ISO alpha-2. The same address
+  again asks nothing. An address the provider refuses (4xx) is kept as
+  `failed` and the rest of the change stands; a provider that cannot be
+  reached leaves it `registering` for the sweep.
+- **The sweep:** the 30 s order sweep (`fcp:pstn-orders`) also runs
+  `sweep_emergency`: every number `registering` or `unregistering` is asked
+  about again. On Twilio a changed address is cleared first
+  (`unregistering`); once the provider says the old one is gone, the sweep
+  sets the number's current address. A number never set at the provider is
+  asked for again the same way.
+- **Final refusals:** a `failed` address is left alone until it is edited,
+  and `pstn.emergency_registration_failed` names the tenant, account and
+  number.
+- **The activation gate (Q9):** `PhoneNumber::can_activate` refuses a
+  provider's number until its emergency address is `registered`.
+- **CNAM:** `PstnProvider::set_cnam`. A changed `cnam` on a Telnyx number
+  is listed (`cnam_listing`) before the number is kept; a name Telnyx
+  refuses fails the request and nothing changes. Twilio answers that it
+  does not list names through its API (§6), and `cnam_listed` stays unset.
+- **Proved by** `api_postgres/pstn.rs`
+  `a_providers_number_has_its_emergency_address_registered_before_it_activates`:
+  Twilio registered, activation held then allowed, the same address asking
+  nothing, a move cleared then set; Telnyx's caller name listed and an
+  invalid one refused, an address refused with the event and left alone.
 
 **P5 — The admin UI.**
 - The Providers page, and Phone Numbers' Buy, Import, Release and Detach.

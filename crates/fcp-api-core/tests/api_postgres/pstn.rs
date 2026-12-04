@@ -1317,3 +1317,281 @@ async fn numbers_an_account_holds_are_imported_released_and_detached() {
         .connection_id
         .is_some());
 }
+
+/// A provider's number's emergency address registered with its provider
+/// (§3.6, P4): asked for when it is set, followed by the sweep, changed on
+/// Twilio by clearing the old one first, refused as final with an event,
+/// and activation held until it is registered; Telnyx lists the caller name.
+#[tokio::test]
+async fn a_providers_number_has_its_emergency_address_registered_before_it_activates() {
+    use fcp_api_core::pstn_emergency::sweep_emergency;
+    use fcp_core::phone_number::EmergencyState;
+    use fcp_core::storage::PhoneNumberStore;
+    let app = require_app!();
+    let twilio = StandInTwilio::start(SID, TOKEN).await.unwrap();
+    let telnyx = StandInTelnyx::start(TELNYX_KEY).await.unwrap();
+    let config = pstn_config(&twilio, &telnyx);
+    let app = app.with_pstn_config(config.clone());
+    let sweeper = app.state.clone().with_pstn_config(config);
+    let address = |street: &str| {
+        json!({ "address1": street, "city": "Austin", "state": "TX",
+                "postal_code": "78701", "country": "US" })
+    };
+    let emergency_of = |e164: &'static str| {
+        let storage = app.storage.clone();
+        async move {
+            storage
+                .get_phone_number_by_e164(e164)
+                .await
+                .unwrap()
+                .unwrap()
+                .provider
+                .unwrap()
+                .emergency
+                .unwrap()
+        }
+    };
+
+    // Twilio: the platform's account, a number imported into tenant A.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/pstn/accounts",
+            Some(twilio_account("Platform Twilio", TOKEN)),
+        )
+        .await;
+    let platform = made.json["id"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/system/pstn/accounts/{platform}");
+    app.admin(Method::POST, &format!("{base}/connection"), None)
+        .await;
+    twilio.own("+15125550501", None);
+    let imported = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(json!({ "numbers": [{ "phone_number": "+15125550501",
+                                       "tenant_id": app.tenant_a }] })),
+        )
+        .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text);
+    let id = imported.json[0]["id"].as_str().unwrap().to_string();
+    let path = format!("/api/v1/phone-numbers/{id}");
+
+    let mut events = fcp_events::EventSubscriber::subscribe(
+        app.event_bus.as_ref(),
+        fcp_events::EventFilter::new(),
+    )
+    .await
+    .expect("subscribe");
+
+    // Setting the address asks Twilio to register it; activation waits.
+    let set = app
+        .admin(
+            Method::PATCH,
+            &path,
+            Some(json!({ "e911_address": address("100 Congress Ave"),
+                         "e911_callback": "+15125550501", "cnam": "ACME" })),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    assert_eq!(
+        set.json["provider"]["emergency"], "registering",
+        "{}",
+        set.text
+    );
+    // Twilio's caller name stays manual.
+    assert!(
+        set.json["provider"]["cnam_listed"].is_null(),
+        "{}",
+        set.text
+    );
+    let at_twilio = twilio.number("+15125550501").unwrap();
+    let first_address = at_twilio.emergency_address_sid.clone().unwrap();
+    assert!(twilio
+        .addresses()
+        .iter()
+        .any(|a| a.sid == first_address && a.emergency_enabled));
+    let early = app
+        .admin(Method::POST, &format!("{path}/activate"), None)
+        .await;
+    assert_eq!(early.status, StatusCode::BAD_REQUEST, "{}", early.text);
+    assert!(early.text.contains("emergency address"), "{}", early.text);
+    assert_eq!(sweep_emergency(&sweeper).await, 0, "nothing settled yet");
+    twilio.settle();
+    assert_eq!(sweep_emergency(&sweeper).await, 1);
+    assert_eq!(
+        emergency_of("+15125550501").await.state,
+        EmergencyState::Registered
+    );
+    // Re-sending the same address asks nothing more.
+    let before = twilio.requests().len();
+    let same = app
+        .admin(
+            Method::PATCH,
+            &path,
+            Some(json!({ "e911_address": address("100  congress ave") })),
+        )
+        .await;
+    assert_eq!(
+        same.json["provider"]["emergency"], "registered",
+        "{}",
+        same.text
+    );
+    assert_eq!(twilio.requests().len(), before);
+    let active = app
+        .admin(Method::POST, &format!("{path}/activate"), None)
+        .await;
+    assert_eq!(active.status, StatusCode::OK, "{}", active.text);
+
+    // A new address: Twilio clears the old one first, then the sweep sets
+    // the new one once it is gone.
+    let moved = app
+        .admin(
+            Method::PATCH,
+            &path,
+            Some(json!({ "e911_address": address("200 Lavaca St") })),
+        )
+        .await;
+    assert_eq!(
+        moved.json["provider"]["emergency"], "unregistering",
+        "{}",
+        moved.text
+    );
+    assert_eq!(sweep_emergency(&sweeper).await, 0, "still clearing");
+    twilio.settle();
+    assert_eq!(
+        sweep_emergency(&sweeper).await,
+        1,
+        "the new address asked for"
+    );
+    assert_eq!(
+        emergency_of("+15125550501").await.state,
+        EmergencyState::Registering
+    );
+    let second_address = twilio
+        .number("+15125550501")
+        .unwrap()
+        .emergency_address_sid
+        .unwrap();
+    assert_ne!(second_address, first_address);
+    twilio.settle();
+    assert_eq!(sweep_emergency(&sweeper).await, 1);
+    assert_eq!(
+        emergency_of("+15125550501").await.state,
+        EmergencyState::Registered
+    );
+
+    // Telnyx: the tenant's own account; the caller name listed, an invalid
+    // one refused, and an address the provider refuses.
+    app.create_user_with_role("pstnfixer", "tenant_admin").await;
+    let ta = app.login("pstnfixer", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let own = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/accounts",
+            Some(json!({ "provider": "telnyx", "name": "Our Telnyx",
+                         "credentials": { "api_key": TELNYX_KEY } })),
+        )
+        .await;
+    let own_base = format!("/api/v1/pstn/accounts/{}", own.json["id"].as_str().unwrap());
+    app.send_as(&ta, Method::POST, &format!("{own_base}/connection"), None)
+        .await;
+    telnyx.own("+15125550502", None);
+    let imported = app
+        .send_as(
+            &ta,
+            Method::POST,
+            &format!("{own_base}/numbers/import"),
+            Some(json!({ "numbers": [{ "phone_number": "+15125550502" }] })),
+        )
+        .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text);
+    let path = format!(
+        "/api/v1/phone-numbers/{}",
+        imported.json[0]["id"].as_str().unwrap()
+    );
+    let listed = app
+        .send_as(
+            &ta,
+            Method::PATCH,
+            &path,
+            Some(json!({ "cnam": "ACME SUPPORT" })),
+        )
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(listed.json["provider"]["cnam_listed"], "ACME SUPPORT");
+    let at_telnyx = telnyx.number("+15125550502").unwrap();
+    assert!(at_telnyx.cnam_listing_enabled);
+    assert_eq!(
+        at_telnyx.cnam_listing_details.as_deref(),
+        Some("ACME SUPPORT")
+    );
+    let invalid = app
+        .send_as(
+            &ta,
+            Method::PATCH,
+            &path,
+            Some(json!({ "cnam": "Acme, Inc." })),
+        )
+        .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST, "{}", invalid.text);
+    let kept = app.send_as(&ta, Method::GET, &path, None).await;
+    assert_eq!(kept.json["cnam"], "ACME SUPPORT", "{}", kept.text);
+
+    telnyx.refuse_emergency("+15125550502");
+    let set = app
+        .send_as(
+            &ta,
+            Method::PATCH,
+            &path,
+            Some(json!({ "e911_address": address("1 Nowhere Rd"),
+                         "e911_callback": "+15125550502" })),
+        )
+        .await;
+    assert_eq!(
+        set.json["provider"]["emergency"], "registering",
+        "{}",
+        set.text
+    );
+    assert!(telnyx
+        .number("+15125550502")
+        .unwrap()
+        .emergency_address_id
+        .is_some());
+    telnyx.settle();
+    assert_eq!(sweep_emergency(&sweeper).await, 1);
+    let failed = app.send_as(&ta, Method::GET, &path, None).await;
+    assert_eq!(
+        failed.json["provider"]["emergency"], "failed",
+        "{}",
+        failed.text
+    );
+    assert!(failed.json["provider"]["emergency_reason"].is_string());
+    let said = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match events.next().await {
+                Some(PlatformEvent::Pstn(fcp_events::PstnEvent::EmergencyRegistrationFailed {
+                    phone_number,
+                    tenant_id,
+                    ..
+                })) => return Some((phone_number, tenant_id)),
+                Some(_) => continue,
+                None => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+    assert_eq!(said, Some(("+15125550502".to_string(), app.tenant_a)));
+    // A refusal is final until the address is edited: the sweep leaves it.
+    assert_eq!(sweep_emergency(&sweeper).await, 0);
+    let refused = app
+        .send_as(&ta, Method::POST, &format!("{path}/activate"), None)
+        .await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+}
