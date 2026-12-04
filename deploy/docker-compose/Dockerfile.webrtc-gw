@@ -16,8 +16,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY external ./external
 
-# Build fcp-webrtc-gw in release mode
-RUN cargo build --release -p fcp-webrtc-gateway --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
+# Build fcp-webrtc-gw in release mode. It opens no database, so the cloud
+# features go to fcp-crypto, which reads secret manager references.
+RUN cargo build --release -p fcp-webrtc-gateway --features fcp-crypto/aws-kms,fcp-crypto/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim
