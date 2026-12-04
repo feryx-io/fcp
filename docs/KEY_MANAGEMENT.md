@@ -317,11 +317,32 @@ choose their own row.
 ## 5. Phases
 
 **K0 — Stand-ins for both clouds (no FCP behaviour).**
-`fcp_testkit::kms::{StandInGcpKms, StandInAwsKms}` and
-`fcp_testkit::secrets::{StandInGcpSecretManager, StandInAwsSecretsManager}`
-serve the routes FCP uses, with each cloud's errors (permission denied, key
-disabled, version destroyed, throttled). Both SDKs take an endpoint override,
-so tests point them here. As with PSTN, neither cloud can be in CI.
+Stand-ins serve the routes FCP uses, with each cloud's errors (permission
+denied, key disabled, version destroyed, throttled). Both SDKs take an
+endpoint override, so tests point them here. As with PSTN, neither cloud can
+be in CI.
+
+*Done (v0.25.732–733):* `crates/fcp-testkit/src/key_managers.rs`, one server
+per cloud, since a node uses one cloud.
+- **`StandInGcp`** serves:
+  - Cloud KMS `:encrypt` and `:decrypt`, with CRC-32C checked and answered,
+    AAD, and a named version or the primary;
+  - Secret Manager `…/versions/<v|latest>:access`, with names returned by
+    project number and `latest` skipping disabled versions;
+  - the GCE metadata server's token at `GCE_METADATA_HOST`. Tokens carry the
+    VM's scopes, so a VM with the default scopes gets a token that KMS
+    refuses.
+- **`StandInAws`** serves KMS `Encrypt`, `Decrypt` and `GenerateDataKey`
+  (key id, ARN, alias or alias ARN; encryption context) and Secrets Manager
+  `GetSecretValue` (name, ARN or partial ARN; stages; string or binary), over
+  AWS JSON 1.1. The principal is the SigV4 access key; the signature is not
+  checked.
+- **Both** encrypt for real (AES-256-GCM under per-version material) and
+  have grants per principal and op, rotation, disabled and destroyed
+  versions, throttling and outages, and a call log.
+
+Tested by `crates/fcp-testkit/tests/key_managers.rs`. The AWS half goes
+through `aws-sdk-kms` and `aws-sdk-secretsmanager` themselves.
 
 **K1 — Cloud KMS, and both clouds in the images.**
 - `GcpKmsKek` and `EncryptionSettings::GcpKms` with
@@ -331,6 +352,42 @@ so tests point them here. As with PSTN, neither cloud can be in CI.
 - The 60-second startup retry.
 - Proved: a stack on each stand-in seals and reads, and rewrap moves it from
   local to KMS and back.
+
+*Done (v0.25.734):*
+- **The client (Q2):** Google's official `google-cloud-kms-v1` 1.17 and
+  `google-cloud-auth` (REST over reqwest, rustls), behind the `gcp-kms`
+  feature of `fcp-crypto` and `fcp-storage-postgres`.
+- **`GcpKmsKek`:**
+  - a DEK made locally, wrapped with `encrypt` and unwrapped with `decrypt`;
+  - CRC-32C sent and checked both ways;
+  - its id is `gcp-kms:<key name>`, and a malformed key name is refused
+    when the node starts;
+  - credentials from Application Default Credentials.
+- **Settings:** `FCP_ENCRYPTION_PROVIDER=gcp-kms`, `FCP_GCP_KMS_KEY`, and
+  `FCP_GCP_KMS_ENDPOINT` for a private endpoint. `FCP_PREVIOUS_GCP_KMS_KEY`
+  names the old key when moving.
+- **Waiting:** `CryptoError::KekUnavailable` is now apart from `Kek`, for
+  both clouds:
+  - Unavailable: a connection, a timeout, a 429, a 5xx, a token not had, or
+    AWS's `ThrottlingException`, `KMSInternalException`,
+    `DependencyTimeoutException` and `KeyUnavailableException`.
+  - Refused: everything else.
+
+  `EncryptionState::load` retries the unavailable for `KEK_STARTUP_WAIT`
+  (60 s, the delay doubling from 0.5 s to 10 s). It fails a refusal at once
+  with KMS's words.
+- **Images:** every Dockerfile whose binary opens the database (all but the
+  API gateway) builds with `fcp-storage-postgres/aws-kms,…/gcp-kms`.
+- **Proved** by `crates/fcp-storage-postgres/tests/kms.rs`, for each cloud:
+  - a stack starts on KMS, and another node reads what it sealed;
+  - one unwrap per key at start and none per read;
+  - a rotation wraps with `Encrypt`;
+  - the cloud's own rotation needs nothing;
+  - rewrap moves local to KMS and back;
+  - outages are waited out (three at Google, five at AWS, past the SDK's
+    own three attempts);
+  - a disabled key and a revoked grant fail inside 10 s, naming why;
+  - the metadata server's narrow-scope token is refused for its scopes.
 
 **K2 — Watching the KEK.** The beacon's `kek` check, `system.kek_unreachable`,
 `fcp_kek_ok`. Proved by revoking the stand-in's permission under a running
