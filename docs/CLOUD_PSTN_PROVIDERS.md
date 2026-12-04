@@ -619,6 +619,40 @@ and adds the caller ID rule.
 - Browser tests against an admin whose `[pstn.providers]` point at the
   stand-ins.
 
+**Done (v0.25.729).**
+- **Providers** (Advanced, beside SIP Trunks; `ProvidersPage.tsx`):
+  - a platform administrator's *Platform accounts* and a tenant's *Your
+    accounts* (a platform administrator sees the latter once a tenant is
+    picked), with the platform's accounts offered to the tenant listed with
+    their terms;
+  - add and edit (provider, name, credentials never shown again, countries,
+    TLS), check (the provider's answer and the connection's drift), delete;
+  - the connection: Connect, Repair, Disconnect, drift on hover;
+  - Tenants (platform accounts): offer with *may buy* and a limit, withdraw;
+  - Numbers: what the account holds, each in FCP, elsewhere in FCP or not,
+    and where it rings; import the chosen ones (into a tenant on the
+    platform's), a number ringing elsewhere only once its move is ticked.
+- **Phone Numbers:**
+  - *Buy numbers* (`BuyNumbersDialog.tsx`) for the tenant in scope: an
+    account it may buy on, area code, digits and kind, the provider's
+    price, numbers needing an address at the provider not offered; bought
+    at once or ordered;
+  - a Provider column (ordering, not delivered, releasing);
+  - the E911 column shows the provider's registration for a provider's
+    number (registered, registering, changing, refused with its reason);
+  - *Release to provider* with the number typed back, *Detach from FCP*,
+    and Delete only where the API allows it.
+- **The UI client** takes an empty 200 as no content (the pool release
+  answers so).
+- **Proved by** `e2e/providers.spec.ts`, against the stand-ins
+  `crates/fcp-admin/tests/ui.rs` starts with `[pstn.providers]` pointing at
+  them: a platform administrator connects and checks Twilio, offers it,
+  imports its number into the default tenant; in the tenant buys a number
+  at its price, releases it with the number typed back, detaches the
+  imported one, and is refused removing the connection while the detached
+  number is still on it; a tenant administrator adds, connects,
+  disconnects and deletes a Telnyx account of its own.
+
 **P6 — By hand on D8.** A real Twilio account and a real Telnyx account:
 connect, buy one number each, call in and out over TLS and SRTP, register the
 emergency address, call 933, then release. The findings are written down.

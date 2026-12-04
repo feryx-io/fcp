@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { MoreHorizontal, Plus, ArrowUpDown, Pencil, Trash2, Upload, Download, CheckCircle2, XCircle, Loader2, FileUp, AlertCircle, ShieldCheck } from 'lucide-react'
+import { MoreHorizontal, Plus, ArrowUpDown, Pencil, Trash2, Upload, Download, CheckCircle2, XCircle, Loader2, FileUp, AlertCircle, ShieldCheck, ShoppingCart, Undo2, Unlink } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -19,7 +19,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { emergency, phoneNumbers, locations, sites, tenants } from '@/api/endpoints'
 import type { AddressValidation, PhoneNumber, CreatePhoneNumberRequest } from '@/types'
-import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
+import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn, useIsPlatformAdmin } from '@/components/TenantSelector'
+import { BuyNumbersDialog } from '@/components/BuyNumbersDialog'
+import { useTenantStore } from '@/stores/tenant'
 
 const createSchema = z.object({
   e164: z.string().min(1, 'E.164 number is required').regex(/^\+?[0-9]+$/, 'Invalid phone number format'),
@@ -58,6 +60,13 @@ export function PhoneNumbersPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [editItem, setEditItem] = useState<PhoneNumber | null>(null)
   const queryClient = useQueryClient()
+  const [buyOpen, setBuyOpen] = useState(false)
+  const [releasing, setReleasing] = useState<PhoneNumber | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const isPlatformAdmin = useIsPlatformAdmin()
+  const { selectedTenantId } = useTenantStore()
+  // Buying is a tenant's: a platform administrator picks one first.
+  const mayBuy = !isPlatformAdmin || selectedTenantId !== null
 
   const { data: rawItems = [], isLoading } = useQuery({
     queryKey: ['phone-numbers'],
@@ -115,6 +124,14 @@ export function PhoneNumbersPage() {
   const deleteMutation = useMutation({
     mutationFn: phoneNumbers.delete,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['phone-numbers'] }),
+    onError: (e: Error) => setActionError(e.message),
+  })
+  // A provider's number (docs/CLOUD_PSTN_PROVIDERS.md §3.4): given back to
+  // the provider, or forgotten in FCP and left at the provider.
+  const detachMutation = useMutation({
+    mutationFn: phoneNumbers.detach,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['phone-numbers'] }),
+    onError: (e: Error) => setActionError(e.message),
   })
 
   // Validating a number's registered address (docs/E911.md): on success it
@@ -159,6 +176,11 @@ export function PhoneNumbersPage() {
       cell: ({ row }) => row.original.carrier || '-',
     },
     {
+      id: 'provider',
+      header: 'Provider',
+      cell: ({ row }) => <ProviderCell number={row.original} />,
+    },
+    {
       accessorKey: 'location_id',
       header: 'Location',
       cell: ({ row }) => locationName(row.original.location_id),
@@ -179,6 +201,9 @@ export function PhoneNumbersPage() {
       cell: ({ row }) => {
         const address = row.original.e911_address
         if (!address) return <Badge variant="warning">Not set</Badge>
+        // A provider's number: what its provider says of the address.
+        const registered = row.original.provider?.emergency
+        if (registered) return <EmergencyBadge state={registered} reason={row.original.provider?.emergency_reason} />
         return address.validated ? (
           <Badge variant="success">Validated</Badge>
         ) : (
@@ -227,17 +252,39 @@ export function PhoneNumbersPage() {
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete number "${row.original.e164}"?`)) {
-                  deleteMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {row.original.pstn_account_id ? (
+              <>
+                <DropdownMenuItem className="text-destructive" onClick={() => { setActionError(null); setReleasing(row.original) }}>
+                  <Undo2 className="mr-2 h-4 w-4" />
+                  Release to provider
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (confirm(`Detach ${row.original.e164}? FCP forgets it; it stays on the provider's account, and the provider keeps charging for it.`)) {
+                      setActionError(null)
+                      detachMutation.mutate(row.original.id)
+                    }
+                  }}
+                >
+                  <Unlink className="mr-2 h-4 w-4" />
+                  Detach from FCP
+                </DropdownMenuItem>
+              </>
+            ) : null}
+            {(!row.original.pstn_account_id || row.original.provider?.state === 'failed') && (
+              <DropdownMenuItem
+                className="text-destructive"
+                onClick={() => {
+                  if (confirm(`Delete number "${row.original.e164}"?`)) {
+                    setActionError(null)
+                    deleteMutation.mutate(row.original.id)
+                  }
+                }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -308,11 +355,20 @@ export function PhoneNumbersPage() {
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
+          <Button variant="outline" disabled={!mayBuy} title={mayBuy ? undefined : 'Pick a tenant to buy numbers for it'}
+            onClick={() => setBuyOpen(true)}>
+            <ShoppingCart className="mr-2 h-4 w-4" />
+            Buy numbers
+          </Button>
           <Button onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Number
           </Button>
         </div>
       </div>
+
+      {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
+      {buyOpen && <BuyNumbersDialog onClose={() => setBuyOpen(false)} />}
+      {releasing && <ReleaseDialog number={releasing} onClose={() => setReleasing(null)} />}
 
       {isLoading ? (
         <div className="flex h-32 items-center justify-center text-muted-foreground">Loading...</div>
@@ -979,6 +1035,65 @@ function PhoneNumberImportDialog({
             </div>
           </div>
         )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Where a provider's number stands with its provider. */
+function ProviderCell({ number }: { number: PhoneNumber }) {
+  const p = number.provider
+  if (!number.pstn_account_id || !p) return <>-</>
+  switch (p.state) {
+    case 'ordering': return <Badge variant="warning">Ordering</Badge>
+    case 'failed': return <Badge variant="destructive" title={p.reason ?? undefined}>Not delivered</Badge>
+    case 'releasing': return <Badge variant="outline">Releasing</Badge>
+    default: return <Badge variant="secondary">{number.carrier ?? 'Provider'}</Badge>
+  }
+}
+
+/** A provider's registration of the emergency address (§3.6). */
+function EmergencyBadge({ state, reason }: { state: string; reason?: string | null }) {
+  switch (state) {
+    case 'registered': return <Badge variant="success">Registered</Badge>
+    case 'registering': return <Badge variant="warning">Registering</Badge>
+    case 'unregistering': return <Badge variant="warning">Changing</Badge>
+    case 'failed': return <Badge variant="destructive" title={reason ?? undefined}>Refused</Badge>
+    default: return <Badge variant="outline">Not registered</Badge>
+  }
+}
+
+/** Giving a provider's number back, the number typed back first. */
+function ReleaseDialog({ number, onClose }: { number: PhoneNumber; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const [typed, setTyped] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const release = useMutation({
+    mutationFn: () => phoneNumbers.release(number.id, typed),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['phone-numbers'] }); onClose() },
+    onError: (e: Error) => setError(e.message),
+  })
+  const digits = (s: string) => s.replace(/[^0-9+]/g, '')
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Release {number.e164}</DialogTitle>
+          <DialogDescription>
+            The number goes back to {number.carrier ?? 'the provider'}, which may give it to someone else at once. This cannot be undone.
+          </DialogDescription>
+        </DialogHeader>
+        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setError(null); release.mutate() }}>
+          <div className="space-y-1">
+            <Label htmlFor="release-confirm">Type the number to release it</Label>
+            <Input id="release-confirm" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="destructive" disabled={digits(typed) !== number.e164 || release.isPending}>Release</Button>
+          </div>
+        </form>
       </DialogContent>
     </Dialog>
   )
