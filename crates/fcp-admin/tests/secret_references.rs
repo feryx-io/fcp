@@ -213,8 +213,12 @@ async fn a_secret_inside_a_longer_value_and_written_for_postgres() {
     ]);
     let (code, stdout, stderr) = check(&toml, &env);
     assert_eq!(code, 0, "{stdout}\n{stderr}");
+    // After the credentials, which --check-config masks when there are any.
+    let host = base.rsplit_once('@').map_or(base, |(_, h)| h);
     assert!(
-        stdout.contains(&format!("database_url = \"{base}/{name}\"")),
+        stdout
+            .lines()
+            .any(|l| l.starts_with("database_url = ") && l.ends_with(&format!("{host}/{name}\""))),
         "the URL with its part from the manager: {stdout}"
     );
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
