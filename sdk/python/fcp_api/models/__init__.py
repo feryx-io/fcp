@@ -545,14 +545,8 @@ from .prompt_audio_upload import PromptAudioUpload
 from .prompt_response import PromptResponse
 from .provider_check import ProviderCheck
 from .provider_settings import ProviderSettings
-from .provider_state_type_0 import ProviderStateType0
-from .provider_state_type_0_state import ProviderStateType0State
-from .provider_state_type_1 import ProviderStateType1
-from .provider_state_type_1_state import ProviderStateType1State
-from .provider_state_type_2 import ProviderStateType2
-from .provider_state_type_2_state import ProviderStateType2State
-from .provider_state_type_3 import ProviderStateType3
-from .provider_state_type_3_state import ProviderStateType3State
+from .provider_state_kind import ProviderStateKind
+from .provider_view import ProviderView
 from .provisioning_key_response import ProvisioningKeyResponse
 from .pstn_account_info import PstnAccountInfo
 from .pstn_account_input import PstnAccountInput
@@ -1372,14 +1366,8 @@ __all__ = (
     "PromptResponse",
     "ProviderCheck",
     "ProviderSettings",
-    "ProviderStateType0",
-    "ProviderStateType0State",
-    "ProviderStateType1",
-    "ProviderStateType1State",
-    "ProviderStateType2",
-    "ProviderStateType2State",
-    "ProviderStateType3",
-    "ProviderStateType3State",
+    "ProviderStateKind",
+    "ProviderView",
     "ProvisioningKeyResponse",
     "PstnAccountInfo",
     "PstnAccountInput",

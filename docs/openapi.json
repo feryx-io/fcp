@@ -46084,7 +46084,7 @@
                 "provider": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/ProviderDetails",
+                      "$ref": "#/components/schemas/ProviderView",
                       "description": "What the provider says of it: its id there, where it stands, the\nprice when bought, what it can do."
                     },
                     {
@@ -51242,7 +51242,7 @@
           "provider": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ProviderDetails",
+                "$ref": "#/components/schemas/ProviderView",
                 "description": "What the provider says of it: its id there, where it stands, the\nprice when bought, what it can do."
               },
               {
@@ -52238,52 +52238,6 @@
           }
         }
       },
-      "ProviderDetails": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ProviderState"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "provider_number_id": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "Twilio's `PN…`, Telnyx's id; none until delivered."
-              },
-              "monthly_cost": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The monthly price shown when it was bought, as the provider wrote it."
-              },
-              "upfront_cost": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "currency": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "`voice`, `sms`, `mms`, `fax`, as the provider reports them."
-              }
-            }
-          }
-        ],
-        "description": "What FCP keeps of a provider's number: the provider's id for it, where\nit stands, its price when bought (shown, not charged: Q11) and what it\ncan do."
-      },
       "ProviderSettings": {
         "type": "object",
         "description": "A provider's configuration, kept as one JSON document.",
@@ -52350,78 +52304,75 @@
         },
         "additionalProperties": false
       },
-      "ProviderState": {
-        "oneOf": [
-          {
-            "type": "object",
-            "description": "Ordered and not yet delivered (Telnyx); the order is swept.",
-            "required": [
-              "order_id",
-              "state"
-            ],
-            "properties": {
-              "order_id": {
-                "type": "string"
-              },
-              "state": {
-                "type": "string",
-                "enum": [
-                  "ordering"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "On the account.",
-            "required": [
-              "state"
-            ],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": [
-                  "active"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "The provider would not deliver it; kept until dismissed.",
-            "required": [
-              "reason",
-              "state"
-            ],
-            "properties": {
-              "reason": {
-                "type": "string"
-              },
-              "state": {
-                "type": "string",
-                "enum": [
-                  "failed"
-                ]
-              }
-            }
-          },
-          {
-            "type": "object",
-            "description": "Being given back.",
-            "required": [
-              "state"
-            ],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": [
-                  "releasing"
-                ]
-              }
-            }
-          }
+      "ProviderStateKind": {
+        "type": "string",
+        "description": "Where a provider's number stands with the provider (§3.4).",
+        "enum": [
+          "ordering",
+          "active",
+          "failed",
+          "releasing"
+        ]
+      },
+      "ProviderView": {
+        "type": "object",
+        "description": "Where a provider's number stands, as one plain object: the stored\n[`fcp_core::phone_number::ProviderDetails`] flattens a tagged enum, which\na schema can only say as an `allOf` some generators refuse.",
+        "required": [
+          "state",
+          "capabilities"
         ],
-        "description": "Where a provider's number stands with the provider (§3.4)."
+        "properties": {
+          "provider_number_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Twilio's `PN…`, Telnyx's id; none until delivered."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProviderStateKind"
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's order, while `ordering`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the provider would not deliver it, when `failed`."
+          },
+          "monthly_cost": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The monthly price shown when it was bought, as the provider wrote it."
+          },
+          "upfront_cost": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`voice`, `sms`, `mms`, `fax`, as the provider reports them."
+          }
+        }
       },
       "ProvisioningKeyResponse": {
         "type": "object",

@@ -56,7 +56,7 @@ pub struct PhoneNumberResponse {
     /// What the provider says of it: its id there, where it stands, the
     /// price when bought, what it can do.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<fcp_core::phone_number::ProviderDetails>,
+    pub provider: Option<ProviderView>,
 
     // Carrier metadata
     pub carrier: Option<String>,
@@ -83,6 +83,64 @@ pub struct PhoneNumberResponse {
     #[serde(with = "crate::time::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: SystemTime,
+}
+
+/// Where a provider's number stands, as one plain object: the stored
+/// [`fcp_core::phone_number::ProviderDetails`] flattens a tagged enum, which
+/// a schema can only say as an `allOf` some generators refuse.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ProviderView {
+    /// Twilio's `PN…`, Telnyx's id; none until delivered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_number_id: Option<String>,
+    pub state: ProviderStateKind,
+    /// The provider's order, while `ordering`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// Why the provider would not deliver it, when `failed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The monthly price shown when it was bought, as the provider wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monthly_cost: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upfront_cost: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// `voice`, `sms`, `mms`, `fax`, as the provider reports them.
+    pub capabilities: Vec<String>,
+}
+
+/// Where a provider's number stands with the provider (§3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStateKind {
+    Ordering,
+    Active,
+    Failed,
+    Releasing,
+}
+
+impl From<&fcp_core::phone_number::ProviderDetails> for ProviderView {
+    fn from(d: &fcp_core::phone_number::ProviderDetails) -> Self {
+        use fcp_core::phone_number::ProviderState as S;
+        let (state, order_id, reason) = match &d.state {
+            S::Ordering { order_id } => (ProviderStateKind::Ordering, Some(order_id.clone()), None),
+            S::Active => (ProviderStateKind::Active, None, None),
+            S::Failed { reason } => (ProviderStateKind::Failed, None, Some(reason.clone())),
+            S::Releasing => (ProviderStateKind::Releasing, None, None),
+        };
+        Self {
+            provider_number_id: d.provider_number_id.clone(),
+            state,
+            order_id,
+            reason,
+            monthly_cost: d.monthly_cost.clone(),
+            upfront_cost: d.upfront_cost.clone(),
+            currency: d.currency.clone(),
+            capabilities: d.capabilities.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -171,7 +229,7 @@ impl From<PhoneNumber> for PhoneNumberResponse {
             location_id: number.location_id.map(|id| id.to_string()),
             site_id: number.site_id.map(|id| id.to_string()),
             pstn_account_id: number.pstn_account_id.clone(),
-            provider: number.provider.clone(),
+            provider: number.provider.as_ref().map(ProviderView::from),
             carrier: number.carrier,
             lrn: number.lrn,
             rate_center: number.rate_center,

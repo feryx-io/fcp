@@ -14610,7 +14610,7 @@ export interface components {
                  *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
                  */
                 pstn_account_id?: string | null;
-                provider?: components["schemas"]["ProviderDetails"] | null;
+                provider?: components["schemas"]["ProviderView"] | null;
                 carrier?: string | null;
                 lrn?: string | null;
                 rate_center?: string | null;
@@ -16291,7 +16291,7 @@ export interface components {
              *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
              */
             pstn_account_id?: string | null;
-            provider?: components["schemas"]["ProviderDetails"] | null;
+            provider?: components["schemas"]["ProviderView"] | null;
             carrier?: string | null;
             lrn?: string | null;
             rate_center?: string | null;
@@ -16655,21 +16655,6 @@ export interface components {
             signing_certificates?: number | null;
             error?: string | null;
         };
-        /**
-         * @description What FCP keeps of a provider's number: the provider's id for it, where
-         *     it stands, its price when bought (shown, not charged: Q11) and what it
-         *     can do.
-         */
-        ProviderDetails: components["schemas"]["ProviderState"] & {
-            /** @description Twilio's `PN…`, Telnyx's id; none until delivered. */
-            provider_number_id?: string | null;
-            /** @description The monthly price shown when it was bought, as the provider wrote it. */
-            monthly_cost?: string | null;
-            upfront_cost?: string | null;
-            currency?: string | null;
-            /** @description `voice`, `sms`, `mms`, `fax`, as the provider reports them. */
-            capabilities?: string[];
-        };
         /** @description A provider's configuration, kept as one JSON document. */
         ProviderSettings: {
             /**
@@ -16720,21 +16705,30 @@ export interface components {
              */
             sign_out_at_provider?: boolean;
         };
-        /** @description Where a provider's number stands with the provider (§3.4). */
-        ProviderState: {
-            order_id: string;
-            /** @enum {string} */
-            state: "ordering";
-        } | {
-            /** @enum {string} */
-            state: "active";
-        } | {
-            reason: string;
-            /** @enum {string} */
-            state: "failed";
-        } | {
-            /** @enum {string} */
-            state: "releasing";
+        /**
+         * @description Where a provider's number stands with the provider (§3.4).
+         * @enum {string}
+         */
+        ProviderStateKind: "ordering" | "active" | "failed" | "releasing";
+        /**
+         * @description Where a provider's number stands, as one plain object: the stored
+         *     [`fcp_core::phone_number::ProviderDetails`] flattens a tagged enum, which
+         *     a schema can only say as an `allOf` some generators refuse.
+         */
+        ProviderView: {
+            /** @description Twilio's `PN…`, Telnyx's id; none until delivered. */
+            provider_number_id?: string | null;
+            state: components["schemas"]["ProviderStateKind"];
+            /** @description The provider's order, while `ordering`. */
+            order_id?: string | null;
+            /** @description Why the provider would not deliver it, when `failed`. */
+            reason?: string | null;
+            /** @description The monthly price shown when it was bought, as the provider wrote it. */
+            monthly_cost?: string | null;
+            upfront_cost?: string | null;
+            currency?: string | null;
+            /** @description `voice`, `sms`, `mms`, `fax`, as the provider reports them. */
+            capabilities: string[];
         };
         /** @description The tenant's provisioning URL. */
         ProvisioningKeyResponse: {

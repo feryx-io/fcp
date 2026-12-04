@@ -139,7 +139,6 @@ pub struct PhoneNumber {
 
 /// Where a provider's number stands with the provider (§3.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ProviderState {
     /// Ordered and not yet delivered (Telnyx); the order is swept.
@@ -156,7 +155,6 @@ pub enum ProviderState {
 /// it stands, its price when bought (shown, not charged: Q11) and what it
 /// can do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ProviderDetails {
     /// Twilio's `PN…`, Telnyx's id; none until delivered.
     #[serde(default, skip_serializing_if = "Option::is_none")]

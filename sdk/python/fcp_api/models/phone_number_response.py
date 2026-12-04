@@ -14,7 +14,7 @@ import datetime
 
 if TYPE_CHECKING:
   from ..models.e911_address_response import E911AddressResponse
-  from ..models.provider_details import ProviderDetails
+  from ..models.provider_view import ProviderView
 
 
 
@@ -52,7 +52,7 @@ class PhoneNumberResponse:
                 (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
             pstn_account_id (None | str | Unset): The cloud PSTN provider account it is held on
                 (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
-            provider (None | ProviderDetails | Unset):
+            provider (None | ProviderView | Unset):
             carrier (None | str | Unset):
             lrn (None | str | Unset):
             rate_center (None | str | Unset):
@@ -80,7 +80,7 @@ class PhoneNumberResponse:
     location_id: None | str | Unset = UNSET
     site_id: None | str | Unset = UNSET
     pstn_account_id: None | str | Unset = UNSET
-    provider: None | ProviderDetails | Unset = UNSET
+    provider: None | ProviderView | Unset = UNSET
     carrier: None | str | Unset = UNSET
     lrn: None | str | Unset = UNSET
     rate_center: None | str | Unset = UNSET
@@ -93,7 +93,7 @@ class PhoneNumberResponse:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
-        from ..models.provider_details import ProviderDetails # noqa: PLC0415
+        from ..models.provider_view import ProviderView # noqa: PLC0415
         id = self.id
 
         e164 = self.e164
@@ -171,7 +171,7 @@ class PhoneNumberResponse:
         provider: dict[str, Any] | None | Unset
         if isinstance(self.provider, Unset):
             provider = UNSET
-        elif isinstance(self.provider, ProviderDetails):
+        elif isinstance(self.provider, ProviderView):
             provider = self.provider.to_dict()
         else:
             provider = self.provider
@@ -253,7 +253,7 @@ class PhoneNumberResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
-        from ..models.provider_details import ProviderDetails # noqa: PLC0415
+        from ..models.provider_view import ProviderView # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -373,7 +373,7 @@ class PhoneNumberResponse:
         pstn_account_id = _parse_pstn_account_id(d.pop("pstn_account_id", UNSET))
 
 
-        def _parse_provider(data: object) -> None | ProviderDetails | Unset:
+        def _parse_provider(data: object) -> None | ProviderView | Unset:
             if data is None:
                 return data
             if isinstance(data, Unset):
@@ -381,14 +381,14 @@ class PhoneNumberResponse:
             try:
                 if not isinstance(data, dict):
                     raise TypeError()
-                provider_type_0 = ProviderDetails.from_dict(data)
+                provider_type_0 = ProviderView.from_dict(data)
 
 
 
                 return provider_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
-            return cast(None | ProviderDetails | Unset, data)
+            return cast(None | ProviderView | Unset, data)
 
         provider = _parse_provider(d.pop("provider", UNSET))
 
