@@ -36091,6 +36091,17 @@
           }
         }
       },
+      "EmergencyState": {
+        "type": "string",
+        "description": "Where a number's emergency registration stands with its provider.",
+        "enum": [
+          "registering",
+          "registered",
+          "unregistering",
+          "failed",
+          "unregistered"
+        ]
+      },
       "EncryptionStatus": {
         "type": "object",
         "description": "Snapshot of a backend's encryption state.",
@@ -52371,6 +52382,31 @@
               "type": "string"
             },
             "description": "`voice`, `sms`, `mms`, `fax`, as the provider reports them."
+          },
+          "emergency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmergencyState",
+                "description": "Where the provider's registration of the emergency address stands\n(§3.6); none until an address is given. Activation needs\n`registered`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "emergency_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the provider refused the emergency address."
+          },
+          "cnam_listed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The caller name the provider lists for it (Telnyx)."
           }
         }
       },
@@ -62745,6 +62781,7 @@
               "pstn.number_released",
               "pstn.connection_drifted",
               "pstn.account_failing",
+              "pstn.emergency_registration_failed",
               "webhook.test"
             ]
           },

@@ -97,6 +97,7 @@ class WebhookEventEventType(StrEnum):
     PRESENCE_WATCHER_REMOVED = "presence.watcher_removed"
     PSTN_ACCOUNT_FAILING = "pstn.account_failing"
     PSTN_CONNECTION_DRIFTED = "pstn.connection_drifted"
+    PSTN_EMERGENCY_REGISTRATION_FAILED = "pstn.emergency_registration_failed"
     PSTN_NUMBER_BOUGHT = "pstn.number_bought"
     PSTN_NUMBER_FAILED = "pstn.number_failed"
     PSTN_NUMBER_RELEASED = "pstn.number_released"

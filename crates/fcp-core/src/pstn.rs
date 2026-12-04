@@ -428,6 +428,10 @@ pub trait PstnAccountStore: Send + Sync {
 
     /// Numbers still on order with a provider, for the order sweep.
     async fn list_ordering_numbers(&self) -> anyhow::Result<Vec<crate::PhoneNumber>>;
+
+    /// Numbers whose emergency registration the provider has not finished
+    /// (registering, or clearing the old address first), for the sweep.
+    async fn list_emergency_pending_numbers(&self) -> anyhow::Result<Vec<crate::PhoneNumber>>;
 }
 
 #[cfg(test)]

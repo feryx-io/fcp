@@ -158,6 +158,7 @@ from .e911_address_response import E911AddressResponse
 from .emergency_call_response import EmergencyCallResponse
 from .emergency_config_response import EmergencyConfigResponse
 from .emergency_location_response import EmergencyLocationResponse
+from .emergency_state import EmergencyState
 from .encryption_status import EncryptionStatus
 from .engine_budget import EngineBudget
 from .erasure_class_report import ErasureClassReport
@@ -979,6 +980,7 @@ __all__ = (
     "EmergencyCallResponse",
     "EmergencyConfigResponse",
     "EmergencyLocationResponse",
+    "EmergencyState",
     "EncryptionStatus",
     "EngineBudget",
     "ErasureClassReport",

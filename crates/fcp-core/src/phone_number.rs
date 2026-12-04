@@ -171,6 +171,55 @@ pub struct ProviderDetails {
     /// `voice`, `sms`, `mms`, `fax`, as the provider reports them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,
+    /// The number's emergency address as the provider holds it (§3.6);
+    /// none until FCP has asked it to register one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emergency: Option<ProviderEmergency>,
+    /// The caller name the provider lists for it (Telnyx's CNAM listing),
+    /// as last sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnam_listed: Option<String>,
+}
+
+impl ProviderDetails {
+    /// Whether the provider has registered the number's emergency address.
+    pub fn emergency_registered(&self) -> bool {
+        self.emergency
+            .as_ref()
+            .is_some_and(|e| e.state == EmergencyState::Registered)
+    }
+}
+
+/// Where a number's emergency registration stands with its provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EmergencyState {
+    /// Asked for; the provider has not finished (Twilio, Telnyx).
+    Registering,
+    Registered,
+    /// The old address is being cleared before the new one is set (Twilio).
+    Unregistering,
+    /// The provider refused the address (its MSAG verdict is final).
+    Failed,
+    /// The provider holds none.
+    Unregistered,
+}
+
+/// A number's emergency registration at its provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderEmergency {
+    pub state: EmergencyState,
+    /// The provider's id for the address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_id: Option<String>,
+    /// Which address this is for: [`E911Address::registration_key`] of the
+    /// address asked for, so an edit is noticed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_key: Option<String>,
+    /// Why it failed, in the provider's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Extract country code from E.164 digits (without the leading +).
@@ -444,6 +493,13 @@ impl PhoneNumber {
         if self.e911_callback.is_none() {
             return Err("E911 callback number is required before activation".to_string());
         }
+        // A provider's number calls 911 through the provider, which must
+        // hold the address (`docs/CLOUD_PSTN_PROVIDERS.md` §3.6, Q9).
+        if let Some(p) = &self.provider {
+            if !p.emergency_registered() {
+                return Err("The provider has not registered the emergency address yet".to_string());
+            }
+        }
         Ok(())
     }
 
@@ -699,6 +755,28 @@ impl E911Address {
             provider_reference: None,
             civic: CivicElements::default(),
         }
+    }
+
+    /// What a provider registers of the address, folded to compare: an
+    /// edit to any of it needs the provider to register it again.
+    pub fn registration_key(&self) -> String {
+        [
+            self.address1.as_str(),
+            self.address2.as_deref().unwrap_or(""),
+            &self.city,
+            &self.state,
+            &self.postal_code,
+            &self.country,
+        ]
+        .iter()
+        .map(|p| {
+            p.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        })
+        .collect::<Vec<_>>()
+        .join("|")
     }
 
     /// The parts a person edits: everything but the validation marks.

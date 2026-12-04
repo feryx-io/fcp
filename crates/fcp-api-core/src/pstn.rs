@@ -355,6 +355,11 @@ pub trait PstnProvider: Send + Sync {
 
     /// Where the number's emergency registration stands.
     async fn emergency_status(&self, number_id: &str) -> Result<EmergencyStatus, PstnError>;
+
+    /// List `cnam` as the number's caller name, or stop listing one; whether
+    /// the provider lists names through its API at all (Twilio's needs a
+    /// Trust Hub profile and stays manual, §6).
+    async fn set_cnam(&self, number_id: &str, cnam: Option<&str>) -> Result<bool, PstnError>;
 }
 
 /// The provider for an account's credentials.
@@ -1142,6 +1147,10 @@ impl PstnProvider for Twilio {
         let url = self.account(&format!("/IncomingPhoneNumbers/{number_id}.json"));
         Ok(Self::emergency_of(&self.http.send(self.get(&url)).await?))
     }
+
+    async fn set_cnam(&self, _number_id: &str, _cnam: Option<&str>) -> Result<bool, PstnError> {
+        Ok(false)
+    }
 }
 
 // ───────────────────────────── Telnyx ─────────────────────────────
@@ -1721,6 +1730,23 @@ impl PstnProvider for Telnyx {
             .send(self.get(&format!("/phone_numbers/{number_id}")))
             .await?;
         Ok(Self::emergency_of(&v["data"]))
+    }
+
+    async fn set_cnam(&self, number_id: &str, cnam: Option<&str>) -> Result<bool, PstnError> {
+        let listing = match cnam {
+            Some(name) => json!({"cnam_listing_enabled": true, "cnam_listing_details": name}),
+            None => json!({"cnam_listing_enabled": false}),
+        };
+        self.http
+            .send(
+                self.request(
+                    reqwest::Method::PATCH,
+                    &format!("/phone_numbers/{number_id}/voice"),
+                )
+                .json(&json!({ "cnam_listing": listing })),
+            )
+            .await?;
+        Ok(true)
     }
 }
 
