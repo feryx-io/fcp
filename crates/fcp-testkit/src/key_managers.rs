@@ -214,8 +214,18 @@ pub fn crc32c(data: &[u8]) -> u32 {
 }
 
 async fn serve(app: Router) -> anyhow::Result<String> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}", listener.local_addr()?);
+    serve_on(app, "127.0.0.1:0", None).await
+}
+
+/// Serve on `bind`, the URL naming `host` (an address others reach it
+/// by) in place of the bound one when given.
+async fn serve_on(app: Router, bind: &str, host: Option<&str>) -> anyhow::Result<String> {
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let local = listener.local_addr()?;
+    let url = match host {
+        Some(h) => format!("http://{h}:{}", local.port()),
+        None => format!("http://{local}"),
+    };
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
@@ -278,11 +288,17 @@ fn gcp_error(code: u16, status: &str, message: &str) -> Response {
 
 impl StandInGcp {
     pub async fn start() -> anyhow::Result<Self> {
+        Self::start_on("127.0.0.1:0", None).await
+    }
+
+    /// On `bind` (`0.0.0.0:<port>` for containers to reach it), its URL
+    /// naming `host` when given: the compose stack's leg in the nightly.
+    pub async fn start_on(bind: &str, host: Option<&str>) -> anyhow::Result<Self> {
         let state = Arc::new(Mutex::new(GcpData::default()));
         let app = Router::new()
             .fallback(gcp_route)
             .with_state(Arc::clone(&state));
-        let url = serve(app).await?;
+        let url = serve_on(app, bind, host).await?;
         Ok(Self { url, state })
     }
 

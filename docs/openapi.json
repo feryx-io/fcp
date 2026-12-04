@@ -36147,6 +36147,13 @@
               "type": "string"
             },
             "description": "`table.column` names that are sealed."
+          },
+          "recovery_recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recovery key's public half (`age1…`) every key is also wrapped\nto, when one is set (`FCP_RECOVERY_RECIPIENT`)."
           }
         }
       },
@@ -37702,6 +37709,13 @@
               "null"
             ],
             "description": "The key in Cloud KMS or AWS KMS that wraps the key ring, as the\nenvironment names it; a restore needs its account granted on it."
+          },
+          "recovery_recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recovery key's public half (`age1…`) every key is also wrapped\nto, when `FCP_RECOVERY_RECIPIENT` is set; its private half is kept\noff the box and opens the keys without the KEK."
           },
           "last_exported_at": {
             "type": [

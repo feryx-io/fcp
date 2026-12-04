@@ -23,6 +23,10 @@ pub struct EncryptionStatus {
     pub key_ids: Vec<String>,
     /// `table.column` names that are sealed.
     pub sealed_columns: Vec<String>,
+    /// The recovery key's public half (`age1…`) every key is also wrapped
+    /// to, when one is set (`FCP_RECOVERY_RECIPIENT`).
+    #[serde(default)]
+    pub recovery_recipient: Option<String>,
 }
 
 impl EncryptionStatus {
@@ -34,6 +38,7 @@ impl EncryptionStatus {
             active_key_id: None,
             key_ids: Vec::new(),
             sealed_columns: Vec::new(),
+            recovery_recipient: None,
         }
     }
 }

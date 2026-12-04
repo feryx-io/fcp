@@ -261,10 +261,21 @@ key manager, and nothing on the box can open the secrets alone:
   and answers a wrap and an unwrap now, and stops nothing until it does.
 - **Losing the key loses every secret.** The ways are a destroyed key
   version (Cloud KMS keeps one 30 days by default, AWS 7 to 30), a closed
-  account, or a lost project. The recovery key (`docs/KEY_MANAGEMENT.md`
-  §3.3) is the way back that does not depend on the key manager.
+  account, or a lost project. The recovery key (`FCP_RECOVERY_RECIPIENT`,
+  `docs/ENCRYPTION.md`, "The recovery key") is the way back that does not
+  depend on the key manager. A backup carries each key's recovery copy in
+  its dump, so a restore followed by `fcp-admin --recover` opens it under
+  a new key.
 
-Proved by `fcp-storage-postgres/tests/kms.rs`
+The nightly's `stack` job runs the compose stack under the Cloud KMS
+stand-in with a recovery key:
+- a call through the stack;
+- a backup holding no key file, dropped and restored through
+  `--check-kek`, then a call;
+- the key manager killed, the ring recovered under a new local key with
+  `--recover`, then a call on the old secrets.
+
+Also proved by `fcp-storage-postgres/tests/kms.rs`
 `a_restore_checks_the_key_ring_with_the_environment_s_kek` (the check
 answers, refuses a revoked grant at once naming the key, and refuses a
 wrong local key) and `fcp-backup/tests/backup.rs`

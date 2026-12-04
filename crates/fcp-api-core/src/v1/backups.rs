@@ -922,6 +922,10 @@ pub struct KeyStatus {
     /// The key in Cloud KMS or AWS KMS that wraps the key ring, as the
     /// environment names it; a restore needs its account granted on it.
     pub kms_key: Option<String>,
+    /// The recovery key's public half (`age1…`) every key is also wrapped
+    /// to, when `FCP_RECOVERY_RECIPIENT` is set; its private half is kept
+    /// off the box and opens the keys without the KEK.
+    pub recovery_recipient: Option<String>,
     /// When this KEK was last downloaded; until then the page asks for it.
     pub last_exported_at: Option<String>,
     pub last_exported_by: Option<String>,
@@ -963,6 +967,10 @@ pub async fn key_status(
         exportable: export.is_some(),
         kek_id,
         kms_key: settings.kms_key().map(str::to_string),
+        recovery_recipient: fcp_crypto::RecoveryRecipient::from_env()
+            .ok()
+            .flatten()
+            .map(|r| r.as_str().to_string()),
         last_exported_at: last
             .as_ref()
             .map(|(at, _)| crate::time::format_system_time(*at)),

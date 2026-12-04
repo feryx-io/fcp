@@ -516,6 +516,35 @@ impl PostgresStorage {
         ))
     }
 
+    /// Recover the key ring of the database at `database_url` with the
+    /// recovery identity (the text of an age identity file): every key
+    /// wrapped under the KEK this environment names, unwrapped from its
+    /// recovery copy (`docs/KEY_MANAGEMENT.md` §3.3). Migrates nothing and
+    /// opens no ring; run it, then start the services under the new KEK.
+    pub async fn recover_key_ring(
+        database_url: &str,
+        identity: &str,
+    ) -> Result<fcp_core::encryption::RewrapReport> {
+        let identity = fcp_crypto::RecoveryIdentity::parse(identity)?;
+        let settings =
+            EncryptionSettings::from_env().context("Invalid encryption configuration")?;
+        let kek = settings
+            .kek()
+            .await
+            .context("Failed to initialize encryption key provider")?
+            .context("encryption at rest is off (FCP_ENCRYPTION_PROVIDER): nothing to recover the keys under")?;
+        let options = PgConnectOptions::from_str(database_url)
+            .context("Invalid PostgreSQL connection string")?;
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .context("Failed to connect to PostgreSQL")?;
+        let report = encryption::recover(&pool, kek.as_ref(), &identity).await;
+        pool.close().await;
+        report
+    }
+
     /// Returns an error if:
     /// - Connection to PostgreSQL fails
     /// - Migrations fail to run

@@ -467,6 +467,43 @@ key and the stack's proof.
   - fcp-crypto's `a_kms_provider_ignores_a_master_key_file_nobody_made`.
   - The compose stack itself on the stand-in is K3b's proof.
 
+*K3b done (v0.25.737):*
+- **`fcp_crypto::recovery`:** `RecoveryRecipient` (`FCP_RECOVERY_RECIPIENT`,
+  `age1…`) and `RecoveryIdentity` (an age identity file), over the `age`
+  crate.
+- **The ring:** migration 183 adds `data_encryption_keys.recovery_wrapped`
+  and `recovery_recipient`. `load_ring` wraps every key it unwraps whose
+  recipient differs from the one set: a key made before the recipient, a
+  new key after a rotate, and every key again when the recipient changes.
+  `EncryptionStatus.recovery_recipient` and the Backups page's
+  `KeyStatus.recovery_recipient` show it.
+- **Recovery:** `encryption::recover` / `PostgresStorage::recover_key_ring`
+  wrap every key under the environment's KEK from its recovery copy. No
+  ring is loaded, since the old KEK cannot open it. A key never wrapped to
+  the recipient, or a wrong identity, is reported unreadable and left.
+  - Run as `fcp-admin --recover <identity file>` (a flag, as `--check-kek`
+    is, in place of the subcommand §3.3 named).
+  - It exits 1 while any key is unreadable.
+- **Compose:** `FCP_RECOVERY_RECIPIENT` is in `x-encryption`, and both
+  `.env` files gained a commented encryption block.
+- **The Cloud KMS stand-in** binds any address (`StandInGcp::start_on`).
+  `fcp-testkit`'s example `stand_in_kms` runs it as a process for the
+  nightly.
+- **Docs:** `docs/ENCRYPTION.md` "The recovery key", and
+  `docs/BACKUP_AND_RESTORE.md` §4.4.
+- **Proved:**
+  - `kms.rs`
+    `the_recovery_key_brings_the_secrets_back_when_the_kms_key_is_gone`: a
+    key made before the recipient is wrapped at the next load, a rotated
+    key at once. With the AWS key scheduled for deletion nothing starts. A
+    stranger's identity opens nothing, the right one recovers both keys
+    under a new local key, a second run finds them current, and both
+    secrets read.
+  - fcp-crypto's recovery round trip.
+  - The images workflow's `stack` job gains the KMS leg (§4.4 of
+    `docs/BACKUP_AND_RESTORE.md`), run on the branch's images before
+    merging.
+
 **K4 — System › Encryption.** The page of §3.3, with an e2e spec.
 
 **K5 — Secret references.**

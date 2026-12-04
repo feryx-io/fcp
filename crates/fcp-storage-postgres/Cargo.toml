@@ -33,6 +33,7 @@ uuid = { version = "1.18", features = ["v4", "serde"] }
 rust_decimal.workspace = true
 
 [dev-dependencies]
+age = "0.11"
 # The key managers' stand-ins (tests/kms.rs), and both KMS providers on.
 fcp-testkit = { path = "../fcp-testkit" }
 fcp-crypto = { path = "../fcp-crypto", features = ["aws-kms", "gcp-kms"] }

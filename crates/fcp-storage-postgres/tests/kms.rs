@@ -554,3 +554,126 @@ async fn a_restore_checks_the_key_ring_with_the_environment_s_kek() {
     assert!(wrong.contains("local:"), "{wrong}");
     db.drop_it().await;
 }
+
+/// The recovery key (K3b): with `FCP_RECOVERY_RECIPIENT` set, every key is
+/// also wrapped to it, a key made before it was set included; when the KMS
+/// key is gone, `recover_key_ring` with the offline identity puts every key
+/// under a new KEK and the secrets read again.
+#[tokio::test]
+async fn the_recovery_key_brings_the_secrets_back_when_the_kms_key_is_gone() {
+    use age::secrecy::ExposeSecret;
+    let Some(db) = Db::new().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping the recovery key test");
+        return;
+    };
+    let _env = ENV.lock().await;
+    let aws = StandInAws::start().await.unwrap();
+    let arn = aws.create_key(None);
+    let (id, secret) = aws.credentials_for("fcp-node");
+    aws.grant("fcp-node", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    std::env::set_var("AWS_ACCESS_KEY_ID", &id);
+    std::env::set_var("AWS_SECRET_ACCESS_KEY", &secret);
+    std::env::set_var("AWS_REGION", aws.region());
+    std::env::set_var("AWS_ENDPOINT_URL_KMS", aws.url());
+    std::env::remove_var("FCP_PREVIOUS_MASTER_KEY");
+    std::env::remove_var("FCP_RECOVERY_RECIPIENT");
+    let on_kms = || EncryptionSettings::AwsKms {
+        key_id: arn.clone(),
+    };
+    let identity = age::x25519::Identity::generate();
+    let recipient = identity.to_public().to_string();
+    let identity_file = format!(
+        "# public key: {recipient}\n{}\n",
+        identity.to_string().expose_secret()
+    );
+    let stranger = age::x25519::Identity::generate();
+    let recovery_rows = || async {
+        let mut conn = PgConnection::connect(&db.url).await.unwrap();
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM data_encryption_keys
+              WHERE recovery_wrapped IS NOT NULL AND recovery_recipient = $1",
+        )
+        .bind(&recipient)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap()
+    };
+
+    // A key made before the recovery key was set …
+    let node = db.open(on_kms()).await.unwrap();
+    let a = node
+        .seal_secret("sealed before the recovery key")
+        .await
+        .unwrap();
+    drop(node);
+    assert_eq!(recovery_rows().await, 0);
+    // … is wrapped to it the first time a node with it loads the ring, and
+    // a key made after, at once.
+    std::env::set_var("FCP_RECOVERY_RECIPIENT", &recipient);
+    let node = db.open(on_kms()).await.unwrap();
+    assert_eq!(recovery_rows().await, 1);
+    let status = node.rotate_encryption_key().await.unwrap();
+    assert_eq!(
+        status.recovery_recipient.as_deref(),
+        Some(recipient.as_str())
+    );
+    let b = node.seal_secret("sealed after").await.unwrap();
+    assert_eq!(recovery_rows().await, 2);
+    drop(node);
+
+    // The KMS key goes: nothing starts.
+    aws.schedule_key_deletion(&arn);
+    assert!(
+        db.open(on_kms()).await.is_err(),
+        "a node started without its KEK"
+    );
+
+    // A new local key, and the recovery identity.
+    std::env::set_var("FCP_ENCRYPTION_PROVIDER", "local");
+    std::env::set_var("FCP_MASTER_KEY", LOCAL_KEY);
+    // The wrong identity opens nothing, and changes nothing.
+    let wrong = PostgresStorage::recover_key_ring(&db.url, stranger.to_string().expose_secret())
+        .await
+        .unwrap();
+    assert_eq!(
+        (wrong.rewrapped, wrong.unreadable.len()),
+        (0, 2),
+        "{wrong:?}"
+    );
+    let report = PostgresStorage::recover_key_ring(&db.url, &identity_file)
+        .await
+        .unwrap();
+    assert_eq!(
+        (report.rewrapped, report.already_current),
+        (2, 0),
+        "{report:?}"
+    );
+    assert!(report.unreadable.is_empty(), "{report:?}");
+    let again = PostgresStorage::recover_key_ring(&db.url, &identity_file)
+        .await
+        .unwrap();
+    assert_eq!(again.already_current, 2, "{again:?}");
+
+    // Under the new key, every secret reads.
+    let node = db.open(local()).await.expect("the recovered ring opens");
+    assert_eq!(
+        node.open_secret(&a).await.unwrap(),
+        "sealed before the recovery key"
+    );
+    assert_eq!(node.open_secret(&b).await.unwrap(), "sealed after");
+    assert_eq!(recovery_rows().await, 2, "the recovery copies stay");
+    drop(node);
+
+    for v in [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_REGION",
+        "AWS_ENDPOINT_URL_KMS",
+        "FCP_RECOVERY_RECIPIENT",
+        "FCP_ENCRYPTION_PROVIDER",
+        "FCP_MASTER_KEY",
+    ] {
+        std::env::remove_var(v);
+    }
+    db.drop_it().await;
+}

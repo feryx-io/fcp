@@ -97,6 +97,14 @@ pub struct Cli {
     /// starts a restored stack (`docs/KEY_MANAGEMENT.md` K3).
     #[arg(long = "check-kek")]
     pub check_kek: bool,
+    /// Recover the database's key ring with the recovery key: the path of
+    /// the age identity file (`AGE-SECRET-KEY-1…`) kept off the box. Every
+    /// data encryption key is unwrapped from its recovery copy and wrapped
+    /// under the KEK the environment names now, then this exits: 0 when
+    /// every key is under it, 1 naming the keys it could not open
+    /// (`docs/KEY_MANAGEMENT.md` §3.3). Start the services afterwards.
+    #[arg(long = "recover", value_name = "IDENTITY_FILE")]
+    pub recover: Option<std::path::PathBuf>,
     /// `[storage] database_url` from the environment, for a secret store or a compose
     /// `.env` to inject; wins over the file (`docs/SHIP_AND_OPERATE.md`
     /// phase 2).

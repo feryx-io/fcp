@@ -30,6 +30,9 @@ class KeyStatus:
             kek_id (None | str | Unset):
             kms_key (None | str | Unset): The key in Cloud KMS or AWS KMS that wraps the key ring, as the
                 environment names it; a restore needs its account granted on it.
+            recovery_recipient (None | str | Unset): The recovery key's public half (`age1…`) every key is also wrapped
+                to, when `FCP_RECOVERY_RECIPIENT` is set; its private half is kept
+                off the box and opens the keys without the KEK.
             last_exported_at (None | str | Unset): When this KEK was last downloaded; until then the page asks for it.
             last_exported_by (None | str | Unset):
      """
@@ -38,6 +41,7 @@ class KeyStatus:
     exportable: bool
     kek_id: None | str | Unset = UNSET
     kms_key: None | str | Unset = UNSET
+    recovery_recipient: None | str | Unset = UNSET
     last_exported_at: None | str | Unset = UNSET
     last_exported_by: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -63,6 +67,12 @@ class KeyStatus:
         else:
             kms_key = self.kms_key
 
+        recovery_recipient: None | str | Unset
+        if isinstance(self.recovery_recipient, Unset):
+            recovery_recipient = UNSET
+        else:
+            recovery_recipient = self.recovery_recipient
+
         last_exported_at: None | str | Unset
         if isinstance(self.last_exported_at, Unset):
             last_exported_at = UNSET
@@ -86,6 +96,8 @@ class KeyStatus:
             field_dict["kek_id"] = kek_id
         if kms_key is not UNSET:
             field_dict["kms_key"] = kms_key
+        if recovery_recipient is not UNSET:
+            field_dict["recovery_recipient"] = recovery_recipient
         if last_exported_at is not UNSET:
             field_dict["last_exported_at"] = last_exported_at
         if last_exported_by is not UNSET:
@@ -122,6 +134,16 @@ class KeyStatus:
         kms_key = _parse_kms_key(d.pop("kms_key", UNSET))
 
 
+        def _parse_recovery_recipient(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        recovery_recipient = _parse_recovery_recipient(d.pop("recovery_recipient", UNSET))
+
+
         def _parse_last_exported_at(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -147,6 +169,7 @@ class KeyStatus:
             exportable=exportable,
             kek_id=kek_id,
             kms_key=kms_key,
+            recovery_recipient=recovery_recipient,
             last_exported_at=last_exported_at,
             last_exported_by=last_exported_by,
         )

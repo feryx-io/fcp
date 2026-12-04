@@ -67,6 +67,7 @@ forge-codecs = { path = "../../external/forge-media/crates/forge-codecs" }
 forge-dtmf = { path = "../../external/forge-media/crates/forge-dtmf" }
 
 [dev-dependencies]
+age = "0.11"
 # The stand-ins' own tests call them as FCP will.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # The AWS stand-ins are called through AWS's own SDK, over its wire format.
