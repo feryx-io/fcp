@@ -1106,6 +1106,23 @@ async fn a_platform_administrator_works_in_the_tenant_picked() {
             continue;
         };
         compared += 1;
+        // The seed's audit rows are written after their requests answer, so
+        // a log read twice can straddle one landing. A difference between
+        // the two that is real persists; one that settles is the race.
+        let (mut platform, mut session) = (platform, session);
+        for _ in 0..5 {
+            if platform.status == session.status && shown(&platform.text) == shown(&session.text) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let (Ok(p), Ok(s)) = (
+                probe(&app, ADMIN_TOKEN, Method::GET, &url, &b_hdr, None).await,
+                probe(&app, &jwt, Method::GET, &url, &b_hdr, None).await,
+            ) else {
+                break;
+            };
+            (platform, session) = (p, s);
+        }
         if platform.status != session.status {
             wrong.push(format!(
                 "GET {template}: the static token answered {}, the session {}: {}",
