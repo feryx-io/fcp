@@ -1,6 +1,6 @@
 # Keys and secrets in a cloud key manager
 
-Designed 2026-12-04; the questions in §7 await answers.
+Designed 2026-12-04; every recommendation in §7 agreed 2026-12-04.
 
 D8 asked where a provider's API key goes when a tenant types it into the
 admin, and whether FCP should be able to keep its secrets in GCP's or AWS's
@@ -381,6 +381,8 @@ and KMS against the stand-ins.
 - **Redis.** It holds no long-lived secrets (`docs/ENCRYPTION.md`).
 
 ## 7. Questions
+
+All twelve agreed on their recommendations (2026-12-04).
 
 1. **Which provider is the default?** (a) `local` stays the default and the
    compose stack keeps making `master.key`; KMS is chosen by the installer;
