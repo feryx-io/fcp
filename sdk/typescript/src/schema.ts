@@ -11267,7 +11267,7 @@ export interface components {
         EncryptionStatus: {
             /** @description Whether secret columns are sealed on write. */
             enabled: boolean;
-            /** @description `none`, `local`, or `aws-kms`. */
+            /** @description `none`, `local`, `aws-kms` or `gcp-kms`. */
             provider: string;
             /** @description Identifier of the key-encryption key wrapping the DEKs. */
             kek_id?: string | null;
@@ -11815,7 +11815,7 @@ export interface components {
         };
         /** @description Whether the master key can be downloaded here, and when it last was. */
         KeyStatus: {
-            /** @description `local`, `aws-kms` or `none`. */
+            /** @description `local`, `aws-kms`, `gcp-kms` or `none`. */
             provider: string;
             /** @description A local key can be downloaded; a KMS key never leaves the KMS. */
             exportable: boolean;

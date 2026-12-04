@@ -25,7 +25,7 @@ class KeyStatus:
     """ Whether the master key can be downloaded here, and when it last was.
 
         Attributes:
-            provider (str): `local`, `aws-kms` or `none`.
+            provider (str): `local`, `aws-kms`, `gcp-kms` or `none`.
             exportable (bool): A local key can be downloaded; a KMS key never leaves the KMS.
             kek_id (None | str | Unset):
             last_exported_at (None | str | Unset): When this KEK was last downloaded; until then the page asks for it.

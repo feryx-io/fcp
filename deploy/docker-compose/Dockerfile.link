@@ -17,7 +17,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-link in release mode
-RUN cargo build --release -p fcp-link
+RUN cargo build --release -p fcp-link --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim

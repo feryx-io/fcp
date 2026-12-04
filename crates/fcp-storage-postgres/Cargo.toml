@@ -33,6 +33,9 @@ uuid = { version = "1.18", features = ["v4", "serde"] }
 rust_decimal.workspace = true
 
 [dev-dependencies]
+# The key managers' stand-ins (tests/kms.rs), and both KMS providers on.
+fcp-testkit = { path = "../fcp-testkit" }
+fcp-crypto = { path = "../fcp-crypto", features = ["aws-kms", "gcp-kms"] }
 # The volume benchmark writes the archive through the archiver.
 fcp-cdr = { path = "../fcp-cdr" }
 rust_decimal_macros.workspace = true
@@ -46,3 +49,5 @@ base64 = "0.22"
 default = []
 # AWS KMS key-encryption-key provider for encryption at rest.
 aws-kms = ["fcp-crypto/aws-kms"]
+# Google Cloud KMS key-encryption-key provider for encryption at rest.
+gcp-kms = ["fcp-crypto/gcp-kms"]

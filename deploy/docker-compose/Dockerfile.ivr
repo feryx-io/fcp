@@ -12,7 +12,7 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY external ./external
-RUN cargo build --release -p fcp-ivr
+RUN cargo build --release -p fcp-ivr --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 FROM debian:trixie-slim
 

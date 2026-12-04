@@ -10,6 +10,7 @@ use fcp_core::encryption::{EncryptionStatus, ReencryptReport, RewrapReport};
 use fcp_crypto::{CryptoError, FieldCipher, Kek};
 use sqlx::{Pool, Postgres, Row};
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// A sealed column: `table.column`, addressed by `id`. `json_field` marks a
@@ -187,13 +188,42 @@ impl EncryptionState {
         previous: Option<Arc<dyn Kek>>,
         provider: &'static str,
     ) -> Result<Self> {
-        let cipher = match load_ring(pool, kek.as_ref(), previous.as_deref()).await? {
-            Some(cipher) => cipher,
-            None => {
-                create_first_dek(pool, kek.as_ref()).await?;
-                load_ring(pool, kek.as_ref(), previous.as_deref())
-                    .await?
-                    .context("data encryption key ring empty after creating the first key")?
+        Self::load_waiting(pool, kek, previous, provider, KEK_STARTUP_WAIT).await
+    }
+
+    /// [`Self::load`], waiting up to `wait` for a key manager that cannot
+    /// be reached ([`CryptoError::KekUnavailable`]): a VM can boot before
+    /// its metadata route answers, and KMS can throttle a stack starting
+    /// at once. A refusal — no permission, a disabled key — fails at once.
+    pub async fn load_waiting(
+        pool: &Pool<Postgres>,
+        kek: Arc<dyn Kek>,
+        previous: Option<Arc<dyn Kek>>,
+        provider: &'static str,
+        wait: Duration,
+    ) -> Result<Self> {
+        let started = Instant::now();
+        let mut delay = Duration::from_millis(500);
+        let cipher = loop {
+            match load_or_create_ring(pool, kek.as_ref(), previous.as_deref()).await {
+                Ok(cipher) => break cipher,
+                Err(e) if kek_unavailable(&e) && started.elapsed() + delay < wait => {
+                    warn!(
+                        kek_id = kek.id(),
+                        error = %format!("{e:#}"),
+                        retry_in_ms = delay.as_millis() as u64,
+                        "The key manager cannot be reached; retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(10));
+                }
+                Err(e) => {
+                    return Err(e.context(format!(
+                        "the key manager for {} (waited {} s)",
+                        kek.id(),
+                        started.elapsed().as_secs()
+                    )))
+                }
             }
         };
         info!(
@@ -373,6 +403,37 @@ impl EncryptionState {
             "Re-encryption pass complete"
         );
         Ok(report)
+    }
+}
+
+/// How long a node starting waits for a key manager it cannot reach
+/// (`docs/KEY_MANAGEMENT.md` §3.2, Q11).
+pub const KEK_STARTUP_WAIT: Duration = Duration::from_secs(60);
+
+/// Whether an error is the key manager not answering, anywhere in its chain.
+fn kek_unavailable(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<CryptoError>(),
+            Some(CryptoError::KekUnavailable(_))
+        )
+    })
+}
+
+/// The ring, made with its first key when the table is empty.
+async fn load_or_create_ring(
+    pool: &Pool<Postgres>,
+    kek: &dyn Kek,
+    previous: Option<&dyn Kek>,
+) -> Result<FieldCipher> {
+    match load_ring(pool, kek, previous).await? {
+        Some(cipher) => Ok(cipher),
+        None => {
+            create_first_dek(pool, kek).await?;
+            load_ring(pool, kek, previous)
+                .await?
+                .context("data encryption key ring empty after creating the first key")
+        }
     }
 }
 

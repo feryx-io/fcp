@@ -11,6 +11,8 @@ description = "Encryption at rest for FCP: AES-256-GCM field encryption with env
 default = []
 # AWS KMS as the key-encryption-key provider (GenerateDataKey / Decrypt).
 aws-kms = ["dep:aws-config", "dep:aws-sdk-kms"]
+# Google Cloud KMS as the key-encryption-key provider (Encrypt / Decrypt).
+gcp-kms = ["dep:google-cloud-kms-v1", "dep:google-cloud-auth", "dep:bytes"]
 
 [dependencies]
 aes-gcm = "0.11"
@@ -37,6 +39,10 @@ aws-sdk-kms = { version = "1", optional = true, default-features = false, featur
     "rt-tokio",
     "default-https-client",
 ] }
+
+google-cloud-kms-v1 = { version = "1", optional = true }
+google-cloud-auth = { version = "1", optional = true }
+bytes = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

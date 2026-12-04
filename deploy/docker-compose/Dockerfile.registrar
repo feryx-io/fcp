@@ -17,7 +17,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-registrar in release mode
-RUN cargo build --release -p fcp-registrar
+RUN cargo build --release -p fcp-registrar --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim

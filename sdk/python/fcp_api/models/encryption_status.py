@@ -26,7 +26,7 @@ class EncryptionStatus:
 
         Attributes:
             enabled (bool): Whether secret columns are sealed on write.
-            provider (str): `none`, `local`, or `aws-kms`.
+            provider (str): `none`, `local`, `aws-kms` or `gcp-kms`.
             key_ids (list[str]): Every DEK the backend can read with, oldest first.
             sealed_columns (list[str]): `table.column` names that are sealed.
             kek_id (None | str | Unset): Identifier of the key-encryption key wrapping the DEKs.

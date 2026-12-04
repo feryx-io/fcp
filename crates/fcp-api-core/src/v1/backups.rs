@@ -914,7 +914,7 @@ pub async fn get_run(
 /// Whether the master key can be downloaded here, and when it last was.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct KeyStatus {
-    /// `local`, `aws-kms` or `none`.
+    /// `local`, `aws-kms`, `gcp-kms` or `none`.
     pub provider: String,
     /// A local key can be downloaded; a KMS key never leaves the KMS.
     pub exportable: bool,

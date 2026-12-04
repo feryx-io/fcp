@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub struct EncryptionStatus {
     /// Whether secret columns are sealed on write.
     pub enabled: bool,
-    /// `none`, `local`, or `aws-kms`.
+    /// `none`, `local`, `aws-kms` or `gcp-kms`.
     pub provider: String,
     /// Identifier of the key-encryption key wrapping the DEKs.
     pub kek_id: Option<String>,

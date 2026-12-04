@@ -17,7 +17,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-call-manager in release mode
-RUN cargo build --release -p fcp-call-manager
+RUN cargo build --release -p fcp-call-manager --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim

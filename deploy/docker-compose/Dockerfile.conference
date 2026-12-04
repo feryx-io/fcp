@@ -27,7 +27,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-conference in release mode
-RUN cargo build --release -p fcp-conference-server --features video-vpx,video-openh264
+RUN cargo build --release -p fcp-conference-server --features video-vpx,video-openh264,fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim
