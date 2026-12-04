@@ -536,16 +536,46 @@ async fn build(
     Ok((file, size))
 }
 
+/// A KEK id naming a key in a key manager: no key file goes with a
+/// backup under it (`docs/KEY_MANAGEMENT.md` K3).
+pub(crate) fn kms_kek(kek_id: Option<&str>) -> bool {
+    kek_id.is_some_and(|k| k.starts_with("gcp-kms:") || k.starts_with("aws-kms:"))
+}
+
+/// Whether this system can open a key ring under `kek_id`, a key in a
+/// key manager: its own KEK must be that key, and must answer a wrap and
+/// an unwrap now. `Err` says which it is not.
+pub(crate) async fn kms_ready(kek_id: &str) -> std::result::Result<(), String> {
+    let settings = fcp_crypto::EncryptionSettings::from_env().map_err(|e| e.to_string())?;
+    let kek = settings
+        .kek()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            format!("the snapshot's key ring is under {kek_id}, and this system has encryption at rest off")
+        })?;
+    if kek.id() != kek_id {
+        return Err(format!(
+            "the snapshot's key ring is under {kek_id}, and this system's KEK is {}; set this system's KEK to the snapshot's (docs/ENCRYPTION.md)",
+            kek.id()
+        ));
+    }
+    fcp_storage_postgres::encryption::KekWatch::new(kek, Duration::from_secs(900))
+        .check()
+        .await
+}
+
 /// The master key into a restored certs directory: kept if the snapshot
 /// had it, else the one given, else this system's own when its KEK is the
-/// snapshot's; else the download cannot be made.
+/// snapshot's; else the download cannot be made. A ring under a key in a
+/// key manager has no key file: the restore checks its access instead.
 async fn put_key(
     _ctx: &Ctx,
     at: &std::path::Path,
     given: Option<&str>,
     kek_id: Option<&str>,
 ) -> Result<()> {
-    if at.exists() {
+    if at.exists() || kms_kek(kek_id) {
         return Ok(());
     }
     let own = fcp_crypto::EncryptionSettings::from_env()
@@ -814,7 +844,17 @@ async fn restore_system(
     let own = fcp_crypto::EncryptionSettings::from_env()
         .ok()
         .and_then(|s| s.exportable_master_key());
-    let master_key = if holds_key {
+    let master_key = if kms_kek(point.kek_id.as_deref()) {
+        // Under a key in a key manager: nothing to write, but this system
+        // must be able to open the ring before anything is stopped.
+        if let Err(e) = kms_ready(point.kek_id.as_deref().unwrap_or_default()).await {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("the key ring cannot be opened: {e}"),
+            );
+        }
+        None
+    } else if holds_key {
         None
     } else if let Some(k) = req.master_key.filter(|k| !k.trim().is_empty()) {
         Some(k)

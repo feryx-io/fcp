@@ -15,12 +15,16 @@
 #      running deployment
 #   3. the master key in fcp-certs.tar.gz must fingerprint to the KEK id
 #      the manifest's key ring names (a backup whose key and dump were
-#      not taken together is refused here, before any service could)
+#      not taken together is refused here, before any service could);
+#      a ring under Cloud KMS or AWS KMS has no key file to check, and is
+#      checked at step 5 instead
 #   4. each volume the manifest lists is created as compose would and
 #      filled from its tar, the certs volume first
 #   5. postgres is started alone, waited for, and the dump restored
 #      into its empty `fcp` database; the key ring it holds must name
-#      the same KEK id
+#      the same KEK id, and under KMS `fcp-admin --check-kek` must open
+#      it with the KEK this stack's .env names, through this host's
+#      account (docs/KEY_MANAGEMENT.md K3)
 #   6. `docker compose up -d --build`, unless --no-up
 #
 # The service certificates in the certs volume name the address the
@@ -90,17 +94,29 @@ EXISTING="$(docker volume ls --format '{{.Name}}' --filter "label=com.docker.com
 [ -z "$EXISTING" ] || fail "the stack has volumes ($(echo "$EXISTING" | tr '\n' ' ')); a restore goes into a fresh stack — \`docker compose down -v\` drops them, and everything in them"
 
 # 3. The key in the backup is the key the dump's key ring names.
-KEY_B64="$(tar -xzOf "$BACKUP/fcp-certs.tar.gz" ./master.key 2>/dev/null || true)"
-[ -n "$KEY_B64" ] || fail "fcp-certs.tar.gz holds no master.key"
-KEY_FINGERPRINT="local:$(printf '%s' "$KEY_B64" | tr -d '[:space:]' | base64 -d | sha256sum | cut -c1-16)"
+key_fingerprint() {
+    KEY_B64="$(tar -xzOf "$BACKUP/fcp-certs.tar.gz" ./master.key 2>/dev/null || true)"
+    [ -n "$KEY_B64" ] || fail "fcp-certs.tar.gz holds no master.key"
+    echo "local:$(printf '%s' "$KEY_B64" | tr -d '[:space:]' | base64 -d | sha256sum | cut -c1-16)"
+}
+KMS=0
 case "$KEK_ID" in
     "") say "the key ring was empty when the backup was taken (encryption had not run); the key restores unchecked" ;;
     local:*)
+        KEY_FINGERPRINT="$(key_fingerprint)"
         [ "$KEY_FINGERPRINT" = "$KEK_ID" ] \
             || fail "the master key in fcp-certs.tar.gz is $KEY_FINGERPRINT but the manifest's key ring names $KEK_ID; this key cannot open this dump's secrets, and no service would start with it"
         say "the master key is the one the key ring names ($KEK_ID)"
         ;;
-    *) say "the key ring names $KEK_ID, not a local key; the master key restores unchecked" ;;
+    gcp-kms:*|aws-kms:*)
+        KMS=1
+        case "${FCP_ENCRYPTION_PROVIDER:-local}" in
+            gcp-kms|aws-kms) ;;
+            *) fail "the key ring names $KEK_ID but this stack's .env sets FCP_ENCRYPTION_PROVIDER=${FCP_ENCRYPTION_PROVIDER:-local}; set the provider and the key the backup was taken under (docs/ENCRYPTION.md)" ;;
+        esac
+        say "the key ring names $KEK_ID; this host's access to it is checked once the database is restored"
+        ;;
+    *) say "the key ring names $KEK_ID, not a key this script knows; the master key restores unchecked" ;;
 esac
 
 # 4. The volumes, as compose names and labels them, filled from their tars.
@@ -134,6 +150,12 @@ RING="$(docker compose exec -T postgres psql -U fcp -d fcp -tA \
     -c "SELECT kek_id FROM data_encryption_keys WHERE active ORDER BY created_at DESC LIMIT 1" 2>/dev/null || true)"
 RING="${RING//[$'\r\n']/}"
 [ "$RING" = "$KEK_ID" ] || fail "the restored key ring names KEK '$RING' but the manifest says '$KEK_ID'; the dump and the manifest are not from one backup"
+if [ "$KMS" = 1 ]; then
+    say "opening the key ring through $KEK_ID"
+    ANSWER="$(docker compose run --rm --no-deps -T fcp-admin /app/fcp-admin --check-kek 2>&1)" \
+        || fail "$(printf '%s' "$ANSWER" | tail -n 1); grant this host's account on the key (docs/ENCRYPTION.md), then run: docker compose run --rm --no-deps fcp-admin /app/fcp-admin --check-kek, and docker compose up -d"
+    say "$(printf '%s' "$ANSWER" | tail -n 1)"
+fi
 
 # 6. Up.
 if [ "$UP" = 1 ]; then

@@ -463,6 +463,59 @@ impl PostgresStorage {
     ///
     /// # Errors
     ///
+    /// Open the key ring of the database at `database_url` with the KEK
+    /// this environment names, and its previous one while moving, as a
+    /// starting node would, without migrating or writing anything: what a
+    /// restore checks before it starts a stack (`docs/KEY_MANAGEMENT.md`
+    /// K3). The answer names the KEK and the active key, or says the ring
+    /// is empty or encryption is off; an error names the key and why.
+    pub async fn check_key_ring(database_url: &str) -> Result<String> {
+        let settings =
+            EncryptionSettings::from_env().context("Invalid encryption configuration")?;
+        let Some(kek) = settings
+            .kek()
+            .await
+            .context("Failed to initialize encryption key provider")?
+        else {
+            return Ok("encryption at rest is off (FCP_ENCRYPTION_PROVIDER)".into());
+        };
+        let previous = match EncryptionSettings::previous_from_env()
+            .context("Invalid previous encryption key")?
+        {
+            Some(p) => p
+                .kek()
+                .await
+                .context("Failed to initialize the previous encryption key provider")?,
+            None => None,
+        };
+        let options = PgConnectOptions::from_str(database_url)
+            .context("Invalid PostgreSQL connection string")?;
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .context("Failed to connect to PostgreSQL")?;
+        let keys: i64 = sqlx::query_scalar("SELECT count(*) FROM data_encryption_keys")
+            .fetch_one(&pool)
+            .await
+            .context("Failed to read the key ring")?;
+        let id = kek.id().to_string();
+        if keys == 0 {
+            pool.close().await;
+            return Ok(format!(
+                "the key ring is empty; {id} will make its first key"
+            ));
+        }
+        let state = EncryptionState::load(&pool, kek, previous, settings.provider_name())
+            .await
+            .context("Failed to load data encryption keys")?;
+        let active = state.status().active_key_id.unwrap_or_default();
+        pool.close().await;
+        Ok(format!(
+            "{id} opens the key ring ({keys} keys, active {active})"
+        ))
+    }
+
     /// Returns an error if:
     /// - Connection to PostgreSQL fails
     /// - Migrations fail to run

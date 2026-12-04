@@ -197,6 +197,19 @@ async fn service_with(
     work: &Path,
     extra: &str,
 ) -> (Service, u16) {
+    service_env(db, restic, files, certs, work, extra, &[]).await
+}
+
+/// As [`service_with`], with environment variables (the KEK's).
+async fn service_env(
+    db: &TestDatabase,
+    restic: &Path,
+    files: &Path,
+    certs: &Path,
+    work: &Path,
+    extra: &str,
+    envs: &[(&str, &str)],
+) -> (Service, u16) {
     let http = free_port();
     let config = format!(
         r#"[service]
@@ -241,11 +254,12 @@ format = "compact"
         certs = certs.display(),
         extra = extra,
     );
-    let svc = Service::start(
+    let svc = Service::start_with(
         "fcp-backup",
         BIN,
         &config,
         &fcp_testkit::smoke::loopback(http, "/health"),
+        envs,
     )
     .await;
     (svc, http)
@@ -1062,5 +1076,203 @@ async fn a_directory_a_rest_server_and_an_rclone_remote_take_backups() {
     svc.kill().await;
     let _ = rest.kill();
     let _ = rest.wait();
+    db.drop_db().await;
+}
+
+/// K3 (`docs/KEY_MANAGEMENT.md`): a deployment whose KEK is a key in AWS
+/// KMS (the stand-in) has no master key file. Its backups download without
+/// one, and a whole-system restore checks this system's access to the key
+/// before it stops anything: refused, naming the key, while the grant is
+/// gone; done once it is back.
+#[tokio::test]
+async fn a_backup_under_a_kms_key_needs_no_key_file() {
+    use fcp_testkit::key_managers::{KeyOp, StandInAws};
+    let Some(restic) = restic() else {
+        return skip("no restic").unwrap_or(());
+    };
+    let Some(db) = TestDatabase::create().await else {
+        return skip("FCP_TEST_DATABASE_URL is not set").unwrap_or(());
+    };
+    let aws = StandInAws::start().await.unwrap();
+    let arn = aws.create_key(None);
+    let (key_id, secret) = aws.credentials_for("fcp-backup");
+    aws.grant("fcp-backup", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    let region = aws.region().to_string();
+    let endpoint = aws.url().to_string();
+    // This test's own storage reaches the stand-in the same way.
+    std::env::set_var("AWS_ACCESS_KEY_ID", &key_id);
+    std::env::set_var("AWS_SECRET_ACCESS_KEY", &secret);
+    std::env::set_var("AWS_REGION", &region);
+    std::env::set_var("AWS_ENDPOINT_URL_KMS", &endpoint);
+    let storage = Arc::new(
+        fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
+            encryption: Some(fcp_crypto::EncryptionSettings::AwsKms {
+                key_id: arn.clone(),
+            }),
+            ..fcp_storage_postgres::PostgresConfig::new(db.url().to_string())
+        })
+        .await
+        .unwrap(),
+    );
+    let store: Arc<dyn BackupStore> = storage.clone();
+    let files = tempfile::tempdir().unwrap();
+    std::fs::write(files.path().join("vm.wav"), b"RIFF a message").unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let repos = tempfile::tempdir().unwrap();
+    let dest = destination(
+        "Share",
+        BackupTarget::Directory {
+            path: repos.path().join("share").display().to_string(),
+        },
+    );
+    store.put_backup_destination(&dest).await.unwrap();
+    // The certs volume as the certs service leaves it under KMS: no key.
+    let certs = tempfile::tempdir().unwrap();
+    std::fs::write(
+        certs.path().join("ca.pem"),
+        "-----BEGIN CERTIFICATE-----\nca\n",
+    )
+    .unwrap();
+    let missing_key = certs.path().join("master.key").display().to_string();
+    let envs = [
+        ("FCP_ENCRYPTION_PROVIDER", "aws-kms"),
+        ("FCP_AWS_KMS_KEY_ID", arn.as_str()),
+        ("FCP_MASTER_KEY_FILE", missing_key.as_str()),
+        ("AWS_ACCESS_KEY_ID", key_id.as_str()),
+        ("AWS_SECRET_ACCESS_KEY", secret.as_str()),
+        ("AWS_REGION", region.as_str()),
+        ("AWS_ENDPOINT_URL_KMS", endpoint.as_str()),
+    ];
+    let (svc, http) = service_env(
+        &db,
+        &restic,
+        files.path(),
+        certs.path(),
+        work.path(),
+        "",
+        &envs,
+    )
+    .await;
+    let run = request(dest.id, BackupRunKind::Backup);
+    store.request_backup_run(&run).await.unwrap();
+    let run = wait_for(&store, &run.id).await;
+    assert_eq!(run.state, BackupRunState::Succeeded, "{run:?}");
+
+    let client = reqwest::Client::new();
+    let api = |path: &str| format!("http://127.0.0.1:{http}{path}");
+    let points: serde_json::Value = client
+        .get(api(&format!("/v1/destinations/bkd-{}/snapshots", dest.id)))
+        .bearer_auth("backup-api-token")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(points[0]["kek_id"], format!("aws-kms:{arn}"), "{points}");
+    let post = |path: &str, body: serde_json::Value| {
+        let client = client.clone();
+        let url = api(path);
+        async move {
+            let r = client
+                .post(url)
+                .bearer_auth("backup-api-token")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            let status = r.status();
+            (
+                status,
+                r.json::<serde_json::Value>().await.unwrap_or_default(),
+            )
+        }
+    };
+
+    // A download needs no key: the ring's KEK is the KMS key.
+    let (status, started) = post(
+        "/v1/downloads",
+        serde_json::json!({
+            "destination_id": format!("bkd-{}", dest.id),
+            "run": format!("bkr-{}", run.id),
+        }),
+    )
+    .await;
+    assert!(status.is_success(), "{started}");
+    let id = started["id"].as_str().unwrap().to_string();
+    let mut state = serde_json::Value::Null;
+    for _ in 0..240 {
+        state = client
+            .get(api(&format!("/v1/downloads/{id}")))
+            .bearer_auth("backup-api-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if state["state"] != "building" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(state["state"], "ready", "{state}");
+
+    // The whole system: refused while this system cannot use the key.
+    let time = points[0]["time"].as_str().unwrap().to_string();
+    let body = serde_json::json!({
+        "destination_id": format!("bkd-{}", dest.id),
+        "run": format!("bkr-{}", run.id),
+        "confirm": time,
+    });
+    aws.revoke("fcp-backup", &arn);
+    let (status, said) = post("/v1/restores/system", body.clone()).await;
+    assert_eq!(status, 400, "{said}");
+    let error = said["error"].as_str().unwrap();
+    assert!(
+        error.contains(&arn) && error.contains("AccessDeniedException"),
+        "{said}"
+    );
+    assert!(
+        !work.path().join("services.log").exists(),
+        "services were stopped"
+    );
+
+    // With the grant back it goes through, and no key file is written.
+    aws.grant("fcp-backup", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    let (status, job) = post("/v1/restores/system", body).await;
+    assert_eq!(status, 202, "{job}");
+    let mut job = job;
+    for _ in 0..240 {
+        job = client
+            .get(api("/v1/restores/system/current"))
+            .bearer_auth("backup-api-token")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if job["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert_eq!(job["state"], "succeeded", "{job}");
+    assert!(!certs.path().join("master.key").exists());
+
+    svc.kill().await;
+    if let Some(previous) = job["previous_database"].as_str() {
+        let mut u = url::Url::parse(db.url()).unwrap();
+        u.set_path("/postgres");
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(u.as_str())
+            .await
+            .unwrap();
+        let _ = sqlx::query(&format!(
+            "DROP DATABASE IF EXISTS \"{previous}\" WITH (FORCE)"
+        ))
+        .execute(&mut conn)
+        .await;
+    }
     db.drop_db().await;
 }

@@ -433,6 +433,40 @@ stack: calls keep working, the check fails, and the node refuses a restart.
 - Proved: a compose stack on the stand-in is backed up and restored, and a
   recovery restores the secrets with the KMS key gone.
 
+Split in two: K3a the deployment and backups under KMS, K3b the recovery
+key and the stack's proof.
+
+*K3a done (v0.25.736):*
+- **Settings:** `EncryptionSettings::from_env` reads a master key only for a
+  local provider, so a KMS service ignores the key file compose names for
+  everyone. `kms_key()` names the KMS key.
+- **Compose:** one `x-encryption` block merged by every service that opens
+  the database, in both compose projects. It carries the provider (default
+  `local`), the key file, both clouds' key and previous-key variables, and
+  the SDKs' credential variables as keys without values, which compose
+  passes only when `.env` or the shell sets them. `make-certs.sh` makes
+  `master.key` only for `local`.
+- **`fcp-admin --check-kek`:** `PostgresStorage::check_key_ring` opens the
+  database's ring through the environment's KEK without migrating or
+  writing, and exits 0 naming the KEK and active key, or 1 naming why.
+- **`restore.sh`:** a `gcp-kms:`/`aws-kms:` ring needs no `master.key`. It
+  refuses an `.env` with another provider at step 3, and runs
+  `--check-kek` after `pg_restore`, before `up`.
+- **`fcp-backup`:**
+  - `kms_kek`/`kms_ready`: a download under KMS writes no key file.
+  - A whole-system restore checks first that this system's KEK is the
+    snapshot's and answers a wrap and unwrap, and refuses before stopping
+    anything if not.
+- **The Backups page** names the KMS key (`KeyStatus.kms_key`) and says
+  the restoring account must be granted on it.
+- **Docs:** `docs/ENCRYPTION.md` (compose's variables and credentials, the
+  move from local to KMS) and `docs/BACKUP_AND_RESTORE.md` §4.4.
+- **Proved:**
+  - `kms.rs` `a_restore_checks_the_key_ring_with_the_environment_s_kek`.
+  - `fcp-backup/tests/backup.rs` `a_backup_under_a_kms_key_needs_no_key_file`.
+  - fcp-crypto's `a_kms_provider_ignores_a_master_key_file_nobody_made`.
+  - The compose stack itself on the stand-in is K3b's proof.
+
 **K4 — System › Encryption.** The page of §3.3, with an e2e spec.
 
 **K5 — Secret references.**

@@ -83,6 +83,52 @@ no permission, a disabled or destroyed key, or a key pending deletion, fails
 at once with KMS's own words. A running node keeps its ring in memory, so a
 KMS that becomes unreachable stops nothing until the node restarts.
 
+**In the compose stack** the provider and its key come from `.env`, through
+one `x-encryption` block every service that opens the database merges:
+
+```bash
+FCP_ENCRYPTION_PROVIDER=gcp-kms   # local (the default), gcp-kms or aws-kms
+FCP_GCP_KMS_KEY=projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>
+# or
+FCP_AWS_KMS_KEY_ID=arn:aws:kms:<region>:<account>:key/<id>
+AWS_REGION=<region>
+```
+
+- On a GCE VM or an EC2 instance the services use the machine's own
+  account, and nothing else is set.
+- Elsewhere, put a Google service account key file in the `fcp-certs`
+  volume and set `GOOGLE_APPLICATION_CREDENTIALS=/var/lib/fcp/certs/<file>.json`,
+  or set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+- A variable left out of `.env` is not passed at all, so an SDK never sees
+  an empty value.
+- The `certs` service makes `master.key` only for `local`, and keeps one
+  already there whatever the provider.
+- A KMS service ignores `FCP_MASTER_KEY_FILE`, which compose names for
+  every service.
+
+**Moving a compose stack from local to KMS:**
+
+1. Make the KMS key and grant the VM's account (above).
+2. In `.env`, set the provider and the key, and
+   `FCP_PREVIOUS_MASTER_KEY_FILE=/var/lib/fcp/certs/master.key`. Then
+   `docker compose up -d` to restart every service.
+3. `POST /api/v1/system/encryption/rewrap`. The answer must list no
+   `unreadable` keys.
+4. Remove `FCP_PREVIOUS_MASTER_KEY_FILE` from `.env`, `docker compose up -d`,
+   and take a backup.
+5. Delete `master.key` from the certs volume. The services mount it
+   read-only, so use a throwaway container:
+   `docker run --rm -v <project>_fcp-certs:/c alpine rm /c/master.key`.
+   The key now opens only backups taken before step 4, so keep one offline
+   copy with those backups until they age out.
+
+Moving back to local, or between clouds, is the same with the roles swapped:
+under `local` the `certs` service makes a new `master.key`, and the old KMS
+key is the previous one.
+
+Backups and restores under KMS carry no key file and check the key's access
+instead (`docs/BACKUP_AND_RESTORE.md` §4.4).
+
 On first start with encryption enabled the backend creates the initial DEK.
 From then on new writes are sealed. To seal what is already stored:
 
@@ -152,7 +198,9 @@ decryptable behind the same key name and needs none of this. Moving to
 another KMS key, or between local and KMS, does.
 
 **Backups**: the database alone is not enough to read secrets. Keep the master
-key (or KMS key access) in your recovery plan.
+key (or KMS key access) in your recovery plan. Under KMS a restore needs the
+restoring host's account granted on the key, and checks it before anything
+starts (`fcp-admin --check-kek`, `docs/BACKUP_AND_RESTORE.md` §4.4).
 
 ## Not covered
 

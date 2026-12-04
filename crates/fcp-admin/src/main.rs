@@ -160,6 +160,22 @@ async fn main() -> Result<()> {
         );
         return Ok(());
     }
+    if cli.check_kek {
+        return match fcp_storage_postgres::PostgresStorage::check_key_ring(
+            &config.storage.database_url,
+        )
+        .await
+        {
+            Ok(answer) => {
+                println!("{answer}");
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("the key ring cannot be opened: {e:#}");
+                std::process::exit(1);
+            }
+        };
+    }
     init_tracing(&config).context("Failed to initialize tracing")?;
 
     info!(

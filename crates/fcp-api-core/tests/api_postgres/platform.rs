@@ -770,6 +770,7 @@ async fn the_master_key_is_downloaded_wrapped_in_a_passphrase() {
     assert_eq!(status.json["provider"], "local");
     assert_eq!(status.json["exportable"], true);
     assert!(status.json["last_exported_at"].is_null());
+    assert!(status.json["kms_key"].is_null(), "{}", status.text);
     let kek_id = status.json["kek_id"].as_str().unwrap().to_string();
     assert!(kek_id.starts_with("local:"), "{kek_id}");
 

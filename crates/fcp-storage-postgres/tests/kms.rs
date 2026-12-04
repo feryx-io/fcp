@@ -478,3 +478,79 @@ async fn a_running_node_notices_when_its_kek_goes() {
     drop(node);
     db.drop_it().await;
 }
+
+/// What `fcp-admin --check-kek` answers before a restored stack starts
+/// (K3): the environment's KEK opens the ring or the answer says why not.
+#[tokio::test]
+async fn a_restore_checks_the_key_ring_with_the_environment_s_kek() {
+    let Some(db) = Db::new().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping the key ring check test");
+        return;
+    };
+    let _env = ENV.lock().await;
+    let aws = StandInAws::start().await.unwrap();
+    let arn = aws.create_key(None);
+    let (id, secret) = aws.credentials_for("restorer");
+    aws.grant("restorer", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    std::env::set_var("AWS_ACCESS_KEY_ID", &id);
+    std::env::set_var("AWS_SECRET_ACCESS_KEY", &secret);
+    std::env::set_var("AWS_REGION", aws.region());
+    std::env::set_var("AWS_ENDPOINT_URL_KMS", aws.url());
+    std::env::remove_var("FCP_PREVIOUS_MASTER_KEY");
+    // A backup's database: a ring under the KMS key.
+    drop(
+        db.open(EncryptionSettings::AwsKms {
+            key_id: arn.clone(),
+        })
+        .await
+        .unwrap(),
+    );
+
+    std::env::set_var("FCP_ENCRYPTION_PROVIDER", "aws-kms");
+    std::env::set_var("FCP_AWS_KMS_KEY_ID", &arn);
+    // Compose names a key file under KMS too; nobody made it.
+    std::env::set_var("FCP_MASTER_KEY_FILE", "/nonexistent/master.key");
+    let ok = PostgresStorage::check_key_ring(&db.url).await;
+    // This host's account loses the key: refused, naming it, at once.
+    aws.revoke("restorer", &arn);
+    let started = Instant::now();
+    let refused = PostgresStorage::check_key_ring(&db.url).await;
+    let refused_in = started.elapsed();
+    // A local key is not the ring's KEK.
+    std::env::set_var("FCP_ENCRYPTION_PROVIDER", "local");
+    std::env::set_var("FCP_MASTER_KEY", LOCAL_KEY);
+    let wrong = PostgresStorage::check_key_ring(&db.url).await;
+    for v in [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_REGION",
+        "AWS_ENDPOINT_URL_KMS",
+        "FCP_ENCRYPTION_PROVIDER",
+        "FCP_AWS_KMS_KEY_ID",
+        "FCP_MASTER_KEY_FILE",
+        "FCP_MASTER_KEY",
+    ] {
+        std::env::remove_var(v);
+    }
+
+    let ok = ok.unwrap();
+    assert!(
+        ok.starts_with(&format!("aws-kms:{arn} opens the key ring")),
+        "{ok}"
+    );
+    let refused = format!("{:#}", refused.expect_err("opened without the grant"));
+    assert!(
+        refused.contains(&arn) && refused.contains("AccessDeniedException"),
+        "{refused}"
+    );
+    assert!(
+        refused_in < Duration::from_secs(10),
+        "a refusal waited {refused_in:?}"
+    );
+    let wrong = format!(
+        "{:#}",
+        wrong.expect_err("a wrong local key opened the ring")
+    );
+    assert!(wrong.contains("local:"), "{wrong}");
+    db.drop_it().await;
+}

@@ -919,6 +919,9 @@ pub struct KeyStatus {
     /// A local key can be downloaded; a KMS key never leaves the KMS.
     pub exportable: bool,
     pub kek_id: Option<String>,
+    /// The key in Cloud KMS or AWS KMS that wraps the key ring, as the
+    /// environment names it; a restore needs its account granted on it.
+    pub kms_key: Option<String>,
     /// When this KEK was last downloaded; until then the page asks for it.
     pub last_exported_at: Option<String>,
     pub last_exported_by: Option<String>,
@@ -959,6 +962,7 @@ pub async fn key_status(
         provider: settings.provider_name().to_string(),
         exportable: export.is_some(),
         kek_id,
+        kms_key: settings.kms_key().map(str::to_string),
         last_exported_at: last
             .as_ref()
             .map(|(at, _)| crate::time::format_system_time(*at)),

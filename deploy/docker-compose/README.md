@@ -178,6 +178,13 @@ curl -s -X POST -H "Authorization: Bearer $FCP_ADMIN_AUTH_TOKEN" http://localhos
 Rotation is `POST …/encryption/rotate` and then, once every service has
 restarted or refreshed, `reencrypt` again (`docs/ENCRYPTION.md`).
 
+**The key can be in Cloud KMS or AWS KMS** instead of `master.key`. Set
+`FCP_ENCRYPTION_PROVIDER` (`gcp-kms` or `aws-kms`) and the key in `.env`;
+`certs` then makes no `master.key`, and the key never leaves the key
+manager. The variables, the credentials, the move from a local key and
+what a backup and restore need are in `docs/ENCRYPTION.md` and
+`docs/BACKUP_AND_RESTORE.md` §4.4. `local` stays the default.
+
 ## Use it
 
 Health needs no token; everything else on a service's port needs the

@@ -90,6 +90,13 @@ pub struct Cli {
     /// rule refuses it, 2 when it does not parse.
     #[arg(long = "check-config")]
     pub check_config: bool,
+    /// Open the database's key ring with the KEK the environment names
+    /// (`FCP_ENCRYPTION_PROVIDER` and its key) and exit: 0 with the KEK and
+    /// the active key when it opens, 1 naming the key and why when it
+    /// cannot. Migrates and writes nothing. `restore.sh` runs it before it
+    /// starts a restored stack (`docs/KEY_MANAGEMENT.md` K3).
+    #[arg(long = "check-kek")]
+    pub check_kek: bool,
     /// `[storage] database_url` from the environment, for a secret store or a compose
     /// `.env` to inject; wins over the file (`docs/SHIP_AND_OPERATE.md`
     /// phase 2).

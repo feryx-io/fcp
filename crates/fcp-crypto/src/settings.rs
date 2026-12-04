@@ -70,12 +70,29 @@ impl EncryptionSettings {
         }
     }
 
+    /// The key a KMS provider names (an ARN, alias or id for AWS; the
+    /// `projects/…/cryptoKeys/…` name for Cloud KMS); `None` for a local
+    /// key or none.
+    pub fn kms_key(&self) -> Option<&str> {
+        match self {
+            Self::AwsKms { key_id } => Some(key_id),
+            Self::GcpKms { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+
     /// Read the settings from the process environment (see module docs).
     pub fn from_env() -> Result<Self> {
         let provider = std::env::var("FCP_ENCRYPTION_PROVIDER")
             .ok()
             .map(|p| p.trim().to_ascii_lowercase());
-        let master = read_master_key_from_env()?;
+        // The master key is read only where it is used: a KMS deployment
+        // may still name a key file nobody made (`FCP_MASTER_KEY_FILE` in
+        // compose's shared block), and that must not stop it.
+        let master = match provider.as_deref() {
+            None | Some("") | Some("local") => read_master_key_from_env()?,
+            _ => None,
+        };
 
         match provider.as_deref() {
             None | Some("") => match master {
@@ -263,5 +280,30 @@ mod tests {
         let kek = s.kek().await.unwrap().expect("kek");
         assert!(kek.id().starts_with("local:"));
         assert!(format!("{s:?}").contains("redacted"));
+    }
+
+    #[test]
+    fn a_kms_provider_ignores_a_master_key_file_nobody_made() {
+        // Compose names the key file for every service; under KMS the
+        // certs service makes none.
+        std::env::set_var("FCP_ENCRYPTION_PROVIDER", "gcp-kms");
+        std::env::set_var(
+            "FCP_GCP_KMS_KEY",
+            "projects/p/locations/l/keyRings/r/cryptoKeys/k",
+        );
+        std::env::set_var("FCP_MASTER_KEY_FILE", "/nonexistent/master.key");
+        let kms = EncryptionSettings::from_env();
+        std::env::set_var("FCP_ENCRYPTION_PROVIDER", "local");
+        let local = EncryptionSettings::from_env();
+        for v in [
+            "FCP_ENCRYPTION_PROVIDER",
+            "FCP_GCP_KMS_KEY",
+            "FCP_MASTER_KEY_FILE",
+        ] {
+            std::env::remove_var(v);
+        }
+        assert_eq!(kms.unwrap().provider_name(), "gcp-kms");
+        let err = local.expect_err("a local key from a missing file");
+        assert!(err.to_string().contains("/nonexistent/master.key"), "{err}");
     }
 }

@@ -16,7 +16,7 @@ Every binary keeps its state in one of four places.
 | Where | What | Re-derivable? |
 |---|---|---|
 | **Postgres** (one database, `fcp` in the compose stack) | Every configuration object — tenants, users, devices, trunks, numbers, routing rules, flows, meetings, rate plans; registrations (unless the registrar's `registration_backend` is `redis`); the CDR tables, partitions and rollups; the rows for call recordings, conference recordings and voicemail messages, each naming the node that holds the file and its path; legal holds, the deletion log, subject requests, the audit log; the billing ledgers; the key ring — every data encryption key, wrapped by the master key | **No.** This is the platform. |
-| **The master key** (`master.key` in the compose stack's `fcp-certs` volume; `FCP_MASTER_KEY` or `FCP_MASTER_KEY_FILE` from source) | The key every data encryption key is wrapped with | **No.** Without it every sealed column — SIP passwords, trunk passwords, PINs, webhook secrets — is unreadable, and a different key against the same database refuses to start naming the mismatch (`docs/ENCRYPTION.md`). The CA and the service certificates beside it in the volume are re-derivable: `make-certs.sh` remakes what is missing under a kept CA, and a new CA only means phones and browsers trust it again. |
+| **The master key** (`master.key` in the compose stack's `fcp-certs` volume; `FCP_MASTER_KEY` or `FCP_MASTER_KEY_FILE` from source; or a key in Cloud KMS or AWS KMS, §4.4) | The key every data encryption key is wrapped with | **No.** Without it every sealed column — SIP passwords, trunk passwords, PINs, webhook secrets — is unreadable, and a different key against the same database refuses to start naming the mismatch (`docs/ENCRYPTION.md`). The CA and the service certificates beside it in the volume are re-derivable: `make-certs.sh` remakes what is missing under a kept CA, and a new CA only means phones and browsers trust it again. |
 | **Files on a node** | Call recordings, conference recordings, voicemail messages and greetings, subject-export archives — the files whose rows are in Postgres; prompts and announcements; the CDR spool (records hung up and not yet shipped to the stream); the TTS cache | Recordings, voicemail and exports, **no**: a row whose file is gone is a recording nobody can play. Prompts and announcements are what was uploaded. The spool empties itself. The TTS cache is a cache. |
 | **Redis** | Cluster membership and each node's heartbeat; registrations when the Redis backend is on; the event stream and its consumers' positions; the CDR stream `fcp:cdrs`; the job queue — webhook deliveries, recording processing, cleanup; call parking; the registration cache | Membership, caches and positions, **yes**. Registrations re-register on the phone's next refresh. The CDR stream re-ships from each node's spool, and the processor writes `ON CONFLICT DO NOTHING`, so a record shipped twice is stored once. The job queue's pending entries, **no**: a webhook retry or a cleanup queued and not yet run is lost with Redis, and the next event redoes it. |
 
@@ -154,7 +154,9 @@ was given. Everything the deployment did after the backup is gone,
 including erasures: a restored backup can hold what a subject request
 removed since, which is why `docs/COMPLIANCE_FOLLOWUPS.md` §9 counts
 backups as a store erasure does not reach and the report says so.
-Redis starts empty, and §1 says what that means.
+Redis starts empty, and §1 says what that means. A deployment whose
+master key is in Cloud KMS or AWS KMS restores the same way without a
+key file, and §4.4 says what changes.
 
 ### 4.1 The compose stack: `restore.sh`
 
@@ -226,6 +228,49 @@ master key beside the restored certificates, every one of the nine
 services that opens the database refuses to start, naming both KEKs.
 With the right one, the same data encryption key is active, the old
 user registers with the sealed password and the room takes a call.
+
+### 4.4 Under Cloud KMS or AWS KMS
+
+When `FCP_ENCRYPTION_PROVIDER` is `gcp-kms` or `aws-kms`
+(`docs/ENCRYPTION.md`), the key that wraps the key ring never leaves the
+key manager, and nothing on the box can open the secrets alone:
+
+- **A backup holds no key.** The `certs` service makes no `master.key`,
+  and `fcp-certs.tar.gz` holds the CA and the certificates only. The
+  manifest's `kek_id` names the KMS key (`gcp-kms:projects/…/cryptoKeys/…`
+  or `aws-kms:<key>`). The scheduled backups' snapshots carry it as their
+  `kek:` tag, and the Backups page names the key in place of the
+  download.
+- **A restore needs the key and an account allowed to use it.** This
+  stack's `.env` must name the same provider and key as the backup's.
+  The host's account (a GCE VM's service account, an EC2 instance's role,
+  or the credentials in `.env`) must be granted on the key, as in
+  `docs/ENCRYPTION.md`. A restore into another project or account means
+  granting that account on the original key first.
+- **`restore.sh`** checks this where it checked the key's fingerprint.
+  At step 3 it refuses a stack whose `.env` sets another provider. At
+  step 5, once the database is restored, it runs
+  `docker compose run --rm --no-deps fcp-admin /app/fcp-admin --check-kek`,
+  which opens the restored key ring through the key as a starting node
+  would and writes nothing. A refusal stops the script before `up`,
+  printing the key manager's words (`PERMISSION_DENIED`,
+  `AccessDeniedException`, a disabled key) and the command to run again
+  once the grant is in place.
+- **`fcp-backup`** builds a download without asking for a key. A
+  whole-system restore checks that this system's KEK is the snapshot's
+  and answers a wrap and an unwrap now, and stops nothing until it does.
+- **Losing the key loses every secret.** The ways are a destroyed key
+  version (Cloud KMS keeps one 30 days by default, AWS 7 to 30), a closed
+  account, or a lost project. The recovery key (`docs/KEY_MANAGEMENT.md`
+  §3.3) is the way back that does not depend on the key manager.
+
+Proved by `fcp-storage-postgres/tests/kms.rs`
+`a_restore_checks_the_key_ring_with_the_environment_s_kek` (the check
+answers, refuses a revoked grant at once naming the key, and refuses a
+wrong local key) and `fcp-backup/tests/backup.rs`
+`a_backup_under_a_kms_key_needs_no_key_file` (a backup under the AWS
+stand-in, downloaded without a key, a whole-system restore refused while
+the grant is revoked and done once it is back).
 
 ## 5. What an upgrade does
 

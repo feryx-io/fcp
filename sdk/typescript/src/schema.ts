@@ -11820,6 +11820,11 @@ export interface components {
             /** @description A local key can be downloaded; a KMS key never leaves the KMS. */
             exportable: boolean;
             kek_id?: string | null;
+            /**
+             * @description The key in Cloud KMS or AWS KMS that wraps the key ring, as the
+             *     environment names it; a restore needs its account granted on it.
+             */
+            kms_key?: string | null;
             /** @description When this KEK was last downloaded; until then the page asks for it. */
             last_exported_at?: string | null;
             last_exported_by?: string | null;
