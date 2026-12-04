@@ -179,6 +179,8 @@ import type {
   RestoreCapabilities, TenantBackups, LostFile, VolumeRestoreOutcome, TenantRestoreOutcome, SystemRestore,
   LogLine,
   LogLevel,
+  PstnAccount, PstnAccountInput, PstnCheckResult, PstnConnection, PstnOffer, PstnOfferInput,
+  PstnCandidate, PstnHeldNumber, PstnBuyNumbers, PstnBoughtNumbers, PstnImportNumbers, NumberKind,
 } from '@/types'
 
 // Auth
@@ -422,6 +424,11 @@ export const phoneNumbers = {
     apiClient.patch<PhoneNumber>(`/phone-numbers/${encodeURIComponent(id)}`, data),
   delete: (id: string) => apiClient.delete<void>(`/phone-numbers/${encodeURIComponent(id)}`),
   activate: (id: string) => apiClient.post<void>(`/phone-numbers/${encodeURIComponent(id)}/activate`),
+  /** Give a provider's number back to it, the number typed back (docs/CLOUD_PSTN_PROVIDERS.md §3.4). */
+  release: (id: string, confirm: string) =>
+    apiClient.post<void>(`/phone-numbers/${encodeURIComponent(id)}/release`, { confirm }),
+  /** Forget a provider's number in FCP, leaving it at the provider. */
+  detach: (id: string) => apiClient.post<void>(`/phone-numbers/${encodeURIComponent(id)}/detach`),
 }
 
 // Line Bindings
@@ -1775,4 +1782,51 @@ export const signInSecurity = {
   /** Unlock a locked account in its own tenant. */
   unlock: (tenantId: string, username: string) =>
     apiClient.post<unknown>(`/users/${encodeURIComponent(username)}/unlock`, undefined, tenantHeader(tenantId)),
+}
+
+// Cloud PSTN providers (docs/CLOUD_PSTN_PROVIDERS.md): the platform's
+// accounts under /system, a tenant's own (and the platform's offered to it)
+// under /pstn.
+export type PstnScope = 'system' | 'tenant'
+const pstnBase = (scope: PstnScope) => (scope === 'system' ? '/system/pstn/accounts' : '/pstn/accounts')
+const pstnAccount = (scope: PstnScope, id: string) => `${pstnBase(scope)}/${encodeURIComponent(id)}`
+
+export const pstn = {
+  accounts: (scope: PstnScope) => apiClient.getAll<PstnAccount>(pstnBase(scope)),
+  create: (scope: PstnScope, body: PstnAccountInput) => apiClient.post<PstnAccount>(pstnBase(scope), body),
+  update: (scope: PstnScope, id: string, body: PstnAccountInput) =>
+    apiClient.put<PstnAccount>(pstnAccount(scope, id), body),
+  remove: (scope: PstnScope, id: string) => apiClient.delete<void>(pstnAccount(scope, id)),
+  check: (scope: PstnScope, id: string) => apiClient.post<PstnCheckResult>(`${pstnAccount(scope, id)}/check`),
+  /** The account's connection; null when it has none (404). */
+  connection: async (scope: PstnScope, id: string): Promise<PstnConnection | null> => {
+    try {
+      return await apiClient.get<PstnConnection>(`${pstnAccount(scope, id)}/connection`)
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.status === 404) return null
+      throw e
+    }
+  },
+  connect: (scope: PstnScope, id: string) => apiClient.post<PstnConnection>(`${pstnAccount(scope, id)}/connection`),
+  repair: (scope: PstnScope, id: string) =>
+    apiClient.post<PstnConnection>(`${pstnAccount(scope, id)}/connection/repair`),
+  disconnect: (scope: PstnScope, id: string) => apiClient.delete<void>(`${pstnAccount(scope, id)}/connection`),
+  offers: (id: string) => apiClient.getAll<PstnOffer>(`${pstnAccount('system', id)}/tenants`),
+  offer: (id: string, tenant: string, body: PstnOfferInput) =>
+    apiClient.put<PstnOffer>(`${pstnAccount('system', id)}/tenants/${encodeURIComponent(tenant)}`, body),
+  withdraw: (id: string, tenant: string) =>
+    apiClient.delete<void>(`${pstnAccount('system', id)}/tenants/${encodeURIComponent(tenant)}`),
+  held: (scope: PstnScope, id: string) => apiClient.getAll<PstnHeldNumber>(`${pstnAccount(scope, id)}/numbers`),
+  import: (scope: PstnScope, id: string, body: PstnImportNumbers) =>
+    apiClient.post<{ data: PhoneNumber[] }>(`${pstnAccount(scope, id)}/numbers/import`, body),
+  search: (q: { account_id: string; area_code?: string; contains?: string; locality?: string; kind?: NumberKind; country?: string }) => {
+    const p = new URLSearchParams({ account_id: q.account_id, limit: '20' })
+    if (q.area_code) p.set('area_code', q.area_code)
+    if (q.contains) p.set('contains', q.contains)
+    if (q.locality) p.set('locality', q.locality)
+    if (q.kind) p.set('kind', q.kind)
+    if (q.country) p.set('country', q.country)
+    return apiClient.getPage<PstnCandidate>(`/pstn/numbers/search?${p}`).then((page) => page.data)
+  },
+  buy: (body: PstnBuyNumbers) => apiClient.post<PstnBoughtNumbers>('/pstn/numbers', body),
 }

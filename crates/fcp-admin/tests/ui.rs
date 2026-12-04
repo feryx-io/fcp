@@ -25,6 +25,10 @@ use std::process::Command;
 const BIN: &str = env!("CARGO_BIN_EXE_fcp-admin");
 const TOKEN: &str = "ui-test-static-token-0123456789abcdef";
 const PASSWORD: &str = "Ui-test-pass-2026!";
+/// The stand-in providers' credentials (providers.spec.ts).
+const TWILIO_SID: &str = "ACui00000000000000000000000000000";
+const TWILIO_TOKEN: &str = "ui-twilio-auth-token";
+const TELNYX_KEY: &str = "KEYui-telnyx-key";
 
 fn ui_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fcp-admin-ui/ui")
@@ -159,6 +163,20 @@ async fn the_admin_ui_works_in_a_browser() {
         Some(url) => format!("[cluster]\nredis_url = \"{url}\"\n"),
         None => String::new(),
     };
+    // Twilio and Telnyx stand in for the providers (providers.spec.ts):
+    // numbers for sale at a price, and one the account holds already.
+    let twilio = fcp_testkit::pstn::StandInTwilio::start(TWILIO_SID, TWILIO_TOKEN)
+        .await
+        .unwrap();
+    let telnyx = fcp_testkit::pstn::StandInTelnyx::start(TELNYX_KEY)
+        .await
+        .unwrap();
+    twilio.offer([
+        fcp_testkit::pstn::TwilioAvailable::us_local("+15125550601", "Austin", "TX"),
+        fcp_testkit::pstn::TwilioAvailable::us_local("+15125550602", "Austin", "TX"),
+    ]);
+    twilio.price("US", "local", "1.15");
+    twilio.own("+15125550650", None);
     let dir = smoke::temp_dir();
     let http = free_port();
     let config = format!(
@@ -184,12 +202,24 @@ join_secret = "ui-join-s3cret"
 [webhooks]
 allow_private_targets = true
 
+# Cloud PSTN providers at their stand-ins (providers.spec.ts).
+[pstn]
+edge_uris = ["sip:edge.ui.example:5061;transport=tls"]
+
+[pstn.providers]
+twilio_api_url = "{twilio}"
+twilio_trunking_url = "{twilio}"
+twilio_pricing_url = "{twilio}"
+telnyx_api_url = "{telnyx}"
+
 [logging]
 level = "info"
 format = "compact"
 "#,
         db = db.url(),
         dir = smoke::toml_path(dir.path()),
+        twilio = twilio.url(),
+        telnyx = telnyx.url(),
     );
     let service = Service::start("admin", BIN, &config, &loopback(http, "/api/v1/health")).await;
     let url = format!("http://127.0.0.1:{http}");
@@ -236,6 +266,8 @@ format = "compact"
             .env("FCP_UI_TENANT_ADMIN", tenant_admin)
             .env("FCP_UI_USER", person)
             .env("FCP_UI_SERVICES", if redis.is_some() { "1" } else { "" })
+            .env("FCP_UI_TWILIO", format!("{TWILIO_SID}:{TWILIO_TOKEN}"))
+            .env("FCP_UI_TELNYX", TELNYX_KEY)
             .output()
             .expect("npx playwright test")
     })

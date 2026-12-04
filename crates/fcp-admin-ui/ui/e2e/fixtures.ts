@@ -28,6 +28,8 @@ const NOTHING_YET = [
   '/api/v1/me/voicemail', // a user without a mailbox
   '/api/v1/me/voicemail/stats',
 ]
+/** The same, for paths with an id in them: a provider account not yet connected. */
+const NOTHING_YET_LIKE = [/^\/api\/v1\/(system\/)?pstn\/accounts\/[^/]+\/connection$/]
 
 /** Something a page did that a person would call broken. */
 export type Trouble = { page: string; what: string }
@@ -48,7 +50,7 @@ export const test = base.extend<{ troubles: Trouble[]; api: APIRequestContext }>
       const url = new URL(res.url())
       const expected =
         (res.status() === 401 && url.pathname === '/api/v1/auth/refresh') ||
-        (res.status() === 404 && NOTHING_YET.includes(url.pathname))
+        (res.status() === 404 && (NOTHING_YET.includes(url.pathname) || NOTHING_YET_LIKE.some((r) => r.test(url.pathname))))
       if (url.pathname.startsWith('/api/') && res.status() >= 400 && !expected) {
         troubles.push({ page: here(), what: `${res.request().method()} ${url.pathname} answered ${res.status()}` })
       }

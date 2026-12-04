@@ -44,6 +44,7 @@ const ServicesPage = lazy(() => import('@/pages/ServicesPage').then((m) => ({ de
 const DialPlanPage = lazy(() => import('@/pages/DialPlanPage').then((m) => ({ default: m.DialPlanPage })))
 const StoragePage = lazy(() => import('@/pages/StoragePage').then((m) => ({ default: m.StoragePage })))
 const SignInSecurityPage = lazy(() => import('@/pages/SignInSecurityPage').then((m) => ({ default: m.SignInSecurityPage })))
+const ProvidersPage = lazy(() => import('@/pages/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
 const EmailPage = lazy(() => import('@/pages/EmailPage').then((m) => ({ default: m.EmailPage })))
 const BackupsPage = lazy(() => import('@/pages/BackupsPage').then((m) => ({ default: m.BackupsPage })))
 const SpeechPage = lazy(() => import('@/pages/SpeechPage').then((m) => ({ default: m.SpeechPage })))
@@ -158,6 +159,7 @@ export function App() {
               <Route path="events" element={<Suspense fallback={<PageLoader />}><EventsPage /></Suspense>} />
               {/* Advanced */}
               <Route path="trunks" element={<Suspense fallback={<PageLoader />}><TenantScope what="Trunks"><TrunksPage /></TenantScope></Suspense>} />
+              <Route path="providers" element={<Suspense fallback={<PageLoader />}><ProvidersPage /></Suspense>} />
               <Route path="routing" element={<Suspense fallback={<PageLoader />}><TenantScope what="Routing rules"><RoutingPage /></TenantScope></Suspense>} />
               <Route path="schedules" element={<Suspense fallback={<PageLoader />}><TenantScope what="Schedules"><SchedulesPage /></TenantScope></Suspense>} />
               <Route path="groups" element={<Suspense fallback={<PageLoader />}><GroupsPage /></Suspense>} />

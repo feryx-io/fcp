@@ -85,7 +85,9 @@ export class ApiClient {
       return undefined as T
     }
 
-    return response.json()
+    // Some routes answer 200 with nothing (a number released to the pool).
+    const text = await response.text()
+    return (text === '' ? undefined : JSON.parse(text)) as T
   }
 
   get<T>(path: string, headers?: Record<string, string>): Promise<T> {
