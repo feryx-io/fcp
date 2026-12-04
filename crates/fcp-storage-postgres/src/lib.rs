@@ -2979,7 +2979,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
 impl EncryptionStore for PostgresStorage {
     async fn encryption_status(&self) -> Result<EncryptionStatus> {
         Ok(match &self.encryption {
-            Some(enc) => enc.status(),
+            Some(enc) => enc.status_with_keys(self.writes()).await?,
             None => EncryptionStatus::disabled(),
         })
     }

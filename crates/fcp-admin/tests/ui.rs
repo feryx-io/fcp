@@ -148,6 +148,12 @@ async fn user(url: &str, name: &str, role: &str) -> String {
     format!("{name}:{PASSWORD}")
 }
 
+/// The UI admin's master key: base64 of 32 bytes, made for this test.
+const UI_MASTER_KEY: &str = "RvpwzEWzwrqXsi3XPdwBUDdW3ziocOEPdK/ihDuXxGk=";
+/// An age public key whose identity nobody kept: the page only shows it.
+const UI_RECOVERY_RECIPIENT: &str =
+    "age1zw6w6vy3s0qxlvdg2nhpml0yhk82zf5445evtjf2rkk3npn0hyesl4kjcn";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_admin_ui_works_in_a_browser() {
     let Some(db) = TestDatabase::create().await else {
@@ -221,7 +227,21 @@ format = "compact"
         twilio = twilio.url(),
         telnyx = telnyx.url(),
     );
-    let service = Service::start("admin", BIN, &config, &loopback(http, "/api/v1/health")).await;
+    // Encryption at rest on a local master key, with a recovery key
+    // (encryption.spec.ts): the secrets every other spec writes are
+    // sealed, as a deployment's are.
+    let service = Service::start_with(
+        "admin",
+        BIN,
+        &config,
+        &loopback(http, "/api/v1/health"),
+        &[
+            ("FCP_ENCRYPTION_PROVIDER", "local"),
+            ("FCP_MASTER_KEY", UI_MASTER_KEY),
+            ("FCP_RECOVERY_RECIPIENT", UI_RECOVERY_RECIPIENT),
+        ],
+    )
+    .await;
     let url = format!("http://127.0.0.1:{http}");
 
     let (code, index) = smoke::http_get(&format!("{url}/admin/"))

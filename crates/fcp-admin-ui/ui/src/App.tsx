@@ -43,6 +43,7 @@ const SitesPage = lazy(() => import('@/pages/SitesPage').then((m) => ({ default:
 const ServicesPage = lazy(() => import('@/pages/ServicesPage').then((m) => ({ default: m.ServicesPage })))
 const DialPlanPage = lazy(() => import('@/pages/DialPlanPage').then((m) => ({ default: m.DialPlanPage })))
 const StoragePage = lazy(() => import('@/pages/StoragePage').then((m) => ({ default: m.StoragePage })))
+const EncryptionPage = lazy(() => import('@/pages/EncryptionPage').then((m) => ({ default: m.EncryptionPage })))
 const SignInSecurityPage = lazy(() => import('@/pages/SignInSecurityPage').then((m) => ({ default: m.SignInSecurityPage })))
 const ProvidersPage = lazy(() => import('@/pages/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
 const EmailPage = lazy(() => import('@/pages/EmailPage').then((m) => ({ default: m.EmailPage })))
@@ -177,6 +178,7 @@ export function App() {
               <Route path="backups" element={<Suspense fallback={<PageLoader />}><BackupsPage /></Suspense>} />
               <Route path="dial-plan" element={<Suspense fallback={<PageLoader />}><DialPlanPage /></Suspense>} />
               <Route path="storage" element={<Suspense fallback={<PageLoader />}><StoragePage /></Suspense>} />
+              <Route path="encryption" element={<Suspense fallback={<PageLoader />}><EncryptionPage /></Suspense>} />
               <Route path="sign-in-security" element={<Suspense fallback={<PageLoader />}><SignInSecurityPage /></Suspense>} />
               <Route path="email" element={<Suspense fallback={<PageLoader />}><EmailPage /></Suspense>} />
               <Route path="speech" element={<Suspense fallback={<PageLoader />}><SpeechPage /></Suspense>} />

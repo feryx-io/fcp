@@ -309,7 +309,33 @@ impl EncryptionState {
             key_ids: cipher.key_ids(),
             sealed_columns: SEALED_COLUMNS.iter().map(|c| c.name()).collect(),
             recovery_recipient: self.recovery.as_ref().map(|r| r.as_str().to_string()),
+            keys: Vec::new(),
         }
+    }
+
+    /// [`Self::status`] with the ring's rows as stored.
+    pub async fn status_with_keys(&self, pool: &Pool<Postgres>) -> Result<EncryptionStatus> {
+        let mut status = self.status();
+        let rows = sqlx::query(
+            "SELECT id, kek_id, active, recovery_recipient,
+                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created
+               FROM data_encryption_keys ORDER BY created_at",
+        )
+        .fetch_all(pool)
+        .await?;
+        let recipient = self.recovery.as_ref().map(|r| r.as_str());
+        status.keys = rows
+            .iter()
+            .map(|r| fcp_core::encryption::DataKeyInfo {
+                id: r.get("id"),
+                kek_id: r.get("kek_id"),
+                created_at: r.get("created"),
+                active: r.get("active"),
+                recoverable: recipient.is_some()
+                    && r.get::<Option<String>, _>("recovery_recipient").as_deref() == recipient,
+            })
+            .collect();
+        Ok(status)
     }
 
     /// Move every key the previous KEK wrapped to the current one: unwrapped
