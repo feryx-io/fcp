@@ -39,6 +39,7 @@ pub enum EventType {
     Compliance,
     Trunk,
     Speech,
+    Pstn,
 }
 
 impl EventFilter {
@@ -108,6 +109,7 @@ impl EventFilter {
                 PlatformEvent::Compliance(_) => EventType::Compliance,
                 PlatformEvent::Trunk(_) => EventType::Trunk,
                 PlatformEvent::Speech(_) => EventType::Speech,
+                PlatformEvent::Pstn(_) => EventType::Pstn,
             };
 
             if !types.contains(&event_type) {

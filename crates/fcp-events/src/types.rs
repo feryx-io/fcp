@@ -64,6 +64,92 @@ pub enum PlatformEvent {
     /// Speech event: a tenant nearing or at a spending cap
     /// (`docs/SPEECH_CAPS.md` §2)
     Speech(SpeechEvent),
+
+    /// Cloud PSTN provider event: numbers bought, failed and released,
+    /// a connection drifted, an account's credentials refused
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §4)
+    Pstn(PstnEvent),
+}
+
+/// What a cloud PSTN provider account did (`docs/CLOUD_PSTN_PROVIDERS.md`
+/// §4). An event about a platform account names no tenant unless one of
+/// the tenants it is offered to acted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PstnEvent {
+    /// A number delivered onto the account and into the tenant: bought at
+    /// once (Twilio), or its order delivered (Telnyx).
+    NumberBought {
+        tenant_id: TenantId,
+        account_id: String,
+        phone_number: String,
+        /// The monthly price shown when it was bought.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monthly_cost: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        currency: Option<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+    /// The provider would not deliver a number bought.
+    NumberFailed {
+        tenant_id: TenantId,
+        account_id: String,
+        phone_number: String,
+        reason: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+    /// A number given back to the provider, which may give it to someone
+    /// else at once.
+    NumberReleased {
+        tenant_id: TenantId,
+        account_id: String,
+        phone_number: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+    /// A connection found different from what it should be, each
+    /// difference named; nothing is changed until it is repaired.
+    ConnectionDrifted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tenant_id: Option<TenantId>,
+        account_id: String,
+        drift: Vec<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+    /// The provider refused the account's credentials.
+    AccountFailing {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tenant_id: Option<TenantId>,
+        account_id: String,
+        reason: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+}
+
+impl PstnEvent {
+    pub fn timestamp(&self) -> SystemTime {
+        match self {
+            PstnEvent::NumberBought { timestamp, .. }
+            | PstnEvent::NumberFailed { timestamp, .. }
+            | PstnEvent::NumberReleased { timestamp, .. }
+            | PstnEvent::ConnectionDrifted { timestamp, .. }
+            | PstnEvent::AccountFailing { timestamp, .. } => *timestamp,
+        }
+    }
+
+    pub fn tenant_id(&self) -> Option<&TenantId> {
+        match self {
+            PstnEvent::NumberBought { tenant_id, .. }
+            | PstnEvent::NumberFailed { tenant_id, .. }
+            | PstnEvent::NumberReleased { tenant_id, .. } => Some(tenant_id),
+            PstnEvent::ConnectionDrifted { tenant_id, .. }
+            | PstnEvent::AccountFailing { tenant_id, .. } => tenant_id.as_ref(),
+        }
+    }
 }
 
 fn characters() -> String {
@@ -2548,6 +2634,11 @@ impl PlatformEvent {
         "compliance.subject_request_completed",
         "speech.cap_near",
         "speech.cap_reached",
+        "pstn.number_bought",
+        "pstn.number_failed",
+        "pstn.number_released",
+        "pstn.connection_drifted",
+        "pstn.account_failing",
     ];
 
     pub fn event_type_name(&self) -> &'static str {
@@ -2750,6 +2841,13 @@ impl PlatformEvent {
                 SpeechEvent::CapNear { .. } => "speech.cap_near",
                 SpeechEvent::CapReached { .. } => "speech.cap_reached",
             },
+            PlatformEvent::Pstn(e) => match e {
+                PstnEvent::NumberBought { .. } => "pstn.number_bought",
+                PstnEvent::NumberFailed { .. } => "pstn.number_failed",
+                PstnEvent::NumberReleased { .. } => "pstn.number_released",
+                PstnEvent::ConnectionDrifted { .. } => "pstn.connection_drifted",
+                PstnEvent::AccountFailing { .. } => "pstn.account_failing",
+            },
             PlatformEvent::Trunk(e) => match e {
                 TrunkEvent::Registered { .. } => "trunk.registered",
                 TrunkEvent::RegistrationFailed { .. } => "trunk.registration_failed",
@@ -2945,6 +3043,7 @@ impl PlatformEvent {
             ) => Some(tenant_id),
             PlatformEvent::Trunk(e) => e.tenant_id(),
             PlatformEvent::Speech(e) => Some(e.tenant_id()),
+            PlatformEvent::Pstn(e) => e.tenant_id(),
             PlatformEvent::Recording(
                 RecordingEvent::Started { tenant_id, .. }
                 | RecordingEvent::Completed { tenant_id, .. }
@@ -2976,6 +3075,7 @@ impl PlatformEvent {
             PlatformEvent::Compliance(_) => None,
             PlatformEvent::Trunk(_) => None,
             PlatformEvent::Speech(_) => None,
+            PlatformEvent::Pstn(_) => None,
         }
     }
 
@@ -3006,6 +3106,7 @@ impl PlatformEvent {
             ) => *timestamp,
             PlatformEvent::Trunk(event) => event.timestamp(),
             PlatformEvent::Speech(event) => event.timestamp(),
+            PlatformEvent::Pstn(event) => event.timestamp(),
         }
     }
 }

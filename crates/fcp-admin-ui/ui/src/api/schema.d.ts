@@ -3817,7 +3817,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Release a phone number back to the pool.
+         * Release a phone number back to the pool; a cloud PSTN provider's
+         *     number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+         *     the number typed back as `confirm` and `pstn_manage`.
          *     POST /phone-numbers/:id/release
          */
         post: operations["phone_numbers_release_phone_number"];
@@ -6222,6 +6224,143 @@ export interface paths {
          *     connection back as they should be.
          */
         post: operations["pstn_repair_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/numbers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /pstn/numbers/search — numbers for sale on an account, each with
+         *     what buying it needs and its price.
+         */
+        get: operations["pstn_search_numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /pstn/numbers — buy numbers on an account onto its connection. */
+        post: operations["pstn_buy_numbers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/phone-numbers/{id}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /phone-numbers/{id}/detach — forget a provider's number in FCP
+         *     and leave it at the provider, still on the account (§3.4).
+         */
+        post: operations["pstn_detach_number"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/pstn/accounts/{id}/numbers — every number the platform
+         *     account holds, beside what FCP knows of each.
+         */
+        get: operations["pstn_list_platform_account_numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/pstn/accounts/{id}/numbers/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/pstn/accounts/{id}/numbers/import — bring numbers the
+         *     platform account holds into the tenants named, on its connection.
+         */
+        post: operations["pstn_import_platform_account_numbers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}/numbers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /pstn/accounts/{id}/numbers — every number one of the tenant's own
+         *     accounts holds, beside what FCP knows of each.
+         */
+        get: operations["pstn_list_account_numbers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pstn/accounts/{id}/numbers/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /pstn/accounts/{id}/numbers/import — bring numbers one of the
+         *     tenant's own accounts holds into the tenant, on its connection.
+         */
+        post: operations["pstn_import_account_numbers"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8744,6 +8883,11 @@ export interface components {
         AddMemberRequest: {
             username: string;
         };
+        /**
+         * @description What buying a number asks for beside money (§3.4).
+         * @enum {string}
+         */
+        AddressRequirement: "none" | "any" | "local" | "foreign";
         /** @description Agent login request body. */
         AgentLoginRequest: {
             agent_id: string;
@@ -9205,6 +9349,12 @@ export interface components {
             /** Format: int64 */
             secs_left: number;
         };
+        /** @description A purchase's outcome: each number as FCP now has it. */
+        BoughtNumbers: {
+            /** @description The order to follow, when the provider delivers later (Telnyx). */
+            order_id?: string | null;
+            numbers: components["schemas"]["PhoneNumberResponse"][];
+        };
         /** @description An uploaded file. */
         BrandAssetResponse: {
             /** @description Hex SHA-256: what the brand names it by. */
@@ -9306,6 +9456,18 @@ export interface components {
             /** Format: date-time */
             expires_at: string;
             removed: boolean;
+        };
+        /** @description A purchase. */
+        BuyNumbers: {
+            account_id: string;
+            numbers: components["schemas"]["NumberToBuy"][];
+            /** @description The provider's address for numbers that need one, already there. */
+            address_id?: string | null;
+            /**
+             * @description A regulatory bundle or requirement group already approved at the
+             *     provider (Q5).
+             */
+            bundle_id?: string | null;
         };
         /** @description What the node answered a control with. */
         CallControlResponse: {
@@ -9473,6 +9635,18 @@ export interface components {
             executive?: components["schemas"]["ExecutiveView"] | null;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description A number for sale. */
+        Candidate: {
+            /** @description E.164 with its `+`. */
+            phone_number: string;
+            kind: components["schemas"]["NumberKind"];
+            locality?: string | null;
+            region?: string | null;
+            address_required: components["schemas"]["AddressRequirement"];
+            monthly_cost?: string | null;
+            upfront_cost?: string | null;
+            currency?: string | null;
         };
         /**
          * @description What a cap counts (`docs/TENANT_RECOGNITION.md` R3): characters a
@@ -11460,6 +11634,24 @@ export interface components {
             /** @description When it was taken, RFC 3339. */
             time: string;
         };
+        /** @description A number an account holds, beside what FCP knows of it (§3.4). */
+        HeldNumber: {
+            phone_number: string;
+            /** @description The provider's id for it. */
+            provider_number_id: string;
+            /**
+             * @description `here` (FCP has it, on this account), `elsewhere` (FCP has it,
+             *     typed in or on another account) or `new`.
+             */
+            in_fcp: string;
+            /** @description Whether it rings on the account's connection now. */
+            on_connection: boolean;
+            /**
+             * @description Where it rings instead (another trunk or connection, an app or URL):
+             *     importing it takes it from there, so the import must confirm.
+             */
+            rings_elsewhere?: string | null;
+        };
         /** @description Who is put on hold. */
         HoldRequest: {
             /**
@@ -11579,6 +11771,15 @@ export interface components {
          */
         ImportDevicesResponse: {
             created: components["schemas"]["DeviceResponse"][];
+        };
+        /** @description An import. */
+        ImportNumbers: {
+            numbers: components["schemas"]["NumberToImport"][];
+            /**
+             * @description Take numbers that ring somewhere else now onto the connection; they
+             *     stop ringing there.
+             */
+            confirm_moves?: boolean;
         };
         /**
          * @description The role a token admits its holder in.
@@ -12365,6 +12566,28 @@ export interface components {
             outcome: string;
             to: string;
         };
+        /**
+         * @description A kind of number.
+         * @enum {string}
+         */
+        NumberKind: "local" | "toll_free" | "mobile";
+        /** @description One number to buy, with the price the buyer was shown. */
+        NumberToBuy: {
+            /** @description E.164, as the search gave it. */
+            phone_number: string;
+            monthly_cost?: string | null;
+            upfront_cost?: string | null;
+            currency?: string | null;
+        };
+        /** @description One number to import, and on a platform account whose tenant it is. */
+        NumberToImport: {
+            phone_number: string;
+            /**
+             * @description The tenant it goes to: required on the platform's routes, the
+             *     caller's own on a tenant's.
+             */
+            tenant_id?: string | null;
+        };
         /** @description Per-number usage response. */
         NumberUsageResponse: {
             number: string;
@@ -12765,6 +12988,27 @@ export interface components {
                 remote_rtp?: string | null;
                 /** Format: date-time */
                 reported_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_Candidate: {
+            data: {
+                /** @description E.164 with its `+`. */
+                phone_number: string;
+                kind: components["schemas"]["NumberKind"];
+                locality?: string | null;
+                region?: string | null;
+                address_required: components["schemas"]["AddressRequirement"];
+                monthly_cost?: string | null;
+                upfront_cost?: string | null;
+                currency?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -13456,6 +13700,33 @@ export interface components {
                 created_at: string;
                 /** Format: date-time */
                 updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_HeldNumber: {
+            data: {
+                phone_number: string;
+                /** @description The provider's id for it. */
+                provider_number_id: string;
+                /**
+                 * @description `here` (FCP has it, on this account), `elsewhere` (FCP has it,
+                 *     typed in or on another account) or `new`.
+                 */
+                in_fcp: string;
+                /** @description Whether it rings on the account's connection now. */
+                on_connection: boolean;
+                /**
+                 * @description Where it rings instead (another trunk or connection, an app or URL):
+                 *     importing it takes it from there, so the import must confirm.
+                 */
+                rings_elsewhere?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -14334,6 +14605,12 @@ export interface components {
                  *     (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
                  */
                 site_id?: string | null;
+                /**
+                 * @description The cloud PSTN provider account it is held on
+                 *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
+                 */
+                pstn_account_id?: string | null;
+                provider?: components["schemas"]["ProviderDetails"] | null;
                 carrier?: string | null;
                 lrn?: string | null;
                 rate_center?: string | null;
@@ -16009,6 +16286,12 @@ export interface components {
              *     (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
              */
             site_id?: string | null;
+            /**
+             * @description The cloud PSTN provider account it is held on
+             *     (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
+             */
+            pstn_account_id?: string | null;
+            provider?: components["schemas"]["ProviderDetails"] | null;
             carrier?: string | null;
             lrn?: string | null;
             rate_center?: string | null;
@@ -16372,6 +16655,21 @@ export interface components {
             signing_certificates?: number | null;
             error?: string | null;
         };
+        /**
+         * @description What FCP keeps of a provider's number: the provider's id for it, where
+         *     it stands, its price when bought (shown, not charged: Q11) and what it
+         *     can do.
+         */
+        ProviderDetails: components["schemas"]["ProviderState"] & {
+            /** @description Twilio's `PN…`, Telnyx's id; none until delivered. */
+            provider_number_id?: string | null;
+            /** @description The monthly price shown when it was bought, as the provider wrote it. */
+            monthly_cost?: string | null;
+            upfront_cost?: string | null;
+            currency?: string | null;
+            /** @description `voice`, `sms`, `mms`, `fax`, as the provider reports them. */
+            capabilities?: string[];
+        };
         /** @description A provider's configuration, kept as one JSON document. */
         ProviderSettings: {
             /**
@@ -16421,6 +16719,22 @@ export interface components {
              *     stays.
              */
             sign_out_at_provider?: boolean;
+        };
+        /** @description Where a provider's number stands with the provider (§3.4). */
+        ProviderState: {
+            order_id: string;
+            /** @enum {string} */
+            state: "ordering";
+        } | {
+            /** @enum {string} */
+            state: "active";
+        } | {
+            reason: string;
+            /** @enum {string} */
+            state: "failed";
+        } | {
+            /** @enum {string} */
+            state: "releasing";
         };
         /** @description The tenant's provisioning URL. */
         ProvisioningKeyResponse: {
@@ -16982,6 +17296,14 @@ export interface components {
         };
         ReleaseHoldRequest: {
             reason: string;
+        };
+        /** @description What a release asks for: the number typed back. */
+        ReleaseNumber: {
+            /**
+             * @description The number, typed back: a release cannot be undone, and the
+             *     provider may give the number to someone else at once.
+             */
+            confirm?: string | null;
         };
         /** @description A template to try, in place of the device's. */
         RenderDeviceRequest: {
@@ -19930,7 +20252,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -28309,7 +28631,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReleaseNumber"] | null;
+            };
+        };
         responses: {
             /** @description Released */
             200: {
@@ -34872,6 +35198,249 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PstnConnectionView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_search_numbers: {
+        parameters: {
+            query: {
+                /**
+                 * @description The account to search on: the tenant's own, or the platform's
+                 *     offered to it.
+                 */
+                account_id: string;
+                /** @description ISO 3166 alpha-2; `US` when unset. */
+                country?: string;
+                /** @description `local` (the default), `toll_free` or `mobile`. */
+                kind?: components["schemas"]["NumberKind"];
+                area_code?: string;
+                /** @description Digits the number contains. */
+                contains?: string;
+                locality?: string;
+                /** @description How many candidates, 1–50; 20 when unset. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Candidate"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_buy_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuyNumbers"];
+            };
+        };
+        responses: {
+            /** @description Bought or ordered */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoughtNumbers"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_detach_number: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detached */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_list_platform_account_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_HeldNumber"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_import_platform_account_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportNumbers"];
+            };
+        };
+        responses: {
+            /** @description Imported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PhoneNumberResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_list_account_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_HeldNumber"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pstn_import_account_numbers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportNumbers"];
+            };
+        };
+        responses: {
+            /** @description Imported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PhoneNumberResponse"];
                 };
             };
             /** @description An error */

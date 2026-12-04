@@ -671,3 +671,649 @@ async fn a_connection_is_both_halves_made_and_kept_together() {
         platform_view.text
     );
 }
+
+#[tokio::test]
+async fn numbers_are_searched_for_and_bought_onto_the_connection() {
+    use fcp_core::storage::PhoneNumberStore;
+    use fcp_testkit::pstn::{TelnyxAvailable, TwilioAvailable};
+    let app = require_app!();
+    let twilio = StandInTwilio::start(SID, TOKEN).await.unwrap();
+    let telnyx = StandInTelnyx::start(TELNYX_KEY).await.unwrap();
+    let config = pstn_config(&twilio, &telnyx);
+    let app = app.with_pstn_config(config.clone());
+    let sweeper = app.state.clone().with_pstn_config(config);
+
+    // The platform's Twilio account, connected, offered to tenant A for one
+    // number.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/pstn/accounts",
+            Some(twilio_account("Platform Twilio", TOKEN)),
+        )
+        .await;
+    let platform = made.json["id"].as_str().unwrap().to_string();
+    let conn = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/pstn/accounts/{platform}/connection"),
+            None,
+        )
+        .await;
+    assert_eq!(conn.status, StatusCode::CREATED, "{}", conn.text);
+    let trunk_sid = conn.json["provider_ids"]["trunk_sid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let offer = format!(
+        "/api/v1/system/pstn/accounts/{platform}/tenants/{}",
+        app.tenant_a
+    );
+    let offered = app
+        .admin(Method::PUT, &offer, Some(json!({ "max_numbers": 1 })))
+        .await;
+    assert_eq!(offered.status, StatusCode::OK, "{}", offered.text);
+
+    app.create_user_with_role("pstnbuyer", "tenant_admin").await;
+    let ta = app.login("pstnbuyer", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Search: what Twilio has, at the price its Pricing API says.
+    twilio.offer([
+        TwilioAvailable::us_local("+15125550101", "Austin", "TX"),
+        TwilioAvailable::us_local("+15125550102", "Austin", "TX"),
+    ]);
+    twilio.price("US", "local", "1.15");
+    let search = app
+        .send_as(
+            &ta,
+            Method::GET,
+            &format!("/api/v1/pstn/numbers/search?account_id={platform}&area_code=512"),
+            None,
+        )
+        .await;
+    assert_eq!(search.status, StatusCode::OK, "{}", search.text);
+    assert_eq!(search.body["total"], 2, "{}", search.text);
+    assert_eq!(search.json[0]["monthly_cost"], "1.15", "{}", search.text);
+    assert_eq!(search.json[0]["address_required"], "none");
+    let bad = app
+        .send_as(
+            &ta,
+            Method::GET,
+            &format!("/api/v1/pstn/numbers/search?account_id={platform}&area_code=5x2"),
+            None,
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    let mut events = fcp_events::EventSubscriber::subscribe(
+        app.event_bus.as_ref(),
+        fcp_events::EventFilter::new(),
+    )
+    .await
+    .expect("subscribe");
+
+    // Buy: at once on Twilio, on the connection's trunk, with the price
+    // shown kept and audited.
+    let buy = |n: &str| {
+        json!({ "account_id": platform,
+                "numbers": [{ "phone_number": n, "monthly_cost": "1.15", "currency": "USD" }] })
+    };
+    let bought = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(buy("+15125550101")),
+        )
+        .await;
+    assert_eq!(bought.status, StatusCode::CREATED, "{}", bought.text);
+    let n = &bought.json["numbers"][0];
+    assert_eq!(n["e164"], "+15125550101");
+    assert_eq!(n["carrier"], "Twilio");
+    assert_eq!(n["pstn_account_id"], platform);
+    assert_eq!(n["provider"]["state"], "active", "{}", bought.text);
+    assert_eq!(n["provider"]["monthly_cost"], "1.15");
+    let pn = n["provider"]["provider_number_id"].as_str().unwrap();
+    let at_twilio = twilio.number("+15125550101").unwrap();
+    assert_eq!(at_twilio.sid, pn);
+    assert_eq!(at_twilio.trunk_sid.as_deref(), Some(trunk_sid.as_str()));
+    let kept = app
+        .storage
+        .get_phone_number_by_e164("+15125550101")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.tenant_id, app.tenant_a);
+    let said = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match events.next().await {
+                Some(PlatformEvent::Pstn(fcp_events::PstnEvent::NumberBought {
+                    phone_number,
+                    tenant_id,
+                    monthly_cost,
+                    ..
+                })) => return Some((phone_number, tenant_id, monthly_cost)),
+                Some(_) => continue,
+                None => return None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        said,
+        Some((
+            "+15125550101".to_string(),
+            app.tenant_a,
+            Some("1.15".to_string())
+        ))
+    );
+    let audit = app
+        .admin(Method::GET, "/api/v1/audit-log?limit=20", None)
+        .await;
+    assert!(
+        audit.text.contains("+15125550101") && audit.text.contains("1.15"),
+        "{}",
+        audit.text
+    );
+
+    // The offer's limit, a number FCP has, and a platform that stops the
+    // tenant buying.
+    let over = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(buy("+15125550102")),
+        )
+        .await;
+    assert_eq!(over.status, StatusCode::CONFLICT, "{}", over.text);
+    assert!(over.text.contains("may hold 1"), "{}", over.text);
+    let again = app
+        .admin(Method::PUT, &offer, Some(json!({ "max_numbers": 5 })))
+        .await;
+    assert_eq!(again.status, StatusCode::OK);
+    let twice = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(buy("+15125550101")),
+        )
+        .await;
+    assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.text);
+    let stopped = app
+        .admin(Method::PUT, &offer, Some(json!({ "may_buy": false })))
+        .await;
+    assert_eq!(stopped.status, StatusCode::OK);
+    let refused = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(buy("+15125550102")),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+
+    // Telnyx: the tenant's own account, which must be connected first, and
+    // an order the sweep follows.
+    let own = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/accounts",
+            Some(json!({ "provider": "telnyx", "name": "Our Telnyx",
+                         "credentials": { "api_key": TELNYX_KEY } })),
+        )
+        .await;
+    let own_id = own.json["id"].as_str().unwrap().to_string();
+    telnyx.offer([
+        TelnyxAvailable::us_local("+15125550201", "Austin", "TX"),
+        TelnyxAvailable::us_local("+15125550202", "Austin", "TX"),
+    ]);
+    // A Telnyx order succeeds or fails as a whole: the refused number is
+    // ordered on its own.
+    let order = |n: &str| json!({ "account_id": own_id, "numbers": [{ "phone_number": n, "monthly_cost": "1.00" }] });
+    let unconnected = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(order("+15125550201")),
+        )
+        .await;
+    assert_eq!(
+        unconnected.status,
+        StatusCode::CONFLICT,
+        "{}",
+        unconnected.text
+    );
+    let made = app
+        .send_as(
+            &ta,
+            Method::POST,
+            &format!("/api/v1/pstn/accounts/{own_id}/connection"),
+            None,
+        )
+        .await;
+    let connection_id = made.json["provider_ids"]["connection_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    telnyx.refuse_order("+15125550202");
+    for n in ["+15125550201", "+15125550202"] {
+        let ordered = app
+            .send_as(&ta, Method::POST, "/api/v1/pstn/numbers", Some(order(n)))
+            .await;
+        assert_eq!(ordered.status, StatusCode::CREATED, "{}", ordered.text);
+        assert!(ordered.json["order_id"].is_string(), "{}", ordered.text);
+        let n = &ordered.json["numbers"][0];
+        assert_eq!(n["provider"]["state"], "ordering", "{}", ordered.text);
+        assert_eq!(n["state"], "reserved", "{}", ordered.text);
+    }
+    // Nothing settles while the order is pending.
+    assert_eq!(
+        fcp_api_core::v1::pstn_numbers::sweep_orders(&sweeper).await,
+        0
+    );
+    telnyx.settle();
+    assert_eq!(
+        fcp_api_core::v1::pstn_numbers::sweep_orders(&sweeper).await,
+        2
+    );
+    let delivered = app
+        .storage
+        .get_phone_number_by_e164("+15125550201")
+        .await
+        .unwrap()
+        .unwrap();
+    let details = delivered.provider.clone().unwrap();
+    assert_eq!(details.state, fcp_core::phone_number::ProviderState::Active);
+    assert_eq!(
+        details.provider_number_id.as_deref(),
+        telnyx.number("+15125550201").map(|n| n.id).as_deref()
+    );
+    assert_eq!(
+        telnyx
+            .number("+15125550201")
+            .unwrap()
+            .connection_id
+            .as_deref(),
+        Some(connection_id.as_str())
+    );
+    assert_eq!(delivered.state, fcp_core::NumberState::Unassigned);
+    let failed = app
+        .storage
+        .get_phone_number_by_e164("+15125550202")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            failed.provider.unwrap().state,
+            fcp_core::phone_number::ProviderState::Failed { .. }
+        ),
+        "kept as failed until dismissed"
+    );
+    let failed_said = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match events.next().await {
+                Some(PlatformEvent::Pstn(fcp_events::PstnEvent::NumberFailed {
+                    phone_number,
+                    ..
+                })) => return Some(phone_number),
+                Some(_) => continue,
+                None => return None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(failed_said.as_deref(), Some("+15125550202"));
+    // A failed number is only dismissed.
+    let dismissed = app
+        .send_as(
+            &ta,
+            Method::DELETE,
+            &format!("/api/v1/phone-numbers/{}", failed.id),
+            None,
+        )
+        .await;
+    assert_eq!(
+        dismissed.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        dismissed.text
+    );
+    assert_eq!(
+        fcp_api_core::v1::pstn_numbers::sweep_orders(&sweeper).await,
+        0,
+        "nothing left on order"
+    );
+}
+
+#[tokio::test]
+async fn numbers_an_account_holds_are_imported_released_and_detached() {
+    use fcp_core::storage::PhoneNumberStore;
+    let app = require_app!();
+    let twilio = StandInTwilio::start(SID, TOKEN).await.unwrap();
+    let telnyx = StandInTelnyx::start(TELNYX_KEY).await.unwrap();
+    let app = app.with_pstn_config(pstn_config(&twilio, &telnyx));
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/pstn/accounts",
+            Some(twilio_account("Platform Twilio", TOKEN)),
+        )
+        .await;
+    let platform = made.json["id"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/system/pstn/accounts/{platform}");
+
+    // Numbers on the account before FCP knew it: one ringing a TwiML app,
+    // one on nothing, one FCP has typed in already.
+    twilio.own(
+        "+15125550301",
+        Some("https://demo.twilio.com/welcome/voice/"),
+    );
+    twilio.own("+15125550302", None);
+    twilio.own("+15125550303", None);
+    let typed = app
+        .admin(
+            Method::POST,
+            "/api/v1/phone-numbers",
+            Some(json!({ "e164": "+15125550303", "tenant_id": app.tenant_a })),
+        )
+        .await;
+    assert_eq!(typed.status, StatusCode::CREATED, "{}", typed.text);
+
+    // Without a connection nothing is imported.
+    let import =
+        |numbers: Value, confirm: bool| json!({ "numbers": numbers, "confirm_moves": confirm });
+    let one = |n: &str| json!([{ "phone_number": n, "tenant_id": app.tenant_a }]);
+    let early = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(import(one("+15125550302"), false)),
+        )
+        .await;
+    assert_eq!(early.status, StatusCode::CONFLICT, "{}", early.text);
+    let conn = app
+        .admin(Method::POST, &format!("{base}/connection"), None)
+        .await;
+    assert_eq!(conn.status, StatusCode::CREATED, "{}", conn.text);
+    let trunk_sid = conn.json["provider_ids"]["trunk_sid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let held = app
+        .admin(Method::GET, &format!("{base}/numbers"), None)
+        .await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.text);
+    assert_eq!(held.body["total"], 3, "{}", held.text);
+    let by = |n: &str| {
+        held.json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|h| h["phone_number"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by("+15125550301")["in_fcp"], "new");
+    assert!(by("+15125550301")["rings_elsewhere"]
+        .as_str()
+        .unwrap()
+        .contains("demo.twilio.com"));
+    assert_eq!(by("+15125550302")["in_fcp"], "new");
+    assert!(by("+15125550302")["rings_elsewhere"].is_null());
+    assert_eq!(by("+15125550303")["in_fcp"], "elsewhere");
+
+    // A platform account's numbers name their tenant; one ringing an app
+    // is taken only when the move is confirmed; one FCP has is refused.
+    let unnamed = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(import(json!([{ "phone_number": "+15125550302" }]), false)),
+        )
+        .await;
+    assert_eq!(unnamed.status, StatusCode::BAD_REQUEST, "{}", unnamed.text);
+    let both = json!([
+        { "phone_number": "+15125550301", "tenant_id": app.tenant_a },
+        { "phone_number": "+15125550302", "tenant_id": app.tenant_a },
+    ]);
+    let unconfirmed = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(import(both.clone(), false)),
+        )
+        .await;
+    assert_eq!(
+        unconfirmed.status,
+        StatusCode::CONFLICT,
+        "{}",
+        unconfirmed.text
+    );
+    assert!(
+        unconfirmed.text.contains("+15125550301") && !unconfirmed.text.contains("+15125550302 ("),
+        "{}",
+        unconfirmed.text
+    );
+    assert!(twilio.number("+15125550301").unwrap().trunk_sid.is_none());
+    let imported = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(import(both, true)),
+        )
+        .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text);
+    assert_eq!(imported.body["total"], 2, "{}", imported.text);
+    for n in ["+15125550301", "+15125550302"] {
+        assert_eq!(
+            twilio.number(n).unwrap().trunk_sid.as_deref(),
+            Some(trunk_sid.as_str()),
+            "{n} is on the connection"
+        );
+        let kept = app
+            .storage
+            .get_phone_number_by_e164(n)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.tenant_id, app.tenant_a);
+        assert_eq!(kept.pstn_account_id.as_deref(), Some(platform.as_str()));
+    }
+    let again = app
+        .admin(
+            Method::POST,
+            &format!("{base}/numbers/import"),
+            Some(import(one("+15125550303"), true)),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    // The trunk knows them as caller IDs at once.
+    let trunk_id: fcp_core::TrunkId = conn.json["trunk_id"].as_str().unwrap().parse().unwrap();
+    let owned = app
+        .storage
+        .get_trunk(&trunk_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .owned_numbers
+        .unwrap();
+    assert!(owned.contains(&"+15125550301".to_string()), "{owned:?}");
+
+    // The account and its connection stay while FCP has its numbers.
+    let account_gone = app.admin(Method::DELETE, &base, None).await;
+    assert_eq!(
+        account_gone.status,
+        StatusCode::CONFLICT,
+        "{}",
+        account_gone.text
+    );
+    assert!(
+        account_gone.text.contains("release or detach"),
+        "{}",
+        account_gone.text
+    );
+    let connection_gone = app
+        .admin(Method::DELETE, &format!("{base}/connection"), None)
+        .await;
+    assert_eq!(
+        connection_gone.status,
+        StatusCode::CONFLICT,
+        "{}",
+        connection_gone.text
+    );
+
+    // A provider's number is not deleted, and is released only with the
+    // number typed back.
+    let id_of = |n: &str| {
+        imported
+            .json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["e164"] == n)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let n301 = id_of("+15125550301");
+    let deleted = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/phone-numbers/{n301}"),
+            None,
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.text);
+    let release = format!("/api/v1/phone-numbers/{n301}/release");
+    let unconfirmed = app.admin(Method::POST, &release, None).await;
+    assert_eq!(
+        unconfirmed.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        unconfirmed.text
+    );
+    let wrong = app
+        .admin(
+            Method::POST,
+            &release,
+            Some(json!({ "confirm": "+15125550302" })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.text);
+    let released = app
+        .admin(
+            Method::POST,
+            &release,
+            Some(json!({ "confirm": "+1 512 555 0301" })),
+        )
+        .await;
+    assert_eq!(released.status, StatusCode::OK, "{}", released.text);
+    assert!(twilio.number("+15125550301").is_none(), "gone from Twilio");
+    assert!(app
+        .storage
+        .get_phone_number_by_e164("+15125550301")
+        .await
+        .unwrap()
+        .is_none());
+
+    // Detached: gone from FCP, still on the account.
+    let n302 = id_of("+15125550302");
+    let detached = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/phone-numbers/{n302}/detach"),
+            None,
+        )
+        .await;
+    assert_eq!(detached.status, StatusCode::NO_CONTENT, "{}", detached.text);
+    assert!(twilio.number("+15125550302").is_some());
+    assert!(app
+        .storage
+        .get_phone_number_by_e164("+15125550302")
+        .await
+        .unwrap()
+        .is_none());
+    let typed_id = typed.json["id"].as_str().unwrap();
+    let not_a_providers = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/phone-numbers/{typed_id}/detach"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        not_a_providers.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        not_a_providers.text
+    );
+
+    // A tenant's own account: its numbers, into the tenant; the platform's
+    // are not listed through the tenant's routes.
+    app.create_user_with_role("pstnimporter", "tenant_admin")
+        .await;
+    let ta = app.login("pstnimporter", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let platform_through_tenant = app
+        .send_as(
+            &ta,
+            Method::GET,
+            &format!("/api/v1/pstn/accounts/{platform}/numbers"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        platform_through_tenant.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        platform_through_tenant.text
+    );
+    let own = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/accounts",
+            Some(json!({ "provider": "telnyx", "name": "Our Telnyx",
+                         "credentials": { "api_key": TELNYX_KEY } })),
+        )
+        .await;
+    let own_id = own.json["id"].as_str().unwrap().to_string();
+    let own_base = format!("/api/v1/pstn/accounts/{own_id}");
+    app.send_as(&ta, Method::POST, &format!("{own_base}/connection"), None)
+        .await;
+    telnyx.own("+15125550401", None);
+    let listed = app
+        .send_as(&ta, Method::GET, &format!("{own_base}/numbers"), None)
+        .await;
+    assert_eq!(listed.body["total"], 1, "{}", listed.text);
+    let imported = app
+        .send_as(
+            &ta,
+            Method::POST,
+            &format!("{own_base}/numbers/import"),
+            Some(import(json!([{ "phone_number": "+15125550401" }]), false)),
+        )
+        .await;
+    assert_eq!(imported.status, StatusCode::CREATED, "{}", imported.text);
+    assert_eq!(imported.json[0]["carrier"], "Telnyx");
+    assert!(telnyx
+        .number("+15125550401")
+        .unwrap()
+        .connection_id
+        .is_some());
+}

@@ -422,6 +422,12 @@ pub trait PstnAccountStore: Send + Sync {
 
     /// Forget a connection; whether there was one.
     async fn delete_pstn_connection(&self, account_id: &str) -> anyhow::Result<bool>;
+
+    /// The numbers held on an account, whoever's they are (§3.4).
+    async fn list_pstn_numbers(&self, account_id: &str) -> anyhow::Result<Vec<crate::PhoneNumber>>;
+
+    /// Numbers still on order with a provider, for the order sweep.
+    async fn list_ordering_numbers(&self) -> anyhow::Result<Vec<crate::PhoneNumber>>;
 }
 
 #[cfg(test)]

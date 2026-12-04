@@ -49,6 +49,14 @@ pub struct PhoneNumberResponse {
     /// (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site_id: Option<String>,
+    /// The cloud PSTN provider account it is held on
+    /// (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pstn_account_id: Option<String>,
+    /// What the provider says of it: its id there, where it stands, the
+    /// price when bought, what it can do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<fcp_core::phone_number::ProviderDetails>,
 
     // Carrier metadata
     pub carrier: Option<String>,
@@ -162,6 +170,8 @@ impl From<PhoneNumber> for PhoneNumberResponse {
             spam_score: number.spam_score,
             location_id: number.location_id.map(|id| id.to_string()),
             site_id: number.site_id.map(|id| id.to_string()),
+            pstn_account_id: number.pstn_account_id.clone(),
+            provider: number.provider.clone(),
             carrier: number.carrier,
             lrn: number.lrn,
             rate_center: number.rate_center,
@@ -566,6 +576,20 @@ pub async fn delete_phone_number(
         .ok_or_else(|| ApiError::NotFound(format!("Phone number {} not found", id)))
         .and_then(|number| ensure_phone_number_in_tenant(number, &tenant.0, &id))?;
 
+    // A provider's number is released or detached, not deleted: deleting
+    // it would leave it paid for and ringing nowhere. One the provider
+    // would not deliver is only dismissed.
+    if number.provider.as_ref().is_some_and(|p| {
+        !matches!(
+            p.state,
+            fcp_core::phone_number::ProviderState::Failed { .. }
+        )
+    }) {
+        return Err(ApiError::Conflict(
+            "This number is held at a provider: release it there, or detach it from FCP".into(),
+        ));
+    }
+
     storage
         .delete_phone_number(&number.id)
         .await
@@ -746,7 +770,9 @@ pub async fn purchase_phone_number(
     Ok(Json(number.into()))
 }
 
-/// Release a phone number back to the pool.
+/// Release a phone number back to the pool; a cloud PSTN provider's
+/// number back to the provider (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4), with
+/// the number typed back as `confirm` and `pstn_manage`.
 /// POST /phone-numbers/:id/release
 #[utoipa::path(
     post,
@@ -754,6 +780,7 @@ pub async fn purchase_phone_number(
     tag = "phone_numbers",
     operation_id = "phone_numbers_release_phone_number",
     params(("id" = String, Path)),
+    request_body(content = Option<crate::v1::pstn_numbers::ReleaseNumber>),
     responses(
         (status = 200, description = "Released"),
         (status = "default", description = "An error", body = crate::error::ErrorResponse),
@@ -764,6 +791,7 @@ pub async fn release_phone_number(
     Extension(identity): Extension<AuthIdentity>,
     tenant: crate::auth::TenantContext,
     Path(id): Path<String>,
+    body: Option<Json<crate::v1::pstn_numbers::ReleaseNumber>>,
 ) -> Result<impl IntoResponse, ApiError> {
     crate::auth::check_permission(
         &identity,
@@ -799,6 +827,19 @@ pub async fn release_phone_number(
         return Err(ApiError::Conflict(
             "Phone number is bound to a line; delete its line binding first".into(),
         ));
+    }
+
+    // A provider's number goes back to the provider, not to the pool.
+    if number.pstn_account_id.is_some() {
+        crate::auth::check_permission(&identity, Permission::PstnManage, state.deployment_mode)?;
+        crate::v1::pstn_numbers::release(
+            &state,
+            &tenant.0,
+            number,
+            body.as_ref().and_then(|b| b.confirm.as_deref()),
+        )
+        .await?;
+        return Ok(StatusCode::OK);
     }
 
     // What the tenant set on the number goes with the tenant; what the

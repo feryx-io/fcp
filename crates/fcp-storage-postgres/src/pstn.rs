@@ -46,6 +46,13 @@ impl PostgresStorage {
     }
 }
 
+/// Every column `row_to_phone_number` reads.
+const NUMBER_COLUMNS: &str = "id, e164, country_code, npa, nxx, line, state, tenant_id, \
+     e911_address_json, e911_callback, cnam, spam_score, carrier, lrn, ocn, rate_center, lata, \
+     acquired_at, activated_at, ported_at, loa_date, foc_date, recording_enabled, \
+     block_anonymous, allow_list, block_list, tags, location_id, site_id, pstn_account_id, \
+     provider, created_at, updated_at";
+
 const CONNECTION_COLUMNS: &str =
     "account_id, refs, trunk_id, drift, checked_at, created_at, updated_at";
 
@@ -296,5 +303,28 @@ impl PstnAccountStore for PostgresStorage {
             .execute(self.writes())
             .await?;
         Ok(done.rows_affected() > 0)
+    }
+
+    async fn list_pstn_numbers(
+        &self,
+        account_id: &str,
+    ) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {NUMBER_COLUMNS} FROM phone_numbers WHERE pstn_account_id = $1 ORDER BY e164"
+        ))
+        .bind(account_id)
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter().map(crate::row_to_phone_number).collect()
+    }
+
+    async fn list_ordering_numbers(&self) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {NUMBER_COLUMNS} FROM phone_numbers
+             WHERE provider->>'state' = 'ordering' ORDER BY e164"
+        ))
+        .fetch_all(self.reads())
+        .await?;
+        rows.into_iter().map(crate::row_to_phone_number).collect()
     }
 }

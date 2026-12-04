@@ -510,6 +510,69 @@ and adds the caller ID rule.
 - The tenant's `max_numbers` on a platform account.
 - Events and audit.
 
+*Done (v0.25.726):*
+- **Migration 182:** `phone_numbers.pstn_account_id` and `provider`, one
+  JSON document (`fcp_core::phone_number::ProviderDetails`):
+  - the provider's id (`provider_number_id`);
+  - `state`: `ordering` with its order, `active`, `failed` with the
+    reason, or `releasing`;
+  - the price shown when bought, and what the number can do.
+
+  There is no foreign key, because numbers are synced to sites, which keep
+  no provider accounts. `carrier` is the provider's name.
+- **Search:** `GET /pstn/numbers/search` on an account the tenant may use
+  (its own, or the platform's offered to it). It filters by country, kind,
+  area code, contains and locality, and returns each candidate with its
+  address requirement and price.
+- **Buy:** `POST /pstn/numbers`, onto the account's connection, which must
+  exist (409 without one):
+  - at most 50 a request, none FCP has already;
+  - on a platform account, only with `may_buy` and up to `max_numbers`
+    (failed purchases do not count);
+  - an address or bundle id already approved at the provider is passed
+    through (Q5). Making a provider address from a location comes with
+    P4's addresses.
+  - Twilio buys at once: the number is `active` and `unassigned`.
+  - Telnyx orders: the number is `ordering` and `reserved` until the order
+    sweep (`fcp-admin`, every 30 s, under `fcp:pstn-orders`) sees the
+    order deliver (`active`, `unassigned`) or fail. A Telnyx order
+    succeeds or fails whole. A failed number is kept until it is
+    dismissed with `DELETE`.
+  - The audit row's detail (`audit::AuditDetail`, a response extension any
+    handler may set) names each number, its state and the price shown.
+- **Import:**
+  - `GET …/accounts/{id}/numbers` lists what the account holds, each
+    number marked `here`, `elsewhere` or `new`, whether it rings on the
+    connection, and where it rings instead.
+  - `POST …/numbers/import` attaches the chosen numbers to the connection
+    and keeps them. A number ringing somewhere else is taken only with
+    `confirm_moves`.
+  - On the platform's routes each number names its `tenant_id`; a tenant
+    imports only from its own accounts.
+- **Release:** `POST /phone-numbers/{id}/release` on a provider's number
+  needs `pstn_manage` and the number typed back as `confirm` (spaces and
+  dashes allowed). The number is `releasing` while the provider is asked,
+  then the row is deleted. A number on a line is refused, as before.
+- **Detach:** `POST /phone-numbers/{id}/detach` forgets the number in FCP
+  and leaves it at the provider.
+- **Plain delete is refused** for a provider's number unless it failed.
+- **An account is not removed** while FCP has numbers on it; numbers are
+  checked before its connection.
+- **Twilio's trunk** learns bought, imported and released numbers as caller
+  IDs at once (`refresh_owned_numbers`).
+- **Events** (`PlatformEvent::Pstn`):
+  - `pstn.number_bought`, `pstn.number_failed` and `pstn.number_released`
+    name the tenant;
+  - `pstn.connection_drifted` is raised when a look finds different drift;
+  - `pstn.account_failing` is raised when a check finds the credentials
+    newly refused.
+
+  `pstn.emergency_registration_failed` comes with P4.
+- **Proved by** `api_postgres/pstn.rs`:
+  - `numbers_are_searched_for_and_bought_onto_the_connection`: Twilio at
+    once, Telnyx ordered and swept, limits, events, audit;
+  - `numbers_an_account_holds_are_imported_released_and_detached`.
+
 **P4 — Emergency addresses and CNAM.**
 - Registration on change and its status kept.
 - The activation gate.

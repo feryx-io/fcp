@@ -14,6 +14,7 @@ import datetime
 
 if TYPE_CHECKING:
   from ..models.e911_address_response import E911AddressResponse
+  from ..models.provider_details import ProviderDetails
 
 
 
@@ -49,6 +50,9 @@ class PhoneNumberResponse:
             location_id (None | str | Unset):
             site_id (None | str | Unset): The site whose phones answer this number, in a hybrid deployment
                 (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
+            pstn_account_id (None | str | Unset): The cloud PSTN provider account it is held on
+                (`docs/CLOUD_PSTN_PROVIDERS.md` §3.4).
+            provider (None | ProviderDetails | Unset):
             carrier (None | str | Unset):
             lrn (None | str | Unset):
             rate_center (None | str | Unset):
@@ -75,6 +79,8 @@ class PhoneNumberResponse:
     spam_score: float | None | Unset = UNSET
     location_id: None | str | Unset = UNSET
     site_id: None | str | Unset = UNSET
+    pstn_account_id: None | str | Unset = UNSET
+    provider: None | ProviderDetails | Unset = UNSET
     carrier: None | str | Unset = UNSET
     lrn: None | str | Unset = UNSET
     rate_center: None | str | Unset = UNSET
@@ -87,6 +93,7 @@ class PhoneNumberResponse:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
+        from ..models.provider_details import ProviderDetails # noqa: PLC0415
         id = self.id
 
         e164 = self.e164
@@ -155,6 +162,20 @@ class PhoneNumberResponse:
         else:
             site_id = self.site_id
 
+        pstn_account_id: None | str | Unset
+        if isinstance(self.pstn_account_id, Unset):
+            pstn_account_id = UNSET
+        else:
+            pstn_account_id = self.pstn_account_id
+
+        provider: dict[str, Any] | None | Unset
+        if isinstance(self.provider, Unset):
+            provider = UNSET
+        elif isinstance(self.provider, ProviderDetails):
+            provider = self.provider.to_dict()
+        else:
+            provider = self.provider
+
         carrier: None | str | Unset
         if isinstance(self.carrier, Unset):
             carrier = UNSET
@@ -212,6 +233,10 @@ class PhoneNumberResponse:
             field_dict["location_id"] = location_id
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
+        if pstn_account_id is not UNSET:
+            field_dict["pstn_account_id"] = pstn_account_id
+        if provider is not UNSET:
+            field_dict["provider"] = provider
         if carrier is not UNSET:
             field_dict["carrier"] = carrier
         if lrn is not UNSET:
@@ -228,6 +253,7 @@ class PhoneNumberResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.e911_address_response import E911AddressResponse # noqa: PLC0415
+        from ..models.provider_details import ProviderDetails # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -337,6 +363,36 @@ class PhoneNumberResponse:
         site_id = _parse_site_id(d.pop("site_id", UNSET))
 
 
+        def _parse_pstn_account_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        pstn_account_id = _parse_pstn_account_id(d.pop("pstn_account_id", UNSET))
+
+
+        def _parse_provider(data: object) -> None | ProviderDetails | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                provider_type_0 = ProviderDetails.from_dict(data)
+
+
+
+                return provider_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | ProviderDetails | Unset, data)
+
+        provider = _parse_provider(d.pop("provider", UNSET))
+
+
         def _parse_carrier(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -408,6 +464,8 @@ class PhoneNumberResponse:
             spam_score=spam_score,
             location_id=location_id,
             site_id=site_id,
+            pstn_account_id=pstn_account_id,
+            provider=provider,
             carrier=carrier,
             lrn=lrn,
             rate_center=rate_center,

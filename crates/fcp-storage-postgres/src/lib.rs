@@ -3539,7 +3539,7 @@ impl PhoneNumberStore for PostgresStorage {
                     carrier, lrn, ocn, rate_center, lata,
                     acquired_at, activated_at, ported_at, loa_date, foc_date,
                     recording_enabled, block_anonymous, allow_list, block_list, tags,
-                    location_id, site_id, created_at, updated_at
+                    location_id, site_id, pstn_account_id, provider, created_at, updated_at
              FROM phone_numbers
              WHERE id = $1",
         )
@@ -3560,7 +3560,7 @@ impl PhoneNumberStore for PostgresStorage {
                     carrier, lrn, ocn, rate_center, lata,
                     acquired_at, activated_at, ported_at, loa_date, foc_date,
                     recording_enabled, block_anonymous, allow_list, block_list, tags,
-                    location_id, site_id, created_at, updated_at
+                    location_id, site_id, pstn_account_id, provider, created_at, updated_at
              FROM phone_numbers
              WHERE e164 = $1",
         )
@@ -3581,7 +3581,7 @@ impl PhoneNumberStore for PostgresStorage {
                     carrier, lrn, ocn, rate_center, lata,
                     acquired_at, activated_at, ported_at, loa_date, foc_date,
                     recording_enabled, block_anonymous, allow_list, block_list, tags,
-                    location_id, site_id, created_at, updated_at
+                    location_id, site_id, pstn_account_id, provider, created_at, updated_at
              FROM phone_numbers
              WHERE tenant_id = $1
              ORDER BY e164",
@@ -3625,9 +3625,9 @@ impl PhoneNumberStore for PostgresStorage {
                 carrier, lrn, ocn, rate_center, lata,
                 acquired_at, activated_at, ported_at, loa_date, foc_date,
                 recording_enabled, block_anonymous, allow_list, block_list, tags,
-                location_id, site_id, created_at, updated_at
+                location_id, site_id, pstn_account_id, provider, created_at, updated_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
              ON CONFLICT(id) DO UPDATE SET
                  tenant_id = EXCLUDED.tenant_id,
                  state = EXCLUDED.state,
@@ -3652,6 +3652,8 @@ impl PhoneNumberStore for PostgresStorage {
                  tags = EXCLUDED.tags,
                  location_id = EXCLUDED.location_id,
                  site_id = EXCLUDED.site_id,
+                 pstn_account_id = EXCLUDED.pstn_account_id,
+                 provider = EXCLUDED.provider,
                  updated_at = EXCLUDED.updated_at",
         )
         .bind(&id)
@@ -3683,6 +3685,14 @@ impl PhoneNumberStore for PostgresStorage {
         .bind(&tags)
         .bind(&location_id)
         .bind(phone_number.site_id.map(|id| id.to_string()))
+        .bind(&phone_number.pstn_account_id)
+        .bind(
+            phone_number
+                .provider
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
+        )
         .bind(created_at)
         .bind(updated_at)
         .execute(self.writes())
@@ -3747,7 +3757,7 @@ impl PhoneNumberStore for PostgresStorage {
                     carrier, lrn, ocn, rate_center, lata,
                     acquired_at, activated_at, ported_at, loa_date, foc_date,
                     recording_enabled, block_anonymous, allow_list, block_list, tags,
-                    location_id, site_id, created_at, updated_at
+                    location_id, site_id, pstn_account_id, provider, created_at, updated_at
              FROM phone_numbers
              WHERE tenant_id = $1 AND state = 'available'",
         );
@@ -4997,6 +5007,16 @@ fn row_to_phone_number(row: sqlx::postgres::PgRow) -> Result<PhoneNumber> {
             .ok()
             .flatten()
             .and_then(|s| fcp_core::SiteId::from_str(&s).ok()),
+        // A query that does not name them reads none.
+        pstn_account_id: row
+            .try_get::<Option<String>, _>("pstn_account_id")
+            .ok()
+            .flatten(),
+        provider: row
+            .try_get::<Option<serde_json::Value>, _>("provider")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_value(v).ok()),
         created_at,
         updated_at,
     })
