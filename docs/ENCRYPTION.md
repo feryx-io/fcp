@@ -100,6 +100,23 @@ POST /api/v1/system/encryption/reencrypt      # platform admin
 | `POST /api/v1/system/encryption/rewrap` | move every DEK the previous KEK wraps to the current one; returns `rewrapped`, `already_current` and the ids of any key neither KEK here unwraps (`unreadable`) |
 | `POST /api/v1/system/encryption/seal` | seal one value (`{"value": "…"}` → `{"sealed": "enc:v1:…"}`) for a credential that lives in a configuration file rather than a column — today the E911 validator's bearer token (`docs/E911.md`). The value is neither stored nor logged |
 
+**Watching the KEK.** A running node keeps its key ring in memory, so a
+key manager that stops answering stops nothing until the node restarts, when
+it cannot come back. To hear of it before then:
+- Every process with encryption on wraps and unwraps a fixed test key
+  through its KEK every fifteen minutes (`FCP_KEK_CHECK_SECS` changes this),
+  on its own task.
+- Its service beacon reports the answer as the `kek` check (not required: a
+  failing KEK makes the service *degraded* on the Services page, never
+  unready). The check's error names the KEK, then the key manager's words.
+- The admin says `system.kek_unreachable` once when a service's check starts
+  failing, and `system.kek_recovered` once when it answers again, for sites'
+  services too.
+- `fcp_kek_ok{id,kind,site}` on the admin's `/metrics` is 1 or 0 per
+  service.
+
+For a local key the check is free and always passes.
+
 **Rotation** is two steps: rotate, then reencrypt once every node has picked
 up the new ring (they do so lazily on the first unknown-DEK read, or at
 restart). Old DEKs can be deleted from `data_encryption_keys` only after a

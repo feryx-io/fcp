@@ -1039,6 +1039,35 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A service could no longer use its key-encryption key: its key
+    /// manager refused or did not answer the check it makes every fifteen
+    /// minutes (`docs/KEY_MANAGEMENT.md` §3.2). It keeps working on the
+    /// keys it holds, and will not start again until this is put right.
+    /// Said once per failure.
+    KekUnreachable {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// The KEK as the key ring names it (`gcp-kms:…`, `aws-kms:…`),
+        /// then the key manager's own words.
+        error: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A service's key-encryption key answers again.
+    KekRecovered {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A SIP source was blocked for failing authentication too often
     /// (`docs/SIGN_IN_SECURITY.md`): said once per block, by the admin
     /// that recorded it.
@@ -2526,6 +2555,8 @@ impl PlatformEvent {
         "system.backup_overdue",
         "system.storage_low",
         "system.storage_recovered",
+        "system.kek_unreachable",
+        "system.kek_recovered",
         "system.sip_source_blocked",
         "system.sip_source_denied",
         "device.firmware_behind",
@@ -2719,6 +2750,8 @@ impl PlatformEvent {
                 SystemEvent::BackupOverdue { .. } => "system.backup_overdue",
                 SystemEvent::StorageLow { .. } => "system.storage_low",
                 SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
+                SystemEvent::KekUnreachable { .. } => "system.kek_unreachable",
+                SystemEvent::KekRecovered { .. } => "system.kek_recovered",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
@@ -3026,6 +3059,8 @@ impl PlatformEvent {
                 | SystemEvent::BackupOverdue { .. }
                 | SystemEvent::StorageLow { .. }
                 | SystemEvent::StorageRecovered { .. }
+                | SystemEvent::KekUnreachable { .. }
+                | SystemEvent::KekRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. } => None,
             },
@@ -3311,6 +3346,8 @@ impl SystemEvent {
             | SystemEvent::BackupOverdue { timestamp, .. }
             | SystemEvent::StorageLow { timestamp, .. }
             | SystemEvent::StorageRecovered { timestamp, .. }
+            | SystemEvent::KekUnreachable { timestamp, .. }
+            | SystemEvent::KekRecovered { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }

@@ -62656,6 +62656,8 @@
               "system.backup_overdue",
               "system.storage_low",
               "system.storage_recovered",
+              "system.kek_unreachable",
+              "system.kek_recovered",
               "system.sip_source_blocked",
               "system.sip_source_denied",
               "device.firmware_behind",

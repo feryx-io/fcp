@@ -233,6 +233,11 @@ impl EncryptionState {
             keys = cipher.key_ids().len(),
             "Encryption at rest enabled"
         );
+        // The KEK is watched from now on, for the beacon's `kek` check (K2).
+        fcp_core::service_health::set_kek_status(KekWatch::new(
+            Arc::clone(&kek),
+            kek_check_every(),
+        ));
         Ok(Self {
             kek,
             previous,
@@ -409,6 +414,107 @@ impl EncryptionState {
 /// How long a node starting waits for a key manager it cannot reach
 /// (`docs/KEY_MANAGEMENT.md` §3.2, Q11).
 pub const KEK_STARTUP_WAIT: Duration = Duration::from_secs(60);
+
+/// How often a process asks its KEK to wrap and unwrap a test key
+/// (`docs/KEY_MANAGEMENT.md` §3.2): about 3,000 KMS operations a month.
+pub const KEK_CHECK_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// [`KEK_CHECK_EVERY`], or `FCP_KEK_CHECK_SECS` (tests, or an operator who
+/// wants to hear sooner).
+fn kek_check_every() -> Duration {
+    std::env::var("FCP_KEK_CHECK_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(KEK_CHECK_EVERY)
+}
+
+/// The process's KEK, checked on its own clock: a fixed key wrapped and
+/// unwrapped through it every [`KEK_CHECK_EVERY`], in a task of its own,
+/// so asking for the status never waits on the key manager and a manager
+/// that is down is not asked again on every beat. The ring just loaded,
+/// so it starts out answering.
+pub struct KekWatch {
+    kek: Arc<dyn Kek>,
+    every: Duration,
+    last: std::sync::Mutex<(Instant, std::result::Result<(), String>)>,
+    checking: Arc<std::sync::atomic::AtomicBool>,
+    this: std::sync::Weak<KekWatch>,
+}
+
+impl KekWatch {
+    pub fn new(kek: Arc<dyn Kek>, every: Duration) -> Arc<Self> {
+        Arc::new_cyclic(|this| Self {
+            kek,
+            every,
+            last: std::sync::Mutex::new((Instant::now(), Ok(()))),
+            checking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            this: this.clone(),
+        })
+    }
+
+    /// Wrap and unwrap the test key once: `Err` names the KEK and why.
+    pub async fn check(&self) -> std::result::Result<(), String> {
+        const TEST_KEY: [u8; 32] = *b"fcp key-encryption-key check 32b";
+        let id = self.kek.id().to_string();
+        let round = async {
+            let wrapped = self.kek.wrap_dek(&TEST_KEY).await?;
+            let back = self.kek.unwrap_dek(&wrapped).await?;
+            if back[..] == TEST_KEY {
+                Ok(())
+            } else {
+                Err(CryptoError::Kek("the test key came back changed".into()))
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(30), round).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(format!("{id}: {e}")),
+            Err(_) => Err(format!("{id}: no answer within 30 s")),
+        }
+    }
+}
+
+impl fcp_core::service_health::KekStatus for KekWatch {
+    fn kek_status(&self) -> std::result::Result<(), String> {
+        let (at, outcome) = self.last.lock().expect("kek watch").clone();
+        let due = at.elapsed() >= self.every;
+        if due
+            && !self
+                .checking
+                .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            match (self.this.upgrade(), tokio::runtime::Handle::try_current()) {
+                (Some(watch), Ok(runtime)) => {
+                    runtime.spawn(async move {
+                        let now = watch.check().await;
+                        let was_ok = watch.last.lock().expect("kek watch").1.is_ok();
+                        match (&now, was_ok) {
+                            (Err(e), true) => warn!(
+                                error = %e,
+                                "The key-encryption key cannot be used: this process keeps the \
+                                 keys it holds, and will not start again until it can"
+                            ),
+                            (Ok(()), false) => info!(
+                                kek_id = watch.kek.id(),
+                                "The key-encryption key answers again"
+                            ),
+                            _ => {}
+                        }
+                        *watch.last.lock().expect("kek watch") = (Instant::now(), now);
+                        watch
+                            .checking
+                            .store(false, std::sync::atomic::Ordering::Release);
+                    });
+                }
+                _ => self
+                    .checking
+                    .store(false, std::sync::atomic::Ordering::Release),
+            }
+        }
+        outcome
+    }
+}
 
 /// Whether an error is the key manager not answering, anywhere in its chain.
 fn kek_unavailable(e: &anyhow::Error) -> bool {

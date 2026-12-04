@@ -392,3 +392,89 @@ async fn the_master_key_in_aws_kms() {
     }
     db.drop_it().await;
 }
+
+/// Wait up to ten seconds for the process's KEK status to be `ok`.
+async fn kek_status_becomes(ok: bool) -> Result<(), String> {
+    let status = fcp_core::service_health::kek_status().expect("a KEK status registered");
+    let started = Instant::now();
+    loop {
+        let now = status.kek_status();
+        if now.is_ok() == ok || started.elapsed() > Duration::from_secs(10) {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_node_notices_when_its_kek_goes() {
+    let Some(db) = Db::new().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping the KEK watch test");
+        return;
+    };
+    let _env = ENV.lock().await;
+    let aws = StandInAws::start().await.unwrap();
+    let arn = aws.create_key(None);
+    let (id, secret) = aws.credentials_for("fcp-node");
+    aws.grant("fcp-node", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    std::env::set_var("AWS_ACCESS_KEY_ID", &id);
+    std::env::set_var("AWS_SECRET_ACCESS_KEY", &secret);
+    std::env::set_var("AWS_REGION", aws.region());
+    std::env::set_var("AWS_ENDPOINT_URL_KMS", aws.url());
+    std::env::remove_var("FCP_PREVIOUS_MASTER_KEY");
+    std::env::set_var("FCP_KEK_CHECK_SECS", "1");
+    let on_kms = || EncryptionSettings::AwsKms {
+        key_id: arn.clone(),
+    };
+
+    let node = db.open(on_kms()).await.unwrap();
+    let a = node.seal_secret("held by a running node").await.unwrap();
+    assert_eq!(kek_status_becomes(true).await, Ok(()));
+    // Checked on its own clock: asked as often as a beacon likes (here
+    // every 100 ms), the key manager is asked once a second at most.
+    let status = fcp_core::service_health::kek_status().unwrap();
+    for _ in 0..25 {
+        assert_eq!(status.kek_status(), Ok(()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let checks = aws.calls().iter().filter(|c| c.op == "encrypt").count();
+    assert!((1..=4).contains(&checks), "{:?}", aws.calls());
+
+    // The grant goes: the node keeps working on the keys it holds, its
+    // check fails naming the key and why, and a restart is refused.
+    aws.revoke("fcp-node", &arn);
+    let failing = kek_status_becomes(false)
+        .await
+        .expect_err("the check kept passing");
+    assert!(failing.starts_with(&format!("aws-kms:{arn}")), "{failing}");
+    assert!(failing.contains("AccessDeniedException"), "{failing}");
+    assert_eq!(
+        node.open_secret(&a).await.unwrap(),
+        "held by a running node"
+    );
+    assert!(
+        db.open(on_kms()).await.is_err(),
+        "a node started without its KEK"
+    );
+
+    // Back: the check passes again, and so does a start.
+    aws.grant("fcp-node", &arn, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    assert_eq!(kek_status_becomes(true).await, Ok(()));
+    drop(
+        db.open(on_kms())
+            .await
+            .expect("starts once the KEK answers"),
+    );
+
+    for v in [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_REGION",
+        "AWS_ENDPOINT_URL_KMS",
+        "FCP_KEK_CHECK_SECS",
+    ] {
+        std::env::remove_var(v);
+    }
+    drop(node);
+    db.drop_it().await;
+}
