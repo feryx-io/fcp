@@ -55,8 +55,12 @@ chmod 644 ca.crt ./*.crt
 # One already here is kept whatever the provider, since a deployment
 # moving to KMS reads it as FCP_PREVIOUS_MASTER_KEY_FILE until its keys
 # are rewrapped (docs/ENCRYPTION.md).
-case "${FCP_ENCRYPTION_PROVIDER:-local}" in
-    local|"")
+case "${FCP_ENCRYPTION_PROVIDER:-local}:${FCP_MASTER_KEY_FILE:-}" in
+    local:gcp-sm://*|local:aws-sm://*|:gcp-sm://*|:aws-sm://*)
+        # The local key held by a secret manager: nothing on the box.
+        echo "certs: the master key is $FCP_MASTER_KEY_FILE; none is made"
+        ;;
+    local:*|:*)
         if [ ! -f master.key ]; then
             echo "certs: making the master key"
             openssl rand -base64 32 > master.key

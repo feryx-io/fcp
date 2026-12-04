@@ -573,6 +573,52 @@ key and the stack's proof.
 and the IAM policies. The nightly stack runs one of its stacks on references
 and KMS against the stand-ins.
 
+*K6 done (v0.25.740):*
+- **`${NAME}` in `FCP_*` variables**, expanded by `resolve_environment`
+  after references are read, so a secret can be part of a longer value. The
+  compose database URLs are `postgresql://fcp:$${FCP_DATABASE_PASSWORD}@…`,
+  and an `x-database` block gives every database service
+  `FCP_DATABASE_PASSWORD` from `.env`'s `POSTGRES_PASSWORD`.
+- **The `secrets` service** (the admin image,
+  `fcp-admin --secret-to-file NAME=PATH`):
+  - It writes Postgres's password for `POSTGRES_PASSWORD_FILE` on a tmpfs
+    volume only `postgres` mounts.
+  - It writes Prometheus's four scrape tokens on another, read through
+    `credentials_file`.
+  - It stays up holding both, so `postgres` and `prometheus` are gated on it
+    being healthy and a reboot writes them again.
+  - Media, the WebRTC gateway and the API gateway now merge `*encryption`
+    for the cloud credentials.
+  - `FCP_GCP_SECRET_MANAGER_ENDPOINT` is passed when set.
+- **The local key from a reference** (row 4):
+  - `FCP_MASTER_KEY_FILE` can be set from `.env`.
+  - `make-certs.sh` makes no key when it is a reference.
+  - `restore.sh` checks such a key with `--check-kek`, as it does under KMS.
+- **The installer:**
+  - `scripts/secrets-to-manager.sh gcp|aws` runs where the CLI may create.
+    It takes `.env`'s secrets, random for `change-me` and `--values` for a
+    running stack, keeps existing ones, grants exactly those, and outputs
+    only references.
+  - D8's `up.sh --secrets gcp` gives the VM its own account with
+    `cloud-platform` and ships the references. `setup.sh --secrets` applies
+    them, refusing while `secrets.env` still holds a stack's secrets.
+- **Docs:** `docs/KEY_MANAGEMENT_GUIDE.md`, a section per row of §4 with the
+  commands and the IAM policies.
+- **Proved:**
+  - `fcp-admin/tests/secret_references.rs`: a URL's part from the manager,
+    an unset `${NAME}` refused naming both, and `--secret-to-file` writing a
+    reference's value read-only and again over its own file.
+  - `fcp-testkit/tests/secrets_to_manager.rs`: the script against shim CLIs,
+    showing values never on a command line or in the output, and a second
+    run changing nothing.
+  - The testkit reads `$$` as compose does, and `compose_stack` and
+    `compose_restore` pass on the new files. Locally, `compose_stack`'s
+    binaries came up and carried a call with fifteen of `.env`'s secrets
+    from the Secret Manager stand-in.
+  - The nightly's Cloud KMS leg now runs on references, all but the two
+    tokens its checks drive the stack with
+    (`stand_in_kms … <.env>`).
+
 **K7 — D8 by hand.**
 - D8 moves to Cloud KMS by the procedure in §3.3. `up.sh` gives the VM its own
   service account with the `cloud-platform` scope: the default scopes reach no

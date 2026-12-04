@@ -105,6 +105,14 @@ pub struct Cli {
     /// (`docs/KEY_MANAGEMENT.md` §3.3). Start the services afterwards.
     #[arg(long = "recover", value_name = "IDENTITY_FILE")]
     pub recover: Option<std::path::PathBuf>,
+    /// Write an environment variable's value, a secret manager reference
+    /// already read in its place, to a file and exit: `NAME=PATH`. Compose's
+    /// one-shot `secrets` service writes Postgres's password this way for
+    /// `POSTGRES_PASSWORD_FILE`, since the `postgres` image cannot read a
+    /// reference (`docs/KEY_MANAGEMENT.md` §3.4). The file is made readable
+    /// by the database's own user; keep it on a tmpfs volume.
+    #[arg(long = "secret-to-file", value_name = "NAME=PATH")]
+    pub secret_to_file: Vec<String>,
     /// `[storage] database_url` from the environment, for a secret store or a compose
     /// `.env` to inject; wins over the file (`docs/SHIP_AND_OPERATE.md`
     /// phase 2).

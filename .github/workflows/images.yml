@@ -295,6 +295,9 @@ jobs:
       # key; a restore that opens the ring through the key (--check-kek); a
       # call. Then the key manager gone, the keys recovered under a new local
       # key with the recovery identity, and a call on the old secrets.
+      # Under Cloud KMS, with the stack's secrets in Secret Manager (K6):
+      # .env names Postgres's password and every token by reference but the
+      # two the checks drive the stack with.
       - name: Under Cloud KMS
         run: |
           if [ -f site/cloud-ca.crt ]; then (cd site && docker compose down -v) || true; rm -f site/cloud-ca.crt; fi
@@ -302,12 +305,15 @@ jobs:
           ip=$(hostname -I | awk '{print $1}')
           (cd ../.. && cargo build --quiet -p fcp-testkit --example stand_in_kms)
           ../../target/debug/examples/stand_in_kms 0.0.0.0:18443 "$ip" \
-            "$RUNNER_TEMP/kms.env" "$RUNNER_TEMP/recovery.key" > "$RUNNER_TEMP/kms.log" 2>&1 &
+            "$RUNNER_TEMP/kms.env" "$RUNNER_TEMP/recovery.key" .env > "$RUNNER_TEMP/kms.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/kms.pid"
           for _ in $(seq 1 30); do [ -s "$RUNNER_TEMP/kms.env" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/kms.env"
           cp .env "$RUNNER_TEMP/local.env"
-          cat "$RUNNER_TEMP/kms.env" >> .env
+          # Each line the stand-in wrote replaces .env's own.
+          awk -F= 'NR == FNR { new[$1] = $0; next } ($1 in new) { print new[$1]; done[$1] = 1; next } { print }
+            END { for (k in new) if (!(k in done)) print new[k] }' "$RUNNER_TEMP/kms.env" "$RUNNER_TEMP/local.env" > .env
+          grep -q '^POSTGRES_PASSWORD=gcp-sm://' .env
           docker compose config --quiet
           docker compose up -d --no-build
           scripts/wait-healthy.sh 300
@@ -318,6 +324,9 @@ jobs:
           admin_token=$(grep '^FCP_ADMIN_AUTH_TOKEN=' .env | cut -d= -f2-)
           curl -fsS -H "Authorization: Bearer $admin_token" http://127.0.0.1:8080/api/v1/system/encryption \
             | jq -e '.provider == "gcp-kms" and (.kek_id | startswith("gcp-kms:")) and (.recovery_recipient | startswith("age1"))'
+          docker logs fcp-secrets 2>&1 | grep -q 'secrets: read .*POSTGRES_PASSWORD'
+          docker logs fcp-events-server 2>&1 | grep 'secrets: read'
+          if docker compose config | grep -q 'postgres-change-me'; then echo ".env still holds the password"; exit 1; fi
       - name: A call under Cloud KMS
         working-directory: .
         env:

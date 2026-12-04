@@ -1,9 +1,14 @@
 #!/bin/bash
 # Run on the D8 server as root by up.sh:
-#   setup.sh <domain> <email, or empty> <public address>
+#   setup.sh [--secrets gcp|aws] <domain> <email, or empty> <public address>
 # Idempotent: the secrets are made once into /opt/d8/secrets.env and kept,
 # the configurations are edited again from the copy up.sh just unpacked.
+# With --secrets, the secrets are in a secret manager instead: up.sh made
+# them there and left only their references, /opt/d8/secrets.refs, which
+# go into .env (docs/KEY_MANAGEMENT_GUIDE.md).
 set -euo pipefail
+SECRETS=
+if [ "${1:-}" = --secrets ]; then SECRETS=$2; shift 2; fi
 DOMAIN=$1 EMAIL=$2 IP=$3
 D8=/opt/d8
 COMPOSE=$D8/docker-compose
@@ -30,15 +35,34 @@ WantedBy=multi-user.target
 UNIT
 systemctl enable fcp-d8-loopback.service >/dev/null 2>&1
 
-# Secrets: every `change-me` in the stack's .env made random, once each —
-# a key a later release adds is made on the upgrade that brings it.
-(umask 077; touch $D8/secrets.env)
-grep -E '^[A-Z_]+=.*change-me' .env | while IFS='=' read -r key _; do
-    grep -q "^$key=" $D8/secrets.env || echo "$key=$(openssl rand -hex 24)" >> $D8/secrets.env
-done
-while IFS='=' read -r key value; do
-    sed -i "s|^$key=.*|$key=$value|" .env
-done < $D8/secrets.env
+if [ -n "$SECRETS" ]; then
+    # Secrets: references to the manager, which the stack reads at startup
+    # with the VM's own account. Postgres keeps the password it was made
+    # with, so a stack that ran on secrets.env moves only with its values
+    # (secrets-to-manager.sh --values, docs/KEY_MANAGEMENT_GUIDE.md).
+    case "$SECRETS" in gcp|aws) ;; *) echo "--secrets takes gcp or aws" >&2; exit 2 ;; esac
+    [ -f $D8/secrets.refs ] || { echo "no $D8/secrets.refs: up.sh --secrets makes it" >&2; exit 1; }
+    if [ -f $D8/secrets.env ] && ! grep -q '^# moved' $D8/secrets.env; then
+        echo "$D8/secrets.env holds this stack's secrets: move them with secrets-to-manager.sh --values first" >&2
+        exit 1
+    fi
+    while IFS='=' read -r key value; do
+        if grep -q "^$key=" .env; then sed -i "s|^$key=.*|$key=$value|" .env; else echo "$key=$value" >> .env; fi
+    done < $D8/secrets.refs
+    if grep -qE '^(POSTGRES_PASSWORD|[A-Z0-9_]+_(TOKEN|TOKENS|SECRET))=.*change-me' .env; then
+        echo "a secret in .env has no reference: run up.sh --secrets again" >&2; exit 1
+    fi
+else
+    # Secrets: every `change-me` in the stack's .env made random, once each —
+    # a key a later release adds is made on the upgrade that brings it.
+    (umask 077; touch $D8/secrets.env)
+    grep -E '^[A-Z_]+=.*change-me' .env | while IFS='=' read -r key _; do
+        grep -q "^$key=" $D8/secrets.env || echo "$key=$(openssl rand -hex 24)" >> $D8/secrets.env
+    done
+    while IFS='=' read -r key value; do
+        sed -i "s|^$key=.*|$key=$value|" .env
+    done < $D8/secrets.env
+fi
 sed -i "s|^HOST_IP=.*|HOST_IP=$IP|; s|^FCP_IMAGE_TAG=.*|FCP_IMAGE_TAG=${FCP_IMAGE_TAG:-nightly}|" .env
 chmod 600 .env
 
@@ -85,8 +109,9 @@ docker compose up -d --no-build
 docker compose restart fcp-admin fcp-call-manager
 bash scripts/wait-healthy.sh || { docker compose ps; exit 1; }
 
-# Phones register by the name: the default tenant claims it.
-token=$(grep ^FCP_ADMIN_AUTH_TOKEN= .env | cut -d= -f2)
+# Phones register by the name: the default tenant claims it. The token as
+# the `secrets` service read it (a reference's value, or .env's own).
+token=$(docker compose exec -T secrets cat /run/fcp-scrape/admin)
 curl -fsS -o /dev/null -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
     "http://127.0.0.1:8080/api/v1/tenants/tenant-00000000-0000-0000-0000-000000000000" \
     -d "{\"sip_domains\":[\"$DOMAIN\"]}" || echo "the default tenant did not take $DOMAIN (an image before v0.25.415?)"

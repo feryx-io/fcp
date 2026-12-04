@@ -189,10 +189,17 @@ aws-sm://<name or ARN>#<json key>                          one key of a JSON sec
   `roles/secretmanager.secretAccessor` on each secret, or AWS's chain with
   `secretsmanager:GetSecretValue`. `FCP_GCP_SECRET_MANAGER_ENDPOINT` and
   AWS's `AWS_ENDPOINT_URL_SECRETS_MANAGER` point the clients elsewhere.
+- **Part of a value:** after the references are read, `${NAME}` in any
+  `FCP_*` variable is replaced by the variable it names, so
+  `FCP_ADMIN_DATABASE_URL=postgresql://fcp:${FCP_DATABASE_PASSWORD}@db/fcp`
+  takes a password that is itself a reference. A name that is not set stops
+  the binary naming both.
 - **Failure:** a manager that does not answer is waited for 60 seconds. A
   secret that cannot be read stops the binary naming the variable (or key)
   and the reference, with the manager's words; `--check-config` fetches
   every reference, so it finds the same before a deploy.
+- **Which choice:** `docs/KEY_MANAGEMENT_GUIDE.md` sets out the four
+  places keys and secrets can live, with the commands and IAM policies.
 
 ## 5. Addresses and ports
 
