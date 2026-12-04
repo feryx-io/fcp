@@ -39,3 +39,6 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
 url = "2"
 fcp-testkit = { path = "../fcp-testkit" }
 tempfile = "3"
+# The KMS test's binary and storage reach AWS KMS (the stand-in).
+fcp-storage-postgres = { path = "../fcp-storage-postgres", features = ["aws-kms"] }
+fcp-crypto = { path = "../fcp-crypto", features = ["aws-kms"] }

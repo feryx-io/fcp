@@ -50,12 +50,28 @@ for svc in $SERVICES; do
 done
 chmod 644 ca.crt ./*.crt
 
-if [ ! -f master.key ]; then
-    echo "certs: making the master key"
-    openssl rand -base64 32 > master.key
-    chmod 600 master.key
-else
-    echo "certs: keeping the master key"
-fi
+# The master key is made only for a local provider: under Cloud KMS or
+# AWS KMS the key never leaves the key manager (docs/KEY_MANAGEMENT.md).
+# One already here is kept whatever the provider, since a deployment
+# moving to KMS reads it as FCP_PREVIOUS_MASTER_KEY_FILE until its keys
+# are rewrapped (docs/ENCRYPTION.md).
+case "${FCP_ENCRYPTION_PROVIDER:-local}" in
+    local|"")
+        if [ ! -f master.key ]; then
+            echo "certs: making the master key"
+            openssl rand -base64 32 > master.key
+            chmod 600 master.key
+        else
+            echo "certs: keeping the master key"
+        fi
+        ;;
+    *)
+        if [ -f master.key ]; then
+            echo "certs: the provider is $FCP_ENCRYPTION_PROVIDER; keeping the old master key until it is removed by hand"
+        else
+            echo "certs: the provider is $FCP_ENCRYPTION_PROVIDER; no master key is made"
+        fi
+        ;;
+esac
 echo "certs: ready in $DIR"
 ls -1 "$DIR"

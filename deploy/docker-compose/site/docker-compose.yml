@@ -36,6 +36,34 @@ x-otlp: &otlp
   OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
   FCP_LOG_OTLP_LEVEL: ${FCP_LOG_OTLP_LEVEL:-info}
 
+# Encryption at rest (docs/ENCRYPTION.md, docs/KEY_MANAGEMENT.md), the same
+# for every service that opens the database. `local` (the default) seals
+# under master.key in the certs volume; `gcp-kms` or `aws-kms` under a key
+# in Cloud KMS or AWS KMS named in .env, and the certs service then makes
+# no master.key. A key with no value is passed only when .env or the shell
+# sets it. While moving between keys, FCP_PREVIOUS_MASTER_KEY_FILE
+# (/var/lib/fcp/certs/master.key) or a previous KMS key names the old one.
+x-encryption: &encryption
+  FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
+  FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
+  FCP_PREVIOUS_MASTER_KEY_FILE:
+  FCP_GCP_KMS_KEY:
+  FCP_GCP_KMS_ENDPOINT:
+  FCP_PREVIOUS_GCP_KMS_KEY:
+  FCP_AWS_KMS_KEY_ID:
+  FCP_PREVIOUS_AWS_KMS_KEY_ID:
+  FCP_KEK_CHECK_SECS:
+  # Credentials: on a GCE VM or an EC2 instance, its own account (nothing
+  # to set). Elsewhere, a Google key file put in the certs volume and named
+  # here as /var/lib/fcp/certs/<file>.json, or AWS's access key variables.
+  GOOGLE_APPLICATION_CREDENTIALS:
+  GCE_METADATA_HOST:
+  AWS_REGION:
+  AWS_ACCESS_KEY_ID:
+  AWS_SECRET_ACCESS_KEY:
+  AWS_SESSION_TOKEN:
+  AWS_ENDPOINT_URL_KMS:
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -81,6 +109,7 @@ services:
     container_name: site-certs
     entrypoint: ["/bin/sh", "/make-certs.sh"]
     environment:
+      FCP_ENCRYPTION_PROVIDER: ${FCP_ENCRYPTION_PROVIDER:-local}
       HOST_IP: ${HOST_IP}
       CERT_SERVICES: fcp-call-manager
     volumes:
@@ -109,13 +138,11 @@ services:
       # phones (docs/PROVISIONING.md §11).
       - site-firmware:/var/lib/fcp/firmware:ro
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_ADMIN_LOG_FORMAT: pretty
       FCP_CLOUD_ADMIN_URL: ${FCP_CLOUD_ADMIN_URL}
       FCP_ADMIN_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
-      FCP_ENCRYPTION_PROVIDER: local
-      FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
       FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
       FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
       FCP_ADMIN_BACKUP_TOKEN: ${FCP_BACKUP_API_TOKEN}
@@ -152,13 +179,11 @@ services:
       - call-manager-data:/app/data
       - prompts:/app/data/prompts
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_CALL_MANAGER_LOG_FORMAT: pretty
       FCP_CALL_MANAGER_PUBLIC_IP: ${HOST_IP}
       FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@127.0.0.1:15432/fcp
-      FCP_ENCRYPTION_PROVIDER: local
-      FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
       FCP_CALL_MANAGER_API_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
     depends_on:
       certs:
@@ -201,15 +226,13 @@ services:
       - call-manager-data:/var/lib/fcp/call-manager:ro
       - site-firmware:/var/lib/fcp/firmware
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_LINK_LOG_FORMAT: pretty
       FCP_LINK_CLOUD_URL: ${FCP_LINK_CLOUD_URL}
       FCP_LINK_LINK_URL: ${FCP_LINK_LINK_URL}
       FCP_LINK_ENROLLMENT_TOKEN: ${FCP_LINK_ENROLLMENT_TOKEN}
       FCP_LINK_SITE_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
-      FCP_ENCRYPTION_PROVIDER: local
-      FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -247,12 +270,10 @@ services:
       - link-data:/data/link:ro
       - prompts:/data/prompts:ro
     environment:
-      <<: *otlp
+      <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_BACKUP_DATABASE_URL: postgresql://fcp:${POSTGRES_PASSWORD}@postgres:5432/fcp
       FCP_BACKUP_API_TOKEN: ${FCP_BACKUP_API_TOKEN}
-      FCP_ENCRYPTION_PROVIDER: local
-      FCP_MASTER_KEY_FILE: /var/lib/fcp/certs/master.key
     depends_on:
       certs:
         condition: service_completed_successfully

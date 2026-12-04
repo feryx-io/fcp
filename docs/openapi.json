@@ -37696,6 +37696,13 @@
               "null"
             ]
           },
+          "kms_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key in Cloud KMS or AWS KMS that wraps the key ring, as the\nenvironment names it; a restore needs its account granted on it."
+          },
           "last_exported_at": {
             "type": [
               "string",

@@ -234,9 +234,15 @@ function KeyCard() {
           <CardDescription>
             {s.provider === 'none'
               ? 'Encryption at rest is off: nothing sealed needs a key to restore.'
-              : 'The master key is kept by the KMS and never leaves it; a restore uses the same KMS key.'}
+              : `The master key is in ${s.provider === 'gcp-kms' ? 'Cloud KMS' : 'AWS KMS'} and never leaves it. A restore opens the key ring through the same key, so the restoring system's account must be granted on it.`}
           </CardDescription>
         </CardHeader>
+        {s.kms_key && (
+          <CardContent className="text-sm">
+            <span className="text-muted-foreground">Key: </span>
+            <code className="break-all">{s.kms_key}</code>
+          </CardContent>
+        )}
       </Card>
     )
   }

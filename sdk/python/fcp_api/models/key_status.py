@@ -28,6 +28,8 @@ class KeyStatus:
             provider (str): `local`, `aws-kms`, `gcp-kms` or `none`.
             exportable (bool): A local key can be downloaded; a KMS key never leaves the KMS.
             kek_id (None | str | Unset):
+            kms_key (None | str | Unset): The key in Cloud KMS or AWS KMS that wraps the key ring, as the
+                environment names it; a restore needs its account granted on it.
             last_exported_at (None | str | Unset): When this KEK was last downloaded; until then the page asks for it.
             last_exported_by (None | str | Unset):
      """
@@ -35,6 +37,7 @@ class KeyStatus:
     provider: str
     exportable: bool
     kek_id: None | str | Unset = UNSET
+    kms_key: None | str | Unset = UNSET
     last_exported_at: None | str | Unset = UNSET
     last_exported_by: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -53,6 +56,12 @@ class KeyStatus:
             kek_id = UNSET
         else:
             kek_id = self.kek_id
+
+        kms_key: None | str | Unset
+        if isinstance(self.kms_key, Unset):
+            kms_key = UNSET
+        else:
+            kms_key = self.kms_key
 
         last_exported_at: None | str | Unset
         if isinstance(self.last_exported_at, Unset):
@@ -75,6 +84,8 @@ class KeyStatus:
         })
         if kek_id is not UNSET:
             field_dict["kek_id"] = kek_id
+        if kms_key is not UNSET:
+            field_dict["kms_key"] = kms_key
         if last_exported_at is not UNSET:
             field_dict["last_exported_at"] = last_exported_at
         if last_exported_by is not UNSET:
@@ -101,6 +112,16 @@ class KeyStatus:
         kek_id = _parse_kek_id(d.pop("kek_id", UNSET))
 
 
+        def _parse_kms_key(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        kms_key = _parse_kms_key(d.pop("kms_key", UNSET))
+
+
         def _parse_last_exported_at(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -125,6 +146,7 @@ class KeyStatus:
             provider=provider,
             exportable=exportable,
             kek_id=kek_id,
+            kms_key=kms_key,
             last_exported_at=last_exported_at,
             last_exported_by=last_exported_by,
         )
