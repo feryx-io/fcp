@@ -8,7 +8,7 @@
 //! wrapped form is persisted. This is classic envelope encryption:
 //!
 //! ```text
-//!   KEK (local master key or AWS KMS)  ──wraps──▶  DEK  ──seals──▶  column value
+//!   KEK (local master key, AWS KMS or Cloud KMS)  ──wraps──▶  DEK  ──seals──▶  column value
 //! ```
 //!
 //! - [`FieldCipher`] seals/opens individual values. Sealed values are
@@ -16,7 +16,8 @@
 //!   hold a mix of legacy plaintext and ciphertext and be migrated lazily.
 //! - [`Kek`] is the provider contract; [`LocalKek`] wraps DEKs with a
 //!   32-byte master key from the environment (development and single-node
-//!   deployments), `AwsKmsKek` (feature `aws-kms`) delegates to AWS KMS.
+//!   deployments), `AwsKmsKek` (feature `aws-kms`) delegates to AWS KMS and
+//!   `GcpKmsKek` (feature `gcp-kms`) to Google Cloud KMS.
 //! - [`EncryptionSettings`] reads the deployment's choice from the
 //!   environment so every binary configures encryption the same way.
 //!
@@ -34,6 +35,8 @@ pub use settings::EncryptionSettings;
 
 #[cfg(feature = "aws-kms")]
 pub use kek::aws::AwsKmsKek;
+#[cfg(feature = "gcp-kms")]
+pub use kek::gcp::GcpKmsKek;
 
 /// Errors from sealing, opening and key management.
 #[derive(Debug, thiserror::Error)]
@@ -47,9 +50,16 @@ pub enum CryptoError {
     /// Authentication failed: wrong key, or the ciphertext was tampered with.
     #[error("decryption failed (wrong key or corrupted ciphertext)")]
     Decrypt,
-    /// The key-encryption-key provider failed.
+    /// The key-encryption-key provider refused or failed for good: no
+    /// permission, a disabled or destroyed key, a ciphertext it cannot open.
     #[error("key provider error: {0}")]
     Kek(String),
+    /// The key-encryption-key provider could not be reached or asked to be
+    /// tried later: a connection that failed, a timeout, a throttle, a 5xx,
+    /// a metadata server not answering yet. Worth retrying; a node starting
+    /// retries these for a while (`docs/KEY_MANAGEMENT.md` §3.2).
+    #[error("key provider unavailable: {0}")]
+    KekUnavailable(String),
     /// Bad configuration (missing or malformed key material).
     #[error("encryption configuration error: {0}")]
     Config(String),

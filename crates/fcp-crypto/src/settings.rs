@@ -3,13 +3,16 @@
 //!
 //! | Variable | Meaning |
 //! |---|---|
-//! | `FCP_ENCRYPTION_PROVIDER` | `none` (default), `local`, or `aws-kms` |
+//! | `FCP_ENCRYPTION_PROVIDER` | `none` (default), `local`, `aws-kms` or `gcp-kms` |
 //! | `FCP_MASTER_KEY` | `local`: base64 of 32 random bytes |
 //! | `FCP_MASTER_KEY_FILE` | `local`: path to a file holding the base64 key (alternative) |
 //! | `FCP_AWS_KMS_KEY_ID` | `aws-kms`: KMS key id, ARN, or alias |
+//! | `FCP_GCP_KMS_KEY` | `gcp-kms`: `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>` |
+//! | `FCP_GCP_KMS_ENDPOINT` | `gcp-kms`: another endpoint than `https://cloudkms.googleapis.com` (a private one) |
 //! | `FCP_PREVIOUS_MASTER_KEY` | while moving to a new KEK: the old local master key (base64) |
 //! | `FCP_PREVIOUS_MASTER_KEY_FILE` | the same, from a file |
 //! | `FCP_PREVIOUS_AWS_KMS_KEY_ID` | while moving to a new KEK: the old KMS key |
+//! | `FCP_PREVIOUS_GCP_KMS_KEY` | while moving to a new KEK: the old Cloud KMS key |
 //!
 //! Setting `FCP_MASTER_KEY` (or the file variant) without a provider selects
 //! `local`. Generate a key with `openssl rand -base64 32`.
@@ -34,6 +37,12 @@ pub enum EncryptionSettings {
     /// DEKs generated and unwrapped by AWS KMS (requires the `aws-kms`
     /// feature at build time).
     AwsKms { key_id: String },
+    /// DEKs wrapped and unwrapped by Google Cloud KMS (requires the
+    /// `gcp-kms` feature at build time).
+    GcpKms {
+        key: String,
+        endpoint: Option<String>,
+    },
 }
 
 impl fmt::Debug for EncryptionSettings {
@@ -42,6 +51,7 @@ impl fmt::Debug for EncryptionSettings {
             Self::Disabled => write!(f, "Disabled"),
             Self::Local { .. } => write!(f, "Local {{ master_key: <redacted> }}"),
             Self::AwsKms { key_id } => write!(f, "AwsKms {{ key_id: {key_id:?} }}"),
+            Self::GcpKms { key, .. } => write!(f, "GcpKms {{ key: {key:?} }}"),
         }
     }
 }
@@ -93,8 +103,19 @@ impl EncryptionSettings {
                     })?;
                 Ok(Self::AwsKms { key_id })
             }
+            Some("gcp-kms") | Some("gcp_kms") | Some("gcp") => {
+                let key = non_empty_env("FCP_GCP_KMS_KEY").ok_or_else(|| {
+                    CryptoError::Config(
+                        "FCP_ENCRYPTION_PROVIDER=gcp-kms requires FCP_GCP_KMS_KEY".into(),
+                    )
+                })?;
+                Ok(Self::GcpKms {
+                    key,
+                    endpoint: non_empty_env("FCP_GCP_KMS_ENDPOINT"),
+                })
+            }
             Some(other) => Err(CryptoError::Config(format!(
-                "unknown FCP_ENCRYPTION_PROVIDER {other:?} (expected none, local, or aws-kms)"
+                "unknown FCP_ENCRYPTION_PROVIDER {other:?} (expected none, local, aws-kms or gcp-kms)"
             ))),
         }
     }
@@ -116,6 +137,7 @@ impl EncryptionSettings {
             Self::Disabled => "none",
             Self::Local { .. } => "local",
             Self::AwsKms { .. } => "aws-kms",
+            Self::GcpKms { .. } => "gcp-kms",
         }
     }
 
@@ -133,6 +155,15 @@ impl EncryptionSettings {
                 "FCP_ENCRYPTION_PROVIDER=aws-kms but this binary was built without the `aws-kms` feature"
                     .into(),
             )),
+            #[cfg(feature = "gcp-kms")]
+            Self::GcpKms { key, endpoint } => Ok(Some(Arc::new(
+                crate::kek::gcp::GcpKmsKek::from_env(key.clone(), endpoint.clone()).await?,
+            ))),
+            #[cfg(not(feature = "gcp-kms"))]
+            Self::GcpKms { .. } => Err(CryptoError::Config(
+                "FCP_ENCRYPTION_PROVIDER=gcp-kms but this binary was built without the `gcp-kms` feature"
+                    .into(),
+            )),
         }
     }
 }
@@ -147,11 +178,23 @@ impl EncryptionSettings {
         {
             return Ok(Some(Self::Local { master_key }));
         }
-        Ok(std::env::var("FCP_PREVIOUS_AWS_KMS_KEY_ID")
-            .ok()
-            .filter(|k| !k.trim().is_empty())
-            .map(|key_id| Self::AwsKms { key_id }))
+        if let Some(key_id) = non_empty_env("FCP_PREVIOUS_AWS_KMS_KEY_ID") {
+            return Ok(Some(Self::AwsKms { key_id }));
+        }
+        Ok(
+            non_empty_env("FCP_PREVIOUS_GCP_KMS_KEY").map(|key| Self::GcpKms {
+                key,
+                endpoint: non_empty_env("FCP_GCP_KMS_ENDPOINT"),
+            }),
+        )
     }
+}
+
+fn non_empty_env(var: &str) -> Option<String> {
+    std::env::var(var)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn read_master_key_from_env() -> Result<Option<Zeroizing<Vec<u8>>>> {

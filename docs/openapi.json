@@ -36118,7 +36118,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`none`, `local`, or `aws-kms`."
+            "description": "`none`, `local`, `aws-kms` or `gcp-kms`."
           },
           "kek_id": {
             "type": [
@@ -37684,7 +37684,7 @@
         "properties": {
           "provider": {
             "type": "string",
-            "description": "`local`, `aws-kms` or `none`."
+            "description": "`local`, `aws-kms`, `gcp-kms` or `none`."
           },
           "exportable": {
             "type": "boolean",

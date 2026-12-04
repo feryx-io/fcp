@@ -12,7 +12,7 @@ not part of this.
 Envelope encryption with two key tiers:
 
 ```
-KEK  (local master key, or an AWS KMS key)      never stored in the database
+KEK  (local master key, AWS KMS or Cloud KMS)   never stored in the database
  └─wraps─▶ DEK  (AES-256, in data_encryption_keys, stored only wrapped)
             └─seals─▶ column values   enc:v1:<dek id>:<base64 nonce+ciphertext>
 ```
@@ -48,15 +48,40 @@ Every binary that opens the database reads the same environment:
 
 | Variable | Meaning |
 |---|---|
-| `FCP_ENCRYPTION_PROVIDER` | `none` (default), `local`, or `aws-kms` |
+| `FCP_ENCRYPTION_PROVIDER` | `none` (default), `local`, `aws-kms` or `gcp-kms` |
 | `FCP_MASTER_KEY` | `local`: base64 of 32 random bytes (`openssl rand -base64 32`) |
 | `FCP_MASTER_KEY_FILE` | `local`: path to a file containing that base64 string (mounted secret) |
-| `FCP_AWS_KMS_KEY_ID` | `aws-kms`: key id, ARN or alias; credentials/region from the standard AWS chain |
+| `FCP_AWS_KMS_KEY_ID` | `aws-kms`: key id, ARN or alias; credentials/region from the standard AWS chain (`AWS_ENDPOINT_URL_KMS` for a private endpoint) |
+| `FCP_GCP_KMS_KEY` | `gcp-kms`: `projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`; credentials from Application Default Credentials |
+| `FCP_GCP_KMS_ENDPOINT` | `gcp-kms`: another endpoint than `https://cloudkms.googleapis.com` (a private one) |
 
-Setting `FCP_MASTER_KEY` without a provider selects `local`. `aws-kms`
-requires binaries built with the `aws-kms` cargo feature
-(`fcp-storage-postgres/aws-kms`); it uses `GenerateDataKey` for new DEKs and
-`Decrypt` to unwrap, so the KMS key never leaves AWS.
+Setting `FCP_MASTER_KEY` without a provider selects `local`, which stays the
+default the compose stack ships with. Both KMS providers are cargo features
+(`fcp-storage-postgres/aws-kms`, `fcp-storage-postgres/gcp-kms`), and every
+published image is built with both, so moving to KMS is a change of
+environment and not of image. In both, the KMS key never leaves the cloud:
+
+- **`aws-kms`** uses `GenerateDataKey` for new DEKs, `Decrypt` to unwrap and
+  `Encrypt` to rewrap. The node needs `kms:GenerateDataKey`, `kms:Decrypt`
+  and `kms:Encrypt` on the key.
+- **`gcp-kms`** makes a DEK locally and wraps it with the key's `encrypt`,
+  unwrapping with `decrypt`. Both carry CRC-32C checksums that the service
+  verifies and answers, so a key damaged in transit is refused. The node
+  needs `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the key. On a GCE VM
+  the VM's service account must have the `cloud-platform` scope: with the
+  default scopes the metadata server hands out a token that KMS refuses for
+  "insufficient authentication scopes".
+
+Each process unwraps the key ring once when it starts, and again only when
+it meets a key it has not loaded. Reading a secret never calls KMS.
+
+**A KMS that does not answer** at startup, whether a connection failing,
+a timeout, a throttle, a 5xx or a metadata server not answering yet, is
+retried for 60 seconds with a growing delay, each attempt logged, before the
+process exits naming the key and the error. **A KMS that refuses**, whether
+no permission, a disabled or destroyed key, or a key pending deletion, fails
+at once with KMS's own words. A running node keeps its ring in memory, so a
+KMS that becomes unreachable stops nothing until the node restarts.
 
 On first start with encryption enabled the backend creates the initial DEK.
 From then on new writes are sealed. To seal what is already stored:
@@ -81,14 +106,22 @@ restart). Old DEKs can be deleted from `data_encryption_keys` only after a
 re-encrypt pass reports `already_current` for everything.
 
 **Changing the master key / KMS key** is not a rotate: existing DEKs are
-wrapped by the old KEK. A node also given the KEK it is moving from —
-`FCP_PREVIOUS_MASTER_KEY` (or `FCP_PREVIOUS_MASTER_KEY_FILE`) for a local
-key, `FCP_PREVIOUS_AWS_KMS_KEY_ID` for KMS — reads the keys either wraps.
+wrapped by the old KEK. A node also given the KEK it is moving from reads the
+keys either wraps. The old key is named by:
+
+- `FCP_PREVIOUS_MASTER_KEY` (or `FCP_PREVIOUS_MASTER_KEY_FILE`) for a local
+  key;
+- `FCP_PREVIOUS_AWS_KMS_KEY_ID` for AWS KMS;
+- `FCP_PREVIOUS_GCP_KMS_KEY` for Cloud KMS.
+
+Moving between local and either KMS, or between the clouds, works the same
+way.
 The move:
 
-1. Give every node the new key (`FCP_MASTER_KEY` or `FCP_AWS_KMS_KEY_ID`)
-   and the old one as the previous, and restart them. A node with the new
-   key alone refuses to start while the active DEK is wrapped by the old.
+1. Give every node the new key (`FCP_MASTER_KEY`, `FCP_AWS_KMS_KEY_ID` or
+   `FCP_GCP_KMS_KEY`) and the old one as the previous, and restart them.
+   A node with the new key alone refuses to start while the active DEK is
+   wrapped by the old.
 2. `POST /api/v1/system/encryption/rewrap` once: each old DEK is unwrapped
    with the previous KEK and wrapped with the new one. The values sealed
    with them are not touched — a DEK's material does not change, only what
@@ -97,9 +130,9 @@ The move:
 3. Remove the previous key from every node's environment and restart.
 
 The old key is needed until step 2 has run; keep it in the recovery plan
-until then. With AWS KMS, KMS automatic key rotation keeps older key
-versions decryptable behind the same key id and needs none of this; moving
-to another KMS key, or between local and KMS, does.
+until then. Both clouds' automatic key rotation keeps older key versions
+decryptable behind the same key name and needs none of this. Moving to
+another KMS key, or between local and KMS, does.
 
 **Backups**: the database alone is not enough to read secrets. Keep the master
 key (or KMS key access) in your recovery plan.

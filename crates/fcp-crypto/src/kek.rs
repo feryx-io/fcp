@@ -144,8 +144,37 @@ pub mod aws {
     //! unwrap. The KMS key itself never leaves AWS.
 
     use super::*;
+    use aws_sdk_kms::error::{ProvideErrorMetadata, SdkError};
     use aws_sdk_kms::primitives::Blob;
     use aws_sdk_kms::types::DataKeySpec;
+
+    /// The service's error kinds that mean "try later", not "no".
+    const TRANSIENT: &[&str] = &[
+        "ThrottlingException",
+        "KMSInternalException",
+        "DependencyTimeoutException",
+        "KeyUnavailableException",
+    ];
+
+    /// An SDK error as [`CryptoError::KekUnavailable`] when KMS could not
+    /// be reached or asked to be tried later, else [`CryptoError::Kek`].
+    fn aws_error<E, R>(op: &str, e: SdkError<E, R>) -> CryptoError
+    where
+        E: ProvideErrorMetadata + std::error::Error + Send + Sync + 'static,
+        R: fmt::Debug,
+    {
+        let shown = aws_sdk_kms::error::DisplayErrorContext(&e).to_string();
+        let transient = match &e {
+            SdkError::ServiceError(s) => s.err().code().is_some_and(|c| TRANSIENT.contains(&c)),
+            // Never sent, timed out, or no parsable answer.
+            _ => true,
+        };
+        if transient {
+            CryptoError::KekUnavailable(format!("{op}: {shown}"))
+        } else {
+            CryptoError::Kek(format!("{op}: {shown}"))
+        }
+    }
 
     pub struct AwsKmsKek {
         client: aws_sdk_kms::Client,
@@ -187,7 +216,7 @@ pub mod aws {
                 .key_spec(DataKeySpec::Aes256)
                 .send()
                 .await
-                .map_err(|e| CryptoError::Kek(format!("GenerateDataKey: {e}")))?;
+                .map_err(|e| aws_error("GenerateDataKey", e))?;
             let plaintext = out
                 .plaintext()
                 .ok_or_else(|| CryptoError::Kek("GenerateDataKey returned no plaintext".into()))?
@@ -209,7 +238,7 @@ pub mod aws {
                 .ciphertext_blob(Blob::new(wrapped))
                 .send()
                 .await
-                .map_err(|e| CryptoError::Kek(format!("Decrypt: {e}")))?;
+                .map_err(|e| aws_error("Decrypt", e))?;
             let dek = out
                 .plaintext()
                 .ok_or_else(|| CryptoError::Kek("Decrypt returned no plaintext".into()))?
@@ -226,12 +255,177 @@ pub mod aws {
                 .plaintext(Blob::new(dek))
                 .send()
                 .await
-                .map_err(|e| CryptoError::Kek(format!("Encrypt: {e}")))?;
+                .map_err(|e| aws_error("Encrypt", e))?;
             Ok(out
                 .ciphertext_blob()
                 .ok_or_else(|| CryptoError::Kek("Encrypt returned no ciphertext".into()))?
                 .as_ref()
                 .to_vec())
+        }
+    }
+}
+
+#[cfg(feature = "gcp-kms")]
+pub mod gcp {
+    //! Google Cloud KMS as the KEK. Cloud KMS has no `GenerateDataKey`, so
+    //! a DEK is made here and wrapped with `encrypt`; `decrypt` unwraps it.
+    //! Both carry CRC-32C checksums the service verifies and answers, so a
+    //! key damaged on the way in either direction is caught. The key's
+    //! own rotation needs nothing from FCP: a ciphertext names the version
+    //! that made it. The key itself never leaves Google.
+    //!
+    //! Credentials are Application Default Credentials: the metadata server
+    //! on GCE and GKE, `GOOGLE_APPLICATION_CREDENTIALS` elsewhere.
+
+    use super::*;
+    use google_cloud_kms_v1::client::KeyManagementService;
+
+    pub struct GcpKmsKek {
+        client: KeyManagementService,
+        key: String,
+        id: String,
+    }
+
+    impl fmt::Debug for GcpKmsKek {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("GcpKmsKek").field("id", &self.id).finish()
+        }
+    }
+
+    impl GcpKmsKek {
+        /// A client on Application Default Credentials. `endpoint` replaces
+        /// `https://cloudkms.googleapis.com` (a private endpoint, or a test).
+        pub async fn from_env(key: impl Into<String>, endpoint: Option<String>) -> Result<Self> {
+            let mut builder = KeyManagementService::builder();
+            if let Some(endpoint) = endpoint {
+                builder = builder.with_endpoint(endpoint);
+            }
+            let client = builder
+                .build()
+                .await
+                .map_err(|e| CryptoError::KekUnavailable(format!("Cloud KMS client: {e}")))?;
+            Self::with_client(client, key)
+        }
+
+        pub fn with_client(client: KeyManagementService, key: impl Into<String>) -> Result<Self> {
+            let key = key.into();
+            let parts: Vec<&str> = key.split('/').collect();
+            let well_formed = parts.len() == 8
+                && parts[0] == "projects"
+                && parts[2] == "locations"
+                && parts[4] == "keyRings"
+                && parts[6] == "cryptoKeys"
+                && parts.iter().all(|p| !p.is_empty());
+            if !well_formed {
+                return Err(CryptoError::Config(format!(
+                    "a Cloud KMS key is projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>, not {key:?}"
+                )));
+            }
+            let id = format!("gcp-kms:{key}");
+            Ok(Self { client, key, id })
+        }
+    }
+
+    /// A refusal (a 4xx other than 429) as [`CryptoError::Kek`]; everything
+    /// else, from a 429 or 5xx to a connection or token that failed, as
+    /// [`CryptoError::KekUnavailable`].
+    fn gcp_error(op: &str, e: google_cloud_kms_v1::Error) -> CryptoError {
+        let refused = e
+            .http_status_code()
+            .is_some_and(|c| (400..500).contains(&c) && c != 429)
+            && !e.is_exhausted()
+            && !e.is_timeout();
+        if refused {
+            CryptoError::Kek(format!("{op}: {e}"))
+        } else {
+            CryptoError::KekUnavailable(format!("{op}: {e}"))
+        }
+    }
+
+    #[async_trait]
+    impl Kek for GcpKmsKek {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        async fn generate_dek(&self) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>)> {
+            let dek = generate_dek();
+            let wrapped = self.wrap_dek(&dek).await?;
+            Ok((dek, wrapped))
+        }
+
+        async fn wrap_dek(&self, dek: &[u8]) -> Result<Vec<u8>> {
+            if dek.len() != DEK_LEN {
+                return Err(CryptoError::Kek(
+                    "a key to wrap has the wrong length".into(),
+                ));
+            }
+            let out = self
+                .client
+                .encrypt()
+                .set_name(&self.key)
+                .set_plaintext(bytes::Bytes::copy_from_slice(dek))
+                .set_plaintext_crc32c(crc32c(dek) as i64)
+                .send()
+                .await
+                .map_err(|e| gcp_error("Encrypt", e))?;
+            if !out.verified_plaintext_crc32c {
+                return Err(CryptoError::Kek(
+                    "Encrypt: Cloud KMS did not confirm the key's checksum".into(),
+                ));
+            }
+            if out.ciphertext_crc32c != Some(crc32c(&out.ciphertext) as i64) {
+                return Err(CryptoError::KekUnavailable(
+                    "Encrypt: the wrapped key was damaged on the way back".into(),
+                ));
+            }
+            Ok(out.ciphertext.to_vec())
+        }
+
+        async fn unwrap_dek(&self, wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+            let out = self
+                .client
+                .decrypt()
+                .set_name(&self.key)
+                .set_ciphertext(bytes::Bytes::copy_from_slice(wrapped))
+                .set_ciphertext_crc32c(crc32c(wrapped) as i64)
+                .send()
+                .await
+                .map_err(|e| gcp_error("Decrypt", e))?;
+            let dek = Zeroizing::new(out.plaintext.to_vec());
+            if out.plaintext_crc32c != Some(crc32c(&dek) as i64) {
+                return Err(CryptoError::KekUnavailable(
+                    "Decrypt: the key was damaged on the way back".into(),
+                ));
+            }
+            if dek.len() != DEK_LEN {
+                return Err(CryptoError::Kek("unwrapped key has wrong length".into()));
+            }
+            Ok(dek)
+        }
+    }
+
+    /// CRC-32C (Castagnoli), the checksum Cloud KMS verifies.
+    pub(crate) fn crc32c(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0x82F6_3B78
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn crc32c_matches_the_published_check_value() {
+            assert_eq!(super::crc32c(b"123456789"), 0xE306_9283);
         }
     }
 }

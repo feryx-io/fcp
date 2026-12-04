@@ -17,7 +17,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-webrtc-gw in release mode
-RUN cargo build --release -p fcp-webrtc-gateway
+RUN cargo build --release -p fcp-webrtc-gateway --features fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim

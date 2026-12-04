@@ -32,7 +32,7 @@ COPY external ./external
 COPY --from=ui /dist ./crates/fcp-admin-ui/dist
 
 # Build fcp-admin in release mode, with SAML sign-in
-RUN cargo build --release -p fcp-admin --features saml
+RUN cargo build --release -p fcp-admin --features saml,fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim
