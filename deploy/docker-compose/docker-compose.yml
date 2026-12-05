@@ -791,9 +791,13 @@ services:
       - prometheus-data:/prometheus
       # The scrape tokens, written by the `secrets` service.
       - fcp-scrape:/run/fcp-scrape:ro
+      # The compose CA, for the WebRTC gateway's HTTPS.
+      - fcp-certs:/var/lib/fcp/certs:ro
     depends_on:
       secrets:
         condition: service_healthy
+      certs:
+        condition: service_completed_successfully
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -915,6 +919,14 @@ configs:
               labels: { service: conference }
         - job_name: fcp-webrtc-gw
           metrics_path: /metrics/prometheus
+          # Its one listener is HTTPS, with the certs service's certificate
+          # under the compose CA. An installer who puts another certificate
+          # in its place names the CA bundle and the name it is for (D8:
+          # the system bundle and the domain, for Let's Encrypt).
+          scheme: https
+          tls_config:
+            ca_file: ${FCP_SCRAPE_WEBRTC_GW_CA:-/var/lib/fcp/certs/ca.crt}
+            server_name: ${FCP_SCRAPE_WEBRTC_GW_NAME:-host.docker.internal}
           authorization:
             type: Bearer
             credentials_file: /run/fcp-scrape/webrtc-gw
