@@ -600,7 +600,8 @@ pub struct EventBusConfig {
     /// read from the file only and never stored with the section: a value
     /// stored once would be every server's sharing the database, and a
     /// default made at each start rewrote the section at each start (#341).
-    #[serde(default, skip_serializing)]
+    /// A node's own key (`fcp_core::config_store::is_node_key`).
+    #[serde(default)]
     pub consumer_name: Option<String>,
 
     /// An event handed to a consumer this long ago and not acknowledged
@@ -868,7 +869,8 @@ key_prefix = "fcp-ap:"
         let a = serde_json::to_value(EventBusConfig::default()).unwrap();
         let b = serde_json::to_value(EventBusConfig::default()).unwrap();
         assert_eq!(a, b);
-        assert!(a.get("consumer_name").is_none(), "{a}");
+        let (shared, _) = fcp_core::split_section(&a);
+        assert!(shared.get("consumer_name").is_none(), "{shared}");
 
         let config: EventsConfig = toml::from_str(
             r#"
@@ -881,8 +883,11 @@ consumer_name = "worker-a"
         )
         .unwrap();
         assert_eq!(config.event_bus.consumer("events-01"), "worker-a");
-        let stored = serde_json::to_value(&config.event_bus).unwrap();
+        // Stored without it: each server keeps its own from its file.
+        let (stored, own) =
+            fcp_core::split_section(&serde_json::to_value(&config.event_bus).unwrap());
         assert!(stored.get("consumer_name").is_none(), "{stored}");
+        assert_eq!(own["consumer_name"], "worker-a");
         assert_eq!(EventBusConfig::default().consumer("events-01"), "events-01");
     }
 

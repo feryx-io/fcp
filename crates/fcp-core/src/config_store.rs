@@ -312,75 +312,196 @@ fn fill_unset(stored: &serde_json::Value, toml: &serde_json::Value) -> serde_jso
     }
 }
 
-/// Load a config section from the database, or seed it from the provided TOML value.
+/// Who rewrote a stored section to take out what it must not hold: a
+/// node's own settings and secrets, stored before C0
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §7).
+pub const SCRUBBED_BY: &str = "scrub";
+
+/// A key that is true of one machine and not of the service: its
+/// addresses, ports, listeners, directories and files, device, region,
+/// and its connections to the stores. A section every node of a service
+/// shares is stored without them, and each node keeps its own from its
+/// file: otherwise the node that started last rewrote them for all
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §1.2). Judged by name until the
+/// catalog marks every setting (phase C1).
+pub fn is_node_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    matches!(
+        k.as_str(),
+        "public_ip"
+            | "local_ip"
+            | "local_uri"
+            | "advertised_address"
+            | "region"
+            | "node_id"
+            | "consumer_name"
+            | "bind"
+            | "bind_address"
+            | "host"
+            | "port"
+            | "dir"
+            | "base_dir"
+            | "root_path"
+            | "video_device"
+            | "video_codec_threads"
+            | "redis_url"
+            | "database_url"
+            | "read_replica_url"
+    ) || k.ends_with("_port_start")
+        || k.ends_with("_port_end")
+        || k.ends_with("_dir")
+        || k.ends_with("_path")
+        || k.ends_with("_bind")
+}
+
+/// A value the store must never hold: a string, list or unset value
+/// under a secret's name, any string with a password in a URL, or a list
+/// with either inside it.
+fn is_secret_value(key: &str, value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    if crate::config::is_secret_key(key)
+        && matches!(value, Value::String(_) | Value::Array(_) | Value::Null)
+    {
+        return true;
+    }
+    holds_secret(value)
+}
+
+/// Whether a value holds a secret anywhere inside it.
+fn holds_secret(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => crate::config::mask_url_password(s).is_some(),
+        Value::Array(items) => items.iter().any(holds_secret),
+        Value::Object(map) => map.iter().any(|(k, v)| is_secret_value(k, v)),
+        _ => false,
+    }
+}
+
+/// A section split in two: what every node of the service shares, and
+/// what stays this node's own — its node keys ([`is_node_key`]) and its
+/// secrets, kept from the file and never stored. A nested table is split
+/// key by key; a list holding a secret stays whole with the node.
+pub fn split_section(value: &serde_json::Value) -> (serde_json::Value, serde_json::Value) {
+    use serde_json::{Map, Value};
+    let Value::Object(map) = value else {
+        return (value.clone(), Value::Object(Map::new()));
+    };
+    let mut shared = Map::new();
+    let mut own = Map::new();
+    for (key, item) in map {
+        if is_node_key(key) {
+            own.insert(key.clone(), item.clone());
+        } else if item.is_object() {
+            let (s, o) = split_section(item);
+            shared.insert(key.clone(), s);
+            if o.as_object().is_some_and(|o| !o.is_empty()) {
+                own.insert(key.clone(), o);
+            }
+        } else if is_secret_value(key, item) {
+            own.insert(key.clone(), item.clone());
+        } else {
+            shared.insert(key.clone(), item.clone());
+        }
+    }
+    (Value::Object(shared), Value::Object(own))
+}
+
+/// `base` with every key of `own` laid over it, tables merged key by key.
+fn overlay(base: &mut serde_json::Value, own: &serde_json::Value) {
+    use serde_json::Value;
+    match (base, own) {
+        (Value::Object(base), Value::Object(own)) => {
+            for (key, value) in own {
+                match base.get_mut(key) {
+                    Some(slot) if slot.is_object() && value.is_object() => overlay(slot, value),
+                    _ => {
+                        base.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+        }
+        (base, own) => *base = own.clone(),
+    }
+}
+
+/// One section of a service's configuration, as this node runs it: the
+/// stored section every node of the service shares, brought up to date
+/// with the file by [`reconcile_with_seed`], with this node's own keys
+/// and secrets laid over it from `own` (the section as the file and the
+/// environment give it). With no stored section, the file's is stored
+/// for the others — without its node keys and secrets.
 ///
-/// This implements the "DB primary, TOML seed" pattern:
-/// 1. Try to load from DB for the given service/section/tenant, brought up
-///    to date with the TOML by [`reconcile_with_seed`]
-/// 2. If found, deserialize and return it
-/// 3. If not found, serialize the `toml_value` into the DB as the seed, then return it
-///
-/// Returns the deserialized config and the version number.
-pub async fn load_or_seed_config<T>(
-    store: &dyn ConfigStore,
-    service: &str,
-    section: &str,
-    tenant_id: &str,
-    toml_value: &T,
-) -> Result<(T, i64)>
+/// Never fails: a store that cannot be read, or a stored section this
+/// release cannot read, leaves the node on its file's section, with a
+/// warning that says so. A stored section still holding node keys or
+/// secrets from before C0 is rewritten without them.
+pub async fn load_section<T>(store: &dyn ConfigStore, service: &str, section: &str, own: &T) -> T
 where
     T: Serialize + DeserializeOwned + Clone,
 {
-    let toml_json = serde_json::to_value(toml_value).map_err(|e| {
-        crate::Error::Config(format!("failed to serialize config for seeding: {e}"))
-    })?;
-    // Try loading from DB first
-    if let Some(entry) = reconcile_with_seed(store, service, section, tenant_id, &toml_json).await?
-    {
-        match serde_json::from_value::<T>(entry.value.clone()) {
-            Ok(config) => {
-                debug!(
-                    service,
-                    section,
-                    tenant_id,
-                    version = entry.version,
-                    "loaded config from database"
-                );
-                return Ok((config, entry.version));
+    const TENANT: &str = "_system";
+    let file = match serde_json::to_value(own) {
+        Ok(file) => file,
+        Err(e) => {
+            warn!(service, section, error = %e, "config section cannot be stored; using the file's");
+            return own.clone();
+        }
+    };
+    let (shared, node_own) = split_section(&file);
+    let entry = match reconcile_with_seed(store, service, section, TENANT, &shared).await {
+        Ok(Some(entry)) => entry,
+        Ok(None) => {
+            match store
+                .set_config(service, section, TENANT, shared, Some(SEEDED_BY))
+                .await
+            {
+                Ok(version) => info!(service, section, version, "seeded config into database"),
+                Err(e) => warn!(service, section, error = %e, "failed to seed config"),
             }
-            Err(e) => {
-                warn!(
-                    service,
-                    section,
-                    tenant_id,
-                    error = %e,
-                    "failed to deserialize DB config, re-seeding from TOML"
-                );
-                // Fall through to seed
-            }
+            return own.clone();
+        }
+        Err(e) => {
+            warn!(service, section, error = %e, "failed to read config from database; using the file's");
+            return own.clone();
+        }
+    };
+    let (mut value, stale) = split_section(&entry.value);
+    if stale.as_object().is_some_and(|s| !s.is_empty()) {
+        match store
+            .set_config(service, section, TENANT, value.clone(), Some(SCRUBBED_BY))
+            .await
+        {
+            Ok(version) => info!(
+                service,
+                section, version, "stored config rewritten without node settings and secrets"
+            ),
+            Err(e) => warn!(service, section, error = %e, "failed to rewrite stored config"),
         }
     }
-
-    // Seed from TOML value
-    let version = store
-        .set_config(
-            service,
-            section,
-            tenant_id,
-            toml_json.clone(),
-            Some(SEEDED_BY),
-        )
-        .await?;
-    store
-        .set_seed(service, section, tenant_id, toml_json)
-        .await?;
-
-    info!(
-        service,
-        section, tenant_id, version, "seeded config into database from TOML"
-    );
-
-    Ok((toml_value.clone(), version))
+    overlay(&mut value, &node_own);
+    match serde_json::from_value::<T>(value) {
+        Ok(config) => {
+            info!(
+                service,
+                section,
+                version = entry.version,
+                "loaded config from database"
+            );
+            config
+        }
+        Err(e) => {
+            warn!(
+                service,
+                section,
+                version = entry.version,
+                error = %e,
+                "stored config section does not fit this release's settings; using the file's \
+                 until it is corrected"
+            );
+            own.clone()
+        }
+    }
 }
 
 /// Try to load config with tenant fallback: tenant-specific -> _system -> default.
@@ -678,5 +799,129 @@ mod tests {
             .await
             .unwrap();
         assert!(got.is_none());
+    }
+
+    /// A media section as two nodes' files give it.
+    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    struct Media {
+        rtp_port_start: u16,
+        public_ip: Option<String>,
+        jitter_ms: u32,
+        api_key: Option<String>,
+        max_tokens: u32,
+        archive: Archive,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    struct Archive {
+        url: String,
+        recordings_dir: String,
+        secret_key: Option<String>,
+    }
+
+    fn node(port: u16, ip: &str, jitter_ms: u32) -> Media {
+        Media {
+            rtp_port_start: port,
+            public_ip: Some(ip.into()),
+            jitter_ms,
+            api_key: Some(format!("key-{port}")),
+            max_tokens: 100,
+            archive: Archive {
+                url: format!("s3://user:pw{port}@bucket"),
+                recordings_dir: format!("/rec/{port}"),
+                secret_key: Some("s3cret".into()),
+            },
+        }
+    }
+
+    fn stored(store: &OneSection) -> serde_json::Value {
+        store.row.lock().unwrap().as_ref().unwrap().value.clone()
+    }
+
+    #[test]
+    fn node_keys_and_secrets_are_split_from_what_is_shared() {
+        let (shared, own) =
+            split_section(&serde_json::to_value(node(20000, "1.2.3.4", 40)).unwrap());
+        assert_eq!(
+            shared,
+            json!({"jitter_ms": 40, "max_tokens": 100, "archive": {}}),
+            "a number under a secret-like name is not a secret"
+        );
+        assert_eq!(own["rtp_port_start"], 20000);
+        assert_eq!(own["archive"]["url"], "s3://user:pw20000@bucket");
+        assert_eq!(own["archive"]["secret_key"], "s3cret");
+        let (_, own) =
+            split_section(&json!({"hooks": [{"url": "https://x", "secret": "s"}], "names": ["a"]}));
+        assert_eq!(
+            own,
+            json!({"hooks": [{"url": "https://x", "secret": "s"}]}),
+            "a list holding a secret stays whole"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_second_node_neither_takes_nor_overwrites_the_first_nodes_own_settings() {
+        let store = OneSection::default();
+        let first = load_section(&store, "vm", "media", &node(20000, "1.2.3.4", 40)).await;
+        assert_eq!(first, node(20000, "1.2.3.4", 40));
+        assert_eq!(
+            stored(&store),
+            json!({"jitter_ms": 40, "max_tokens": 100, "archive": {}}),
+            "no node key or secret stored"
+        );
+
+        // An administrator changes a shared key.
+        let mut edited = stored(&store);
+        edited["jitter_ms"] = json!(60);
+        store
+            .set_config("vm", "media", "_system", edited, Some("alice"))
+            .await
+            .unwrap();
+
+        let second = load_section(&store, "vm", "media", &node(30000, "5.6.7.8", 40)).await;
+        assert_eq!(second.rtp_port_start, 30000);
+        assert_eq!(second.public_ip.as_deref(), Some("5.6.7.8"));
+        assert_eq!(second.api_key.as_deref(), Some("key-30000"));
+        assert_eq!(second.archive.recordings_dir, "/rec/30000");
+        assert_eq!(second.jitter_ms, 60, "the shared edit stands");
+        let first_again = load_section(&store, "vm", "media", &node(20000, "1.2.3.4", 40)).await;
+        assert_eq!(
+            (first_again.rtp_port_start, first_again.jitter_ms),
+            (20000, 60)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_section_stored_before_c0_is_rewritten_without_node_keys_and_secrets() {
+        let old = serde_json::to_value(node(20000, "1.2.3.4", 40)).unwrap();
+        let store = seeded(old).await;
+        let loaded = load_section(&store, "vm", "media", &node(30000, "5.6.7.8", 40)).await;
+        assert_eq!(
+            loaded,
+            node(30000, "5.6.7.8", 40),
+            "the node's own, not the stored row's"
+        );
+        assert_eq!(
+            stored(&store),
+            json!({"jitter_ms": 40, "max_tokens": 100, "archive": {}})
+        );
+        assert_eq!(
+            store
+                .row
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .updated_by
+                .as_deref(),
+            Some(SCRUBBED_BY)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stored_section_that_does_not_fit_leaves_the_node_on_its_file() {
+        let store = seeded(json!({"jitter_ms": "fast", "max_tokens": 100, "archive": {}})).await;
+        let own = node(20000, "1.2.3.4", 40);
+        assert_eq!(load_section(&store, "vm", "media", &own).await, own);
     }
 }

@@ -5,17 +5,20 @@ use super::*;
 
 /// The platform's administrator writes a section, reads it back by
 /// service and section, sees each change in the audit log, checks a value
-/// without saving it and deletes the section. A tenant's administrator
-/// reads none of it: the nodes keep their own credentials there.
+/// without saving it and deletes the section. A secret or a node's own
+/// setting is refused: each node keeps those from its own file
+/// (docs/CONFIGURATION_IN_DATABASE.md, C0). Who made a change is the
+/// caller, never what the body says. A tenant's administrator reads none
+/// of it.
 #[tokio::test]
 async fn the_services_configuration_is_the_platforms() {
     let app = require_app!();
-    let section = "/api/v1/config/media/auth";
+    let section = "/api/v1/config/media/limits";
     let first = app
         .admin(
             Method::PUT,
             section,
-            Some(json!({ "value": { "tokens": ["node-secret-1"] }, "updated_by": "ops" })),
+            Some(json!({ "value": { "max_sessions": 100 }, "updated_by": "ops" })),
         )
         .await;
     assert_eq!(first.status, StatusCode::OK, "{}", first.text);
@@ -25,7 +28,7 @@ async fn the_services_configuration_is_the_platforms() {
         .admin(
             Method::PUT,
             section,
-            Some(json!({ "value": { "tokens": ["node-secret-2"] } })),
+            Some(json!({ "value": { "max_sessions": 200 } })),
         )
         .await;
     assert_eq!(second.status, StatusCode::OK, "{}", second.text);
@@ -42,6 +45,22 @@ async fn the_services_configuration_is_the_platforms() {
         )
         .await;
     assert_eq!(other.status, StatusCode::OK, "{}", other.text);
+    for refused in [
+        json!({ "tokens": ["node-secret-1"] }),
+        json!({ "max_sessions": 1, "rtp_port_start": 20000 }),
+        json!({ "archive": { "secret_key": "node-secret-1" } }),
+    ] {
+        let res = app
+            .admin(Method::PUT, section, Some(json!({ "value": refused })))
+            .await;
+        assert_eq!(
+            res.status,
+            StatusCode::BAD_REQUEST,
+            "{refused}: {}",
+            res.text
+        );
+        assert!(res.text.contains("own file or environment"), "{}", res.text);
+    }
     let not_object = app
         .admin(Method::PUT, section, Some(json!({ "value": [1, 2] })))
         .await;
@@ -67,7 +86,12 @@ async fn the_services_configuration_is_the_platforms() {
             )
         })
         .collect();
-    assert_eq!(names, vec!["media/auth", "media/recording"], "{}", all.text);
+    assert_eq!(
+        names,
+        vec!["media/limits", "media/recording"],
+        "{}",
+        all.text
+    );
     let sbc_only = app
         .admin(Method::GET, "/api/v1/config?service=sbc", None)
         .await;
@@ -84,29 +108,28 @@ async fn the_services_configuration_is_the_platforms() {
 
     let got = app.admin(Method::GET, section, None).await;
     assert_eq!(got.status, StatusCode::OK, "{}", got.text);
-    assert_eq!(got.json["value"], json!({ "tokens": ["node-secret-2"] }));
+    assert_eq!(got.json["value"], json!({ "max_sessions": 200 }));
 
     // Every change, newest first, with what it replaced.
     let audit = app
         .admin(
             Method::GET,
-            "/api/v1/config/audit?service=media&section=auth",
+            "/api/v1/config/audit?service=media&section=limits",
             None,
         )
         .await;
     assert_eq!(audit.status, StatusCode::OK, "{}", audit.text);
     let changes = audit.json.as_array().unwrap();
     assert_eq!(changes.len(), 2, "{}", audit.text);
-    assert_eq!(
-        changes[0]["new_value"],
-        json!({ "tokens": ["node-secret-2"] })
-    );
-    assert_eq!(
-        changes[0]["old_value"],
-        json!({ "tokens": ["node-secret-1"] })
-    );
+    assert_eq!(changes[0]["new_value"], json!({ "max_sessions": 200 }));
+    assert_eq!(changes[0]["old_value"], json!({ "max_sessions": 100 }));
     assert_eq!(changes[1]["old_value"], Value::Null, "{}", audit.text);
-    assert_eq!(changes[1]["changed_by"], "ops");
+    let by = changes[1]["changed_by"].as_str().unwrap_or_default();
+    assert!(
+        !by.is_empty() && by != "ops",
+        "the caller, not the body: {}",
+        audit.text
+    );
     // Without a service: every service's changes (#342), these among them.
     let every = app.admin(Method::GET, "/api/v1/config/audit", None).await;
     assert_eq!(every.status, StatusCode::OK, "{}", every.text);
@@ -118,14 +141,15 @@ async fn the_services_configuration_is_the_platforms() {
 
     // Checked, not saved.
     for (value, valid) in [
-        (json!({ "tokens": [] }), true),
+        (json!({ "max_sessions": 5 }), true),
+        (json!({ "tokens": [] }), false),
         (json!({}), false),
         (json!("tokens"), false),
     ] {
         let res = app
             .admin(
                 Method::POST,
-                "/api/v1/config/media/auth/validate",
+                "/api/v1/config/media/limits/validate",
                 Some(json!({ "value": value })),
             )
             .await;
@@ -162,7 +186,7 @@ async fn the_services_configuration_is_the_platforms() {
             section.to_string(),
             "/api/v1/config/media".to_string(),
             "/api/v1/config/audit?service=media".to_string(),
-            format!("/api/v1/config/media/auth?tenant_id={}", app.tenant_b),
+            format!("/api/v1/config/media/limits?tenant_id={}", app.tenant_b),
         ] {
             let res = app.send_as(&jwt, Method::GET, &path, None).await;
             assert_eq!(
@@ -171,7 +195,7 @@ async fn the_services_configuration_is_the_platforms() {
                 "{role} {path}: {}",
                 res.text
             );
-            assert!(!res.text.contains("node-secret"), "{}", res.text);
+            assert!(!res.text.contains("max_sessions"), "{}", res.text);
         }
     }
 

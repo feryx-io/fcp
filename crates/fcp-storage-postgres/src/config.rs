@@ -117,8 +117,9 @@ impl ConfigStore for PostgresStorage {
 
         // Get old value for audit log (if exists)
         let old_row = sqlx::query(
-            "SELECT value, version FROM config_settings
-             WHERE service = $1 AND section = $2 AND tenant_id = $3",
+            "SELECT value FROM config_settings
+             WHERE service = $1 AND section = $2 AND tenant_id = $3
+             FOR UPDATE",
         )
         .bind(service)
         .bind(section)
@@ -127,18 +128,20 @@ impl ConfigStore for PostgresStorage {
         .await
         .map_err(|e| fcp_core::Error::Storage(fcp_core::StorageError::Database(e.to_string())))?;
 
-        let (old_value, new_version) = match &old_row {
-            Some(row) => {
-                let old_val: serde_json::Value = row.try_get("value").map_err(|e| {
-                    fcp_core::Error::Storage(fcp_core::StorageError::Database(e.to_string()))
-                })?;
-                let old_ver: i64 = row.try_get("version").map_err(|e| {
-                    fcp_core::Error::Storage(fcp_core::StorageError::Database(e.to_string()))
-                })?;
-                (Some(old_val), old_ver + 1)
-            }
-            None => (None, 1),
+        let old_value: Option<serde_json::Value> = match &old_row {
+            Some(row) => Some(row.try_get("value").map_err(|e| {
+                fcp_core::Error::Storage(fcp_core::StorageError::Database(e.to_string()))
+            })?),
+            None => None,
         };
+        // One sequence for every section (migration 184), so a poll that
+        // compares the newest version sees every change.
+        let new_version: i64 = sqlx::query_scalar("SELECT nextval('config_settings_version_seq')")
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| {
+                fcp_core::Error::Storage(fcp_core::StorageError::Database(e.to_string()))
+            })?;
 
         // Upsert the config entry
         sqlx::query(

@@ -451,6 +451,25 @@ Changes that need something of a configuration the operator keeps:
   the first start. `config_audit_log` still holds those values
   (`service = 'media'`, `section = 'auth'`); rotate the tokens if the
   database's readers should not have had them.
+- **v0.25.744: the stored configuration holds no node's settings and no
+  secrets** (`docs/CONFIGURATION_IN_DATABASE.md`, C0). Every binary that
+  stores its sections in `config_settings` keeps its own addresses, RTP
+  ports, listeners, directories, files, device, region and connections
+  from its file, and every secret from its file and environment; neither
+  is stored, and a row an earlier release wrote is rewritten without them
+  at the node's first start (`updated_by = 'scrub'`). Migration 184 takes
+  the secrets out of `config_settings` and `config_audit_log` beforehand,
+  and the password out of any stored URL. A secret that was set only
+  through `/api/v1/config`, and is in no node's file or environment, is
+  gone after the upgrade: put it in the file or environment first. That
+  route now refuses a section holding a secret or a node's own setting
+  (`400`), records the signed-in caller as who made a change, and every
+  section's version comes from one sequence, so no change is missed.
+  `[pbx] enabled = false` is no longer turned back on at each start.
+  The SBC reads its stored sections before it builds admission, header
+  manipulation, STIR/SHAKEN, NAT, SIPREC and LCR, so a stored change
+  reaches them at the next start; the conference server applies a stored
+  `[conference]` or `[ai]` change without a restart.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

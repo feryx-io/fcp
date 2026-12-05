@@ -210,11 +210,10 @@ async fn run() -> Result<()> {
     if let Some(ref cs) = config_store {
         let cs = cs.as_ref();
         let svc = "media";
-        let tid = "_system";
 
         // Before v0.25.528 the section was stored, tokens and all, and
         // never read back. Take it out.
-        match cs.delete_config(svc, "auth", tid).await {
+        match cs.delete_config(svc, "auth", "_system").await {
             Ok(true) => info!(
                 service = svc,
                 "Removed the stored auth section; the tokens are read from the file only"
@@ -223,74 +222,10 @@ async fn run() -> Result<()> {
             Err(e) => warn!(service = svc, error = %e, "Could not remove the stored auth section"),
         }
 
-        let sections: Vec<(&str, serde_json::Value)> = vec![
-            (
-                "media",
-                serde_json::to_value(&config.media).unwrap_or_default(),
-            ),
-            (
-                "recording",
-                serde_json::to_value(&config.recording).unwrap_or_default(),
-            ),
-            ("ai", serde_json::to_value(&config.ai).unwrap_or_default()),
-            (
-                "cluster",
-                serde_json::to_value(&config.cluster).unwrap_or_default(),
-            ),
-        ];
-
-        for (section, toml_val) in sections {
-            match fcp_core::reconcile_with_seed(cs, svc, section, tid, &toml_val).await {
-                Ok(Some(entry)) => {
-                    match section {
-                        "media" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.media = v;
-                            }
-                        }
-                        "recording" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.recording = v;
-                            }
-                        }
-                        "ai" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.ai = v;
-                            }
-                        }
-                        "cluster" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.cluster = v;
-                            }
-                        }
-                        _ => {}
-                    }
-                    info!(
-                        service = svc,
-                        section,
-                        version = entry.version,
-                        "loaded config from database"
-                    );
-                }
-                Ok(None) => {
-                    match cs
-                        .set_config(svc, section, tid, toml_val, Some("seed"))
-                        .await
-                    {
-                        Ok(version) => info!(
-                            service = svc,
-                            section, version, "seeded config into database"
-                        ),
-                        Err(e) => {
-                            warn!(service = svc, section, error = %e, "failed to seed config")
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(service = svc, section, error = %e, "failed to check DB config, using TOML");
-                }
-            }
-        }
+        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
+        config.recording = fcp_core::load_section(cs, svc, "recording", &config.recording).await;
+        config.ai = fcp_core::load_section(cs, svc, "ai", &config.ai).await;
+        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
         info!("Operational config loading complete (DB primary, TOML seed)");
 
         // SECURITY: Re-validate config after DB overrides to catch any unsafe state
@@ -409,7 +344,7 @@ async fn run() -> Result<()> {
             loop {
                 interval.tick().await;
                 match cs.get_latest_version("media", "_system").await {
-                    Ok(v) if v > last_version => {
+                    Ok(v) if v != last_version => {
                         tracing::info!(
                             old_version = last_version,
                             new_version = v,

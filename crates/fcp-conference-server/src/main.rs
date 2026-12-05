@@ -153,6 +153,9 @@ async fn run() -> Result<()> {
     if let Some(v) = &cli.cluster_secret {
         config.cluster.secret = Some(v.clone());
     }
+    // The file and environment as given, before the database's sections:
+    // what the config watcher reconciles against when either changes.
+    let file_config = config.clone();
 
     // Apply CLI overrides
     if let Some(ref level) = cli.log_level {
@@ -245,111 +248,13 @@ async fn run() -> Result<()> {
     {
         let cs = config_store.as_ref();
         let svc = "conference";
-        let tid = "_system";
 
-        let sections: Vec<(&str, serde_json::Value)> = vec![
-            (
-                "media",
-                serde_json::to_value(&config.media).unwrap_or_default(),
-            ),
-            (
-                "events",
-                serde_json::to_value(&config.events).unwrap_or_default(),
-            ),
-            (
-                "conference",
-                serde_json::to_value(&config.conference).unwrap_or_default(),
-            ),
-            ("ai", serde_json::to_value(&config.ai).unwrap_or_default()),
-            (
-                "b2bua",
-                serde_json::to_value(&config.b2bua).unwrap_or_default(),
-            ),
-            (
-                "cluster",
-                serde_json::to_value(&config.cluster).unwrap_or_default(),
-            ),
-        ];
-
-        for (section, toml_val) in sections {
-            match fcp_core::reconcile_with_seed(cs, svc, section, tid, &toml_val).await {
-                Ok(Some(entry)) => {
-                    match section {
-                        "media" => {
-                            if let Ok(mut v) =
-                                serde_json::from_value::<config::MediaSection>(entry.value)
-                            {
-                                v.keep_host_settings(&config.media);
-                                config.media = v;
-                            }
-                        }
-                        "events" => {
-                            if let Ok(mut v) =
-                                serde_json::from_value::<config::EventsSection>(entry.value)
-                            {
-                                // Preserve auth_token from TOML
-                                if v.auth_token.is_none() {
-                                    v.auth_token = config.events.auth_token.clone();
-                                }
-                                config.events = v;
-                            }
-                        }
-                        "conference" => {
-                            if let Ok(mut v) =
-                                serde_json::from_value::<config::ConferenceSection>(entry.value)
-                            {
-                                // The join secret and the host's own settings
-                                // come from its TOML.
-                                v.keep_host_settings(&config.conference);
-                                config.conference = v;
-                            }
-                        }
-                        "ai" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.ai = v;
-                            }
-                        }
-                        "b2bua" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.b2bua = v;
-                            }
-                        }
-                        "cluster" => {
-                            if let Ok(mut v) =
-                                serde_json::from_value::<config::ClusterSection>(entry.value)
-                            {
-                                v.keep_host_settings(&config.cluster);
-                                config.cluster = v;
-                            }
-                        }
-                        _ => {}
-                    }
-                    info!(
-                        service = svc,
-                        section,
-                        version = entry.version,
-                        "loaded config from database"
-                    );
-                }
-                Ok(None) => {
-                    match cs
-                        .set_config(svc, section, tid, toml_val, Some("seed"))
-                        .await
-                    {
-                        Ok(version) => info!(
-                            service = svc,
-                            section, version, "seeded config into database"
-                        ),
-                        Err(e) => {
-                            warn!(service = svc, section, error = %e, "failed to seed config")
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(service = svc, section, error = %e, "failed to check DB config, using TOML");
-                }
-            }
-        }
+        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
+        config.events = fcp_core::load_section(cs, svc, "events", &config.events).await;
+        config.conference = fcp_core::load_section(cs, svc, "conference", &config.conference).await;
+        config.ai = fcp_core::load_section(cs, svc, "ai", &config.ai).await;
+        config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &config.b2bua).await;
+        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
         info!("Operational config loading complete (DB primary, TOML seed)");
     }
 
@@ -1955,14 +1860,23 @@ async fn run() -> Result<()> {
             .config
             .clone()
             .unwrap_or_else(|| std::path::PathBuf::from("fcp-conference-server.toml"));
-        if config_path.exists() {
-            let handler_ref = Arc::clone(&conference_handler);
-            let reload_interval = config.service.config_reload_interval_secs;
-            tokio::spawn(supervise_task("config-watcher", async move {
-                run_config_watcher(config_path, handler_ref, reload_interval).await;
-            }));
-            info!("Config hot-reload watcher started");
-        }
+        let handler_ref = Arc::clone(&conference_handler);
+        let reload_interval = config.service.config_reload_interval_secs;
+        let store = Arc::clone(&config_store);
+        let join_secret = cli.join_secret.clone();
+        let file = file_config.clone();
+        tokio::spawn(supervise_task("config-watcher", async move {
+            run_config_watcher(
+                config_path,
+                file,
+                join_secret,
+                store,
+                handler_ref,
+                reload_interval,
+            )
+            .await;
+        }));
+        info!("Config hot-reload watcher started");
     }
 
     // 24a. Spawn session timer reaper (RFC 4028)
@@ -2168,7 +2082,7 @@ async fn run() -> Result<()> {
             loop {
                 interval.tick().await;
                 match cs.get_latest_version("conference", "_system").await {
-                    Ok(v) if v > last_version => {
+                    Ok(v) if v != last_version => {
                         tracing::info!(
                             old_version = last_version,
                             new_version = v,
@@ -2914,47 +2828,72 @@ async fn supervise_task(
     }
 }
 
-/// Watch config file for changes and hot-reload conference/AI settings.
-/// Polls file mtime at a configurable interval. Only reloads [conference] and [ai] sections.
+/// Reload `[conference]` and `[ai]` when this node's file changes or
+/// the stored sections do, through the store as at startup: the values
+/// every conference node shares from the database, this node's own and
+/// its secrets from its file — the environment's join secret included
+/// (docs/CONFIGURATION_IN_DATABASE.md §1.2, item 6). A file reloaded raw
+/// would revert what an administrator stored and drop that secret.
 async fn run_config_watcher(
     config_path: std::path::PathBuf,
+    mut file: config::ConferenceServerConfig,
+    join_secret: Option<String>,
+    store: Arc<dyn fcp_core::config_store::ConfigStore>,
     handler: Arc<ConferenceCallHandler>,
     poll_interval_secs: u64,
 ) {
-    let mut last_mtime = std::fs::metadata(&config_path)
-        .and_then(|m| m.modified())
-        .ok();
+    let mtime = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut last_mtime = mtime(&config_path);
+    let mut last_version = store
+        .get_latest_version("conference", "_system")
+        .await
+        .unwrap_or(0);
 
     loop {
-        tokio::time::sleep(Duration::from_secs(poll_interval_secs)).await;
+        tokio::time::sleep(Duration::from_secs(poll_interval_secs.max(1))).await;
 
-        let current_mtime = match std::fs::metadata(&config_path).and_then(|m| m.modified()) {
-            Ok(t) => t,
+        let current_mtime = mtime(&config_path);
+        let file_changed = current_mtime.is_some() && current_mtime != last_mtime;
+        let version = match store.get_latest_version("conference", "_system").await {
+            Ok(v) => v,
             Err(e) => {
-                warn!(error = %e, "Config watcher: cannot stat config file");
-                continue;
+                tracing::debug!(error = %e, "Config watcher: cannot read the stored version");
+                last_version
             }
         };
-
-        if last_mtime == Some(current_mtime) {
+        if !file_changed && version == last_version {
             continue;
         }
-        last_mtime = Some(current_mtime);
+        last_mtime = current_mtime;
+        last_version = version;
 
-        info!(path = %config_path.display(), "Config file changed, reloading...");
-
-        match config::load_config(Some(&config_path)) {
-            Ok(new_config) => {
-                // Validate before applying
-                if let Err(e) = config::validate_config(&new_config) {
-                    warn!(error = %e, "Config reload rejected: validation failed, keeping current config");
+        if file_changed {
+            info!(path = %config_path.display(), "Config file changed, reloading...");
+            match config::load_config(Some(&config_path)) {
+                Ok(mut new_file) => {
+                    if let Some(v) = &join_secret {
+                        new_file.conference.join_secret = Some(v.clone());
+                    }
+                    file = new_file;
+                }
+                Err(e) => {
+                    warn!(error = %e, "Config reload failed, keeping current config");
                     continue;
                 }
-                handler.reload_config(new_config.conference, new_config.ai);
             }
-            Err(e) => {
-                warn!(error = %e, "Config reload failed, keeping current config");
-            }
+        } else {
+            info!(version, "Stored config changed, reloading...");
         }
+
+        let mut next = file.clone();
+        next.conference =
+            fcp_core::load_section(store.as_ref(), "conference", "conference", &file.conference)
+                .await;
+        next.ai = fcp_core::load_section(store.as_ref(), "conference", "ai", &file.ai).await;
+        if let Err(e) = config::validate_config(&next) {
+            warn!(error = %e, "Config reload rejected: validation failed, keeping current config");
+            continue;
+        }
+        handler.reload_config(next.conference, next.ai);
     }
 }

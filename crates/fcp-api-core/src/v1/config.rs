@@ -122,7 +122,50 @@ pub struct UpdateConfigRequest {
     pub value: serde_json::Value,
     #[serde(default = "default_tenant_id")]
     pub tenant_id: String,
+    // Ignored: who made a change is the signed-in caller
+    // (docs/CONFIGURATION_IN_DATABASE.md §1.2, item 8). Kept so a client
+    // that still sends it is not refused.
     pub updated_by: Option<String>,
+}
+
+/// What is wrong with a section as it would be stored: not a table,
+/// empty, or holding what every node keeps from its own file and never
+/// reads from the store — a node's own settings and secrets
+/// (`fcp_core::split_section`).
+fn section_problems(value: &serde_json::Value) -> Vec<String> {
+    let Some(obj) = value.as_object() else {
+        return vec!["config value must be a JSON object".to_string()];
+    };
+    if obj.is_empty() {
+        return vec!["config value must not be empty".to_string()];
+    }
+    let (_, own) = fcp_core::split_section(value);
+    let mut keys = Vec::new();
+    own_keys(&own, "", &mut keys);
+    keys.into_iter()
+        .map(|key| {
+            format!(
+                "{key} is a node's own setting or a secret: each node takes it from its own \
+                 file or environment, never from here"
+            )
+        })
+        .collect()
+}
+
+fn own_keys(value: &serde_json::Value, prefix: &str, out: &mut Vec<String>) {
+    if let Some(obj) = value.as_object() {
+        for (key, item) in obj {
+            let path = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            match item.as_object() {
+                Some(inner) if !inner.is_empty() => own_keys(item, &path, out),
+                _ => out.push(path),
+            }
+        }
+    }
 }
 
 fn default_tenant_id() -> String {
@@ -302,21 +345,14 @@ pub async fn update_config(
         Some(&req.tenant_id),
     );
 
-    // Validate that value is a JSON object
-    if !req.value.is_object() {
-        return Err(ApiError::BadRequest(
-            "config value must be a JSON object".into(),
-        ));
+    let problems = section_problems(&req.value);
+    if !problems.is_empty() {
+        return Err(ApiError::BadRequest(problems.join("; ")));
     }
+    let actor = identity.as_ref().map(|ext| ext.0.actor());
 
     let version = store
-        .set_config(
-            &service,
-            &section,
-            &tenant_id,
-            req.value,
-            req.updated_by.as_deref(),
-        )
+        .set_config(&service, &section, &tenant_id, req.value, actor.as_deref())
         .await
         .map_err(|e| ApiError::Internal(format!("failed to set config: {e}")))?;
 
@@ -418,22 +454,34 @@ pub async fn validate_config(
     Path((_service, _section)): Path<(String, String)>,
     Json(req): Json<UpdateConfigRequest>,
 ) -> Result<Json<ValidateConfigResponse>, ApiError> {
-    let mut errors = Vec::new();
-
-    // Basic structural validation
-    if !req.value.is_object() {
-        errors.push("config value must be a JSON object".to_string());
-    }
-
-    // Check for empty objects
-    if let Some(obj) = req.value.as_object() {
-        if obj.is_empty() {
-            errors.push("config value must not be empty".to_string());
-        }
-    }
+    let errors = section_problems(&req.value);
 
     Ok(Json(ValidateConfigResponse {
         valid: errors.is_empty(),
         errors,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_problems;
+    use serde_json::json;
+
+    #[test]
+    fn a_section_holding_a_node_setting_or_a_secret_is_refused() {
+        assert!(section_problems(&json!({"jitter_ms": 40, "max_tokens": 100})).is_empty());
+        let problems = section_problems(&json!({
+            "jitter_ms": 40,
+            "rtp_port_start": 20000,
+            "archive": {"secret_key": "x", "bucket": "b"},
+        }));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(
+            problems[0].starts_with("archive.secret_key "),
+            "{problems:?}"
+        );
+        assert!(problems[1].starts_with("rtp_port_start "), "{problems:?}");
+        assert_eq!(section_problems(&json!([])).len(), 1);
+        assert_eq!(section_problems(&json!({})).len(), 1);
+    }
 }

@@ -212,104 +212,16 @@ async fn run() -> Result<()> {
     // Bootstrap sections (service, logging) stay TOML-only.
     if let Some(ref cs) = config_store {
         let svc = "events-server";
-        let tid = "_system";
 
-        let sections: Vec<(&str, serde_json::Value)> = vec![
-            (
-                "websocket",
-                serde_json::to_value(&config.websocket).unwrap_or_default(),
-            ),
-            (
-                "event_bus",
-                serde_json::to_value(&config.event_bus).unwrap_or_default(),
-            ),
-            (
-                "limits",
-                serde_json::to_value(&config.limits).unwrap_or_default(),
-            ),
-            (
-                "upstream",
-                serde_json::to_value(&config.upstream).unwrap_or_default(),
-            ),
-            (
-                "webhook",
-                serde_json::to_value(&config.webhook).unwrap_or_default(),
-            ),
-            (
-                "cluster",
-                serde_json::to_value(&config.cluster).unwrap_or_default(),
-            ),
-        ];
-
-        for (section, toml_val) in sections {
-            match fcp_core::reconcile_with_seed(cs.as_ref(), svc, section, tid, &toml_val).await {
-                Ok(Some(entry)) => {
-                    match section {
-                        "websocket" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.websocket = v;
-                            }
-                        }
-                        "event_bus" => {
-                            if let Ok(v) =
-                                serde_json::from_value::<config::EventBusConfig>(entry.value)
-                            {
-                                // The consumer is this instance's, from its
-                                // file; a row stored before v0.25.526 may
-                                // still carry another's (#341).
-                                let consumer_name = config.event_bus.consumer_name.take();
-                                config.event_bus = v;
-                                config.event_bus.consumer_name = consumer_name;
-                            }
-                        }
-                        "limits" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.limits = v;
-                            }
-                        }
-                        "upstream" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.upstream = v;
-                            }
-                        }
-                        "webhook" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.webhook = v;
-                            }
-                        }
-                        "cluster" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.cluster = v;
-                            }
-                        }
-                        _ => {}
-                    }
-                    info!(
-                        service = svc,
-                        section,
-                        version = entry.version,
-                        "loaded config from database"
-                    );
-                }
-                Ok(None) => {
-                    match cs
-                        .set_config(svc, section, tid, toml_val, Some("seed"))
-                        .await
-                    {
-                        Ok(version) => info!(
-                            service = svc,
-                            section, version, "seeded config into database"
-                        ),
-                        Err(e) => {
-                            warn!(service = svc, section, error = %e, "failed to seed config")
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(service = svc, section, error = %e, "failed to check DB config, using TOML");
-                }
-            }
-        }
+        config.websocket =
+            fcp_core::load_section(cs.as_ref(), svc, "websocket", &config.websocket).await;
+        config.event_bus =
+            fcp_core::load_section(cs.as_ref(), svc, "event_bus", &config.event_bus).await;
+        config.limits = fcp_core::load_section(cs.as_ref(), svc, "limits", &config.limits).await;
+        config.upstream =
+            fcp_core::load_section(cs.as_ref(), svc, "upstream", &config.upstream).await;
+        config.webhook = fcp_core::load_section(cs.as_ref(), svc, "webhook", &config.webhook).await;
+        config.cluster = fcp_core::load_section(cs.as_ref(), svc, "cluster", &config.cluster).await;
         info!("Operational config loading complete (DB primary, TOML seed)");
     }
 
@@ -809,7 +721,7 @@ async fn run() -> Result<()> {
             loop {
                 interval.tick().await;
                 match cs.get_latest_version("events-server", "_system").await {
-                    Ok(v) if v > last_version => {
+                    Ok(v) if v != last_version => {
                         info!(
                             old_version = last_version,
                             new_version = v,

@@ -11,7 +11,7 @@ pub(crate) fn default_true() -> bool {
 
 /// A key whose value is a secret: masked wherever a configuration is
 /// printed. Matched on the key's name, case-insensitively.
-fn is_secret_key(key: &str) -> bool {
+pub(crate) fn is_secret_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     [
         "token",
@@ -39,7 +39,7 @@ fn is_secret_key(key: &str) -> bool {
 
 /// The password in a `scheme://user:password@host…` URL replaced by
 /// `***`; any other string as it was.
-fn mask_url_password(s: &str) -> Option<String> {
+pub(crate) fn mask_url_password(s: &str) -> Option<String> {
     let (scheme, rest) = s.split_once("://")?;
     if scheme.is_empty()
         || !scheme

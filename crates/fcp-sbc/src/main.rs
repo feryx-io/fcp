@@ -125,7 +125,77 @@ async fn run() -> Result<()> {
         return Ok(());
     }
 
-    // 4b. Warn about unsupported media feature flags
+    // 4a2. Storage: CDRs, and the sections the SBC shares
+    let (dyn_storage, config_store, replica_health): (
+        Option<Arc<fcp_core::DynStorage>>,
+        Option<Arc<dyn fcp_core::config_store::ConfigStore>>,
+        fcp_storage_postgres::ReplicaHealth,
+    ) = if sbc_config.storage.enabled {
+        let pg_config = fcp_storage_postgres::PostgresConfig {
+            connection_string: sbc_config.storage.database_url.clone(),
+            read_replica_url: sbc_config.storage.read_replica_url.clone(),
+            max_replica_lag: Duration::from_secs(sbc_config.storage.max_replica_lag_secs),
+            max_connections: 10,
+            connection_timeout: std::time::Duration::from_secs(30),
+            encryption: None,
+        };
+        let pg_storage = fcp_storage_postgres::PostgresStorage::new(pg_config)
+            .await
+            .context("Failed to initialize PostgreSQL storage for CDR")?;
+        let pg_storage = Arc::new(pg_storage);
+        // Dial plans, so an extension served at a site goes down its
+        // link (docs/LOCATION_DIAL_PLANS.md L4).
+        let storage = Arc::new(
+            fcp_core::DynStorage::from_all_in_one(pg_storage.clone()).with_dial_plan_store(
+                pg_storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>,
+            ),
+        );
+        info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
+        (
+            Some(storage),
+            Some(pg_storage.clone() as Arc<dyn fcp_core::config_store::ConfigStore>),
+            fcp_storage_postgres::ReplicaHealth::of(pg_storage),
+        )
+    } else {
+        (None, None, fcp_storage_postgres::ReplicaHealth::none())
+    };
+
+    // 4b. The sections every SBC shares, from the database, before
+    // anything is built from them (docs/CONFIGURATION_IN_DATABASE.md
+    // §1.2, item 5): admission, header manipulation, STIR/SHAKEN, NAT and
+    // media, SIPREC and the LCR tracker all read the loaded values. Each
+    // node keeps its own settings and secrets from its file.
+    if let Some(ref config_store) = config_store {
+        let cs = config_store.as_ref();
+        let svc = "sbc";
+
+        sbc_config.admission =
+            fcp_core::load_section(cs, svc, "admission", &sbc_config.admission).await;
+        sbc_config.rate_limit =
+            fcp_core::load_section(cs, svc, "rate_limit", &sbc_config.rate_limit).await;
+        sbc_config.security =
+            fcp_core::load_section(cs, svc, "security", &sbc_config.security).await;
+        sbc_config.nat = fcp_core::load_section(cs, svc, "nat", &sbc_config.nat).await;
+        sbc_config.siprec = fcp_core::load_section(cs, svc, "siprec", &sbc_config.siprec).await;
+        sbc_config.metrics = fcp_core::load_section(cs, svc, "metrics", &sbc_config.metrics).await;
+        sbc_config.lcr = fcp_core::load_section(cs, svc, "lcr", &sbc_config.lcr).await;
+        sbc_config.header_manipulation = fcp_core::load_section(
+            cs,
+            svc,
+            "header_manipulation",
+            &sbc_config.header_manipulation,
+        )
+        .await;
+        sbc_config.stir_shaken =
+            fcp_core::load_section(cs, svc, "stir_shaken", &sbc_config.stir_shaken).await;
+        sbc_config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &sbc_config.b2bua).await;
+        info!("Operational config loading complete (DB primary, TOML seed)");
+        if let Err(e) = sbc_config.validate() {
+            warn!(%e, "SBC configuration validation warning (after the database's sections)");
+        }
+    }
+
+    // 4c. Warn about unsupported media feature flags
     if sbc_config.nat.enable_srtp {
         info!("SRTP support enabled (SDES-SRTP, RFC 4568)");
     }
@@ -365,178 +435,6 @@ async fn run() -> Result<()> {
         };
         Arc::new(hooks)
     };
-    // 12d. Initialize optional storage for CDR persistence
-    let (dyn_storage, config_store, replica_health): (
-        Option<Arc<fcp_core::DynStorage>>,
-        Option<Arc<dyn fcp_core::config_store::ConfigStore>>,
-        fcp_storage_postgres::ReplicaHealth,
-    ) = if sbc_config.storage.enabled {
-        let pg_config = fcp_storage_postgres::PostgresConfig {
-            connection_string: sbc_config.storage.database_url.clone(),
-            read_replica_url: sbc_config.storage.read_replica_url.clone(),
-            max_replica_lag: Duration::from_secs(sbc_config.storage.max_replica_lag_secs),
-            max_connections: 10,
-            connection_timeout: std::time::Duration::from_secs(30),
-            encryption: None,
-        };
-        let pg_storage = fcp_storage_postgres::PostgresStorage::new(pg_config)
-            .await
-            .context("Failed to initialize PostgreSQL storage for CDR")?;
-        let pg_storage = Arc::new(pg_storage);
-        // Dial plans, so an extension served at a site goes down its
-        // link (docs/LOCATION_DIAL_PLANS.md L4).
-        let storage = Arc::new(
-            fcp_core::DynStorage::from_all_in_one(pg_storage.clone()).with_dial_plan_store(
-                pg_storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>,
-            ),
-        );
-        info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
-        (
-            Some(storage),
-            Some(pg_storage.clone() as Arc<dyn fcp_core::config_store::ConfigStore>),
-            fcp_storage_postgres::ReplicaHealth::of(pg_storage),
-        )
-    } else {
-        (None, None, fcp_storage_postgres::ReplicaHealth::none())
-    };
-
-    // 12d2. Seed operational config sections into database (DB primary, TOML seed)
-    if let Some(ref config_store) = config_store {
-        let cs = config_store.as_ref();
-        let svc = "sbc";
-        let tid = "_system";
-
-        let sections: Vec<(&str, serde_json::Value)> = vec![
-            (
-                "admission",
-                serde_json::to_value(&sbc_config.admission).unwrap_or_default(),
-            ),
-            (
-                "rate_limit",
-                serde_json::to_value(&sbc_config.rate_limit).unwrap_or_default(),
-            ),
-            (
-                "security",
-                serde_json::to_value(&sbc_config.security).unwrap_or_default(),
-            ),
-            (
-                "nat",
-                serde_json::to_value(&sbc_config.nat).unwrap_or_default(),
-            ),
-            (
-                "siprec",
-                serde_json::to_value(&sbc_config.siprec).unwrap_or_default(),
-            ),
-            (
-                "metrics",
-                serde_json::to_value(&sbc_config.metrics).unwrap_or_default(),
-            ),
-            (
-                "lcr",
-                serde_json::to_value(&sbc_config.lcr).unwrap_or_default(),
-            ),
-            (
-                "header_manipulation",
-                serde_json::to_value(&sbc_config.header_manipulation).unwrap_or_default(),
-            ),
-            (
-                "stir_shaken",
-                serde_json::to_value(&sbc_config.stir_shaken).unwrap_or_default(),
-            ),
-            (
-                "b2bua",
-                serde_json::to_value(&sbc_config.b2bua).unwrap_or_default(),
-            ),
-            (
-                "cluster",
-                serde_json::to_value(&deploy_config.cluster).unwrap_or_default(),
-            ),
-        ];
-
-        for (section, toml_val) in sections {
-            match fcp_core::reconcile_with_seed(cs, svc, section, tid, &toml_val).await {
-                Ok(Some(entry)) => {
-                    match section {
-                        "admission" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.admission = v;
-                            }
-                        }
-                        "rate_limit" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.rate_limit = v;
-                            }
-                        }
-                        "security" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.security = v;
-                            }
-                        }
-                        "nat" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.nat = v;
-                            }
-                        }
-                        "siprec" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.siprec = v;
-                            }
-                        }
-                        "metrics" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.metrics = v;
-                            }
-                        }
-                        "lcr" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.lcr = v;
-                            }
-                        }
-                        "header_manipulation" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.header_manipulation = v;
-                            }
-                        }
-                        "stir_shaken" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.stir_shaken = v;
-                            }
-                        }
-                        "b2bua" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                sbc_config.b2bua = v;
-                            }
-                        }
-                        _ => {}
-                    }
-                    info!(
-                        service = svc,
-                        section,
-                        version = entry.version,
-                        "loaded config from database"
-                    );
-                }
-                Ok(None) => {
-                    match cs
-                        .set_config(svc, section, tid, toml_val, Some("seed"))
-                        .await
-                    {
-                        Ok(version) => info!(
-                            service = svc,
-                            section, version, "seeded config into database"
-                        ),
-                        Err(e) => {
-                            warn!(service = svc, section, error = %e, "failed to seed config")
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(service = svc, section, error = %e, "failed to check DB config, using TOML");
-                }
-            }
-        }
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
 
     let call_manager = match &dyn_storage {
         Some(storage) => {
@@ -1052,7 +950,7 @@ async fn run() -> Result<()> {
             loop {
                 interval.tick().await;
                 match cs.get_latest_version("sbc", "_system").await {
-                    Ok(v) if v > last_version => {
+                    Ok(v) if v != last_version => {
                         tracing::info!(
                             old_version = last_version,
                             new_version = v,

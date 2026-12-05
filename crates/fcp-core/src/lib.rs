@@ -109,8 +109,8 @@ pub use crate::config::{
     StorageBackend, StorageConfig, TransportConfig,
 };
 pub use crate::config_store::{
-    get_config_with_tenant_fallback, load_or_seed_config, reconcile_with_seed,
-    spawn_config_poll_loop, AuditEntry, ConfigEntry, ConfigStore, ConfigWatcher,
+    get_config_with_tenant_fallback, load_section, reconcile_with_seed, spawn_config_poll_loop,
+    split_section, AuditEntry, ConfigEntry, ConfigStore, ConfigWatcher,
 };
 pub use crate::device::{
     Device, DeviceLine, DeviceType, LineKey, LineKeyKind, LineKind, RegistrationState,
