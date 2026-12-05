@@ -19,34 +19,50 @@ use super::sigv4::{self, Credentials, EMPTY_SHA256};
 use super::{ArchiveError, ArchiveTarget, ObjectInfo};
 
 /// How to reach the bucket.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct S3Config {
+    /// The bucket.
+    #[setting(platform, live)]
     pub bucket: String,
+    /// The bucket's region, signed into each request.
+    #[setting(platform, live)]
     #[serde(default = "default_region")]
     pub region: String,
     /// The service's base URL; AWS's regional endpoint when unset.
+    #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub endpoint: Option<String>,
     /// Address the bucket in the path (`endpoint/bucket/key`) rather than
     /// the host name (`bucket.endpoint/key`). Most self-hosted stores want
     /// this.
+    #[setting(platform, live)]
     #[serde(default)]
     pub path_style: bool,
     /// Credentials; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
     /// `AWS_SESSION_TOKEN` when unset.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub access_key_id: Option<String>,
+    /// The secret of `access_key_id`.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub secret_access_key: Option<String>,
+    /// A session token for temporary credentials.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub session_token: Option<String>,
     /// `x-amz-storage-class` for the objects (`STANDARD_IA`, `GLACIER_IR`).
+    #[setting(platform, live)]
     #[serde(default)]
     pub storage_class: Option<String>,
     /// Objects larger than this go in parts, of `part_size` bytes each
     /// (S3's minimum part is 5 MiB).
+    #[setting(platform, live)]
     #[serde(default = "default_multipart_threshold")]
     pub multipart_threshold: u64,
+    /// The size of each part of a multipart upload, in bytes.
+    #[setting(platform, live)]
     #[serde(default = "default_part_size")]
     pub part_size: u64,
 }

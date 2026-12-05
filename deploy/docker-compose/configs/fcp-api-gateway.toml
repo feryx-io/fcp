@@ -1,7 +1,6 @@
 # fcp-api-gateway in the compose stack: the public face of fcp-admin.
 
 [service]
-service_type = "gateway"
 node_id = "gateway-docker-01"
 
 [gateway]
@@ -26,8 +25,6 @@ connection_timeout = 5
 
 [redis]
 url = "redis://redis:6379"
-pool_size = 20
-connection_timeout = 5
 
 [rate_limit]
 enabled = true

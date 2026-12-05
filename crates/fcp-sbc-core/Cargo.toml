@@ -7,6 +7,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 # FCP dependencies
 fcp-core = { path = "../fcp-core" }
 fcp-b2bua-core = { path = "../fcp-b2bua-core" }

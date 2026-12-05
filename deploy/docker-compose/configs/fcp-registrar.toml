@@ -3,7 +3,6 @@
 # FCP_REGISTRAR_* environment overrides.
 
 [service]
-service_type = "registrar"
 node_id = "registrar-docker-01"
 
 [sip]
@@ -24,9 +23,6 @@ tls_key_path = "/var/lib/fcp/certs/fcp-registrar.key"
 [registrar]
 auth_enabled = true
 realm = "fcp.local"
-default_expires = 3600
-min_expires = 60
-max_expires = 86400
 
 [storage]
 # Overridden by FCP_REGISTRAR_DATABASE_URL.

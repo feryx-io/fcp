@@ -502,6 +502,28 @@ decided about the rest:
 - The CI test that no field is unmarked, and the generated `docs/SETTINGS.md`.
 - Keys never read accepted with a warning.
 
+C1 is five PRs, a group of binaries each, the library types they embed
+marked with them. `PENDING` in `crates/fcp-settings/tests/catalog.rs` lists
+the binaries still to move, and C1 ends with it empty:
+- **C1a** (v0.25.746): the crate and its `#[section]` attribute
+  (`fcp-settings-macros`, which refuses to compile a field without a
+  description or a mark), the catalog read from each struct's JSON Schema,
+  `docs/SETTINGS.md`, `fcp_settings::parse_file` warning of a key never read;
+  the registrar, API gateway, jobs (with its CDR processor and archive
+  sections), backup and link, and the admission section and S3 bucket
+  they embed. A `content = "..."` mark takes records kept in a file (push
+  apps) out of the settings (§2.9). Eleven keys were found never read.
+- **C1b**: fcp-sbc-core's sections and the SBC.
+- **C1c**: the call manager, and the PBX, queue, presence, CDR, edge and
+  speech sections it embeds.
+- **C1d**: the conference, IVR, voicemail and media servers, the WebRTC
+  gateway and the TTS server.
+- **C1e**: the admin and the events server.
+
+Until a binary reads the store (C5–C8) it reads its file at startup, so a
+change to any of its settings takes a restart; each setting's mark is what
+it will do once it has moved, and `docs/SETTINGS.md` says so per service.
+
 **C2 — The store and the API.**
 - `settings` and `settings_history`, sealing, the layers, validation through
   `fcp-settings`, history and revert.

@@ -12,6 +12,7 @@ name = "fcp-jobs"
 path = "src/main.rs"
 
 [dependencies]
+fcp-settings = { path = "../fcp-settings" }
 # FCP crates
 fcp-core = { path = "../fcp-core" }
 # Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
