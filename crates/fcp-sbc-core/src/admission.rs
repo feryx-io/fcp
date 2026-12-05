@@ -1864,29 +1864,37 @@ pub const DEFAULT_REGISTER_CPS_PER_SOURCE: u32 = 50;
 /// writes `[admission]` for one limit does not silently acquire the
 /// others — which is what would happen if the SBC's own `AdmissionConfig`
 /// defaults were deserialized here.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AdmissionSection {
     /// Calls this node may start in one second.
+    #[setting(node, live)]
     pub max_cps: Option<u32>,
     /// Calls this node may carry at once.
+    #[setting(node, live)]
     pub max_concurrent_calls: Option<u32>,
     /// Registrations this node may hold.
+    #[setting(node, live)]
     pub max_concurrent_registrations: Option<u32>,
     /// REGISTERs a second from one source address. A challenged
     /// registration is two REGISTERs, so a limit of `n` admits `n / 2`
     /// registrations a second from one address. Unset is
-    /// [`DEFAULT_REGISTER_CPS_PER_SOURCE`], the one limit on by default
+    /// 50 ([`DEFAULT_REGISTER_CPS_PER_SOURCE`]), the one limit on by default
     /// (#314); `0` is none. Peers that carry many devices (an SBC in
     /// front, a site's link, another node) are exempt.
+    #[setting(service, live)]
     pub max_register_cps_per_source: Option<u32>,
     /// REGISTERs a second for one AOR, across addresses.
+    #[setting(service, live)]
     pub max_register_cps_per_aor: Option<u32>,
     /// The longest registration a draining node grants, so a device comes
     /// back soon and is placed on a node that is serving. Zero keeps what
     /// the device asked for; unset is 60 seconds.
+    #[setting(service, live)]
     pub drain_register_expiry_secs: Option<u32>,
     /// Seconds to put in `Retry-After` when refusing.
+    #[setting(service, live)]
     pub retry_after_secs: Option<u64>,
 }
 

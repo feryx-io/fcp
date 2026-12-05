@@ -470,6 +470,15 @@ Changes that need something of a configuration the operator keeps:
   manipulation, STIR/SHAKEN, NAT, SIPREC and LCR, so a stored change
   reaches them at the next start; the conference server applies a stored
   `[conference]` or `[ai]` change without a restart.
+- **v0.25.746: a key that is never read is warned of** (Q11 of
+  `docs/CONFIGURATION_IN_DATABASE.md`). The registrar, API gateway, jobs,
+  backup and link print `WARN <service>: \`<key>\` is never read (…)` at
+  start for each such key their file sets: the registrar's
+  `default_expires`, `min_expires` and `max_expires`, every `service_type`,
+  the gateway's and jobs' `[redis] pool_size` and `connection_timeout`, and
+  the gateway's `[cors] allow_credentials`. They still start. A later
+  release refuses them, so take them out of the files now. Every setting,
+  and whether it is read, is in `docs/SETTINGS.md`.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

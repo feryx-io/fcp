@@ -55,6 +55,22 @@ macro_rules! define_id {
             }
         }
 
+        // An id in a setting's schema (docs/CONFIGURATION_IN_DATABASE.md
+        // §2.1): a string, read with or without its prefix.
+        impl schemars::JsonSchema for $name {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({ "type": "string", "format": "uuid" })
+            }
+        }
+
         // An id in the OpenAPI contract (docs/DEVELOPER_SURFACE.md §3,
         // phase 3): a string, read with or without its prefix.
         #[cfg(feature = "openapi")]

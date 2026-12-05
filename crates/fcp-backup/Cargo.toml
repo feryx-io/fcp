@@ -12,6 +12,7 @@ name = "fcp-backup"
 path = "src/main.rs"
 
 [dependencies]
+fcp-settings = { path = "../fcp-settings" }
 fcp-core = { path = "../fcp-core" }
 fcp-events = { path = "../fcp-events" }
 fcp-cluster = { path = "../fcp-cluster" }

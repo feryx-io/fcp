@@ -1,11 +1,8 @@
 [service]
-service_type = "jobs"
 node_id = "jobs-local"
 
 [redis]
 url = "redis://localhost:6379"
-pool_size = 10
-connection_timeout = 5
 queue_prefix = "fcp:jobs"
 
 [workers]

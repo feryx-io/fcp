@@ -5,6 +5,8 @@ edition = "2021"
 description = "The CDR pipeline: the record a node builds at hangup, the local spool it goes to, and the processor that stores it"
 
 [dependencies]
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 fcp-core = { path = "../fcp-core" }
 fcp-billing = { path = "../fcp-billing" }
 fcp-events = { path = "../fcp-events" }

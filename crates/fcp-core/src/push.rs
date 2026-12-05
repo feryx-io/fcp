@@ -53,7 +53,9 @@ impl std::fmt::Debug for PushAddress {
 }
 
 /// What a call's push says about the caller (`docs/PUSH.md` §2.3).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PushPayload {
     /// The caller's name and number, which the phone's call screen shows
@@ -65,24 +67,38 @@ pub enum PushPayload {
 }
 
 /// `[push]`: the publisher's keys and how long a push binding lives.
-#[derive(Clone, Default, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PushConfig {
     /// The longest a push binding is kept (seconds): its app re-registers
     /// when it runs, and is woken when a call needs it. Seven days unless
     /// set.
+    #[setting(platform, live)]
     #[serde(default)]
     pub max_expires: Option<u32>,
+    /// What a call's push says about the caller: `full` (name and number)
+    /// or `minimal` (only the call).
+    #[setting(platform, live)]
     #[serde(default)]
     pub payload: PushPayload,
     /// Apple's push service, one entry per team.
+    #[setting(
+        content = "push apps, a table of their own with keys sealed (§2.9, C9)",
+        secret
+    )]
     #[serde(default)]
     pub apns: Vec<ApnsConfig>,
     /// Google's, one entry per project.
+    #[setting(
+        content = "push apps, a table of their own with keys sealed (§2.9, C9)",
+        secret
+    )]
     #[serde(default)]
     pub fcm: Vec<FcmConfig>,
     /// A site's: no keys here, each push sent up the site's link for the
     /// cloud to send. The apps above are listed without their keys.
+    #[setting(content = "push apps, a table of their own (§2.9, C9)", secret)]
     #[serde(default)]
     pub relay: Option<PushRelayConfig>,
 }
