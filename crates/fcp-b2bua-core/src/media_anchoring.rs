@@ -15,7 +15,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Policy for media path anchoring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 pub enum MediaAnchoringMode {
     /// Never anchor media — always allow direct media between endpoints.
     Never,
@@ -33,25 +35,34 @@ pub enum MediaAnchoringMode {
 /// The `anchor_for_*` flags are only consulted when `mode` is `Conditional`.
 /// When `Always`, media is always anchored regardless of flags.
 /// When `Never`, media is never anchored regardless of flags.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct MediaAnchoringConfig {
-    /// Overall anchoring mode.
+    /// `Always` relays every call's media through this node (the SBC's
+    /// default); `Never` never does, so its calls cannot be recorded here;
+    /// `Conditional` (the plain default) decides per call.
+    #[setting(service, live)]
     pub mode: MediaAnchoringMode,
 
-    /// Anchor media when NAT traversal is detected.
+    /// Anchor when NAT is detected, in `Conditional` mode.
+    #[setting(unused = "the per-call decision does not read these flags")]
     pub anchor_for_nat: bool,
 
-    /// Anchor media when call recording is active.
+    /// Anchor when the call is recorded, in `Conditional` mode.
+    #[setting(unused = "the per-call decision does not read these flags")]
     pub anchor_for_recording: bool,
 
-    /// Anchor media when DTMF interception is required (e.g., IVR).
+    /// Anchor when DTMF must be heard, in `Conditional` mode.
+    #[setting(unused = "the per-call decision does not read these flags")]
     pub anchor_for_dtmf: bool,
 
-    /// Anchor media when transcoding between incompatible codecs is needed.
+    /// Anchor when the legs share no codec, in `Conditional` mode.
+    #[setting(unused = "the per-call decision does not read these flags")]
     pub anchor_for_transcoding: bool,
 
-    /// Rewrite SDP connection (c=) line to point to the media proxy.
+    /// Rewrite SDP's c= line to the relay.
+    #[setting(unused = "an anchored call's SDP is always rewritten")]
     pub rewrite_sdp_connection: bool,
 }
 

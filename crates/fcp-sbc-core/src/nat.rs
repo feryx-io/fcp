@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// STUN server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StunServerConfig {
     /// STUN server hostname or IP.
@@ -26,7 +26,7 @@ impl Default for StunServerConfig {
 }
 
 /// TURN server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TurnServerConfig {
     /// TURN server hostname or IP.
@@ -58,60 +58,77 @@ impl Default for TurnServerConfig {
 }
 
 /// NAT traversal configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct NatConfig {
-    /// Whether NAT traversal is enabled.
+    /// Relay media through this SBC (with `rewrite_sdp`) and write
+    /// `external_ip` into SDP. On by default.
+    #[setting(service, restart = "the media relay is built at startup")]
     pub enabled: bool,
 
-    /// External (public) IP address for SDP rewriting.
+    /// The public address written into SDP when `enabled`. Unset or empty, the
+    /// address the node finds for itself.
+    #[setting(node, live)]
     pub external_ip: Option<String>,
 
-    /// Start of the RTP port range.
+    /// First UDP port of the media relay's range. Default: 10000.
+    #[setting(node, restart = "the RTP port range is allocated at startup")]
     pub rtp_port_start: u16,
 
-    /// End of the RTP port range (inclusive).
+    /// Last UDP port of the media relay's range, inclusive. Default: 20000.
+    #[setting(node, restart = "the RTP port range is allocated at startup")]
     pub rtp_port_end: u16,
 
-    /// Rewrite SDP c= and m= lines with the external IP.
+    /// Rewrite SDP to send media through this SBC; needs `enabled`. Off, media
+    /// flows between the endpoints. On by default.
+    #[setting(service, restart = "the media relay is built at startup")]
     pub rewrite_sdp: bool,
 
-    /// STUN servers for reflexive address discovery.
+    /// STUN servers for finding the public address.
+    #[setting(unused = "passed to the media layer, which never uses them")]
     pub stun_servers: Vec<StunServerConfig>,
 
-    /// TURN servers for relayed media.
+    /// TURN servers for relayed media, with their credentials.
+    #[setting(
+        unused = "passed to the media layer, which never uses them; the credentials are not passed at all"
+    )]
     pub turn_servers: Vec<TurnServerConfig>,
 
-    /// Force rport parameter in Via headers (RFC 3581).
+    /// Add `rport` to Via (RFC 3581).
+    #[setting(unused = "nothing in the code reads it")]
     pub force_rport: bool,
 
-    /// Enable SRTP media encryption. Not yet implemented — enabling this will
-    /// log a warning at startup.
+    /// Encrypt relayed media with SRTP.
+    #[setting(unused = "only logged: SRTP is used when an offer carries `a=crypto`")]
     #[serde(default)]
     pub enable_srtp: bool,
 
-    /// Enable codec transcoding (requires media anchoring).
-    /// When enabled, the forge-media pipeline handles codec conversion between
-    /// call legs with incompatible codec sets.
+    /// Convert between codecs when the two legs share none, in the relay. Off
+    /// by default.
+    #[setting(service, live)]
     #[serde(default)]
     pub enable_transcoding: bool,
 
-    /// Enable DTMF detection/relay (RFC 2833 + inband).
-    /// The SBC media stack does not currently process DTMF — enabling this
-    /// will log a warning at startup.
+    /// Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by
+    /// default.
+    #[setting(service, live)]
     #[serde(default)]
     pub enable_dtmf: bool,
 
-    /// Enable XDP kernel-level RTP forwarding (Linux only, requires CAP_NET_ADMIN).
+    /// Forward RTP in the kernel with XDP.
+    #[setting(unused = "the media layer the SBC builds does not use XDP")]
     #[serde(default)]
     pub xdp_enabled: bool,
 
-    /// Network interface for XDP attachment (e.g., "eth0").
+    /// The interface XDP attaches to.
+    #[setting(unused = "the media layer the SBC builds does not use XDP")]
     #[serde(default = "default_xdp_interface")]
     pub xdp_interface: String,
 
-    /// XDP mode: "native" (driver-level, fastest) or "generic" (software fallback).
+    /// XDP's mode: `native` or `generic`.
+    #[setting(unused = "the media layer the SBC builds does not use XDP")]
     #[serde(default = "default_xdp_mode")]
     pub xdp_mode: String,
 }

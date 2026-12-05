@@ -25,21 +25,26 @@ use crate::transfer::TransferConfig;
 /// When enabled, the B2BUA forces session timers on all confirmed dialogs
 /// even if neither endpoint negotiated them. The SBC acts as refresher and
 /// periodically re-INVITEs/UPDATEs both legs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SessionTimerConfig {
-    /// Enable session timer enforcement. When true, all confirmed dialogs
-    /// get a session timer even if neither endpoint negotiated one.
+    /// Answer calls with RFC 4028 session timers (`Session-Expires`, `Min-SE`)
+    /// even when neither side asked for them, so a call whose far end vanished
+    /// is ended. Off in the plain defaults; on in the SBC's.
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
-    /// Session interval in seconds. Both legs are refreshed at interval/2.
-    /// Range: 90–86400. Default: 1800 (30 minutes).
+    /// The session interval in seconds the node answers with when the caller
+    /// asks for none or a longer one (90 to 86,400). Default: 1800.
+    #[setting(service, live)]
     #[serde(default = "default_session_expires_secs")]
     pub session_expires_secs: u32,
 
-    /// Minimum acceptable Session-Expires from remote endpoints (Min-SE).
-    /// INVITEs with Session-Expires below this value are rejected with 422.
-    /// Range: 90–7200. Default: 90.
+    /// The shortest session interval accepted, in seconds (90 to 7200): a
+    /// request asking for less is answered 422 with this as `Min-SE`. Default:
+    /// 90.
+    #[setting(service, live)]
     #[serde(default = "default_min_se_secs")]
     pub min_se_secs: u32,
 }
@@ -104,88 +109,99 @@ fn default_true() -> bool {
 /// Aggregates all sub-configurations that control B2BUA behavior. Each
 /// service type (SBC, PBX, Session Manager) customizes these via the
 /// named constructors on each sub-config.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct B2buaConfig {
-    /// Topology hiding settings.
+    /// What the B2BUA hides of the network behind it in the responses it
+    /// relays.
+    #[setting(section)]
     #[serde(default)]
     pub topology_hiding: TopologyHidingConfig,
 
-    /// Media anchoring policy.
+    /// Whether media is relayed through this node.
+    #[setting(section)]
     #[serde(default)]
     pub media_anchoring: MediaAnchoringConfig,
 
-    /// Call forking policy.
+    /// How a call to several destinations rings them.
+    #[setting(section)]
     #[serde(default)]
     pub forking: ForkingConfig,
 
-    /// Call transfer policy.
+    /// Which transfers (REFER) are allowed, how often, and whether the node
+    /// carries them out itself.
+    #[setting(section)]
     #[serde(default)]
     pub transfer: TransferConfig,
 
-    /// Max-Forwards value for outbound requests (RFC 3261 §8.1.1.6).
+    /// Max-Forwards for outbound requests (RFC 3261 §8.1.1.6).
+    #[setting(unused = "requests always carry Max-Forwards: 70")]
     #[serde(default = "default_max_forwards")]
     pub max_forwards: u8,
 
-    /// Whether to relay provisional responses (1xx) to the caller.
+    /// Whether to relay provisional (1xx) responses to the caller.
+    #[setting(unused = "provisional responses are always relayed")]
     #[serde(default = "default_true")]
     pub relay_provisional_responses: bool,
 
-    /// Whether to insert Record-Route headers for mid-dialog routing.
+    /// Whether to insert Record-Route headers.
+    #[setting(unused = "Record-Route is added to a response whenever it lacks one")]
     #[serde(default = "default_true")]
     pub insert_record_route: bool,
 
-    /// RFC 4028 session timer enforcement.
+    /// RFC 4028 session timers.
+    #[setting(section)]
     #[serde(default)]
     pub session_timer: SessionTimerConfig,
 
-    /// Maximum number of digits treated as a short extension rather than a
-    /// phone number.  Dialed strings with this many digits or fewer are
-    /// routed as extensions; longer all-digit strings are normalized to
-    /// E.164.  Default is 6 (i.e. up to 6-digit extensions; 7+ digits
-    /// trigger phone-number normalization).
+    /// The longest dialed string, in digits, taken as an extension; a longer
+    /// all-digit string is normalized to E.164 as a phone number. Default: 6.
+    #[setting(service, live)]
     #[serde(default = "default_max_extension_digits")]
     pub max_extension_digits: u8,
 
-    /// SIP URI of the voicemail server for CFNA routing.
-    ///
-    /// When a call forwards to "voicemail", the B2BUA constructs a SIP
-    /// INVITE to `sip:{callee}@{host}` where `{host}` comes from this URI.
-    /// Example: `"sip:vm@192.168.1.50:5060"` or `"sip:vm@voicemail.local"`.
+    /// SIP URI of the voicemail server a call forwarded to voicemail is sent
+    /// to, e.g. `sip:vm@voicemail.local`; only its host is used, with the
+    /// mailbox as the user part. Unset, a call forwarded to voicemail cannot be
+    /// placed.
+    #[setting(platform, live, format = "uri")]
     #[serde(default)]
     pub voicemail_server_uri: Option<String>,
 
-    /// SIP URI of the conference server for routing calls to conference rooms.
-    ///
-    /// When a dialed number matches a conference meeting room_number in the
-    /// database, the B2BUA forwards the INVITE to this server.
-    /// Example: `"sip:conference@192.168.1.225:5074"`.
+    /// SIP URI of the conference server a call to a meeting's room number is
+    /// sent to, e.g. `sip:conference@conference.local:5074`. Unset, a room is
+    /// reached only through cluster placement.
+    #[setting(platform, live, format = "uri")]
     #[serde(default)]
     pub conference_server_uri: Option<String>,
 
-    /// Participants a conference node hosts for one room before new joiners
-    /// are placed on another conference node (cascaded mixing). `0` keeps
-    /// every room on a single node. Only used with cluster membership.
+    /// Participants one conference node hosts for a room before new joiners are
+    /// placed on another node (cascaded mixing); read by the call manager with
+    /// cluster membership. `0`, the default, keeps every room on one node.
+    #[setting(service, live)]
     #[serde(default)]
     pub conference_node_capacity: usize,
 
-    /// Percent of `conference_node_capacity` a webinar's stage node takes
-    /// of its attendees before the rest go to edge nodes
-    /// (`docs/WEBINARS.md` §2.7). Default: 50.
+    /// Percent of `conference_node_capacity` a webinar's stage node takes of
+    /// its attendees before the rest go to edge nodes (`docs/WEBINARS.md`
+    /// §2.7). Default: 50.
+    #[setting(service, live)]
     #[serde(default = "default_webinar_stage_share")]
     pub conference_webinar_stage_share: u8,
 
-    /// When a conference node drains, execute the REFER it sends on a
-    /// conference call's B-leg — a fresh B-leg to the node it names, the
-    /// caller re-INVITEd, the old leg dropped — instead of relaying it to
-    /// the caller. `false` refuses the REFER (603); the caller is then hung
-    /// up when the node finishes draining. Default: true.
+    /// When a conference node drains, carry out the REFER it sends on a
+    /// conference call: a new leg to the node it names, the caller re-INVITEd,
+    /// the old leg dropped. Off, the REFER is refused 603 and the caller is
+    /// hung up when the node finishes draining. On by default.
+    #[setting(service, live)]
     #[serde(default = "default_true")]
     pub conference_migration: bool,
 
     /// The cloud's edge (its SBC) as a SIP URI, at a call manager of the
     /// cloud's (`docs/LOCATION_DIAL_PLANS.md` L4): a number or extension a
-    /// hybrid site serves is sent there, which holds the sites' links.
-    /// Unset, such a call is rung here, where nothing answers it.
+    /// hybrid site serves is sent there. Unset, such a call is rung here, where
+    /// nothing answers it.
+    #[setting(platform, live, format = "uri")]
     #[serde(default)]
     pub cloud_edge_uri: Option<String>,
 }

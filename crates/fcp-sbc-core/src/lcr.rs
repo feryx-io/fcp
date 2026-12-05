@@ -9,30 +9,44 @@ use std::collections::HashSet;
 // ── Configuration ────────────────────────────────────────────────────────────
 
 /// LCR configuration controlling cost-based route selection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LcrConfig {
-    /// Enable LCR routing. When false, TrunkRouter uses legacy priority/weight selection.
+    /// Route outbound calls by cost: the routes below, longest prefix first,
+    /// cheapest trunk first. Off, trunks are chosen by their priority and
+    /// weight.
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
-    /// Route entries mapping destination prefixes to trunks with costs.
+    /// Destination prefixes, each with a trunk and its cost per minute.
+    #[setting(content = "`lcr_routes`, with platform rows (§2.9, C9)")]
     #[serde(default)]
     pub routes: Vec<LcrRouteEntry>,
 
-    /// Selection strategy when multiple trunks match at equal cost.
+    /// How trunks of equal cost are chosen between: `LeastCost` (the default,
+    /// ties broken by priority then weight), `RoundRobin`, `WeightedRandom` or
+    /// `LeastConnections`.
+    #[setting(service, live)]
     #[serde(default)]
     pub load_balance_strategy: LoadBalanceStrategy,
 
-    /// Minimum ASR (0.0–1.0) for a trunk to be eligible. 0.0 = no minimum.
+    /// The lowest answer rate (0.0 to 1.0) a trunk may have and still be
+    /// chosen. 0.0, the default, is no minimum.
+    #[setting(service, live)]
     #[serde(default)]
     pub min_asr: f64,
 
-    /// Maximum number of failover attempts per call (0 = no failover, just use first).
+    /// Further trunks tried when one fails a call. `0` uses only the first.
+    /// Default: 2.
+    #[setting(service, live)]
     #[serde(default = "default_max_failover_attempts")]
     pub max_failover_attempts: u32,
 
-    /// Quality metrics sliding window in seconds.
+    /// Seconds of history each trunk's answer rate is measured over. Default:
+    /// 3600.
+    #[setting(service, live)]
     #[serde(default = "default_quality_window_secs")]
     pub quality_window_secs: u64,
 }
@@ -163,7 +177,9 @@ impl LcrRouteEntry {
 }
 
 /// Load balancing strategy for selecting among equal-cost trunks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum LoadBalanceStrategy {
     /// Select cheapest trunk (break ties by priority, then weight).
     #[default]

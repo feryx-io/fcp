@@ -6,19 +6,26 @@
 use serde::{Deserialize, Serialize};
 
 /// A single rate limit entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RateLimitEntry {
-    /// Whether this rate limit is active.
+    /// Whether this limit is applied.
+    #[setting(service, live)]
     pub enabled: bool,
 
-    /// Maximum requests allowed in the window.
+    /// Requests one source address may send in `window_secs`; over it, it is
+    /// answered 429.
+    #[setting(service, live)]
     pub max_requests: u32,
 
-    /// Window duration in seconds.
+    /// The window `max_requests` is counted over, in seconds (1 to 86,400).
+    #[setting(service, live)]
     pub window_secs: u64,
 
-    /// Optional burst capacity (requests allowed above steady-state before throttling).
+    /// Requests allowed above the steady rate before throttling starts (at most
+    /// 10,000). Unset, no burst.
+    #[setting(service, live)]
     pub burst_capacity: Option<u32>,
 }
 
@@ -59,19 +66,28 @@ impl RateLimitEntry {
 }
 
 /// Per-method rate limits applied per source IP.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MethodRateLimits {
-    /// INVITE rate limit.
+    /// INVITEs from one source address.
+    #[setting(section)]
     pub invite: RateLimitEntry,
 
-    /// REGISTER rate limit.
+    /// REGISTERs from one source address.
+    #[setting(section)]
     pub register: RateLimitEntry,
 
-    /// OPTIONS rate limit.
+    /// Every SIP message from one source address, whatever its method, despite
+    /// the name: it is the SBC's general per-address gate, checked before the
+    /// INVITE and REGISTER limits.
+    #[setting(section)]
     pub options: RateLimitEntry,
 
-    /// Authentication attempt rate limit (failed 401/407 retries).
+    /// Failed authentication retries from one source address.
+    #[setting(
+        unused = "failed authentication is limited by `security.max_auth_failures_per_source`"
+    )]
     pub auth_attempts: RateLimitEntry,
 }
 
@@ -119,20 +135,29 @@ impl MethodRateLimits {
 }
 
 /// Aggregate rate limiting policy configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct RateLimitPolicyConfig {
-    /// Whether rate limiting is enabled globally.
+    /// Apply the per-address limits under `per_ip`. Off, nothing is rate
+    /// limited here (`security.max_messages_per_source` still applies).
+    #[setting(service, live)]
     pub enabled: bool,
 
-    /// Per-source-IP method rate limits.
+    /// Limits per source address, by kind of request.
+    #[setting(section)]
     pub per_ip: MethodRateLimits,
 
-    /// Global (aggregate) rate limit across all sources.
+    /// An aggregate limit across all sources.
+    #[setting(
+        unused = "no aggregate limiter is built; `admission.max_cps` caps calls across sources"
+    )]
     pub global: RateLimitEntry,
 
-    /// Seconds before idle per-IP entries are cleaned up.
+    /// Seconds after which an address that has sent nothing is forgotten by the
+    /// limiters.
+    #[setting(service, live)]
     pub idle_cleanup_secs: u64,
 }
 

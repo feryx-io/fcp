@@ -20,6 +20,7 @@ pub mod backup;
 pub mod jobs;
 pub mod link;
 pub mod registrar;
+pub mod sbc;
 
 pub use catalog::{Apply, Scope, Service, Setting};
 pub use fcp_settings_macros::section;
@@ -33,6 +34,7 @@ pub fn services() -> Vec<Service> {
         Service::of::<jobs::JobsConfig>("jobs", "fcp-jobs", false),
         Service::of::<backup::BackupConfig>("backup", "fcp-backup", false),
         Service::of::<link::LinkFileConfig>("link", "fcp-link", false),
+        Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", false),
     ]
 }
 
