@@ -7,7 +7,13 @@ environment.
 
 This document is what there is (§1), the model (§2), the API and the page
 (§3, §4), sites (§5), what is left out (§6), the phases (§7) and the questions
-(§8). Nothing is built until the questions are answered.
+(§8).
+
+**Agreed 2026-12-04: every recommendation**, with one emphasis added. A
+setting takes effect as soon as it is saved wherever that can be done, so
+restarts are as few as they can be. The ones that need a restart say so in
+the documentation, and the administrators are alerted when one is waiting
+(§2.6). C0 first.
 
 ## 1. What there is
 
@@ -276,10 +282,39 @@ become pins and keep their names.
      what it could not reach.
    - The admin is not on the call path: a running node never needs it.
 
-### 2.6 Restart, by the page
+### 2.6 Restarts: as few as possible, and never silent
 
-A change to a restart key leaves those nodes "restart pending", listed by
-the page. **Drain and restart** (Q7) asks a node to drain, using the drain
+**Live by default.** Every setting is `live` unless the component that reads
+it cannot be rebuilt in place. Nothing is marked `restart` for convenience:
+- Limits, timers, policies, rules, feature switches, provider endpoints and
+  credentials are applied at once. The component reads the current value per
+  call, or rebuilds what holds it: a rate limiter, a rule engine, a client, a
+  cache.
+- `restart` is kept for what a running process cannot change under itself: a
+  socket it has bound, a listener's TLS identity, a pool's size, a device or
+  a thread count it started with. The catalog's description of each says why
+  (§2.1).
+- C5–C8 convert each binary's startup-only reads into live ones as it moves,
+  and each phase lists what stays restart-only.
+
+**Documented.** `docs/SETTINGS.md`, generated from the catalog, marks every
+restart-only setting and gives its reason. The page shows the same mark
+beside the field, and the save dialog lists which nodes will need a restart
+before the change is confirmed.
+
+**Alerted.** When a saved change leaves a node with a restart pending:
+- the page shows a banner on every System page, listing the nodes and the
+  settings waiting;
+- the admin raises `system.restart_pending` once per change and node. It is
+  an event, so notifications and webhooks can carry it to the operators, and
+  `system.restart_completed` follows when the node comes back on the new
+  settings;
+- `fcp_settings_restart_pending{service,node}` is on the admin's `/metrics`,
+  for an alert rule;
+- the node's beacon and System › Services show it.
+
+**Restarting.** A change to a restart key leaves those nodes "restart
+pending", listed by the page. **Drain and restart** (Q7) asks a node to drain, using the drain
 every binary already has (`docs/CAPACITY_AND_SURVIVABILITY.md`), and then exit
 0. Its supervisor (compose's `restart: unless-stopped`, systemd, Kubernetes)
 starts it again on the new settings. Several nodes are done one at a time,
@@ -587,4 +622,5 @@ allows for TOML today.
 where the component can be rebuilt safely: limits, timers, rules, features.
 Anything that binds a socket, sizes a pool or picks a device needs a
 restart. *Recommended: yes.* Converting more to live later is a key at a
-time, with no change to the model.
+time, with no change to the model. *Agreed, with live as the default and
+pending restarts documented and alerted (§2.6).*
