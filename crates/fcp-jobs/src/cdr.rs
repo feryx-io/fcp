@@ -12,96 +12,9 @@ use fcp_cdr::{DirectionEnricher, Processor};
 use fcp_core::storage::{CdrStore, PhoneNumberStore};
 use fcp_events::EventPublisher;
 use fcp_storage_redis::cdr_stream::RedisCdrStream;
-use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use crate::config::JobsConfig;
-
-/// The `[cdr]` section.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct CdrConfig {
-    /// Run the processor in this `fcp-jobs`.
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// The system of record the records are stored in.
-    #[serde(default = "default_database_url")]
-    pub database_url: String,
-
-    #[serde(default = "default_max_connections")]
-    pub max_connections: u32,
-
-    /// The nodes' Redis key prefix; the stream is `<prefix>cdrs`.
-    #[serde(default = "default_key_prefix")]
-    pub key_prefix: String,
-
-    /// Records per batch, and how long a read waits for the first.
-    #[serde(default = "default_batch")]
-    pub batch: usize,
-    #[serde(default = "default_batch_wait_ms")]
-    pub batch_wait_ms: u64,
-
-    /// An entry a consumer has held this long without acknowledging is
-    /// taken over: that consumer is gone.
-    #[serde(default = "default_claim_idle_secs")]
-    pub claim_idle_secs: u64,
-
-    /// Acknowledged entries are kept this long for replay before the
-    /// stream is trimmed.
-    #[serde(default = "default_retain_hours")]
-    pub retain_hours: u64,
-
-    /// How long a tenant's rate plan and numbers are cached.
-    #[serde(default = "default_cache_secs")]
-    pub cache_secs: u64,
-
-    /// Region stamped on the events this processor publishes; falls back
-    /// to `FCP_REGION`.
-    #[serde(default)]
-    pub region: Option<String>,
-}
-
-fn default_database_url() -> String {
-    "postgresql://localhost/fcp".to_string()
-}
-fn default_max_connections() -> u32 {
-    10
-}
-fn default_key_prefix() -> String {
-    "fcp:".to_string()
-}
-fn default_batch() -> usize {
-    500
-}
-fn default_batch_wait_ms() -> u64 {
-    200
-}
-fn default_claim_idle_secs() -> u64 {
-    60
-}
-fn default_retain_hours() -> u64 {
-    24
-}
-fn default_cache_secs() -> u64 {
-    60
-}
-
-impl Default for CdrConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            database_url: default_database_url(),
-            max_connections: default_max_connections(),
-            key_prefix: default_key_prefix(),
-            batch: default_batch(),
-            batch_wait_ms: default_batch_wait_ms(),
-            claim_idle_secs: default_claim_idle_secs(),
-            retain_hours: default_retain_hours(),
-            cache_secs: default_cache_secs(),
-            region: None,
-        }
-    }
-}
 
 /// The running role.
 pub struct CdrRole {

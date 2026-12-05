@@ -1,0 +1,13 @@
+[package]
+name = "fcp-settings-macros"
+version.workspace = true
+edition = "2021"
+description = "The #[section] attribute: every setting of a configuration struct marked with its scope, how it is applied and whether it is secret (docs/CONFIGURATION_IN_DATABASE.md §2.1)"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

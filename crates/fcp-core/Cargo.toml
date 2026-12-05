@@ -24,6 +24,8 @@ croner = { workspace = true }
 dashmap = "6"
 md5 = "0.7"
 serde = { workspace = true }
+schemars = { workspace = true }
+fcp-settings-macros = { path = "../fcp-settings-macros" }
 serde_json = "1.0"
 toml = "0.8"
 hmac = "0.12"
