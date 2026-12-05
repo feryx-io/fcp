@@ -7,7 +7,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Recording policy: when to record calls.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum RecordingPolicy {
     /// No recording.
     #[default]
@@ -75,32 +77,43 @@ pub struct RecordingServer {
 }
 
 /// SIPREC recording configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct SiprecConfig {
-    /// Recording policy.
+    /// Which calls are recorded: `None` (the default), `All`, or `Selective` by
+    /// `rules`.
+    #[setting(service, live)]
     pub policy: RecordingPolicy,
 
-    /// List of recording servers.
+    /// The SIPREC recording servers calls are sent to, by priority.
+    #[setting(content = "a `siprec` table (§2.9, C9)")]
     pub servers: Vec<RecordingServer>,
 
     /// Include call metadata in SIPREC sessions.
+    #[setting(unused = "the SIPREC metadata is always sent")]
     pub include_metadata: bool,
 
-    /// Selective recording rules (used when policy is `Selective`).
+    /// Which calls are recorded when `policy` is `Selective`: by caller,
+    /// callee, trunk and direction.
+    #[setting(content = "a `siprec` table (§2.9, C9)")]
     #[serde(default)]
     pub rules: Vec<SelectiveRecordingRule>,
 
-    /// Enable local call recording via forge-media (writes files to disk).
+    /// Also record calls the policy selects to files on this node, through the
+    /// media relay. Off by default.
+    #[setting(service, live)]
     #[serde(default)]
     pub local_capture_enabled: bool,
 
-    /// Directory for local recording files.
+    /// Where local recordings are written. Default: `./recordings`.
+    #[setting(node, live, format = "path")]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 
-    /// Recording format: "wav" or "opus".
+    /// Format of local recordings: `wav` (the default) or `opus`.
+    #[setting(service, live)]
     #[serde(default = "default_recording_format")]
     pub recording_format: String,
 }

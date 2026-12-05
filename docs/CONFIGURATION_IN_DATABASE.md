@@ -513,7 +513,16 @@ the binaries still to move, and C1 ends with it empty:
   sections), backup and link, and the admission section and S3 bucket
   they embed. A `content = "..."` mark takes records kept in a file (push
   apps) out of the settings (§2.9). Eleven keys were found never read.
-- **C1b**: fcp-sbc-core's sections and the SBC.
+- **C1b** (v0.25.747): fcp-sbc-core's sections and the SBC. The SBC's
+  file moved to `fcp_settings::sbc`; the engine's sections stay in
+  fcp-sbc-core, and the B2BUA's (fcp-b2bua-core) and the CDR node's
+  (fcp-cdr) are marked where they live. 151 settings: 91 live, 12 restart,
+  5 bootstrap, 6 content (trunks, LCR routes, header rules, the signaling
+  ACL, SIPREC servers and rules) and 37 never read, among them most of
+  `[core.security]`, the STUN and TURN servers, `enable_srtp`, XDP, and
+  the B2BUA's `max_forwards`, anchoring flags and transfer checks. No
+  shipped file set any of them. STIR/SHAKEN signing now needs only the key
+  and the certificate's URL, since `signing_cert_path` was never read.
 - **C1c**: the call manager, and the PBX, queue, presence, CDR, edge and
   speech sections it embeds.
 - **C1d**: the conference, IVR, voicemail and media servers, the WebRTC

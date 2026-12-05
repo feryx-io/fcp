@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// How the B2BUA distributes outbound INVITE attempts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 pub enum ForkingMode {
     /// Send INVITE to a single destination only.
     #[default]
@@ -26,7 +28,9 @@ pub enum ForkingMode {
 }
 
 /// How early media (183 Session Progress) from forked legs is handled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 pub enum EarlyMediaPolicy {
     /// Only relay early media from the first responding leg.
     #[default]
@@ -37,27 +41,37 @@ pub enum EarlyMediaPolicy {
 }
 
 /// Policy-level configuration for call forking.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ForkingConfig {
-    /// Forking mode.
+    /// Forking mode: `Single`, `Parallel` or `Sequential`.
+    #[setting(unused = "ring groups and hunt groups choose their own forking")]
     pub mode: ForkingMode,
 
-    /// Maximum time to wait for any leg to answer before giving up.
+    /// Seconds to wait for any leg to answer before giving up, unless the call
+    /// sets its own. Default: 30.
+    #[setting(service, live)]
     #[serde(with = "duration_secs")]
+    #[schemars(with = "u64")]
     pub timeout: Duration,
 
-    /// Maximum number of parallel outbound legs (only relevant for `Parallel` mode).
+    /// The most legs one call rings at once. Default: 10.
+    #[setting(service, live)]
     pub max_parallel_legs: usize,
 
-    /// How early media from forked legs is relayed to the caller.
+    /// Early media from forked legs: `FirstOnly` (the default) relays the first
+    /// leg's; `None` relays none.
+    #[setting(service, live)]
     pub early_media_policy: EarlyMediaPolicy,
 
-    /// Suppress duplicate provisional responses (e.g., multiple 180 Ringing).
+    /// Relay one of each provisional response (such as 180 Ringing) from forked
+    /// legs, not one per leg. On by default.
+    #[setting(service, live)]
     pub deduplicate_provisionals: bool,
 
-    /// When one leg answers and others are cancelled, propagate CANCEL to all
-    /// remaining legs.
+    /// CANCEL the other legs when one answers.
+    #[setting(unused = "the other legs are always cancelled")]
     pub propagate_cancel: bool,
 }
 

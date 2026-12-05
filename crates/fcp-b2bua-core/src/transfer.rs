@@ -25,7 +25,9 @@ pub enum TransferType {
 }
 
 /// Policy governing which transfer types are permitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 pub enum TransferPolicy {
     /// Allow all transfer types.
     #[default]
@@ -66,35 +68,46 @@ pub enum TransferResult {
 }
 
 /// Policy-level configuration for call transfers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TransferConfig {
-    /// Which transfer types are permitted.
+    /// Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly`
+    /// or `AttendedOnly`. A REFER refused here is answered 403.
+    #[setting(service, live)]
     pub policy: TransferPolicy,
 
-    /// Maximum number of transfers allowed per dialog.
+    /// REFERs one dialog may send within the node's rate window (one second
+    /// unless set) before it is answered 429. Must be above zero unless
+    /// `policy` is `Deny`. Default: 3 (5 at the SBC).
+    #[setting(service, live)]
     pub rate_limit_per_dialog: u32,
 
-    /// Validate the Refer-To URI before forwarding.
+    /// Check the Refer-To URI before forwarding.
+    #[setting(unused = "nothing in the code reads it")]
     pub validate_refer_to: bool,
 
-    /// Detect and prevent transfer loops (A→B→A).
+    /// Detect transfer loops.
+    #[setting(unused = "nothing in the code reads it")]
     pub loop_detection: bool,
 
-    /// Maximum depth of chained transfers (A→B→C→...).
+    /// The deepest chain of transfers.
+    #[setting(unused = "range-checked, but chained transfers are never counted")]
     pub max_transfer_depth: u8,
 
-    /// Send NOTIFY with transfer progress (sipfrag) back to the transferor.
+    /// Send NOTIFY with the transfer's progress.
+    #[setting(unused = "nothing in the code reads it")]
     pub send_notify_progress: bool,
 
     /// Clean up the original dialog when a transfer fails.
+    #[setting(unused = "nothing in the code reads it")]
     pub cleanup_on_failure: bool,
 
-    /// The B2BUA carries out a phone's REFER itself — dials the target,
-    /// moves the transferred party onto the new leg, parks it for a park
-    /// code — instead of relaying the REFER to the far phone
-    /// (`docs/ENTERPRISE_CALLING.md` §3.2). Off, the REFER is relayed as
-    /// before.
+    /// The node carries out a phone's REFER itself (dials the target, moves the
+    /// transferred party onto the new leg, parks it for a park code) instead of
+    /// relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by
+    /// default.
+    #[setting(service, live)]
     pub execute: bool,
 }
 

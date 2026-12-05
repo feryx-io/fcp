@@ -41,22 +41,31 @@ impl std::fmt::Display for TrunkHealthStatus {
 }
 
 /// SBC metrics collection configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SbcMetricsConfig {
-    /// Whether metrics collection is enabled.
+    /// Whether metrics are collected.
+    #[setting(unused = "metrics are always collected")]
     pub enabled: bool,
 
-    /// Seconds between metrics snapshots.
+    /// Seconds between snapshots of the SBC's counters (calls a second, calls,
+    /// registrations) on its admin API (5 to 3600). Default: 60.
+    #[setting(service, live)]
     pub snapshot_interval_secs: u64,
 
-    /// Collect per-trunk metrics.
+    /// Track each trunk's answer rate, call length and post-dial delay, which
+    /// LCR's `min_asr` and the trunk views use. On by default; LCR turns it on
+    /// whatever this says.
+    #[setting(service, live)]
     pub per_trunk_metrics: bool,
 
-    /// Collect per-source-IP metrics.
+    /// Count calls and rejections per source address.
+    #[setting(unused = "the runtime metrics are built without per-address tracking")]
     pub per_source_ip_metrics: bool,
 
-    /// Maximum number of per-source-IP entries to track.
+    /// The most source addresses counted.
+    #[setting(unused = "the runtime metrics are built without per-address tracking")]
     pub max_source_ip_entries: usize,
 }
 

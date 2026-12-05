@@ -196,7 +196,14 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
             ("secret", Meta::Path(_)) => secret = true,
             ("section", Meta::Path(_)) => section = true,
             ("unused", Meta::NameValue(nv)) => {
-                unused = Some(text(&nv.value, "unused = \"why it is never read\"")?)
+                let why = text(&nv.value, "unused = \"why it is never read\"")?;
+                if why.to_lowercase().starts_with("never read") {
+                    return Err(Error::new(
+                        nv.value.span(),
+                        "say why it is never read; the catalog adds \"never read: \" itself",
+                    ));
+                }
+                unused = Some(why)
             }
             ("content", Meta::NameValue(nv)) => {
                 content = Some(text(&nv.value, "content = \"where it goes\"")?)

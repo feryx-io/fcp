@@ -30,34 +30,49 @@ fn default_cert_fetch_timeout() -> u64 {
 }
 
 /// Global STIR/SHAKEN configuration (in SbcConfig).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StirShakenConfig {
-    /// Master enable/disable toggle.
+    /// Verify the Identity header of calls from trunks that ask for it, and
+    /// sign outbound calls when a signing key is set. Off by default.
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
-    /// Path to PEM ECDSA P-256 private key for signing.
+    /// PEM ECDSA P-256 private key outbound calls are signed with; set with
+    /// `signing_cert_url`. Unset, nothing is signed.
+    #[setting(node, live, format = "path")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_key_path: Option<String>,
 
-    /// Path to PEM X.509 certificate for signing.
+    /// PEM X.509 certificate for signing.
+    #[setting(
+        unused = "the certificate is published at `signing_cert_url`; the file is never read"
+    )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_cert_path: Option<String>,
 
-    /// HTTPS URL where the signing certificate can be fetched (used as x5u in PASSporT).
+    /// HTTPS URL where the signing certificate is published, put in each
+    /// PASSporT as `x5u`; set with `signing_key_path`.
+    #[setting(service, live, format = "url")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_cert_url: Option<String>,
 
-    /// TTL for cached verifier certificates, in seconds.
+    /// Seconds a fetched caller's certificate is kept before it is fetched
+    /// again (1 to 86,400). Default: 3600.
+    #[setting(service, live)]
     #[serde(default = "default_cert_cache_ttl")]
     pub cert_cache_ttl_secs: u64,
 
-    /// Maximum number of cached certificates.
+    /// The most callers' certificates kept (1 to 100,000). Default: 1000.
+    #[setting(service, live)]
     #[serde(default = "default_cert_cache_max")]
     pub cert_cache_max_entries: usize,
 
-    /// Timeout for fetching remote certificates, in seconds.
+    /// Seconds to wait for a caller's certificate before verification fails (1
+    /// to 30). Default: 5.
+    #[setting(service, live)]
     #[serde(default = "default_cert_fetch_timeout")]
     pub cert_fetch_timeout_secs: u64,
 }
@@ -89,16 +104,11 @@ impl StirShakenConfig {
             return Err("stir_shaken.cert_fetch_timeout_secs must be between 1 and 30".into());
         }
 
-        // If any signing field is set, all three must be present
-        let has_key = self.signing_key_path.is_some();
-        let has_cert = self.signing_cert_path.is_some();
-        let has_url = self.signing_cert_url.is_some();
-        let signing_count = [has_key, has_cert, has_url].iter().filter(|&&v| v).count();
-        if signing_count > 0 && signing_count < 3 {
+        // Signing needs the key and the URL its certificate is published
+        // at, together; `signing_cert_path` is never read.
+        if self.signing_key_path.is_some() != self.signing_cert_url.is_some() {
             return Err(
-                "stir_shaken: signing requires all three fields: signing_key_path, \
-                 signing_cert_path, and signing_cert_url"
-                    .into(),
+                "stir_shaken: signing requires both signing_key_path and signing_cert_url".into(),
             );
         }
 
@@ -734,9 +744,15 @@ mod tests {
         cfg.signing_cert_path = Some("/path/to/cert.pem".into());
         assert!(cfg.validate().is_err());
 
-        // All three set — should pass
+        // Key and URL — should pass, the certificate's file or not
         cfg.signing_cert_url = Some("https://example.com/cert.pem".into());
         assert!(cfg.validate().is_ok());
+        cfg.signing_cert_path = None;
+        assert!(cfg.validate().is_ok());
+
+        // URL alone — should fail
+        cfg.signing_key_path = None;
+        assert!(cfg.validate().is_err());
 
         // None set — should pass
         let cfg = StirShakenConfig::default();

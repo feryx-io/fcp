@@ -116,13 +116,17 @@ pub struct HmrRule {
 }
 
 /// Top-level header manipulation configuration.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HeaderManipulationConfig {
-    /// Whether header manipulation is enabled.
+    /// Apply the header manipulation rules. Off by default.
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
-    /// The list of manipulation rules.
+    /// The rules: which messages each matches, and what it adds, replaces,
+    /// rewrites or removes.
+    #[setting(content = "a `header_rules` table named by trunks (§2.9, C9)")]
     #[serde(default)]
     pub rules: Vec<HmrRule>,
 }

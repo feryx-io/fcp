@@ -17,6 +17,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [jobs](#jobs) | `fcp-jobs` | 50 | its file, at startup |
 | [backup](#backup) | `fcp-backup` | 26 | its file, at startup |
 | [link](#link) | `fcp-link` | 30 | its file, at startup |
+| [sbc](#sbc) | `fcp-sbc` | 151 | its file, at startup |
 
 ## registrar
 
@@ -432,3 +433,324 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `voicemail_email.interval_secs` | integer | `2` | service | live | How often due emails are sent. |
 | `voicemail_email.public_url` | string or none (url) |  | platform | live | Where people reach the site's admin, for the email's link and logo. |
 | `voicemail_email.transcription_wait_secs` | integer | `60` | service | live | How long an email waits for the message's transcription. |
+
+## sbc
+
+`fcp-sbc` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
+
+
+### `[cluster]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+
+### `[core.admission]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.admission.drain_register_expiry_secs` | integer | `60` | service | live | The longest registration a draining node grants, in seconds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): a device comes back soon and is placed on a node that is serving. Zero keeps the expiry the device asked for. Default: 60. |
+| `core.admission.include_retry_after` | boolean | `true` |  | never read: a refusal always carries `Retry-After: retry_after_secs` | Whether a 503 carries `Retry-After`. |
+| `core.admission.max_concurrent_calls` | integer | `1000` | node | live | Calls this node may carry at once. `0` is no limit. Default: 1000. |
+| `core.admission.max_concurrent_registrations` | integer | `5000` | node | live | Registrations this node may hold. `0` is no limit. Default: 5000. |
+| `core.admission.max_cps` | integer | `100` | node | live | Calls this node may start in one second; over it, a call is refused 503. `0` is no limit. Default: 100. |
+| `core.admission.max_register_cps_per_aor` | integer | `0` | service | live | REGISTERs a second for one AOR, across addresses (`0`, the default: no limit). |
+| `core.admission.max_register_cps_per_source` | integer | `0` | service | live | REGISTERs a second from one source address (`0`, the default: no limit). Every REGISTER counts, and a challenged registration is two of them, so `n` admits `n / 2` registrations a second from one address. |
+| `core.admission.overload_action` | one of Reject, Queue | `Reject` | service | live | What a call over the limits gets: `Reject` (the default) refuses it 503; `Queue` holds it up to `queue_timeout_secs` for room, at most `queue_max_size` calls at once. |
+
+### `[core.admission.per_trunk_cps[]]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.admission.per_trunk_cps[].max_cps` | integer |  | node | live | Calls a second this node may start on that trunk; over it, a call is refused 503. |
+| `core.admission.per_trunk_cps[].trunk_name` | string |  | node | live | The trunk this limit applies to, by name. |
+
+### `[core.admission]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.admission.queue_max_size` | integer | `100` | service | live | Calls held at once when `overload_action` is `Queue` (1 to 10,000); one more is refused 503. Default: 100. |
+| `core.admission.queue_timeout_secs` | integer | `10` | service | live | Seconds a held call waits for room when `overload_action` is `Queue` before it is refused 503 (1 to 60). Default: 10. |
+| `core.admission.retry_after_secs` | integer | `5` | service | live | Seconds put in `Retry-After` when a call or registration is refused for load (1 to 3600). Default: 5. |
+
+### `[core.b2bua]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.cloud_edge_uri` | string or none (uri) |  | platform | live | The cloud's edge (its SBC) as a SIP URI, at a call manager of the cloud's (`docs/LOCATION_DIAL_PLANS.md` L4): a number or extension a hybrid site serves is sent there. Unset, such a call is rung here, where nothing answers it. |
+| `core.b2bua.conference_migration` | boolean | `true` | service | live | When a conference node drains, carry out the REFER it sends on a conference call: a new leg to the node it names, the caller re-INVITEd, the old leg dropped. Off, the REFER is refused 603 and the caller is hung up when the node finishes draining. On by default. |
+| `core.b2bua.conference_node_capacity` | integer | `0` | service | live | Participants one conference node hosts for a room before new joiners are placed on another node (cascaded mixing); read by the call manager with cluster membership. `0`, the default, keeps every room on one node. |
+| `core.b2bua.conference_server_uri` | string or none (uri) |  | platform | live | SIP URI of the conference server a call to a meeting's room number is sent to, e.g. `sip:conference@conference.local:5074`. Unset, a room is reached only through cluster placement. |
+| `core.b2bua.conference_webinar_stage_share` | integer | `50` | service | live | Percent of `conference_node_capacity` a webinar's stage node takes of its attendees before the rest go to edge nodes (`docs/WEBINARS.md` §2.7). Default: 50. |
+
+### `[core.b2bua.forking]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
+| `core.b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
+| `core.b2bua.forking.max_parallel_legs` | integer | `10` | service | live | The most legs one call rings at once. Default: 10. |
+| `core.b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
+| `core.b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
+| `core.b2bua.forking.timeout` | integer | `30` | service | live | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
+
+### `[core.b2bua]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
+| `core.b2bua.max_extension_digits` | integer | `6` | service | live | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
+| `core.b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+
+### `[core.b2bua.media_anchoring]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
+| `core.b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
+| `core.b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
+| `core.b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
+| `core.b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
+| `core.b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
+
+### `[core.b2bua]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
+
+### `[core.b2bua.session_timer]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.session_timer.enabled` | boolean | `false` | service | live | Answer calls with RFC 4028 session timers (`Session-Expires`, `Min-SE`) even when neither side asked for them, so a call whose far end vanished is ended. Off in the plain defaults; on in the SBC's. |
+| `core.b2bua.session_timer.min_se_secs` | integer | `90` | service | live | The shortest session interval accepted, in seconds (90 to 7200): a request asking for less is answered 422 with this as `Min-SE`. Default: 90. |
+| `core.b2bua.session_timer.session_expires_secs` | integer | `1800` | service | live | The session interval in seconds the node answers with when the caller asks for none or a longer one (90 to 86,400). Default: 1800. |
+
+### `[core.b2bua.topology_hiding]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.topology_hiding.custom_user_agent` | string or none |  | service | live | A Server header put in their place when `hide_user_agent` is on. Unset, none. |
+| `core.b2bua.topology_hiding.hide_contact` | boolean | `false` | service | live | Replace a relayed Contact with one naming `local_domain`. |
+| `core.b2bua.topology_hiding.hide_record_route` | boolean | `false` | service | live | Replace relayed Record-Route headers with one naming `local_domain`. |
+| `core.b2bua.topology_hiding.hide_user_agent` | boolean | `false` | service | live | Remove User-Agent and Server from relayed responses. |
+| `core.b2bua.topology_hiding.hide_via` | boolean | `false` | service | live | Keep only the top Via in relayed responses. |
+| `core.b2bua.topology_hiding.local_domain` | string or none |  | service | live | The domain the rewritten headers name, e.g. `sbc.example.com`. Unset, the node's own SIP address. |
+| `core.b2bua.topology_hiding.mode` | one of None, Partial, Full | `None` | service | live | How much is hidden: `None` (the plain default; nothing below applies), `Partial` or `Full` (the SBC's default). Either of the last two applies the switches below. |
+
+### `[core.b2bua.transfer]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
+| `core.b2bua.transfer.execute` | boolean | `true` | service | live | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
+| `core.b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
+| `core.b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `core.b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
+| `core.b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
+| `core.b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
+| `core.b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+
+### `[core.b2bua]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.b2bua.voicemail_server_uri` | string or none (uri) |  | platform | live | SIP URI of the voicemail server a call forwarded to voicemail is sent to, e.g. `sip:vm@voicemail.local`; only its host is used, with the mailbox as the user part. Unset, a call forwarded to voicemail cannot be placed. |
+
+### `[core]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a call or registration is taken to be in when it cannot be resolved to a named one. Default: the nil tenant. |
+
+### `[core.e911]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.e911.trusted_edges` | list of string | `[]` | service | live | Edges whose `X-FCP-Caller-*` and `X-FCP-Client-Address` headers are believed: addresses or CIDR ranges. Empty, none are. |
+| `core.e911.vouch_client_address` | boolean | `false` | service | live | Tell the next hop (the call manager) where each caller is, as `X-FCP-Client-Address`. An SBC that fronts phones should: without it the call manager sees only the SBC's own address, and a device that moves cannot be placed by network. Off by default. |
+
+### `[core]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.external_domain` | string | `""` | service | live | The SBC's SIP domain: the realm sites' links register under and the domain the registrar serves. Required; the configuration is reported invalid when empty. |
+
+### `[core.header_manipulation]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.header_manipulation.enabled` | boolean | `false` | service | live | Apply the header manipulation rules. Off by default. |
+| `core.header_manipulation.rules` | records | `[]` |  | content: a `header_rules` table named by trunks (§2.9, C9) | The rules: which messages each matches, and what it adds, replaces, rewrites or removes. |
+
+### `[core.lcr]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.lcr.enabled` | boolean | `false` | service | live | Route outbound calls by cost: the routes below, longest prefix first, cheapest trunk first. Off, trunks are chosen by their priority and weight. |
+| `core.lcr.load_balance_strategy` | one of LeastCost, RoundRobin, WeightedRandom, LeastConnections | `LeastCost` | service | live | How trunks of equal cost are chosen between: `LeastCost` (the default, ties broken by priority then weight), `RoundRobin`, `WeightedRandom` or `LeastConnections`. |
+| `core.lcr.max_failover_attempts` | integer | `2` | service | live | Further trunks tried when one fails a call. `0` uses only the first. Default: 2. |
+| `core.lcr.min_asr` | number | `0.0` | service | live | The lowest answer rate (0.0 to 1.0) a trunk may have and still be chosen. 0.0, the default, is no minimum. |
+| `core.lcr.quality_window_secs` | integer | `3600` | service | live | Seconds of history each trunk's answer rate is measured over. Default: 3600. |
+| `core.lcr.routes` | records | `[]` |  | content: `lcr_routes`, with platform rows (§2.9, C9) | Destination prefixes, each with a trunk and its cost per minute. |
+
+### `[core.metrics]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.metrics.enabled` | boolean | `true` |  | never read: metrics are always collected | Whether metrics are collected. |
+| `core.metrics.max_source_ip_entries` | integer | `10000` |  | never read: the runtime metrics are built without per-address tracking | The most source addresses counted. |
+| `core.metrics.per_source_ip_metrics` | boolean | `false` |  | never read: the runtime metrics are built without per-address tracking | Count calls and rejections per source address. |
+| `core.metrics.per_trunk_metrics` | boolean | `true` | service | live | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
+| `core.metrics.snapshot_interval_secs` | integer | `60` | service | live | Seconds between snapshots of the SBC's counters (calls a second, calls, registrations) on its admin API (5 to 3600). Default: 60. |
+
+### `[core.nat]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.nat.enable_dtmf` | boolean | `false` | service | live | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
+| `core.nat.enable_srtp` | boolean | `false` |  | never read: only logged: SRTP is used when an offer carries `a=crypto` | Encrypt relayed media with SRTP. |
+| `core.nat.enable_transcoding` | boolean | `false` | service | live | Convert between codecs when the two legs share none, in the relay. Off by default. |
+| `core.nat.enabled` | boolean | `true` | service | restart: the media relay is built at startup | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
+| `core.nat.external_ip` | string or none |  | node | live | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
+| `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
+| `core.nat.rewrite_sdp` | boolean | `true` | service | restart: the media relay is built at startup | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
+| `core.nat.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | Last UDP port of the media relay's range, inclusive. Default: 20000. |
+| `core.nat.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | First UDP port of the media relay's range. Default: 10000. |
+| `core.nat.stun_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them | STUN servers for finding the public address. |
+| `core.nat.turn_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them; the credentials are not passed at all | TURN servers for relayed media, with their credentials. |
+| `core.nat.xdp_enabled` | boolean | `false` |  | never read: the media layer the SBC builds does not use XDP | Forward RTP in the kernel with XDP. |
+| `core.nat.xdp_interface` | string | `eth0` |  | never read: the media layer the SBC builds does not use XDP | The interface XDP attaches to. |
+| `core.nat.xdp_mode` | string | `generic` |  | never read: the media layer the SBC builds does not use XDP | XDP's mode: `native` or `generic`. |
+
+### `[core.rate_limit]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.rate_limit.enabled` | boolean | `true` | service | live | Apply the per-address limits under `per_ip`. Off, nothing is rate limited here (`security.max_messages_per_source` still applies). |
+| `core.rate_limit.global` | table | (see the description) |  | never read: no aggregate limiter is built; `admission.max_cps` caps calls across sources | An aggregate limit across all sources. |
+| `core.rate_limit.idle_cleanup_secs` | integer | `300` | service | live | Seconds after which an address that has sent nothing is forgotten by the limiters. |
+
+### `[core.rate_limit.per_ip]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.rate_limit.per_ip.auth_attempts` | table |  |  | never read: failed authentication is limited by `security.max_auth_failures_per_source` | Failed authentication retries from one source address. |
+
+### `[core.rate_limit.per_ip.invite]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.rate_limit.per_ip.invite.burst_capacity` | integer or none |  | service | live | Requests allowed above the steady rate before throttling starts (at most 10,000). Unset, no burst. |
+| `core.rate_limit.per_ip.invite.enabled` | boolean |  | service | live | Whether this limit is applied. |
+| `core.rate_limit.per_ip.invite.max_requests` | integer |  | service | live | Requests one source address may send in `window_secs`; over it, it is answered 429. |
+| `core.rate_limit.per_ip.invite.window_secs` | integer |  | service | live | The window `max_requests` is counted over, in seconds (1 to 86,400). |
+
+### `[core.rate_limit.per_ip.options]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.rate_limit.per_ip.options.burst_capacity` | integer or none |  | service | live | Requests allowed above the steady rate before throttling starts (at most 10,000). Unset, no burst. |
+| `core.rate_limit.per_ip.options.enabled` | boolean |  | service | live | Whether this limit is applied. |
+| `core.rate_limit.per_ip.options.max_requests` | integer |  | service | live | Requests one source address may send in `window_secs`; over it, it is answered 429. |
+| `core.rate_limit.per_ip.options.window_secs` | integer |  | service | live | The window `max_requests` is counted over, in seconds (1 to 86,400). |
+
+### `[core.rate_limit.per_ip.register]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.rate_limit.per_ip.register.burst_capacity` | integer or none |  | service | live | Requests allowed above the steady rate before throttling starts (at most 10,000). Unset, no burst. |
+| `core.rate_limit.per_ip.register.enabled` | boolean |  | service | live | Whether this limit is applied. |
+| `core.rate_limit.per_ip.register.max_requests` | integer |  | service | live | Requests one source address may send in `window_secs`; over it, it is answered 429. |
+| `core.rate_limit.per_ip.register.window_secs` | integer |  | service | live | The window `max_requests` is counted over, in seconds (1 to 86,400). |
+
+### `[core.security]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.security.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
+| `core.security.block_suspicious_uris` | boolean | `true` |  | never read: no URI is inspected for suspicious patterns | Block requests whose URIs look like path traversal and the like. |
+| `core.security.malformed_sip_policy` | one of Drop, Reject, LogAndDrop | `LogAndDrop` | service | live | What a message that is not well-formed SIP gets: `Drop`, `Reject` (400 Bad Request) or `LogAndDrop` (the default). |
+| `core.security.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
+| `core.security.max_headers` | integer | `100` |  | never read: range-checked, but no header count is ever compared with it | The most headers one message may carry. |
+| `core.security.max_message_size` | integer | `65536` | service | live | The largest SIP message accepted, in bytes (1 to 1,048,576); a larger one is answered 513. Default: 65536. |
+| `core.security.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
+| `core.security.max_tracked_sources` | integer | `100000` |  | never read: range-checked, but nothing is sized by it | The most source addresses tracked for limits. |
+| `core.security.max_uri_length` | integer | `2048` |  | never read: range-checked, but no URI length is ever compared with it | The longest URI accepted, in bytes. |
+| `core.security.media_acl` | any |  |  | never read: checked, but no media is filtered by address | A separate address list for media. |
+| `core.security.signaling_acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: `sip_source_rules`, sign-in security's allow and deny rules (§2.9, C9) | Addresses and ranges allowed or denied at the SIP ports, first match wins, and the action when none matches. |
+| `core.security.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`. |
+| `core.security.validate_source_ip` | boolean | `true` |  | never read: the source address is never compared with Via or Contact | Check that a message's source address matches its Via and Contact. |
+
+### `[core.siprec]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.siprec.include_metadata` | boolean | `true` |  | never read: the SIPREC metadata is always sent | Include call metadata in SIPREC sessions. |
+| `core.siprec.local_capture_enabled` | boolean | `false` | service | live | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
+| `core.siprec.policy` | one of None, All, Selective | `None` | service | live | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
+| `core.siprec.recording_dir` | string (path) | `./recordings` | node | live | Where local recordings are written. Default: `./recordings`. |
+| `core.siprec.recording_format` | string | `wav` | service | live | Format of local recordings: `wav` (the default) or `opus`. |
+| `core.siprec.rules` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
+| `core.siprec.servers` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | The SIPREC recording servers calls are sent to, by priority. |
+
+### `[core.stir_shaken]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.stir_shaken.cert_cache_max_entries` | integer | `1000` | service | live | The most callers' certificates kept (1 to 100,000). Default: 1000. |
+| `core.stir_shaken.cert_cache_ttl_secs` | integer | `3600` | service | live | Seconds a fetched caller's certificate is kept before it is fetched again (1 to 86,400). Default: 3600. |
+| `core.stir_shaken.cert_fetch_timeout_secs` | integer | `5` | service | live | Seconds to wait for a caller's certificate before verification fails (1 to 30). Default: 5. |
+| `core.stir_shaken.enabled` | boolean | `false` | service | live | Verify the Identity header of calls from trunks that ask for it, and sign outbound calls when a signing key is set. Off by default. |
+| `core.stir_shaken.signing_cert_path` | string or none |  |  | never read: the certificate is published at `signing_cert_url`; the file is never read | PEM X.509 certificate for signing. |
+| `core.stir_shaken.signing_cert_url` | string or none (url) |  | service | live | HTTPS URL where the signing certificate is published, put in each PASSporT as `x5u`; set with `signing_key_path`. |
+| `core.stir_shaken.signing_key_path` | string or none (path) |  | node | live | PEM ECDSA P-256 private key outbound calls are signed with; set with `signing_cert_url`. Unset, nothing is signed. |
+
+### `[core.storage.cdr]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.storage.cdr.dead_letter_days` | integer | `30` | service | live | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `core.storage.cdr.fsync_interval_ms` | integer | `100` | service | live | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `core.storage.cdr.segment_bytes` | integer | `16777216` | service | live | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `core.storage.cdr.ship_batch` | integer | `200` | service | live | Records shipped per batch. Default: 200. |
+| `core.storage.cdr.sink` | one of local, stream | `local` | service | restart: the shipper is started at startup | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `core.storage.cdr.spool_dir` | string or none (path) |  | node | restart: the spool is opened at startup | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+
+### `[core.storage]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.storage.database_url` | string (url) | secret |  | bootstrap | The PostgreSQL database, when `enabled`. Default: `postgresql://localhost/fcp`. |
+| `core.storage.enabled` | boolean | `false` |  | bootstrap | Use the database: CDRs are stored or shipped, and trunks and the shared sections are read from it. Off (the default), the SBC runs on its file alone and keeps no records. |
+| `core.storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag in seconds beyond which reads go back to the primary; also the read-after-write window. Default: 5. |
+| `core.storage.read_replica_url` | string or none (url) | secret |  | bootstrap | A streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. Unset, every read goes to the primary (`docs/MULTI_REGION.md`). |
+
+### `[core]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `core.tls_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Address SIP over TLS listens on, e.g. `0.0.0.0:5061`. Unset, no TLS listener. `--tls-bind` wins over it. |
+| `core.tls_cert` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | PEM certificate chain the TLS and WSS listeners present. `--tls-cert` wins over it. |
+| `core.tls_key` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | PEM private key for `tls_cert`. `--tls-key` wins over it. |
+| `core.transports` | list of one of Udp, Tcp, Tls, Ws, Wss | `["Udp","Tcp"]` |  | never read: UDP and TCP are always served on `--bind`; TLS, WS and WSS by their own binds | Transports the SBC was to enable. Only checked to be non-empty. |
+| `core.trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | The carriers' trunks this SBC routes to and takes calls from. |
+| `core.ws_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Address SIP over WebSocket listens on, e.g. `0.0.0.0:5080`. Unset, no WS listener. `--ws-bind` wins over it. |
+| `core.wss_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Address SIP over secure WebSocket listens on, e.g. `0.0.0.0:5081`; needs `tls_cert` and `tls_key`. Unset, no WSS listener. `--wss-bind` wins over it. |
+
+### Top level
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: cluster membership, the service beacon that lists this node on the Services page, and the sign-in security blocks shared across nodes. Unset, the node is neither a member nor listed. |
+
+### `[service]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the calls this node is carrying before it ends what is left with a BYE that says why. Zero — the default — is what the SBC always did: it stops where it stands. |
+| `service.node_id` | string | `sbc-<random UUID>` |  | bootstrap | This node's id: in cluster membership, in the drain's events, on the calls it carries and on the trunks it registers — one id, the same everywhere (`docs/DEPLOYMENT_GAPS.md` §1.2). `sbc-<uuid>`, fresh per run, when unset. |

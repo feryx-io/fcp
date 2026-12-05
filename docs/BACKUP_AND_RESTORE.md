@@ -479,6 +479,24 @@ Changes that need something of a configuration the operator keeps:
   the gateway's `[cors] allow_credentials`. They still start. A later
   release refuses them, so take them out of the files now. Every setting,
   and whether it is read, is in `docs/SETTINGS.md`.
+- **v0.25.747: the SBC warns of keys it never reads** too, as the
+  services of v0.25.746 do: in `[core.security]` `media_acl`,
+  `max_headers`, `max_uri_length`, `block_suspicious_uris`,
+  `validate_source_ip` and `max_tracked_sources`; in `[core.nat]`
+  `stun_servers`, `turn_servers`, `force_rport`, `enable_srtp`,
+  `xdp_enabled`, `xdp_interface` and `xdp_mode`; `[core.rate_limit]`
+  `global` and `per_ip.auth_attempts`; `[core.admission]`
+  `include_retry_after`; `[core.metrics]` `enabled`,
+  `per_source_ip_metrics` and `max_source_ip_entries`; `[core.siprec]`
+  `include_metadata`; `[core.stir_shaken]` `signing_cert_path`;
+  `[core] transports`; and in `[core.b2bua]` `max_forwards`,
+  `relay_provisional_responses`, `insert_record_route`, `forking.mode`,
+  `forking.propagate_cancel`, the four `media_anchoring.anchor_for_*`,
+  `media_anchoring.rewrite_sdp_connection`, and `transfer.validate_refer_to`,
+  `loop_detection`, `max_transfer_depth`, `send_notify_progress` and
+  `cleanup_on_failure`. The shipped files set none of them. STIR/SHAKEN
+  signing no longer asks for `signing_cert_path`: the key and
+  `signing_cert_url` are enough.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

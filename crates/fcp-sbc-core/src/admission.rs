@@ -28,7 +28,9 @@ use tracing::{debug, warn};
 const MAX_PENDING_RELEASES: usize = 10_000;
 
 /// Action to take when the SBC is overloaded.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum AdmissionAction {
     /// Reject new calls with 503 Service Unavailable.
     #[default]
@@ -39,59 +41,83 @@ pub enum AdmissionAction {
 }
 
 /// Per-trunk CPS limit entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TrunkCpsLimit {
-    /// Name of the trunk this limit applies to.
+    /// The trunk this limit applies to, by name.
+    #[setting(node, live)]
     pub trunk_name: String,
 
-    /// Maximum calls per second for this trunk.
+    /// Calls a second this node may start on that trunk; over it, a call is
+    /// refused 503.
+    #[setting(node, live)]
     pub max_cps: u32,
 }
 
 /// Call admission control configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct AdmissionConfig {
-    /// Maximum global calls per second.
+    /// Calls this node may start in one second; over it, a call is refused 503.
+    /// `0` is no limit. Default: 100.
+    #[setting(node, live)]
     pub max_cps: u32,
 
-    /// Maximum concurrent active calls.
+    /// Calls this node may carry at once. `0` is no limit. Default: 1000.
+    #[setting(node, live)]
     pub max_concurrent_calls: u32,
 
-    /// Maximum concurrent registrations.
+    /// Registrations this node may hold. `0` is no limit. Default: 5000.
+    #[setting(node, live)]
     pub max_concurrent_registrations: u32,
 
-    /// Maximum REGISTERs per second from one source address (0: no
-    /// limit). Every REGISTER counts, and a challenged registration is
-    /// two of them, so `n` admits `n / 2` registrations a second from one
-    /// address once `auth_enabled` is on.
+    /// REGISTERs a second from one source address (`0`, the default: no limit).
+    /// Every REGISTER counts, and a challenged registration is two of them, so
+    /// `n` admits `n / 2` registrations a second from one address.
+    #[setting(service, live)]
     pub max_register_cps_per_source: u32,
 
-    /// Maximum REGISTERs per second for one AOR (0: no limit).
+    /// REGISTERs a second for one AOR, across addresses (`0`, the default: no
+    /// limit).
+    #[setting(service, live)]
     pub max_register_cps_per_aor: u32,
 
     /// The longest registration a draining node grants, in seconds
-    /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): a device comes back
-    /// soon and is placed on a node that is serving. Zero keeps the
-    /// expiry the device asked for.
+    /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): a device comes back soon and
+    /// is placed on a node that is serving. Zero keeps the expiry the device
+    /// asked for. Default: 60.
+    #[setting(service, live)]
     pub drain_register_expiry_secs: u32,
 
-    /// Per-trunk CPS overrides.
+    /// Calls a second this node may start per trunk, beside `max_cps`. Empty,
+    /// no trunk has a limit of its own here.
+    #[setting(section)]
     pub per_trunk_cps: Vec<TrunkCpsLimit>,
 
-    /// Action to take when overloaded.
+    /// What a call over the limits gets: `Reject` (the default) refuses it 503;
+    /// `Queue` holds it up to `queue_timeout_secs` for room, at most
+    /// `queue_max_size` calls at once.
+    #[setting(service, live)]
     pub overload_action: AdmissionAction,
 
-    /// Include Retry-After header in 503 responses.
+    /// Whether a 503 carries `Retry-After`.
+    #[setting(unused = "a refusal always carries `Retry-After: retry_after_secs`")]
     pub include_retry_after: bool,
 
-    /// Retry-After value in seconds.
+    /// Seconds put in `Retry-After` when a call or registration is refused for
+    /// load (1 to 3600). Default: 5.
+    #[setting(service, live)]
     pub retry_after_secs: u64,
 
-    /// Maximum number of calls to queue when `overload_action` is `Queue`.
+    /// Calls held at once when `overload_action` is `Queue` (1 to 10,000); one
+    /// more is refused 503. Default: 100.
+    #[setting(service, live)]
     pub queue_max_size: u32,
 
-    /// Timeout in seconds for queued calls before rejecting with 503.
+    /// Seconds a held call waits for room when `overload_action` is `Queue`
+    /// before it is refused 503 (1 to 60). Default: 10.
+    #[setting(service, live)]
     pub queue_timeout_secs: u64,
 }
 

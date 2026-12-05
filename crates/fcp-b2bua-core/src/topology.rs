@@ -11,7 +11,9 @@
 use serde::{Deserialize, Serialize};
 
 /// How aggressively the B2BUA hides internal topology.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
+)]
 pub enum TopologyHidingMode {
     /// No topology hiding — headers pass through unmodified.
     #[default]
@@ -29,29 +31,40 @@ pub enum TopologyHidingMode {
 /// This struct controls *what* gets hidden. The actual header rewriting is
 /// performed by the SIP handler layer, which reads this config to decide
 /// which transformations to apply.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct TopologyHidingConfig {
-    /// Overall hiding mode.
+    /// How much is hidden: `None` (the plain default; nothing below applies),
+    /// `Partial` or `Full` (the SBC's default). Either of the last two applies
+    /// the switches below.
+    #[setting(service, live)]
     pub mode: TopologyHidingMode,
 
-    /// Strip or rewrite Via headers to hide internal hops.
+    /// Keep only the top Via in relayed responses.
+    #[setting(service, live)]
     pub hide_via: bool,
 
-    /// Rewrite Record-Route headers with the local domain.
+    /// Replace relayed Record-Route headers with one naming `local_domain`.
+    #[setting(service, live)]
     pub hide_record_route: bool,
 
-    /// Rewrite Contact headers with the local domain.
+    /// Replace a relayed Contact with one naming `local_domain`.
+    #[setting(service, live)]
     pub hide_contact: bool,
 
-    /// Domain used for rewritten headers (e.g. "sbc.example.com").
-    /// Required when any hiding is enabled.
+    /// The domain the rewritten headers name, e.g. `sbc.example.com`. Unset,
+    /// the node's own SIP address.
+    #[setting(service, live)]
     pub local_domain: Option<String>,
 
-    /// Remove User-Agent and Server headers from relayed messages.
+    /// Remove User-Agent and Server from relayed responses.
+    #[setting(service, live)]
     pub hide_user_agent: bool,
 
-    /// Custom User-Agent/Server value to insert (only when `hide_user_agent` is true).
+    /// A Server header put in their place when `hide_user_agent` is on. Unset,
+    /// none.
+    #[setting(service, live)]
     pub custom_user_agent: Option<String>,
 }
 

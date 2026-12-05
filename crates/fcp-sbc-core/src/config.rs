@@ -28,30 +28,39 @@ use crate::stir_shaken::StirShakenConfig;
 use crate::trunk::TrunkConfig;
 
 /// Optional storage configuration for CDR persistence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SbcStorageConfig {
-    /// Enable storage (and CDR generation). Default: false.
+    /// Use the database: CDRs are stored or shipped, and trunks and the shared
+    /// sections are read from it. Off (the default), the SBC runs on its file
+    /// alone and keeps no records.
+    #[setting(bootstrap)]
     #[serde(default)]
     pub enabled: bool,
 
-    /// PostgreSQL connection URL. Default: "postgresql://localhost/fcp"
+    /// The PostgreSQL database, when `enabled`. Default:
+    /// `postgresql://localhost/fcp`.
+    #[setting(bootstrap, secret, format = "url")]
     #[serde(default = "default_storage_database_url")]
     pub database_url: String,
 
-    /// The CDR pipeline's node side: `spool_dir` and the spool's tuning
-    /// (`docs/CDR_PIPELINE.md`).
+    /// The CDR pipeline's node side: where records are spooled and where they
+    /// ship (`docs/CDR_PIPELINE.md`).
+    #[setting(section)]
     #[serde(default)]
     pub cdr: fcp_cdr::NodeConfig,
 
-    /// Streaming read replica (hot standby) that configuration reads are
+    /// A streaming read replica (hot standby) that configuration reads are
     /// served from while it is healthy; writes always go to `database_url`.
-    /// See `docs/MULTI_REGION.md`.
+    /// Unset, every read goes to the primary (`docs/MULTI_REGION.md`).
+    #[setting(bootstrap, secret, format = "url")]
     #[serde(default)]
     pub read_replica_url: Option<String>,
 
-    /// Replication lag (seconds) beyond which reads return to the primary;
+    /// Replication lag in seconds beyond which reads go back to the primary;
     /// also the read-after-write window. Default: 5.
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 }
@@ -76,102 +85,157 @@ impl Default for SbcStorageConfig {
     }
 }
 
-/// Top-level SBC configuration.
-///
-/// Aggregates the B2BUA config (from `fcp-b2bua-core`) with all SBC-specific
-/// sub-configurations. The default uses SBC-tuned B2BUA settings (full
-/// topology hiding, always anchor media, single forking, SBC transfer defaults).
 /// Emergency calling at the SBC (`docs/E911_BLOCK_2.md` §6.2).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct E911Config {
     /// Edges whose `X-FCP-Caller-*` and `X-FCP-Client-Address` headers are
-    /// believed: addresses or CIDR ranges.
+    /// believed: addresses or CIDR ranges. Empty, none are.
+    #[setting(service, live)]
     pub trusted_edges: Vec<String>,
 
     /// Tell the next hop (the call manager) where each caller is, as
-    /// `X-FCP-Client-Address`. An SBC that fronts phones should: without
-    /// it the call manager sees only the SBC's own address, and a device
-    /// that moves cannot be placed by network.
+    /// `X-FCP-Client-Address`. An SBC that fronts phones should: without it the
+    /// call manager sees only the SBC's own address, and a device that moves
+    /// cannot be placed by network. Off by default.
+    #[setting(service, live)]
     pub vouch_client_address: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Top-level SBC configuration.
+///
+/// Aggregates the B2BUA config (from `fcp-b2bua-core`) with all SBC-specific
+/// sub-configurations. The default uses SBC-tuned B2BUA settings (full
+/// topology hiding, always anchor media, single forking, SBC transfer
+/// defaults).
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct SbcConfig {
-    /// B2BUA behavior configuration (topology hiding, media anchoring, etc.).
+    /// How calls are bridged: topology hiding, media anchoring, forking,
+    /// transfer and session timers. The SBC's own defaults (full hiding,
+    /// media always anchored, session timers on) apply only when the table
+    /// is absent: a file that writes `[core.b2bua]` gets the plain B2BUA
+    /// default for every key it leaves out.
+    #[setting(section)]
     pub b2bua: B2buaConfig,
 
-    /// Call admission control.
+    /// Call admission: how many calls, calls a second and registrations this
+    /// node takes, and what it answers when full.
+    #[setting(section)]
     pub admission: AdmissionConfig,
 
-    /// Rate limiting policy.
+    /// Per-source rate limits on SIP requests, answered 429 when exceeded.
+    #[setting(section)]
     pub rate_limit: RateLimitPolicyConfig,
 
-    /// Security policy (IP ACLs, malformed SIP handling, size limits).
+    /// What the SBC refuses at its SIP ports: oversized and malformed messages,
+    /// floods from one address, repeated failed authentication.
+    #[setting(section)]
     pub security: SecurityConfig,
 
-    /// Trunk/carrier definitions.
+    /// The carriers' trunks this SBC routes to and takes calls from.
+    #[setting(content = "platform trunks, the `trunks` table (§2.9, C9)")]
     pub trunks: Vec<TrunkConfig>,
 
-    /// NAT traversal configuration.
+    /// Media relay and NAT: the RTP port range, the public address written into
+    /// SDP, transcoding and DTMF.
+    #[setting(section)]
     pub nat: NatConfig,
 
-    /// SIPREC recording configuration.
+    /// Call recording: SIPREC to recording servers, and local capture to files.
+    #[setting(section)]
     pub siprec: SiprecConfig,
 
-    /// Metrics collection configuration.
+    /// Operational metrics: snapshot interval and per-trunk quality tracking.
+    #[setting(section)]
     pub metrics: SbcMetricsConfig,
 
-    /// External domain for the SBC (used in Via/Contact headers).
+    /// The SBC's SIP domain: the realm sites' links register under and the
+    /// domain the registrar serves. Required; the configuration is reported
+    /// invalid when empty.
+    #[setting(service, live)]
     pub external_domain: String,
 
-    /// Enabled transport protocols.
+    /// Transports the SBC was to enable. Only checked to be non-empty.
+    #[setting(
+        unused = "UDP and TCP are always served on `--bind`; TLS, WS and WSS by their own binds"
+    )]
     pub transports: Vec<TransportType>,
 
-    /// LCR (Least Cost Routing) configuration.
+    /// Least-cost routing across trunks by destination prefix.
+    #[setting(section)]
     #[serde(default)]
     pub lcr: LcrConfig,
 
-    /// Header manipulation rules.
+    /// Header manipulation rules applied to SIP messages to and from trunks.
+    #[setting(section)]
     #[serde(default)]
     pub header_manipulation: HeaderManipulationConfig,
 
-    /// Emergency calling (`docs/E911_BLOCK_2.md` §6.2).
+    /// Emergency calling at the SBC (`docs/E911_BLOCK_2.md` §6.2): which edges'
+    /// location headers are believed, and whether to vouch for callers'
+    /// addresses.
+    #[setting(section)]
     #[serde(default)]
     pub e911: E911Config,
 
-    /// Optional storage for CDR persistence.
+    /// The database: CDR persistence, trunks and the sections shared through
+    /// the configuration store.
+    #[setting(section)]
     #[serde(default)]
     pub storage: SbcStorageConfig,
 
-    /// STIR/SHAKEN caller ID verification and signing (RFC 8224/8225/8588).
+    /// STIR/SHAKEN: verifying callers' Identity headers on inbound calls and
+    /// signing outbound ones (RFC 8224/8225/8588).
+    #[setting(section)]
     #[serde(default)]
     pub stir_shaken: StirShakenConfig,
 
-    /// TLS bind address (e.g. "0.0.0.0:5061"). None = TLS disabled.
+    /// Address SIP over TLS listens on, e.g. `0.0.0.0:5061`. Unset, no TLS
+    /// listener. `--tls-bind` wins over it.
+    #[setting(node, restart = "the socket is bound at startup", format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_bind: Option<String>,
 
-    /// Path to PEM certificate file for TLS.
+    /// PEM certificate chain the TLS and WSS listeners present. `--tls-cert`
+    /// wins over it.
+    #[setting(
+        node,
+        restart = "the listener's TLS identity is loaded at startup",
+        format = "path"
+    )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert: Option<String>,
 
-    /// Path to PEM private key file for TLS.
+    /// PEM private key for `tls_cert`. `--tls-key` wins over it.
+    #[setting(
+        node,
+        restart = "the listener's TLS identity is loaded at startup",
+        format = "path"
+    )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_key: Option<String>,
 
-    /// WS bind address (e.g. "0.0.0.0:5080"). None = WS disabled.
+    /// Address SIP over WebSocket listens on, e.g. `0.0.0.0:5080`. Unset, no WS
+    /// listener. `--ws-bind` wins over it.
+    #[setting(node, restart = "the socket is bound at startup", format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ws_bind: Option<String>,
 
-    /// WSS bind address (e.g. "0.0.0.0:5081"). None = WSS disabled.
+    /// Address SIP over secure WebSocket listens on, e.g. `0.0.0.0:5081`; needs
+    /// `tls_cert` and `tls_key`. Unset, no WSS listener. `--wss-bind` wins over
+    /// it.
+    #[setting(node, restart = "the socket is bound at startup", format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wss_bind: Option<String>,
 
-    /// Default tenant used when ingress SIP cannot be resolved to a named tenant.
+    /// The tenant a call or registration is taken to be in when it cannot be
+    /// resolved to a named one. Default: the nil tenant.
+    #[setting(platform, live)]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: TenantId,
 }

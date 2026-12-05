@@ -23,6 +23,7 @@ fcp-core = { path = "../fcp-core" }
 fcp-crypto = { path = "../fcp-crypto" }
 fcp-sip = { path = "../fcp-sip", features = ["ws"] }
 fcp-sbc-core = { path = "../fcp-sbc-core" }
+fcp-settings = { path = "../fcp-settings" }
 fcp-b2bua-core = { path = "../fcp-b2bua-core" }
 fcp-cdr = { path = "../fcp-cdr" }
 fcp-events = { path = "../fcp-events" }

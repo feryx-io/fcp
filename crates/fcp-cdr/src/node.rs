@@ -17,7 +17,9 @@ use crate::writer::CdrWriter;
 use crate::{Error, Result};
 
 /// Where a node's spool ships to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SinkKind {
     /// The processor runs on the node, against its own database.
@@ -29,36 +31,44 @@ pub enum SinkKind {
 }
 
 /// The `[cdr]` section of a node's configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
-    /// Where records are spooled before they ship. Unset, records go
-    /// straight to the processor on a task each, which is the MVP's
-    /// durability; set it on any node whose records matter.
+    /// Where records are spooled before they ship. Unset, records go straight
+    /// to the processor on a task each and are lost if it refuses them; set it
+    /// on any node whose records matter.
+    #[setting(node, restart = "the spool is opened at startup", format = "path")]
     #[serde(default)]
     pub spool_dir: Option<PathBuf>,
 
-    /// `local` (default): the node stores its records. `stream`: it ships
-    /// them to the Redis stream, and an `fcp-jobs` processor stores them.
-    /// Nothing reads the stream unless one runs; the choice is explicit
-    /// for that reason.
+    /// Where records ship: `local` (the default), the node's own database;
+    /// `stream`, the Redis stream an `fcp-jobs` processor reads, which needs
+    /// `spool_dir`.
+    #[setting(service, restart = "the shipper is started at startup")]
     #[serde(default)]
     pub sink: SinkKind,
 
-    /// How often the open spool segment is synced to disk.
+    /// Milliseconds between syncs of the open spool segment to disk. Default:
+    /// 100.
+    #[setting(service, live)]
     #[serde(default = "default_fsync_interval_ms")]
     pub fsync_interval_ms: u64,
 
-    /// A spool segment is rolled once it holds this many bytes.
+    /// Bytes a spool segment holds before a new one is started. Default: 16
+    /// MiB.
+    #[setting(service, live)]
     #[serde(default = "default_segment_bytes")]
     pub segment_bytes: u64,
 
-    /// Records per shipped batch.
+    /// Records shipped per batch. Default: 200.
+    #[setting(service, live)]
     #[serde(default = "default_ship_batch")]
     pub ship_batch: usize,
 
-    /// Days the spool keeps records nothing could store before removing
-    /// them, since they may name people an erasure has to reach.
+    /// Days the spool keeps records nothing could store before removing them,
+    /// since they may name people an erasure has to reach. Default: 30.
+    #[setting(service, live)]
     #[serde(default = "default_dead_letter_days")]
     pub dead_letter_days: u32,
 }

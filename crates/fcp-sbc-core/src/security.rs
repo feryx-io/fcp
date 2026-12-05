@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 pub use fcp_sip::edge::{AclAction, IpAcl, IpAclEntry};
 
 /// Policy for handling malformed SIP messages.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum MalformedSipPolicy {
     /// Silently drop malformed messages.
     Drop,
@@ -26,35 +28,49 @@ pub enum MalformedSipPolicy {
 }
 
 /// Security configuration for the SBC.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct SecurityConfig {
-    /// ACL for signaling traffic.
+    /// Addresses and ranges allowed or denied at the SIP ports, first match
+    /// wins, and the action when none matches.
+    #[setting(content = "`sip_source_rules`, sign-in security's allow and deny rules (§2.9, C9)")]
     pub signaling_acl: IpAcl,
 
-    /// Optional separate ACL for media traffic.
+    /// A separate address list for media.
+    #[setting(unused = "checked, but no media is filtered by address")]
+    #[schemars(with = "Option<serde_json::Value>")]
     pub media_acl: Option<IpAcl>,
 
-    /// How to handle malformed SIP messages.
+    /// What a message that is not well-formed SIP gets: `Drop`, `Reject` (400
+    /// Bad Request) or `LogAndDrop` (the default).
+    #[setting(service, live)]
     pub malformed_sip_policy: MalformedSipPolicy,
 
-    /// Maximum SIP message size in bytes.
+    /// The largest SIP message accepted, in bytes (1 to 1,048,576); a larger
+    /// one is answered 513. Default: 65536.
+    #[setting(service, live)]
     pub max_message_size: usize,
 
-    /// Maximum number of headers in a single SIP message.
+    /// The most headers one message may carry.
+    #[setting(unused = "range-checked, but no header count is ever compared with it")]
     pub max_headers: usize,
 
-    /// Maximum URI length in bytes.
+    /// The longest URI accepted, in bytes.
+    #[setting(unused = "range-checked, but no URI length is ever compared with it")]
     pub max_uri_length: usize,
 
-    /// Block requests with suspicious URI patterns (e.g. path traversal).
+    /// Block requests whose URIs look like path traversal and the like.
+    #[setting(unused = "no URI is inspected for suspicious patterns")]
     pub block_suspicious_uris: bool,
 
-    /// Validate that the source IP matches Via/Contact headers.
+    /// Check that a message's source address matches its Via and Contact.
+    #[setting(unused = "the source address is never compared with Via or Contact")]
     pub validate_source_ip: bool,
 
-    /// Maximum number of tracked source IPs for rate limiting/ACLs.
+    /// The most source addresses tracked for limits.
+    #[setting(unused = "range-checked, but nothing is sized by it")]
     pub max_tracked_sources: usize,
 
     /// Messages a second one source address may send the SBC's SIP ports
@@ -63,9 +79,11 @@ pub struct SecurityConfig {
     /// trusted_edges`, every trunk's inbound sources and live cluster
     /// members — a carrier or the core behind the SBC passes this rate with
     /// ordinary load. Under it, `[core.rate_limit]` counts requests.
+    #[setting(service, live)]
     pub max_messages_per_source: u32,
 
     /// Addresses and CIDR ranges exempt from `max_messages_per_source`.
+    #[setting(service, live)]
     pub trusted_sources: Vec<String>,
 
     /// Failed digest authentications from one source address within a
@@ -74,10 +92,12 @@ pub struct SecurityConfig {
     /// challenge this node issued count, and never from a source exempt
     /// from `max_messages_per_source`. `0` blocks nobody
     /// (`docs/EDGE_SECURITY.md` §2.8).
+    #[setting(service, live)]
     pub max_auth_failures_per_source: u32,
 
     /// How long a source that failed authentication too often is blocked,
     /// in seconds (1 to 86,400).
+    #[setting(service, live)]
     pub auth_block_secs: u64,
 }
 

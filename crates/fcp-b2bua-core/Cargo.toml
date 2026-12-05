@@ -12,6 +12,8 @@ fcp-core = { path = "../fcp-core" }
 fcp-events = { path = "../fcp-events" }
 fcp-billing = { path = "../fcp-billing" }
 fcp-cdr = { path = "../fcp-cdr" }
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 
 # SIP stack dependencies (from siphon-rs)
 sip-core = { package = "siphon-core", path = "../../external/siphon-rs/crates/sip-core" }
