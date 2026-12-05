@@ -220,6 +220,17 @@ jobs:
           FCP_LIVE_STACK: restored
           FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
         run: cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      # Every target Prometheus has, scraped: the WebRTC gateway's over HTTPS
+      # with its token (it was scraped over HTTP and down unnoticed).
+      - name: Prometheus scrapes every service
+        run: |
+          for i in $(seq 1 30); do
+            down=$(curl -fsS http://127.0.0.1:9090/api/v1/targets | jq -r '.data.activeTargets[] | select(.health != "up") | "\(.labels.job) \(.health) \(.lastError)"')
+            [ -z "$down" ] && break
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
+          [ -z "$down" ] || { echo "not scraped: $down"; exit 1; }
       # docs/SCHEDULED_BACKUPS.md B3c: with restores switched on (the Docker
       # socket), a backup through the admin and the whole system restored
       # from it by fcp-backup; then restores off again.

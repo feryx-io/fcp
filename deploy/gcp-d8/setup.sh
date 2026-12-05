@@ -73,6 +73,12 @@ if [ -f $D8/settings.env ]; then
         if grep -q "^$key=" .env; then sed -i "s|^$key=.*|$key=$value|" .env; else echo "$key=$value" >> .env; fi
     done < $D8/settings.env
 fi
+# Prometheus scrapes the WebRTC gateway over HTTPS, whose certificate here
+# is Let's Encrypt's for the name (install-certs.sh), not the compose CA's.
+for kv in FCP_SCRAPE_WEBRTC_GW_CA=/etc/ssl/certs/ca-certificates.crt FCP_SCRAPE_WEBRTC_GW_NAME=$DOMAIN; do
+    key=${kv%%=*}
+    if grep -q "^$key=" .env; then sed -i "s|^$key=.*|$kv|" .env; else echo "$kv" >> .env; fi
+done
 sed -i "s|^HOST_IP=.*|HOST_IP=$IP|; s|^FCP_IMAGE_TAG=.*|FCP_IMAGE_TAG=${FCP_IMAGE_TAG:-nightly}|" .env
 chmod 600 .env
 
