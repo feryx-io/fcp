@@ -8,7 +8,6 @@ use std::path::PathBuf;
 /// Binaries whose configuration has not moved into `fcp-settings` yet; each
 /// part of C1 takes its own off, and C1 ends with none.
 const PENDING: &[&str] = &[
-    "fcp-call-manager",
     "fcp-presence-server",
     "fcp-media-server",
     "fcp-tts-server",

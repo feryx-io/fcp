@@ -232,7 +232,11 @@ mod gcp {
 
     impl Client {
         pub async fn from_env() -> Result<Self, String> {
-            let mut builder = SecretManagerService::builder();
+            // `fetch_waiting` retries an unavailable manager itself, on its
+            // own schedule and within its wait; the client's retries (jittered
+            // backoff, the token fetch's too) would spend that wait unseen.
+            let mut builder = SecretManagerService::builder()
+                .with_retry_policy(google_cloud_gax::retry_policy::NeverRetry);
             if let Ok(endpoint) = std::env::var("FCP_GCP_SECRET_MANAGER_ENDPOINT") {
                 if !endpoint.trim().is_empty() {
                     builder = builder.with_endpoint(endpoint);

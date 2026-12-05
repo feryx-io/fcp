@@ -9,6 +9,8 @@ description = "ACD/Queue service for automatic call distribution"
 
 [dependencies]
 fcp-core = { path = "../fcp-core" }
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 fcp-events = { path = "../fcp-events" }
 fcp-b2bua-core = { path = "../fcp-b2bua-core" }
 anyhow = { workspace = true }

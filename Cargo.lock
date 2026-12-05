@@ -2658,7 +2658,7 @@ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 
 [[package]]
 name = "fcp-admin"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2711,7 +2711,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-admin-ui"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "axum 0.7.9",
  "include_dir",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-core"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "age",
  "anyhow",
@@ -2785,7 +2785,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-api-gateway"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2820,7 +2820,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-b2bua-core"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2846,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-backup"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -2875,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-billing"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2891,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-call-manager"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2917,6 +2917,7 @@ dependencies = [
  "fcp-queue",
  "fcp-routing",
  "fcp-sbc-core",
+ "fcp-settings",
  "fcp-sip",
  "fcp-storage-postgres",
  "fcp-storage-redis",
@@ -2964,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cdr"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2997,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cli"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3030,7 +3031,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-cluster"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3060,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-conference-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3169,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-crypto"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "aes-gcm",
  "age",
@@ -3182,6 +3183,7 @@ dependencies = [
  "bytes",
  "fcp-core",
  "google-cloud-auth",
+ "google-cloud-gax",
  "google-cloud-kms-v1",
  "google-cloud-secretmanager-v1",
  "rand 0.8.6",
@@ -3195,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3213,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-events-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3273,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-ivr"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3315,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-jobs"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3352,7 +3354,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-link"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "axum 0.7.9",
@@ -3385,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-loadgen"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3413,6 +3415,7 @@ dependencies = [
  "chrono",
  "dashmap 6.1.0",
  "fcp-core",
+ "fcp-settings-macros",
  "forge-codecs",
  "forge-core",
  "forge-engine",
@@ -3428,6 +3431,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "rand 0.8.6",
  "reqwest 0.12.28",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "serde_urlencoded",
@@ -3447,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-media-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "clap",
@@ -3472,7 +3476,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-notify"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3496,12 +3500,14 @@ dependencies = [
 
 [[package]]
 name = "fcp-pbx"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "dashmap 6.1.0",
  "fcp-b2bua-core",
  "fcp-core",
+ "fcp-settings-macros",
  "rand 0.8.6",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -3535,7 +3541,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3543,6 +3549,7 @@ dependencies = [
  "dashmap 6.1.0",
  "fcp-core",
  "fcp-events",
+ "fcp-settings-macros",
  "futures",
  "hex",
  "hmac 0.12.1",
@@ -3550,6 +3557,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "redis",
  "reqwest 0.12.28",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3563,7 +3571,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-presence-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3597,7 +3605,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-push"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3616,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-queue"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3625,8 +3633,10 @@ dependencies = [
  "fcp-b2bua-core",
  "fcp-core",
  "fcp-events",
+ "fcp-settings-macros",
  "parking_lot 0.12.5",
  "rand 0.8.6",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "tokio",
@@ -3638,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-registrar"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3691,7 +3701,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3745,7 +3755,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-sbc-core"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3780,11 +3790,16 @@ dependencies = [
 
 [[package]]
 name = "fcp-settings"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
+ "fcp-b2bua-core",
  "fcp-cdr",
  "fcp-core",
+ "fcp-media",
+ "fcp-pbx",
+ "fcp-presence",
+ "fcp-queue",
  "fcp-sbc-core",
  "fcp-settings-macros",
  "fcp-sip",
@@ -3800,7 +3815,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-settings-macros"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3829,6 +3844,7 @@ dependencies = [
  "fcp-push",
  "fcp-queue",
  "fcp-routing",
+ "fcp-settings-macros",
  "fcp-voicemail",
  "futures",
  "ipnetwork",
@@ -3837,6 +3853,7 @@ dependencies = [
  "regex",
  "rustls",
  "rustls-native-certs",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3867,7 +3884,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-postgres"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "age",
  "anyhow",
@@ -3896,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-storage-redis"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3917,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-testkit"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "aes-gcm",
  "age",
@@ -3973,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-tts-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4019,7 +4036,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-voicemail-server"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4064,7 +4081,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webhooks"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "fcp-core",
@@ -4084,7 +4101,7 @@ dependencies = [
 
 [[package]]
 name = "fcp-webrtc-gateway"
-version = "0.25.747"
+version = "0.25.748"
 dependencies = [
  "anyhow",
  "async-trait",

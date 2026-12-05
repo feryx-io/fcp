@@ -18,6 +18,8 @@ opus = ["forge-codecs/opus", "forge-engine/opus"]
 [dependencies]
 # Internal FCP dependencies
 fcp-core = { path = "../fcp-core" }
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 
 # forge-media as library (for embedded mode)
 forge-core = { path = "../../external/forge-media/crates/forge-core", optional = false }

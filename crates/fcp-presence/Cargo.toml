@@ -9,6 +9,8 @@ description = "SIP Presence service for user availability tracking"
 
 [dependencies]
 fcp-core = { path = "../fcp-core" }
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+schemars = { workspace = true }
 fcp-events = { path = "../fcp-events" }
 sip-core = { package = "siphon-core", path = "../../external/siphon-rs/crates/sip-core" }
 async-trait = "0.1"

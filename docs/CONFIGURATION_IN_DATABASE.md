@@ -523,8 +523,16 @@ the binaries still to move, and C1 ends with it empty:
   the B2BUA's `max_forwards`, anchoring flags and transfer checks. No
   shipped file set any of them. STIR/SHAKEN signing now needs only the key
   and the certificate's URL, since `signing_cert_path` was never read.
-- **C1c**: the call manager, and the PBX, queue, presence, CDR, edge and
-  speech sections it embeds.
+- **C1c** (v0.25.748): the call manager. Its file moved to
+  `fcp_settings::call_manager`; the PBX (fcp-pbx), queue (fcp-queue),
+  presence (fcp-presence), speech recognition (fcp-media) and SIP edge
+  (fcp-sip) sections are marked where they live. 233 settings: 161 live,
+  24 restart, 7 bootstrap, 13 content (trunks, hunt and pickup groups,
+  client matter and authorization codes, file queues, platform webhooks,
+  the edge ACL, the STT account, and the shared header rules and push
+  apps) and 28 never read, among them the registrar's expiries,
+  `call_timeout_seconds`, `enable_refer`, `media.codecs`,
+  `queue.default_tenant_id`, presence federation and its per-AOR limits.
 - **C1d**: the conference, IVR, voicemail and media servers, the WebRTC
   gateway and the TTS server.
 - **C1e**: the admin and the events server.

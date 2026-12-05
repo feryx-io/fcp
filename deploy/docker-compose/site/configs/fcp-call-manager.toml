@@ -36,15 +36,10 @@ auth_enabled = true     # Required on a public SIP bind; users come down the lin
 # admitted by source.
 auth_invites = true
 realm = "fcp.local"
-default_expires = 3600
-min_expires = 60
-max_expires = 86400
 domain_aliases = ["fcp.local"]
 
 [calls]
-call_timeout_seconds = 60
 enable_sdp = true
-enable_refer = true
 
 [admission]
 max_concurrent_calls = 100
@@ -52,7 +47,6 @@ max_concurrent_calls = 100
 [media]
 rtp_port_start = 12000
 rtp_port_end = 12999
-codecs = ["PCMU", "PCMA", "G722"]
 # Everything this node writes to disk lives under /app/data, the
 # call-manager-data volume, which the link reads the site's recordings
 # and voicemail from when the cloud asks for them.
