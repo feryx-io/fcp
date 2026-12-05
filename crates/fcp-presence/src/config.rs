@@ -2,96 +2,135 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Presence service configuration.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// `[presence]`: SUBSCRIBE, PUBLISH and NOTIFY for presence and BLF.
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresenceConfig {
-    /// Whether the presence service is enabled.
+    /// Run the presence service on this node: SUBSCRIBE and PUBLISH are
+    /// answered and watchers notified. Off by default.
+    #[setting(service, restart = "the presence service is started at startup")]
     #[serde(default)]
     pub enabled: bool,
 
-    /// Default subscription expiry in seconds. Default: 3600.
+    /// Seconds a subscription lasts when the SUBSCRIBE names no expiry.
+    /// Default: 3600.
+    #[setting(service, live)]
     #[serde(default = "default_subscription_expiry")]
     pub default_subscription_expiry_secs: u32,
 
-    /// Max watchers per presentity. 0 = unlimited. Default: 100.
+    /// Watchers one presentity may have; zero is no limit. Default: 100.
+    #[setting(service, live)]
     #[serde(default = "default_max_watchers")]
     pub max_watchers_per_presentity: usize,
 
-    /// Max total presentities tracked. Default: 10000.
+    /// Presentities the node tracks at once; past it a new one is refused.
+    /// Default: 10000.
+    #[setting(service, live)]
     #[serde(default = "default_max_presentities")]
     pub max_presentities: usize,
 
-    /// Auto-set OnThePhone when a call is active. Default: true.
+    /// Show a person as on the phone while they are in a call. Default:
+    /// on.
+    #[setting(service, live)]
     #[serde(default = "default_true")]
     pub auto_phone_state: bool,
 
-    /// Max PUBLISH expiry in seconds. Devices requesting more get capped. Default: 3600.
+    /// The longest a PUBLISH lasts, in seconds; a device asking for more
+    /// gets this. Default: 3600.
+    #[setting(service, live)]
     #[serde(default = "default_max_publish_expiry")]
     pub max_publish_expiry_secs: u32,
 
-    /// Cleanup interval in seconds for expired watchers/PUBLISHes. Default: 60.
+    /// Seconds between sweeps of expired watchers and publications.
+    /// Default: 60.
+    #[setting(service, live)]
     #[serde(default = "default_cleanup_interval")]
     pub cleanup_interval_secs: u64,
 
-    /// Delay in ms before sending NOTIFY after state change. Default: 50.
+    /// Milliseconds a NOTIFY waits after a change, so changes close
+    /// together go as one. Default: 50.
+    #[setting(service, live)]
     #[serde(default = "default_notify_delay")]
     pub notify_delay_ms: u64,
 
-    /// Minimum subscription expiry in seconds. Default: 60.
+    /// The shortest subscription granted, in seconds; a SUBSCRIBE asking
+    /// for less gets this. Default: 60.
+    #[setting(service, live)]
     #[serde(default = "default_min_subscription_expiry")]
     pub min_subscription_expiry_secs: u32,
 
-    /// Maximum subscription expiry in seconds. Default: 86400.
+    /// The longest subscription granted, in seconds; a SUBSCRIBE asking
+    /// for more gets this. Default: 86400.
+    #[setting(service, live)]
     #[serde(default = "default_max_subscription_expiry")]
     pub max_subscription_expiry_secs: u32,
 
-    /// Minimum PUBLISH expiry in seconds. Default: 60.
+    /// The shortest a PUBLISH lasts, in seconds; a device asking for less
+    /// gets this. Default: 60.
+    #[setting(service, live)]
     #[serde(default = "default_min_publish_expiry")]
     pub min_publish_expiry_secs: u32,
 
-    /// Whether watcher-info event package is enabled. Default: false.
+    /// Answer subscriptions to the watcher-info event package
+    /// (`presence.winfo`, RFC 3857). Default: off.
+    #[setting(service, live)]
     #[serde(default)]
     pub winfo_enabled: bool,
 
-    /// Whether multi-device presence composition is enabled. Default: false.
+    /// Compose one presence from all of a person's devices' publications.
+    /// Default: off.
+    #[setting(service, live)]
     #[serde(default)]
     pub composition_enabled: bool,
 
-    /// Maximum number of NOTIFY delivery retries. Default: 3.
+    /// Times a NOTIFY that failed is sent again. Default: 3.
+    #[setting(service, live)]
     #[serde(default = "default_max_notify_retries")]
     pub max_notify_retries: u32,
 
-    /// Base delay in milliseconds for NOTIFY retry backoff. Default: 1000 (1s).
+    /// Milliseconds before a failed NOTIFY's first retry, doubled each
+    /// time. Default: 1000.
+    #[setting(service, live)]
     #[serde(default = "default_notify_retry_base_delay_ms")]
     pub notify_retry_base_delay_ms: u64,
 
-    /// Maximum delay in milliseconds for NOTIFY retry backoff. Default: 30000 (30s).
+    /// The longest wait between NOTIFY retries, in milliseconds. Default:
+    /// 30000.
+    #[setting(service, live)]
     #[serde(default = "default_notify_retry_max_delay_ms")]
     pub notify_retry_max_delay_ms: u64,
 
-    /// SUBSCRIBE rate limit per source IP (requests per minute). Default: 20.
+    /// SUBSCRIBEs a minute one source address may send. Default: 20.
+    #[setting(service, live)]
     #[serde(default = "default_subscribe_rate_limit_per_ip")]
     pub subscribe_rate_limit_per_ip: u32,
 
-    /// SUBSCRIBE rate limit per presentity AOR (requests per minute). Default: 50.
+    /// SUBSCRIBEs a minute for one presentity; never read.
+    #[setting(unused = "only the per-address limits are enforced")]
     #[serde(default = "default_subscribe_rate_limit_per_aor")]
     pub subscribe_rate_limit_per_aor: u32,
 
-    /// PUBLISH rate limit per source IP (requests per minute). Default: 30.
+    /// PUBLISHes a minute one source address may send. Default: 30.
+    #[setting(service, live)]
     #[serde(default = "default_publish_rate_limit_per_ip")]
     pub publish_rate_limit_per_ip: u32,
 
-    /// PUBLISH rate limit per presentity AOR (requests per minute). Default: 60.
+    /// PUBLISHes a minute for one presentity; never read.
+    #[setting(unused = "only the per-address limits are enforced")]
     #[serde(default = "default_publish_rate_limit_per_aor")]
     pub publish_rate_limit_per_aor: u32,
 
-    /// Percentage of PUBLISH lifetime elapsed before emitting an expiry warning event.
-    /// Default: 80 (warn when 80% of the publication's lifetime has elapsed).
+    /// Percent of a publication's lifetime after which an expiry warning
+    /// event is raised. Default: 80.
+    #[setting(service, live)]
     #[serde(default = "default_publish_expiry_warn_threshold_pct")]
     pub publish_expiry_warn_threshold_pct: u8,
 
-    /// Federation configuration for inter-domain presence.
+    /// Presence across domains; never read.
+    #[setting(
+        unused = "nothing subscribes to a remote domain: the federation manager is built and never given a subscription"
+    )]
     #[serde(default)]
     pub federation: crate::federation::FederationConfig,
 }

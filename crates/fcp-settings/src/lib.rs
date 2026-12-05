@@ -17,6 +17,7 @@ pub mod markdown;
 
 pub mod api_gateway;
 pub mod backup;
+pub mod call_manager;
 pub mod jobs;
 pub mod link;
 pub mod registrar;
@@ -35,6 +36,7 @@ pub fn services() -> Vec<Service> {
         Service::of::<backup::BackupConfig>("backup", "fcp-backup", false),
         Service::of::<link::LinkFileConfig>("link", "fcp-link", false),
         Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", false),
+        Service::of::<call_manager::CallManagerConfig>("call-manager", "fcp-call-manager", false),
     ]
 }
 

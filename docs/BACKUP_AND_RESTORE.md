@@ -497,6 +497,15 @@ Changes that need something of a configuration the operator keeps:
   `cleanup_on_failure`. The shipped files set none of them. STIR/SHAKEN
   signing no longer asks for `signing_cert_path`: the key and
   `signing_cert_url` are enough.
+- **v0.25.748: the call manager warns of keys it never reads** too:
+  `[registrar]` `default_expires`, `min_expires` and `max_expires`;
+  `[calls]` `call_timeout_seconds` and `enable_refer`; `[media]` `codecs`;
+  `[queue]` `default_tenant_id`; `[presence]`
+  `subscribe_rate_limit_per_aor`, `publish_rate_limit_per_aor` and
+  `federation`; `[stir_shaken]` `signing_cert_path`; and in `[b2bua]` the
+  keys v0.25.747 lists for the SBC's `[core.b2bua]`. The shipped
+  call-manager files set the first six; they are taken out. `[events]`
+  `redis_channel` and `redis_stream_key` are refused at start, as before.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

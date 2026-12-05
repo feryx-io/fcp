@@ -125,7 +125,9 @@ impl IpAcl {
 }
 
 /// Policy for handling messages that are not SIP.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MalformedPolicy {
     /// Drop it and say nothing, not even in the log. What a node under a
@@ -147,19 +149,25 @@ fn unmap(ip: IpAddr) -> IpAddr {
 }
 
 /// What this node accepts at its SIP port.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct EdgeConfig {
     /// Addresses this node answers at all. Empty rules with an `Allow`
     /// default — which is the default — refuse nobody.
+    #[setting(content = "sign-in security's allow and deny rules, `sip_source_rules` (§2.9, C9)")]
     pub acl: IpAcl,
 
     /// The largest SIP message this node will look at. A datagram larger
-    /// than this is dropped before it is parsed.
+    /// than this is dropped before it is parsed. In bytes, 1 to 1,048,576;
+    /// default 65,536.
+    #[setting(service, live)]
     pub max_message_bytes: usize,
 
-    /// What to do with a message that is not SIP.
+    /// What to do with a message that is not SIP: `log_and_drop` — the
+    /// default — or `drop`, which leaves the log out of it.
+    #[setting(service, live)]
     pub malformed_policy: MalformedPolicy,
 
     /// Calls per second one source address may start. Zero is no limit.
@@ -174,7 +182,8 @@ pub struct EdgeConfig {
     /// challenged under `[registrar] auth_invites` costs two, the challenged
     /// attempt and the retry with credentials. Not counting an INVITE that
     /// carries credentials would mean checking them first, a database read
-    /// for every packet of a flood.
+    /// for every packet of a flood. Default: 20.
+    #[setting(service, live)]
     pub max_invite_cps_per_source: u32,
 }
 

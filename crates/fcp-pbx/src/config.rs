@@ -3,40 +3,52 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Top-level PBX configuration.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// `[pbx]`: the PBX features.
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PbxConfig {
-    /// Master enable/disable for all PBX features.
+    /// The PBX features: feature codes, hunt groups, parking, pickup,
+    /// intercom, client matter and authorization codes. On by default.
+    #[setting(service, restart = "the PBX features are built at startup")]
     #[serde(default = "default_pbx_enabled")]
     pub enabled: bool,
 
-    /// Feature code (star code) mappings.
+    /// The feature codes (star codes) phones dial.
+    #[setting(section)]
     #[serde(default)]
     pub feature_codes: FeatureCodeConfig,
 
-    /// Hunt group definitions keyed by extension number (e.g., "5000").
+    /// Hunt groups kept in the file, by extension (e.g. `"5000"`).
+    #[setting(content = "hunt groups, a table per tenant with a page (§2.9, C9)")]
     #[serde(default)]
     pub hunt_groups: HashMap<String, HuntGroupConfig>,
 
-    /// Call parking configuration.
+    /// The node's parking lot, for a tenant with none of its own
+    /// (`docs/PARKING.md`).
+    #[setting(section)]
     #[serde(default)]
     pub parking: ParkingConfig,
 
-    /// Pickup group definitions keyed by group name.
+    /// Pickup groups kept in the file, by name.
+    #[setting(content = "pickup groups, a table per tenant with a page (§2.9, C9)")]
     #[serde(default)]
     pub pickup_groups: HashMap<String, PickupGroupConfig>,
 
-    /// Client Matter Code configuration.
+    /// Client matter codes: which calls ask for one, and which are valid.
+    #[setting(content = "client matter codes, a table per tenant with a page (§2.9, C9)")]
     #[serde(default)]
     pub cmc: CmcConfig,
 
-    /// Forced Authorization Code configuration.
+    /// Forced authorization codes: which calls need one, and which are
+    /// valid.
+    #[setting(content = "forced authorization codes, a table per tenant with a page (§2.9, C9)")]
     #[serde(default)]
     pub fac: FacConfig,
 
     /// How often a node ends the hoteling sessions that have run out
     /// (`docs/ENTERPRISE_CALLING.md` §3.8), in seconds.
+    #[setting(service, live)]
     #[serde(default = "default_hoteling_sweep_secs")]
     pub hoteling_sweep_secs: u64,
 }
@@ -69,106 +81,166 @@ pub fn validate_config(_config: &PbxConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// Feature code (star code) prefix mappings.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// Feature codes (star codes). Each is matched against what a phone
+/// dials; an empty code is off.
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FeatureCodeConfig {
-    /// Group pickup prefix (e.g., "*8").
+    /// Group pickup, dialed alone: answer a call ringing in the caller's
+    /// pickup group. Empty — the default — turns it off.
+    #[setting(platform, live)]
     #[serde(default = "default_group_pickup")]
     pub group_pickup: String,
 
-    /// Directed pickup prefix (e.g., "*9" followed by extension).
+    /// Directed pickup, followed by an extension (`*9` + `1001`): answer
+    /// the call ringing there. Empty — the default — turns it off.
+    #[setting(platform, live)]
     #[serde(default = "default_directed_pickup")]
     pub directed_pickup: String,
 
-    /// Park call prefix (e.g., "*70").
+    /// Park the call on hold in the caller's parking lot, dialed alone or
+    /// followed by a slot (`docs/PARKING.md`). Default `*70`.
+    #[setting(platform, live)]
     #[serde(default = "default_park")]
     pub park: String,
 
-    /// Retrieve parked call prefix (e.g., "*71" followed by orbit).
+    /// Retrieve a parked call, followed by its slot (`*71` + `701`).
+    /// Default `*71`.
+    #[setting(platform, live)]
     #[serde(default = "default_retrieve")]
     pub retrieve: String,
 
-    /// One-way intercom prefix (e.g., "*80" followed by extension).
+    /// One-way intercom (only the caller is heard), followed by an
+    /// extension. Empty — the default — turns it off.
+    #[setting(platform, live)]
     #[serde(default = "default_intercom_oneway")]
     pub intercom_oneway: String,
 
-    /// Two-way intercom prefix (e.g., "*81" followed by extension).
+    /// Two-way intercom, followed by an extension. Empty — the default —
+    /// turns it off.
+    #[setting(platform, live)]
     #[serde(default = "default_intercom_twoway")]
     pub intercom_twoway: String,
 
-    /// Agent queue login code (e.g., "*50").
+    /// Log the caller in as a queue agent. Default `*50`.
+    #[setting(platform, live)]
     #[serde(default = "default_agent_login")]
     pub agent_login: String,
 
-    /// Agent queue logout code (e.g., "*51").
+    /// Log the caller out as a queue agent. Default `*51`.
+    #[setting(platform, live)]
     #[serde(default = "default_agent_logout")]
     pub agent_logout: String,
 
-    /// Voicemail access prefix (e.g., "*98"). Exact match checks own mailbox,
-    /// prefix + extension checks a specific mailbox.
+    /// Voicemail: alone, the caller's own mailbox; followed by an
+    /// extension, that mailbox. Default `*98`.
+    #[setting(platform, live)]
     #[serde(default = "default_voicemail_access")]
     pub voicemail_access: String,
 
-    /// Do not disturb on (e.g., "*78") and off ("*79").
+    /// Turn do not disturb on. Default `*78`.
+    #[setting(platform, live)]
     #[serde(default = "default_dnd_on")]
     pub dnd_on: String,
+
+    /// Turn do not disturb off. Default `*79`.
+    #[setting(platform, live)]
     #[serde(default = "default_dnd_off")]
     pub dnd_off: String,
 
-    /// Forward all calls on, followed by the target ("*72" + number), and
-    /// off ("*73").
+    /// Forward every call, followed by the target (`*72` + number).
+    /// Default `*72`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_all_on")]
     pub forward_all_on: String,
+
+    /// Stop forwarding every call. Default `*73`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_all_off")]
     pub forward_all_off: String,
 
-    /// Forward on busy on ("*90" + number) and off ("*91").
+    /// Forward calls when busy, followed by the target. Default `*90`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_busy_on")]
     pub forward_busy_on: String,
+
+    /// Stop forwarding calls when busy. Default `*91`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_busy_off")]
     pub forward_busy_off: String,
 
-    /// Forward on no answer on ("*92" + number) and off ("*93").
+    /// Forward calls not answered, followed by the target. Default `*92`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_no_answer_on")]
     pub forward_no_answer_on: String,
+
+    /// Stop forwarding calls not answered. Default `*93`.
+    #[setting(platform, live)]
     #[serde(default = "default_forward_no_answer_off")]
     pub forward_no_answer_off: String,
 
-    /// Call waiting on ("*56") and off ("*57").
+    /// Turn call waiting on. Default `*56`.
+    #[setting(platform, live)]
     #[serde(default = "default_call_waiting_on")]
     pub call_waiting_on: String,
+
+    /// Turn call waiting off. Default `*57`.
+    #[setting(platform, live)]
     #[serde(default = "default_call_waiting_off")]
     pub call_waiting_off: String,
 
-    /// Find-me on ("*60") and off ("*61").
+    /// Turn find-me on. Default `*60`.
+    #[setting(platform, live)]
     #[serde(default = "default_find_me_on")]
     pub find_me_on: String,
+
+    /// Turn find-me off. Default `*61`.
+    #[setting(platform, live)]
     #[serde(default = "default_find_me_off")]
     pub find_me_off: String,
 
-    /// Hoteling login ("*88") and logout ("*89") on a host phone
-    /// (`docs/ENTERPRISE_CALLING.md` §3.8).
+    /// Sign in to a host phone as a hoteling guest
+    /// (`docs/ENTERPRISE_CALLING.md` §3.8). Default `*88`.
+    #[setting(platform, live)]
     #[serde(default = "default_hoteling_login")]
     pub hoteling_login: String,
+
+    /// Sign out of a host phone. Default `*89`.
+    #[setting(platform, live)]
     #[serde(default = "default_hoteling_logout")]
     pub hoteling_logout: String,
 
-    /// Executive-assistant (`docs/ENTERPRISE_CALLING.md` §3.10): an
-    /// assistant pushes the call they are on to the executive ("*63"),
-    /// places one for them ("*64" + number); the executive turns their
-    /// assistants' handling on ("*65") and off ("*66"); an assistant opts
-    /// in ("*67") and out ("*68").
+    /// An assistant pushes the call they are on to their executive
+    /// (`docs/ENTERPRISE_CALLING.md` §3.10). Default `*63`.
+    #[setting(platform, live)]
     #[serde(default = "default_executive_push")]
     pub executive_push: String,
+
+    /// An assistant places a call for their executive, followed by the
+    /// number. Default `*64`.
+    #[setting(platform, live)]
     #[serde(default = "default_call_on_behalf")]
     pub call_on_behalf: String,
+
+    /// An executive turns their assistants' handling on. Default `*65`.
+    #[setting(platform, live)]
     #[serde(default = "default_executive_on")]
     pub executive_on: String,
+
+    /// An executive turns their assistants' handling off. Default `*66`.
+    #[setting(platform, live)]
     #[serde(default = "default_executive_off")]
     pub executive_off: String,
+
+    /// An assistant opts in to handling their executives' calls.
+    /// Default `*67`.
+    #[setting(platform, live)]
     #[serde(default = "default_assistant_on")]
     pub assistant_on: String,
+
+    /// An assistant opts out. Default `*68`.
+    #[setting(platform, live)]
     #[serde(default = "default_assistant_off")]
     pub assistant_off: String,
 }
@@ -356,23 +428,29 @@ fn default_total_timeout() -> u32 {
     30
 }
 
-/// Call parking configuration.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// The node's parking lot, for a tenant with none of its own.
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ParkingConfig {
-    /// Enable call parking.
+    /// Run the sweep that times parked calls out, every lot's. Off — the
+    /// default — a parked call waits until it is retrieved or hangs up.
+    #[setting(service, restart = "the parking timeout sweep is started at startup")]
     #[serde(default)]
     pub enabled: bool,
 
-    /// First parking orbit number.
+    /// The first slot of the node's lot.
+    #[setting(service, live)]
     #[serde(default = "default_orbit_start")]
     pub orbit_start: u16,
 
-    /// Last parking orbit number.
+    /// The last slot of the node's lot.
+    #[setting(service, live)]
     #[serde(default = "default_orbit_end")]
     pub orbit_end: u16,
 
-    /// Seconds before a parked call times out.
+    /// Seconds a call parked in the node's lot waits before it times out.
+    #[setting(service, live)]
     #[serde(default = "default_parking_timeout")]
     pub timeout_seconds: u64,
 }

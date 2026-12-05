@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 use crate::types::PresenceState;
 
 /// Federation configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FederationConfig {
     /// Whether federation is enabled.
     #[serde(default)]

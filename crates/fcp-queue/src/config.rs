@@ -3,79 +3,100 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Top-level queue system configuration (in call-manager's TOML).
-#[derive(Debug, Clone, Deserialize, Serialize)]
+/// `[queue]`: the call queues (ACD) a call manager runs.
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueueSystemConfig {
-    /// Master enable/disable for the queue system.
+    /// Run the queue system on this node. Off by default.
+    #[setting(service, restart = "the queue system is started at startup")]
     #[serde(default)]
     pub enabled: bool,
 
-    /// Queue definitions keyed by queue name.
+    /// Queues kept in the file, by name, beside those made on the admin
+    /// API.
+    #[setting(content = "queues, the `queue_configs` table (§2.9, C9)")]
     #[serde(default)]
     pub queues: HashMap<String, QueueConfig>,
 
-    /// Default wrap-up time after a call ends before agent becomes available.
+    /// Seconds after a call ends before its agent is offered another.
+    #[setting(service, live)]
     #[serde(default = "default_wrap_up_time")]
     pub wrap_up_time_secs: u32,
 
-    /// Service level threshold: calls answered within this many seconds
-    /// are considered "within SL" for the service_level_pct metric.
+    /// Seconds within which an answered call counts as within the
+    /// service level, for the `service_level_pct` statistic.
+    #[setting(service, live)]
     #[serde(default = "default_service_level_threshold")]
     pub service_level_threshold_secs: u32,
 
-    /// Default ring time per agent attempt before trying the next agent.
+    /// Seconds an agent's phone rings before the next agent is tried.
+    #[setting(service, live)]
     #[serde(default = "default_max_ring_time")]
     pub max_ring_time_secs: u32,
 
-    /// Directory containing queue audio prompt files (WAV, 8kHz mono 16-bit).
-    /// If None, position announcements are disabled even if announce_position is true.
+    /// Where the queues' audio prompts are (WAV, 8 kHz mono 16-bit).
+    /// Unset, no position is announced, whatever a queue's
+    /// `announce_position` says.
+    #[setting(node, live, format = "path")]
     #[serde(default)]
     pub queue_audio_dir: Option<String>,
 
-    /// Interval for publishing stats snapshots to the event bus (seconds).
-    /// Set to 0 to disable. Default: 5.
+    /// Seconds between the queue statistics published on the event bus.
+    /// Zero publishes none. Default: 5.
+    #[setting(service, live)]
     #[serde(default = "default_stats_publish_interval")]
     pub stats_publish_interval_secs: u64,
 
     /// How often the queues made on the admin API are read again from the
     /// database: a queue made, changed or removed there takes effect
     /// within this many seconds, with no signal to the node.
+    #[setting(service, live)]
     #[serde(default = "default_store_sync")]
     pub store_sync_secs: u64,
 
-    /// Default pause duration (seconds). 0 = no auto-resume (manual unpause only).
+    /// Seconds a paused agent stays paused before being resumed. Zero —
+    /// the default — resumes only by hand.
+    #[setting(service, live)]
     #[serde(default)]
     pub auto_pause_resume_secs: u32,
 
-    /// Max consecutive no-answers before auto-away. 0 = disabled.
+    /// Calls in a row an agent may leave unanswered before being set
+    /// away. Zero never sets them away.
+    #[setting(service, live)]
     #[serde(default = "default_max_no_answer")]
     pub max_no_answer: u32,
 
-    /// Default max concurrent calls per agent. Default: 1.
+    /// Calls an agent takes at once, unless their own setting says
+    /// otherwise. Default: 1.
+    #[setting(service, live)]
     #[serde(default = "default_one")]
     pub default_max_concurrent_calls: u32,
 
-    /// Directory for storing call recordings.
+    /// Where the calls of a queue that records them are written. Unset,
+    /// no queue call is recorded.
+    #[setting(node, live, format = "path")]
     #[serde(default)]
     pub recording_dir: Option<String>,
 
-    /// Optional webhook URL for queue events. All QueueEvent types are POSTed
-    /// as JSON to this URL. Uses the same delivery infrastructure as the
-    /// general webhook dispatcher.
+    /// A URL every queue event is posted to as JSON, through the same
+    /// delivery as `[events] webhooks`. Unset, none is posted.
+    #[setting(service, live, format = "url")]
     #[serde(default)]
     pub webhook_url: Option<String>,
 
-    /// Duration (seconds) to extend the wrap-up timer per extension request.
+    /// Seconds an agent's request adds to their wrap-up.
+    #[setting(service, live)]
     #[serde(default = "default_wrap_up_extension")]
     pub wrap_up_extension_secs: u32,
 
-    /// Maximum number of times an agent can extend their wrap-up per call.
+    /// Times an agent may extend their wrap-up after one call.
+    #[setting(service, live)]
     #[serde(default = "default_max_wrap_up_extensions")]
     pub max_wrap_up_extensions: u32,
 
-    /// Default tenant ID for campaign events and other system-originated calls.
-    /// If None, falls back to TenantId::nil().
+    /// The tenant of the queues' own calls and events; never read.
+    #[setting(unused = "a queue's calls are in the call manager's `[service] default_tenant_id`")]
     #[serde(default)]
     pub default_tenant_id: Option<String>,
 }

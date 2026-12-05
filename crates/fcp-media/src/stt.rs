@@ -206,12 +206,20 @@ pub trait SttProvider: Send + Sync {
 }
 
 /// Speech recognition configuration: `[stt]` in a binary's file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SttConfig {
-    /// The engine.
+    /// The engine and its account: `type` is `deepgram`, `openai`, `local`
+    /// (faster-whisper in a Python worker) or `remote` (the shared
+    /// `fcp-tts-server`), with its key, model or URL.
+    #[setting(
+        content = "a speech account, `speech_accounts` as a platform row (§2.9, C9)",
+        secret
+    )]
     pub provider: SttProviderConfig,
-    /// The language a recognition is in when it names none.
+    /// The language a recognition is in when it names none, e.g. `en-US`.
+    #[setting(service, live)]
     #[serde(default = "default_language")]
     pub language: String,
 }
