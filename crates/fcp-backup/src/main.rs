@@ -123,6 +123,12 @@ async fn run() -> Result<()> {
         store: storage.clone() as Arc<dyn BackupStore>,
     });
 
+    // Taken before /health answers: a supervisor that sees it healthy and
+    // stops it at once must find the handler there, not the default action.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .context("SIGTERM")?;
+    let mut interrupt = std::pin::pin!(tokio::signal::ctrl_c());
+
     // /health and /ready, and the admin's API when there is a token.
     let bind = config.http.bind_address.clone();
     let mut app = axum::Router::new()
@@ -151,12 +157,10 @@ async fn run() -> Result<()> {
     });
     let events = Events::new(&config);
     let mut tick = tokio::time::interval(Duration::from_secs(config.backup.poll_secs));
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .context("SIGTERM")?;
     loop {
         tokio::select! {
             _ = tick.tick() => {}
-            _ = tokio::signal::ctrl_c() => break,
+            _ = &mut interrupt => break,
             _ = term.recv() => break,
         }
         if let Err(e) = schedule(&ctx, &events).await {

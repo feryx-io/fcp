@@ -4,146 +4,36 @@
 //! Enabled with `[cdr_archive] enabled = true`; any number of `fcp-jobs`
 //! replicas may enable it, one writes at a time under the store's lock.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use fcp_cdr::archive::{
-    ArchiveConfig, ArchiveTarget, Archiver, DirectoryTarget, S3Config, S3Target,
-};
+use fcp_cdr::archive::{ArchiveConfig, ArchiveTarget, Archiver, DirectoryTarget, S3Target};
 use fcp_core::cdr_archive::CdrArchiveStatus;
 use fcp_core::storage::CdrStore;
 use fcp_events::EventPublisher;
-use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 use tracing::info;
 
 use crate::config::JobsConfig;
+pub use crate::config::{CdrArchiveConfig, TargetKind};
 
-/// Where the objects go.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TargetKind {
-    /// `[cdr_archive.s3]`.
-    #[default]
-    S3,
-    /// `[cdr_archive] directory`.
-    Directory,
-}
-
-/// The `[cdr_archive]` section.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct CdrArchiveConfig {
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// The system of record the archive is written from; it must be the
-    /// primary, not a replica.
-    #[serde(default = "default_database_url")]
-    pub database_url: String,
-
-    #[serde(default = "default_max_connections")]
-    pub max_connections: u32,
-
-    /// How often a run starts.
-    #[serde(default = "default_every_secs")]
-    pub every_secs: u64,
-
-    /// How long after a UTC day ends it is written. Records reaching the
-    /// store later cost a second write of the day.
-    #[serde(default = "default_grace_secs")]
-    pub grace_secs: u64,
-
-    /// Prepended to every object key.
-    #[serde(default)]
-    pub prefix: String,
-
-    /// Where objects are built before they are sent; the system's temporary
-    /// directory when unset. Needs room for a tenant's largest day,
-    /// compressed.
-    #[serde(default)]
-    pub work_dir: Option<PathBuf>,
-
-    #[serde(default)]
-    pub target: TargetKind,
-
-    /// The archive directory when `target = "directory"`.
-    #[serde(default)]
-    pub directory: Option<PathBuf>,
-
-    /// The bucket when `target = "s3"`.
-    #[serde(default)]
-    pub s3: Option<S3Config>,
-
-    /// Lock the objects of days a legal hold covers (S3 Object Lock's legal
-    /// hold; the bucket must have Object Lock enabled), and unlock them when
-    /// no hold does.
-    #[serde(default)]
-    pub object_lock: bool,
-
-    /// The Redis key prefix `cdr.archived` is published under.
-    #[serde(default = "default_key_prefix")]
-    pub key_prefix: String,
-
-    /// Region stamped on the events; falls back to `FCP_REGION`.
-    #[serde(default)]
-    pub region: Option<String>,
-}
-
-fn default_database_url() -> String {
-    "postgresql://localhost/fcp".to_string()
-}
-fn default_max_connections() -> u32 {
-    4
-}
-fn default_every_secs() -> u64 {
-    3600
-}
-fn default_grace_secs() -> u64 {
-    2 * 3600
-}
-fn default_key_prefix() -> String {
-    "fcp:".to_string()
-}
-
-impl Default for CdrArchiveConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            database_url: default_database_url(),
-            max_connections: default_max_connections(),
-            every_secs: default_every_secs(),
-            grace_secs: default_grace_secs(),
-            prefix: String::new(),
-            work_dir: None,
-            target: TargetKind::default(),
-            directory: None,
-            s3: None,
-            object_lock: false,
-            key_prefix: default_key_prefix(),
-            region: None,
+/// Where a configuration says the objects go.
+fn archive_target(config: &CdrArchiveConfig) -> Result<Arc<dyn ArchiveTarget>> {
+    Ok(match config.target {
+        TargetKind::Directory => {
+            let Some(dir) = &config.directory else {
+                bail!("[cdr_archive] target = \"directory\" needs a directory");
+            };
+            Arc::new(DirectoryTarget::new(dir))
         }
-    }
-}
-
-impl CdrArchiveConfig {
-    fn target(&self) -> Result<Arc<dyn ArchiveTarget>> {
-        Ok(match self.target {
-            TargetKind::Directory => {
-                let Some(dir) = &self.directory else {
-                    bail!("[cdr_archive] target = \"directory\" needs a directory");
-                };
-                Arc::new(DirectoryTarget::new(dir))
-            }
-            TargetKind::S3 => {
-                let Some(s3) = &self.s3 else {
-                    bail!("[cdr_archive] target = \"s3\" needs a [cdr_archive.s3] section");
-                };
-                Arc::new(S3Target::new(s3.clone()).context("[cdr_archive.s3]")?)
-            }
-        })
-    }
+        TargetKind::S3 => {
+            let Some(s3) = &config.s3 else {
+                bail!("[cdr_archive] target = \"s3\" needs a [cdr_archive.s3] section");
+            };
+            Arc::new(S3Target::new(s3.clone()).context("[cdr_archive.s3]")?)
+        }
+    })
 }
 
 /// How long the archive's totals are reused: they sum a table that grows
@@ -161,7 +51,7 @@ pub struct CdrArchiveRole {
 impl CdrArchiveRole {
     pub async fn start(config: &JobsConfig) -> Result<Self> {
         let cfg = &config.cdr_archive;
-        let target = cfg.target()?;
+        let target = archive_target(cfg)?;
         let pg = fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
             connection_string: cfg.database_url.clone(),
             max_connections: cfg.max_connections.max(2),

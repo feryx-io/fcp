@@ -1,5 +1,4 @@
 [service]
-service_type = "gateway"
 node_id = "gateway-local"
 
 [gateway]
@@ -27,8 +26,6 @@ connection_timeout = 5
 
 [redis]
 url = "redis://localhost:6379"
-pool_size = 10
-connection_timeout = 5
 
 [rate_limit]
 enabled = false

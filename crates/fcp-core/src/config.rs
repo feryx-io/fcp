@@ -11,7 +11,7 @@ pub(crate) fn default_true() -> bool {
 
 /// A key whose value is a secret: masked wherever a configuration is
 /// printed. Matched on the key's name, case-insensitively.
-pub(crate) fn is_secret_key(key: &str) -> bool {
+pub fn is_secret_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     [
         "token",

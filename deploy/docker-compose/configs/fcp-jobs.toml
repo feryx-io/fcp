@@ -3,13 +3,10 @@
 # Redis stream (docs/CDR_PIPELINE.md). FCP_JOBS_DATABASE_URL comes from .env.
 
 [service]
-service_type = "jobs"
 node_id = "jobs-docker-01"
 
 [redis]
 url = "redis://redis:6379"
-pool_size = 20
-connection_timeout = 5
 queue_prefix = "fcp:jobs"
 
 [workers]

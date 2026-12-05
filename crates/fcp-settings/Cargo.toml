@@ -1,0 +1,23 @@
+[package]
+name = "fcp-settings"
+version.workspace = true
+edition = "2021"
+description = "Every service's configuration structs, marked with each setting's scope, how it is applied and whether it is secret, and the catalog read from them (docs/CONFIGURATION_IN_DATABASE.md §2.1)"
+
+[dependencies]
+fcp-settings-macros = { path = "../fcp-settings-macros" }
+fcp-core = { path = "../fcp-core" }
+fcp-sip = { path = "../fcp-sip" }
+fcp-sbc-core = { path = "../fcp-sbc-core" }
+fcp-cdr = { path = "../fcp-cdr" }
+anyhow = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.8"
+num_cpus = "1"
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
