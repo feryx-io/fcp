@@ -222,12 +222,6 @@ async fn run() -> Result<()> {
         service = "fcp-admin",
         "Starting FCP Admin API"
     );
-    if config.api.provisioning_auth_token.is_some() {
-        warn!(
-            "[api] provisioning_auth_token is read by nothing: phones fetch from the tenant's \
-             provisioning URL (docs/PROVISIONING.md); remove the key, which a later release refuses"
-        );
-    }
 
     // Initialize storage backend
     let storage_result = storage::initialize_storage(&config.storage)

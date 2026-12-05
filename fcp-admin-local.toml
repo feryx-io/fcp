@@ -2,7 +2,6 @@
 prompts_dir = "/tmp/fcp/audio/prompts"
 
 [service]
-service_type = "admin"
 node_id = "admin-local"
 
 [api]

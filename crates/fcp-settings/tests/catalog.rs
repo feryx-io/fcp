@@ -5,10 +5,6 @@
 use fcp_settings::{services, Apply, Scope};
 use std::path::PathBuf;
 
-/// Binaries whose configuration has not moved into `fcp-settings` yet; each
-/// part of C1 takes its own off, and C1 ends with none.
-const PENDING: &[&str] = &["fcp-presence-server", "fcp-admin", "fcp-events-server"];
-
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -37,6 +33,11 @@ const NOT_A_NODES_OWN: &[&str] = &[
     "api-gateway.backends.*.health_check_path",
     // The bucket's region, not the node's.
     "*.s3.region",
+    // The path XCAP is served under on the HTTP API, not a file.
+    "presence.xcap.root_path",
+    // The mail relay's address, not this node's.
+    "*.smtp.host",
+    "*.smtp.port",
 ];
 
 fn misread(service: &str, key: &str) -> bool {
@@ -90,16 +91,12 @@ fn the_marks_agree_with_what_the_store_keeps_out() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
+/// Every binary that reads a TOML file of its own is in the catalog: C1
+/// moved them all (`docs/CONFIGURATION_IN_DATABASE.md` §7).
 #[test]
-fn every_binary_is_in_the_catalog_or_pending() {
-    let listed: Vec<&str> = services().iter().map(|s| s.binary).collect();
-    for b in &listed {
-        assert!(
-            !PENDING.contains(b),
-            "{b} is in the catalog and still pending"
-        );
-    }
-    // Every binary that reads a TOML file of its own.
+fn every_binary_is_in_the_catalog() {
+    let mut listed: Vec<String> = services().iter().map(|s| s.binary.to_string()).collect();
+    listed.sort();
     let mut binaries = Vec::new();
     for entry in std::fs::read_dir(repo().join("crates")).unwrap() {
         let dir = entry.unwrap().path();
@@ -111,15 +108,9 @@ fn every_binary_is_in_the_catalog_or_pending() {
         }
     }
     binaries.sort();
-    let mut known: Vec<String> = listed
-        .iter()
-        .chain(PENDING.iter())
-        .map(|s| s.to_string())
-        .collect();
-    known.sort();
     assert_eq!(
-        binaries, known,
-        "a binary with a config.rs is in neither list"
+        binaries, listed,
+        "a binary with a config.rs is not in the catalog"
     );
 }
 

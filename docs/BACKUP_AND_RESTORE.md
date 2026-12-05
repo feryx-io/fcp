@@ -519,6 +519,17 @@ Changes that need something of a configuration the operator keeps:
   keys v0.25.747 lists. The shipped conference files set `codecs` and
   `enable_vad`, and the media server's `shutdown_timeout_secs`; they are
   taken out.
+- **v0.25.750: the admin, events and presence servers warn of keys they
+  never read** too: the admin's `[service] service_type` (the binary is
+  always the admin), `[storage] min_connections` (the pool keeps no
+  minimum) and `[api] provisioning_auth_token` (warned of at start since
+  v0.25.323, now by the same check as every other key); the events
+  server's `[websocket] max_message_size`, `[event_bus] buffer_size` and
+  `[upstream] call_manager_url`; the presence server's `[service]
+  shutdown_timeout_secs` and `[presence] max_subscriptions`. The shipped
+  admin files set `service_type`, the events files `max_message_size` and
+  `buffer_size`, and the presence files `shutdown_timeout_secs`; they are
+  taken out.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

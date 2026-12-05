@@ -15,14 +15,17 @@
 pub mod catalog;
 pub mod markdown;
 
+pub mod admin;
 pub mod api_gateway;
 pub mod backup;
 pub mod call_manager;
 pub mod conference;
+pub mod events;
 pub mod ivr;
 pub mod jobs;
 pub mod link;
 pub mod media_server;
+pub mod presence;
 pub mod registrar;
 pub mod sbc;
 pub mod tts;
@@ -32,8 +35,7 @@ pub mod webrtc_gateway;
 pub use catalog::{Apply, Scope, Service, Setting};
 pub use fcp_settings_macros::section;
 
-/// Every service in the catalog. A binary not yet listed keeps its
-/// configuration in its own crate until its part of C1 moves it.
+/// Every service in the catalog: every binary that reads a file of its own.
 pub fn services() -> Vec<Service> {
     vec![
         Service::of::<registrar::RegistrarConfig>("registrar", "fcp-registrar", false),
@@ -53,6 +55,9 @@ pub fn services() -> Vec<Service> {
         Service::of::<media_server::MediaServerConfig>("media", "fcp-media-server", false),
         Service::of::<webrtc_gateway::GatewayConfig>("webrtc-gateway", "fcp-webrtc-gateway", false),
         Service::of::<tts::TtsServerConfig>("tts", "fcp-tts-server", false),
+        Service::of::<presence::PresenceServerConfig>("presence", "fcp-presence-server", false),
+        Service::of::<admin::AdminConfig>("admin", "fcp-admin", false),
+        Service::of::<events::EventsConfig>("events", "fcp-events-server", false),
     ]
 }
 

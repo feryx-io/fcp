@@ -1,7 +1,6 @@
 [service]
 service_type = "presence"
 node_id = "presence-local"
-shutdown_timeout_secs = 10
 
 [sip]
 # Siblings on this host reach each other over loopback; they carry many
