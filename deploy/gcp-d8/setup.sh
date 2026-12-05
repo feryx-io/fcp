@@ -63,6 +63,16 @@ else
         sed -i "s|^$key=.*|$key=$value|" .env
     done < $D8/secrets.env
 fi
+# Settings that are not secrets and must outlive an upgrade, which unpacks a
+# fresh .env: the key manager and the recovery key's public half
+# (docs/KEY_MANAGEMENT_GUIDE.md). /opt/d8/settings.env, NAME=value lines,
+# written by hand and applied as they are.
+if [ -f $D8/settings.env ]; then
+    while IFS='=' read -r key value; do
+        case "$key" in ''|'#'*) continue ;; esac
+        if grep -q "^$key=" .env; then sed -i "s|^$key=.*|$key=$value|" .env; else echo "$key=$value" >> .env; fi
+    done < $D8/settings.env
+fi
 sed -i "s|^HOST_IP=.*|HOST_IP=$IP|; s|^FCP_IMAGE_TAG=.*|FCP_IMAGE_TAG=${FCP_IMAGE_TAG:-nightly}|" .env
 chmod 600 .env
 
@@ -105,8 +115,10 @@ docker compose wait certs >/dev/null || true
 RENEWED_LINEAGE=/etc/letsencrypt/live/$DOMAIN bash $D8/gcp-d8/install-certs.sh
 docker compose up -d --no-build
 # The files edited above are bind-mounted: `up` recreates a container for a
-# new image, not for a changed file.
-docker compose restart fcp-admin fcp-call-manager
+# new image, not for a changed file. The proxy, restarted for the
+# certificate before `up` made the services again, still has their old
+# addresses.
+docker compose restart fcp-admin fcp-call-manager fcp-proxy
 bash scripts/wait-healthy.sh || { docker compose ps; exit 1; }
 
 # Phones register by the name: the default tenant claims it. The token as

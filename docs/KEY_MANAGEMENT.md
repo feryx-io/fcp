@@ -627,6 +627,43 @@ and KMS against the stand-ins.
 - `master.key` and `secrets.env` are deleted.
 - A backup is restored onto a fresh VM.
 
+*K7 done (v0.25.741), 2026-12-04, on D8:*
+- **Upgraded** to the images from main at K6's merge, after a backup.
+- **Its own account:** the VM was stopped, given `fcp-d8@` with the
+  `cloud-platform` scope, and started. The account holds only the KMS key
+  (`encrypterDecrypter`) and, per secret, `secretAccessor`.
+- **Settings across upgrades:** `setup.sh` now applies
+  `/opt/d8/settings.env`, because an upgrade unpacks a fresh `.env`. It
+  holds `FCP_RECOVERY_RECIPIENT`, `FCP_ENCRYPTION_PROVIDER=gcp-kms` and
+  `FCP_GCP_KMS_KEY`. The proxy is now restarted after `up`: it kept the old
+  services' addresses and answered 502.
+- **Recovery key:** an age pair made off the box. Its public half wrapped
+  the one data key at the next start (`recoverable`). The private half
+  opened that wrap off the box (32 bytes).
+- **To Cloud KMS:**
+  - `--check-kek` was run first, then a restart with the local key as
+    `FCP_PREVIOUS_MASTER_KEY_FILE`.
+  - The rewrap answered 1 rewrapped, 0 unreadable.
+  - Then a restart without the previous key, and a backup.
+- **To Secret Manager:**
+  - `secrets-to-manager.sh --values` was run from a copy of `secrets.env`.
+    All 15 stored values were checked against it by hash.
+  - `secrets.env` was marked `# moved` and `up.sh --secrets gcp` run
+    (every secret `kept`).
+  - `.env` now holds 15 references and none of the old values.
+- **Restore drill:** a fresh VM with the same account restored a backup
+  taken on references.
+  - It had no `secrets.env`, and `master.key` was removed from the
+    restored volume.
+  - `restore.sh` opened the ring through KMS.
+  - Postgres was made from the manager's password.
+  - Every service came up healthy.
+  - Users, devices and migrations matched.
+- **Deleted:** `master.key` and `secrets.env`. The `certs` service makes no
+  key under `gcp-kms`. A backup taken after holds none.
+- **Older backups:** those taken before the move, in `/opt/d8/backups`,
+  still hold the old `master.key` and their dumps under it.
+
 ## 6. Not in this project
 
 - **Other key managers**: Azure Key Vault, HashiCorp Vault or OpenBao Transit,
