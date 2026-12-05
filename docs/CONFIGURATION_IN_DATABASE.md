@@ -1,0 +1,590 @@
+# Configuration in the database
+
+Asked 2026-12-04: every setting FCP reads from a TOML file is to be managed
+from the admin, the TOML kept only to bootstrap, and the admin grown so that
+a platform administrator can see and change the configuration of the whole
+environment.
+
+This document is what there is (§1), the model (§2), the API and the page
+(§3, §4), sites (§5), what is left out (§6), the phases (§7) and the questions
+(§8). Nothing is built until the questions are answered.
+
+## 1. What there is
+
+### 1.1 The size of it
+
+Fifteen binaries read a TOML file each. Five read-only surveys walked every
+config struct, nested tables and arrays of tables included, and traced each
+key to the code that reads it. The keys fall into four kinds:
+
+- **Bootstrap**: what a process needs before it can reach the database, or
+  to reach it: the database and Redis URLs, the node id, the master key or
+  KMS settings, and the log level until then.
+- **Per node**: true of one machine and not another: the advertised address,
+  RTP port ranges, local directories, a GPU device, this machine's capacity,
+  listeners and TLS file paths.
+- **Platform**: one value for the whole deployment: feature behaviour,
+  timers, limits, policies, provider endpoints.
+- **Content**: things a tenant or the platform owns that have, or should
+  have, a table of their own: trunks, queues, hunt groups, LCR routes,
+  webhooks, push apps, speech providers.
+
+| binaries | keys | bootstrap | per node | platform | content, or already in a table | never read |
+|---|---|---|---|---|---|---|
+| call manager | 375 | 32 | 33 | 217 | 91 | 10 |
+| SBC, registrar, presence, media, TTS | 340 | 76 | 44 | 194 | 26 | 38 |
+| conference, IVR, voicemail, WebRTC gateway | 323 + 40 × 3 | 83 | 65 | 80 | 95 | 9 |
+| admin, API gateway, events, jobs, backup, link | 321 | 86 | 52 | 161 | 9 | 13 |
+
+That is about 1,360 key instances. Several sections (`[b2bua]`, `[admission]`,
+`[cdr]`, `[cluster]`, `[storage]`, `[[trunks]]`) are shared types counted once
+per binary that embeds them. About seven in ten keys are platform settings that
+have no business in a file on each node. About one in ten is bootstrap.
+
+### 1.2 A store that already exists, and why it does not do this
+
+FCP already has a "database primary, TOML seed" store:
+- `fcp_core::config_store`, with tables `config_settings` (service, section,
+  tenant `_system`, a JSON value, a version) and `config_audit_log`
+  (migration 015). Migration 118 adds the seed.
+- `reconcile_with_seed` merges the database row, the recorded seed and the
+  file at each start: a key the file changed since the seed takes the
+  file's value, otherwise the database's stands.
+- `GET/PUT/DELETE /api/v1/config/:service/:section` edits it, and System ›
+  System Settings is a JSON editor over it.
+
+Eight binaries seed it: the call manager, SBC, voicemail, IVR, media,
+events, conference and presence. Seven do not: the admin, the TTS server,
+jobs, the WebRTC gateway, the registrar, the API gateway and the link.
+`docs/HYBRID_CONTROL_PLANE.md` §1.1 already describes it as the direction
+FCP was meant to take. It is half built, and parts of it are dangerous:
+
+1. **One row for every node.** A section is one row per service, but per-node
+   keys sit in those sections: RTP ranges, `public_ip`, every directory,
+   `cluster.region`, the b2bua's sibling URIs, the presence server's Redis
+   URL. The node that starts last rewrites the row, including its
+   auto-detected address, so a second call manager can take the first one's
+   public address. Only the conference server keeps its own values
+   (`keep_host_settings`); the IVR and voicemail let the row override them.
+2. **Secrets in plain text.** Values are stored after `${NAME}` and
+   environment overrides are applied, so the row holds:
+   - the AI key, the cluster secret and the HLS bucket's S3 keys;
+   - the events and TTS tokens, and the webhook secrets;
+   - the events server's database URL, password included.
+
+   `config_audit_log` copies each of them again. `config_settings` is not a
+   sealed column, and cannot become one: its id is not text.
+3. **Changes are not applied.** Each binary polls every 10 s, and every poll
+   but the call manager's only logs that the version changed. The call
+   manager applies three keys. Everything else needs a restart, and nothing
+   says so.
+4. **Changes are missed.** The poll compares `MAX(version)`, but the version
+   counts per row. An edit to a section whose version is below another
+   section's is never noticed.
+5. **The SBC ignores most of it.** The SBC builds admission, header
+   manipulation, STIR/SHAKEN, SIPREC, NAT and the LCR quality tracker from
+   the file before it reads the database. The rows for them change nothing,
+   except `nat.rtp_port_start`, which the SIP handler then takes from the row
+   while the media manager uses the file's: they disagree. `[cluster]` is
+   written and never read.
+6. **Reverted by a file watcher.** The conference server reloads `[conference]`
+   from its file on a change, raw. That reverts what an administrator set and
+   drops a join secret given only by environment.
+7. **A value that cannot stick.** The call manager forces `pbx.enabled = true`
+   back into the row at every start.
+8. **Who changed it is whatever the browser says.** `updated_by` comes from the
+   request body. Validation checks only that the value is a non-empty object.
+9. **No schema.** The page infers a widget from each JSON value and keeps a
+   hand-made list of enums by field name. It has no descriptions, does not
+   mask secrets, and does not say what takes effect when.
+10. **Silently dropped.** A row that no longer deserializes is ignored
+    without a warning.
+
+### 1.3 What already changes without a restart
+
+Every setting that changes live today was built on its own:
+
+- **Sign-in security** (`sign_in_security`): written to Redis and applied
+  by every node's service beacon on its 5 s tick.
+- **Log levels**: a Redis key per service, read on the same tick.
+- **Email relays, the voicemail PIN policy, speech**: read from their tables
+  on use, or with a 30 s cache.
+- **Trunks and routing rules**: re-read on `system.config_changed` and every
+  60 s.
+
+Each has its own table, route, page and way down to sites (the heartbeat
+answer carries sign-in security, the PIN policy and the platform relay).
+They work, and the model below keeps them: they are the precedent it
+generalises. The beacon tick, a Redis key read every 5 s, is the channel
+that already reaches every process.
+
+### 1.4 Other findings
+
+- **38 + 13 + 10 + 9 keys are never read.** They include `media.codecs`
+  everywhere, the registrar's `default/min/max_expires`, most of
+  `[core.security]` in the SBC, and the TURN credentials the SBC parses and
+  never passes on. Shipped example files still set several of them.
+- **Values written more than once that must agree:**
+  - the session signing keys in the admin and events files;
+  - the public URL three times;
+  - the call manager's URL twice;
+  - `allow_private_targets` twice;
+  - the SIP realm in a file and in the database.
+- **Content kept in files:**
+  - `[[trunks]]` in the call manager and SBC, beside the `trunks` table they
+    model.
+  - `[queue.queues.*]`, 39 keys, of which the database queue (`queue_configs`)
+    maps 17.
+  - Hunt groups, pickup groups, client matter codes and forced authorization
+    codes, which are tenant data in a platform file.
+  - LCR routes beside `lcr_routes`, and platform webhooks beside
+    `webhook_endpoints`.
+  - The DID routes of the IVR and voicemail, push apps, and TTS/STT
+    providers beside `speech_accounts`.
+- **Defaults that differ by whether a table is written:**
+  - Writing any `[core.b2bua]` table gives the SBC plain B2BUA defaults in
+    place of its own.
+  - A `[presence]` table left out gives zeros, and a zero interval panics.
+  - The SBC's admission defaults differ from every other binary's.
+- **Environment overrides** are hand-written per binary (`FCP_<BIN>_*`, 5 to
+  15 each) and are the deployment's real "pins": compose sets listeners,
+  addresses and secret references through them.
+
+## 2. The model
+
+### 2.1 One catalog of settings
+
+Every setting is declared once, in Rust, with what the admin needs to manage
+it. The serde structs the binaries read stay the source of truth. They move
+from the binaries into one library crate, `fcp-settings`, one module per
+service: only two binaries have a library today, and the admin must
+deserialize and validate another binary's settings. Each field gains:
+
+- **a description** (one sentence, shown on the page);
+- **scope**: `platform`, `service` (every node of a kind) or `node`;
+- **apply**: `live` (taken without a restart), `restart`, or `bootstrap`
+  (never in the database; see §2.3);
+- **secret**: stored sealed, shown as set or not set, never returned;
+- **constraints**: range, enum, format (address, CIDR, URL, duration).
+
+`schemars` turns each section into a JSON Schema carrying these as `x-fcp-*`
+annotations. The admin serves the whole catalog, and the page draws its forms
+from it (§4).
+
+Each service's existing `validate_config` moves with it, so the admin refuses
+a value the service would refuse, with the service's own message, before
+anything is saved.
+
+A test walks every config struct of every binary and fails if any field is
+missing a description, scope or apply mode. So "every single item" is
+enforced by CI, not by a list kept by hand. The catalog is also rendered to
+`docs/SETTINGS.md`, checked in and compared by CI as `docs/openapi.json` is.
+
+### 2.2 Layers
+
+The value a node runs with is resolved, from lowest to highest:
+
+1. the code's default;
+2. the **platform** value;
+3. the **service** value (every node of that kind);
+4. the **node** value (one node, by its id);
+5. a **pin** from the node's bootstrap file or environment (§2.3).
+
+A setting's scope limits the layers it may be set at:
+- A `node` setting, such as an RTP range, may be set per service as a
+  default and per node.
+- A `platform` setting may not be set per node.
+
+This replaces the one shared row. A call manager's address lives on its own
+node row, and two call managers never overwrite each other.
+
+The page shows every value with its source: "default", "platform", "call
+managers", "cm-2", or "pinned by FCP_CALL_MANAGER_PUBLIC_IP on cm-2". A
+value set at a layer that a pin overrides is shown as overridden.
+
+### 2.3 Bootstrap and pins
+
+A process cannot read its settings from a database it has not reached. So a
+small set stays outside the database: the bootstrap, given by file or
+environment as today, and read before anything else.
+
+- the database URL (and the read replica's), and the Redis URL;
+- the node id, and the service kind it is;
+- the master key or KMS settings (`docs/KEY_MANAGEMENT.md`);
+- the admin's URL and the service token used to fetch settings (§2.5);
+- the log level and format until settings arrive.
+
+Everything else is in the database. That includes listeners, ports and TLS
+paths, which are `node` settings with `apply = restart` (Q1). Any setting may
+also be pinned by the bootstrap file or environment. A pin always wins, and
+the page shows that it does. That is how a container fixes its listener,
+how compose keeps injecting addresses, and how an operator gets back in
+after locking themselves out (§2.8). The existing `FCP_<BIN>_*` overrides
+become pins and keep their names.
+
+### 2.4 Storage
+
+- **`settings`** holds one row per key:
+  - (`layer`: platform | service | node, `target`: the kind or node id, or
+    empty for platform, `key`, e.g. `call-manager.b2bua.session_timer.enabled`);
+  - a JSON `value`, or a sealed one for a secret;
+  - `version`, from one global sequence, so "has anything changed since N" is
+    a single comparison and nothing can be missed (§1.2, item 4);
+  - `updated_by` (the signed-in actor, never the request body), `updated_at`.
+
+  A row per key, rather than per section, gives three things:
+  - two people editing different keys of a section do not collide;
+  - the history says which key changed;
+  - a secret can be sealed in its own row.
+- **`settings_history`** keeps every change: old and new values, with a
+  secret's never written, only "changed"; the actor; the request id; and a
+  change id that groups the keys saved together. Revert works by change.
+- **Sealed secrets** use the ring there is (`docs/ENCRYPTION.md`). A secret
+  value may also be a `gcp-sm://` or `aws-sm://` reference, resolved where it
+  is used, as K5's references are.
+- **What a node is running.** Nodes report the version they have applied,
+  and the restart-only keys still waiting, on the beacon they already send.
+  So the page can say which nodes are behind and why.
+
+`config_settings` and `config_audit_log` are imported into these tables
+(§2.7) and dropped a release later.
+
+### 2.5 Delivery
+
+1. A save writes the rows and bumps the global version. It publishes
+   `fcp:settings:version` in Redis and `system.settings_changed` on the event
+   bus.
+2. Every process checks the version on its beacon tick (5 s). On a change it
+   fetches its resolved settings, its node's and kind's, from the admin:
+   `GET /internal/v1/settings?node=<id>&since=<version>`.
+   - The fetch is authenticated by the service token. The admin opens the
+     sealed secrets the node needs, and only those.
+   - One path serves every binary, including the four with no database (the
+     WebRTC gateway, the API gateway, and the TTS server and link as
+     configured). Validation and sealing stay in one place.
+3. The process applies what changed:
+   - **Live** keys are applied at once. Each section a component reads
+     becomes a `Settings<T>` handle (a `tokio::sync::watch`), and the
+     component reads the current value per call or rebuilds what it must:
+     a rate limiter, a header-rule engine, a cache.
+   - **Restart** keys are recorded as pending, and the beacon reports them.
+4. **Last known good.** A process keeps the settings it last applied in a
+   file beside its state (mode 600; secrets in it as its TOML holds them
+   today). At start it uses that file if the admin cannot be reached, says
+   so in its log and on its beacon, and fetches when the admin comes back.
+   - A fresh node with neither the admin nor a cache refuses to start, naming
+     what it could not reach.
+   - The admin is not on the call path: a running node never needs it.
+
+### 2.6 Restart, by the page
+
+A change to a restart key leaves those nodes "restart pending", listed by
+the page. **Drain and restart** (Q7) asks a node to drain, using the drain
+every binary already has (`docs/CAPACITY_AND_SURVIVABILITY.md`), and then exit
+0. Its supervisor (compose's `restart: unless-stopped`, systemd, Kubernetes)
+starts it again on the new settings. Several nodes are done one at a time,
+each waited for healthy, as the runbook's rolling restart says. A node with
+no supervisor is told to the operator, not exited.
+
+### 2.7 From TOML to the database
+
+**On first start** after the upgrade, a node imports its file. Each value
+that differs from the default goes to:
+- the platform layer if the setting is platform-scoped and no other node has
+  set it;
+- otherwise its kind's or its node's layer.
+
+What other nodes imported is compared, and where they disagree:
+- per-node settings go per node;
+- platform settings take the first value, and the conflict is listed on the
+  page for the administrator to settle.
+
+`config_settings` rows are imported the same way. Their per-node keys are
+re-read from each node's own file, not from the shared row.
+
+**After the import** the file holds bootstrap and pins only (Q2):
+- A key the file still sets that is not bootstrap is reported as drift: on
+  the node's log, its beacon and the page. It is not applied. The page offers
+  "use the file's value" and "remove it from the file". Removing it is the
+  operator's edit, made by hand.
+- `fcp-admin --export-settings` writes the whole configuration as TOML, and
+  `--import-settings <file>` loads one through the same validation. This is
+  for a new deployment, a lab, or keeping the configuration in git.
+
+The shipped compose files and examples shrink to bootstrap. Each binary's
+`--check-config` reports bootstrap, pins and drift.
+
+### 2.8 Safety
+
+- **Validation before saving.** The admin deserializes the resolved result
+  into the service's own struct and runs its `validate_config`. It refuses
+  with the service's message and the key. Cross-service checks are added
+  where the survey found values that must agree.
+- **A change that would cut the admin off,** such as its listener, auth or
+  TLS settings, needs the value typed back. It applies only on the next
+  restart of that admin, and a second admin, where there is one, is told
+  first.
+- **Recovery without the page.**
+  - `fcp-admin --reset-setting <key> [--node <id>]` removes a row while the
+    admin is down.
+  - `FCP_SETTINGS=bootstrap-only` starts a node on its file and defaults
+    alone, ignoring the database. Then fix it from the page.
+- **History and revert,** by key or by change (§2.4).
+- **Every change audited.** Each save writes an `admin_audit_log` row through
+  the existing middleware, with `AuditDetail` naming the keys and never a
+  secret.
+
+### 2.9 Content gets its own tables
+
+Settings are values. Things a tenant or the platform owns, lists that grow
+and are edited one at a time, go to their own tables and pages, as trunks
+and routing rules did:
+
+| in files today | goes to |
+|---|---|
+| `[[trunks]]` (call manager, SBC, conference, IVR, voicemail) | `trunks`: platform trunks (`tenant_id` NULL) exist since P2a; the import moves them, and every component then builds from the table, header rules, STIR, credentials and health checks included |
+| `[queue.queues.*]` | `queue_configs`, gaining the 22 fields it lacks (schedules, DTMF exits, weights, prompts, campaigns, overflow list) |
+| `[pbx.hunt_groups]`, `[pbx.pickup_groups]` | tables per tenant, with pages |
+| `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
+| `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
+| `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
+| `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
+| `[core.siprec] servers`, `rules` | a `siprec` table |
+| `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
+| `[push] apns`, `fcm`, `relay` | a `push_apps` table, keys sealed |
+| `[[tts.providers]]`, `[stt.providers]` | `speech_accounts` as platform rows, the shape they already have |
+| `[flows] routes`, `[voicemail] routes` | numbers' destinations, which phone numbers already have |
+| the gateway's `[e911]` lists | the tenant's `emergency_configs` |
+
+### 2.10 Cleaning up as each section moves
+
+- **Keys never read:** accepted with a warning for one release, then refused.
+- **Duplicates:**
+  - the session signing keys become one sealed platform secret, read by the
+    admin and events servers;
+  - the public URL becomes one platform setting;
+  - the realm stays only in the database.
+- **Inter-service URLs** (the admin to call managers, conference, backup and
+  TTS, and the events server to the call manager) become platform settings
+  first. Discovering them from the service registry, which already carries
+  each node's HTTP address, is §6.
+- **Defaults that depend on whether a table is written** become plain
+  per-field defaults.
+
+## 3. The API
+
+Under `/api/v1/system/settings`, platform administrators only
+(`system_config`):
+
+| route | does |
+|---|---|
+| `GET /schema` | the catalog: every section's JSON Schema with scope, apply, secret, description |
+| `GET /` | effective settings by service kind, each key with value (secrets as set/unset), source layer, and pinned or drifting nodes |
+| `GET /nodes/{id}` | one node's resolved settings, applied version, pending restart keys, drift |
+| `PUT /` | a change set: `[{layer, target, key, value}]`, validated as a whole, saved as one change |
+| `POST /validate` | the same, saving nothing; also says which nodes need a restart |
+| `DELETE /{layer}/{target}/{key}` | back to the layer below |
+| `GET /history` | changes, paged; `GET /history/{change}` its keys |
+| `POST /history/{change}/revert` | a new change that undoes it |
+| `GET /export`, `POST /import` | the whole configuration as TOML, through validation |
+| `POST /nodes/{id}/restart` | drain and restart (Q7) |
+| `GET /conflicts` | import disagreements to settle (§2.7) |
+
+`/api/v1/config/*` stays, reading and writing through the new tables, for one
+release, then goes. The internal fetch (`/internal/v1/settings`) is on the
+admin, behind the service token.
+
+## 4. The page
+
+**System › Configuration** replaces System Settings:
+
+- **By service:** call managers, SBCs, conference, and the rest, each
+  section a form drawn from the schema. Each field has:
+  - its description, its effective value and where it comes from;
+  - a "live" or "restart" mark, and per-node values where its scope allows;
+  - for a secret, "set" or "not set" with Replace.
+- **By node:** a node's settings, which ones are its own, its pins, its
+  drift, its applied version and its pending restarts.
+- **Save** shows the change as a diff, and which nodes will take it live or
+  need a restart, before confirming.
+- **History,** with revert by change.
+- **Restart needed:** the nodes that are behind, with drain-and-restart one
+  at a time.
+- **Search** across every key and description, since there are hundreds.
+- **Import and export.**
+
+The existing pages stay where they are and keep their own tables: Sign-in
+security, Email, Encryption, Backups, Speech and the rest. The content of §2.9
+gets pages beside the ones there are (Trunks, Queues, …): hunt groups,
+pickup groups, account codes, header rules, SIPREC, push apps.
+
+## 5. Sites
+
+A site is its own stack with its own admin (`docs/HYBRID_CONTROL_PLANE.md`).
+It manages its own settings with the same store and page. The settings the
+cloud dictates go down the heartbeat, as sign-in security, the PIN policy
+and the platform relay already do, and the site's admin refuses to change
+them (`managed_by`). Platform settings do not sync wholesale (Q10).
+
+The cloud's Sites page shows each site's configuration version and its
+nodes' pending restarts, read-only, from the heartbeat.
+
+## 6. Not in this project
+
+- **Discovering inter-service URLs** from the service registry in place of
+  settings.
+- **One token for all service-to-service calls,** in place of a token per
+  pair.
+- **Tenant administrators editing settings.** Tenants keep the per-tenant
+  settings they have; this is the platform's configuration.
+- **Settings per region.** It could be a layer between platform and service
+  if multi-region deployments need it.
+- **Configuration of infrastructure FCP does not run:** Postgres, Redis,
+  nginx, Prometheus.
+
+## 7. Phases
+
+Each phase is one PR off main, proved by tests and, from C3, by the nightly
+stack. Phases C5–C8 move binaries in groups; until a binary has moved, it
+keeps its file as today.
+
+**C0 — Make the existing store safe.** A small PR, worth having whatever is
+decided about the rest:
+- per-node keys kept from each node's file in every binary that seeds, not
+  just the conference server;
+- secrets kept out of `config_settings` (`skip_serializing`, as `[push]`
+  already is) and removed from rows and the audit log;
+- change detection by a global version;
+- `pbx.enabled` able to stick;
+- the SBC loading the store before it builds anything;
+- `updated_by` taken from the session;
+- the conference watcher reloading through the store;
+- a row that fails to deserialize refused with a warning.
+
+**C1 — The catalog.**
+- `fcp-settings` with every binary's config types and their `validate_config`.
+- Descriptions, scope, apply and secret marks on every field; `schemars`.
+- The CI test that no field is unmarked, and the generated `docs/SETTINGS.md`.
+- Keys never read accepted with a warning.
+
+**C2 — The store and the API.**
+- `settings` and `settings_history`, sealing, the layers, validation through
+  `fcp-settings`, history and revert.
+- §3's routes; the import from `config_settings` and from files, with
+  conflicts.
+- `--export-settings`, `--import-settings`, `--reset-setting`.
+
+**C3 — Delivery.**
+- The version on Redis and the beacon tick; the admin's internal fetch.
+- The last-known-good file; `Settings<T>` handles.
+- Applied version and pending restarts on the beacon.
+- Bootstrap pins and drift; `--check-config` reporting them.
+- Drain and restart.
+- Proved with one binary, the registrar (small, with no store today).
+
+**C4 — The page:** System › Configuration (§4), proved by Playwright.
+
+**C5 — The call manager:** every non-bootstrap key from the store. Live
+where marked:
+- registrar and auth, timers, feature codes, limits, presence and queue
+  globals, b2bua behaviour.
+
+Its compose file shrinks to bootstrap.
+
+**C6 — The SBC, registrar and presence server:** live admission, rate
+limits, the security and NAT rules, header manipulation, STIR/SHAKEN and LCR
+behaviour (rebuilt on change).
+
+**C7 — The conference, IVR, voicemail and media servers, and the WebRTC
+gateway.**
+
+**C8 — The admin, API gateway, events, jobs, backup, TTS and link.** The
+duplicates collapse (§2.10).
+
+**C9 — Content out of files** (§2.9): imports, tables and pages, one group per
+PR. Trunks first; then queues; then hunt groups, pickup groups and account
+codes; then header rules, ACLs and SIPREC; then push apps and speech
+providers; then webhooks and DID routes.
+
+**C10 — Sites, D8 and the documents:**
+- sites on the store, with the heartbeat's site view;
+- D8 moved by hand, its files reduced to bootstrap;
+- `docs/SINGLE-NODE-SETUP.md`, the compose README, the runbook and the
+  operator guide rewritten around the page and the bootstrap;
+- the `/api/v1/config` routes removed.
+
+## 8. Questions
+
+Each has a recommendation.
+
+**Q1. What stays bootstrap?**
+- (a) Only what reaches the database and identifies the node (§2.3), with
+  listeners, ports and TLS paths as per-node restart settings, pinnable.
+- (b) Listeners, ports and TLS paths stay bootstrap too.
+
+*Recommended: (a).* It is what "every single item" asks. Pins keep (b)'s
+safety where a deployment wants it, and compose keeps pinning them.
+
+**Q2. The file after the import?**
+- (a) Import once; afterwards a non-bootstrap key in the file is drift,
+  reported and not applied.
+- (b) As today, a key changed in the file wins at the next start.
+- (c) The file is ignored after import, silently.
+
+*Recommended: (a).* (b) leaves two places to edit and is how the conference
+watcher reverts administrators. (c) hides mistakes.
+
+**Q3. Environment overrides?** Keep them as pins that always win, shown on
+the page. *Recommended: yes.* Containers depend on them.
+
+**Q4. How does a node get its settings?**
+- (a) From the admin, told of changes by the version on Redis on the beacon
+  tick.
+- (b) Each node reads the database itself.
+
+*Recommended: (a).* One path for the four binaries with no database, with
+validation and secret opening in one place. The last-known-good file means
+the admin is never on the call path.
+
+**Q5. Keep a last-known-good file with secrets in it** (mode 600, beside the
+node's state), so a node restarts while the admin is down? *Recommended:
+yes.* It holds what its TOML holds today. Without it, an admin outage would
+stop any node that restarts.
+
+**Q6. Layers:** platform, service, node, then pins. Add region or site
+layers later if needed. *Recommended: yes.*
+
+**Q7. Drain and restart from the page?** A node drains and exits for its
+supervisor to start it again, one node at a time. This reverses
+`docs/SERVICES.md` §5, which says there is no restart button. *Recommended:
+yes.* Otherwise every restart-only change needs a shell on each host.
+
+**Q8. Storage:** one row per key rather than per section. *Recommended: per
+key*, for history, sealing and concurrent edits.
+
+**Q9. Content in files** (§2.9): own tables and pages, rather than settings
+values. *Recommended: own tables.* They are edited one item at a time,
+belong to tenants, and some already have tables they duplicate.
+
+**Q10. Sites:**
+- (a) Each site manages its own settings; the cloud sends only what it
+  dictates, as today.
+- (b) The cloud manages every site's settings remotely.
+
+*Recommended: (a)* for this project. (b) is a later project if it is wanted.
+
+**Q11. Keys never read:** accepted with a warning for one release, then
+refused. *Recommended: yes*, so upgraded files keep starting.
+
+**Q12. Order:** C0 first, as its own PR now, because it fixes live hazards
+whatever the rest becomes. *Recommended: yes.*
+
+**Q13. Secrets in the store:** sealed with the ring there is, or given as a
+secret-manager reference resolved where used. *Recommended: both*, as K5
+allows for TOML today.
+
+**Q14. Live versus restart:** mark each key honestly as it moves (C5–C8), live
+where the component can be rebuilt safely: limits, timers, rules, features.
+Anything that binds a socket, sizes a pool or picks a device needs a
+restart. *Recommended: yes.* Converting more to live later is a key at a
+time, with no change to the model.
