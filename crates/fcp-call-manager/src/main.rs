@@ -376,184 +376,23 @@ async fn run() -> Result<()> {
     #[cfg(not(feature = "storage-redis"))]
     let cluster_parking: Option<Arc<dyn fcp_core::ClusterParkingStore>> = None;
 
-    // 4e. Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, sip, storage, http, logging, cluster) stay TOML-only.
-    // Save TOML b2bua values before DB overrides them (needed for URI merge below).
-    let toml_b2bua = config.b2bua.clone();
+    // 4e. The sections every call manager shares, from the database,
+    // brought up to date with this node's file; each node keeps its own
+    // settings and secrets from its file (`fcp_core::load_section`,
+    // docs/CONFIGURATION_IN_DATABASE.md). Bootstrap sections (service,
+    // sip, storage, http, logging, cluster) stay in the file.
     {
         let cs = config_store.as_ref();
         let svc = "call-manager";
-        let tid = "_system";
-
-        let sections: Vec<(&str, serde_json::Value)> = vec![
-            (
-                "registrar",
-                serde_json::to_value(&config.registrar).unwrap_or_default(),
-            ),
-            (
-                "calls",
-                serde_json::to_value(&config.calls).unwrap_or_default(),
-            ),
-            (
-                "media",
-                serde_json::to_value(&config.media).unwrap_or_default(),
-            ),
-            (
-                "routing",
-                serde_json::to_value(&config.routing).unwrap_or_default(),
-            ),
-            (
-                "events",
-                serde_json::to_value(&config.events).unwrap_or_default(),
-            ),
-            (
-                "b2bua",
-                serde_json::to_value(&config.b2bua).unwrap_or_default(),
-            ),
-            ("pbx", serde_json::to_value(&config.pbx).unwrap_or_default()),
-            (
-                "queue",
-                serde_json::to_value(&config.queue).unwrap_or_default(),
-            ),
-            (
-                "presence",
-                serde_json::to_value(&config.presence).unwrap_or_default(),
-            ),
-        ];
-
-        for (section, toml_val) in sections {
-            // Check if DB has this section; if not, seed it
-            match fcp_core::reconcile_with_seed(cs, svc, section, tid, &toml_val).await {
-                Ok(Some(entry)) => {
-                    // DB has it — use DB version to override local config
-                    match section {
-                        "registrar" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.registrar = v;
-                            }
-                        }
-                        "calls" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.calls = v;
-                            }
-                        }
-                        "media" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.media = v;
-                            }
-                        }
-                        "routing" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.routing = v;
-                            }
-                        }
-                        "events" => {
-                            if let Ok(mut v) =
-                                serde_json::from_value::<config::EventsSection>(entry.value)
-                            {
-                                // Preserve auth_token from TOML
-                                if v.auth_token.is_none() {
-                                    v.auth_token = config.events.auth_token.clone();
-                                }
-                                config.events = v;
-                            }
-                        }
-                        "b2bua" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.b2bua = v;
-                            }
-                        }
-                        "pbx" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.pbx = v;
-                            }
-                        }
-                        "queue" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.queue = v;
-                            }
-                        }
-                        "presence" => {
-                            if let Ok(v) = serde_json::from_value(entry.value) {
-                                config.presence = v;
-                            }
-                        }
-                        _ => {}
-                    }
-                    info!(
-                        service = svc,
-                        section,
-                        version = entry.version,
-                        "loaded config from database"
-                    );
-                }
-                Ok(None) => {
-                    // Seed from TOML
-                    match cs
-                        .set_config(svc, section, tid, toml_val, Some("seed"))
-                        .await
-                    {
-                        Ok(version) => info!(
-                            service = svc,
-                            section, version, "seeded config into database"
-                        ),
-                        Err(e) => {
-                            warn!(service = svc, section, error = %e, "failed to seed config")
-                        }
-                    }
-                }
-                Err(e) => {
-                    warn!(service = svc, section, error = %e, "failed to check DB config, using TOML");
-                }
-            }
-        }
-        // Fix stale B2BUA config: DB may have been seeded before conference_server_uri /
-        // voicemail_server_uri were added to the TOML.  Merge the TOML values back if the
-        // DB version has them as None, then re-persist so future loads are correct.
-        {
-            let toml_b2bua = &toml_b2bua;
-            let mut patched = false;
-            if config.b2bua.conference_server_uri.is_none()
-                && toml_b2bua.conference_server_uri.is_some()
-            {
-                config.b2bua.conference_server_uri = toml_b2bua.conference_server_uri.clone();
-                patched = true;
-            }
-            if config.b2bua.voicemail_server_uri.is_none()
-                && toml_b2bua.voicemail_server_uri.is_some()
-            {
-                config.b2bua.voicemail_server_uri = toml_b2bua.voicemail_server_uri.clone();
-                patched = true;
-            }
-            if patched {
-                let _ = cs
-                    .set_config(
-                        svc,
-                        "b2bua",
-                        tid,
-                        serde_json::to_value(&config.b2bua).unwrap_or_default(),
-                        Some("merge-toml-uris"),
-                    )
-                    .await;
-                info!("B2BUA config merged TOML URI fields into database");
-            }
-        }
-
-        // Fix stale PBX config: if DB had pbx.enabled=false from pre-v0.23.0 seed,
-        // correct it so feature codes (*98 etc.) work.
-        if !config.pbx.enabled {
-            config.pbx.enabled = true;
-            let _ = cs
-                .set_config(
-                    svc,
-                    "pbx",
-                    tid,
-                    serde_json::to_value(&config.pbx).unwrap_or_default(),
-                    Some("fix-pbx-default"),
-                )
-                .await;
-            info!("PBX enabled flag corrected in database");
-        }
+        config.registrar = fcp_core::load_section(cs, svc, "registrar", &config.registrar).await;
+        config.calls = fcp_core::load_section(cs, svc, "calls", &config.calls).await;
+        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
+        config.routing = fcp_core::load_section(cs, svc, "routing", &config.routing).await;
+        config.events = fcp_core::load_section(cs, svc, "events", &config.events).await;
+        config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &config.b2bua).await;
+        config.pbx = fcp_core::load_section(cs, svc, "pbx", &config.pbx).await;
+        config.queue = fcp_core::load_section(cs, svc, "queue", &config.queue).await;
+        config.presence = fcp_core::load_section(cs, svc, "presence", &config.presence).await;
 
         info!("Operational config loading complete (DB primary, TOML seed)");
     }
@@ -2429,7 +2268,7 @@ async fn run() -> Result<()> {
             loop {
                 interval.tick().await;
                 match cs.get_latest_version("call-manager", "_system").await {
-                    Ok(v) if v > last_version => {
+                    Ok(v) if v != last_version => {
                         info!(
                             old_version = last_version,
                             new_version = v,

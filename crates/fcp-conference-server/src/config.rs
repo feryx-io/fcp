@@ -917,8 +917,9 @@ pub struct ConferenceSection {
     /// admin API's `[conference] join_secret`. An INVITE carrying an
     /// `X-FCP-Join` header is admitted on the token's say-so (tenant,
     /// room, name, role) with no PIN; without this set, such an INVITE is
-    /// refused. Kept out of the config store: it is read from TOML only.
-    #[serde(default, skip_serializing)]
+    /// refused. A secret: never stored with the section, each node keeps
+    /// it from its own file and environment (`fcp_core::load_section`).
+    #[serde(default)]
     pub join_secret: Option<String>,
 }
 
@@ -1514,66 +1515,26 @@ fn load_config_from_file(path: &Path) -> Result<ConferenceServerConfig> {
     Ok(config)
 }
 
-/// The settings that belong to a host rather than to the service: a node
-/// keeps its own from its TOML when it loads a section every conference
-/// node shares from the database. Two nodes on one host — or on hosts with
-/// different ranges, directories or devices — would otherwise run on the
-/// first node's RTP ports and recordings directory.
-impl MediaSection {
-    pub fn keep_host_settings(&mut self, own: &MediaSection) {
-        self.rtp_port_start = own.rtp_port_start;
-        self.rtp_port_end = own.rtp_port_end;
-        self.public_ip = own.public_ip.clone();
-    }
-}
-
-impl ConferenceSection {
-    pub fn keep_host_settings(&mut self, own: &ConferenceSection) {
-        self.recordings_dir = own.recordings_dir.clone();
-        self.announcements_dir = own.announcements_dir.clone();
-        self.video_device = own.video_device.clone();
-        self.video_codec_threads = own.video_codec_threads;
-        self.bfcp_bind = own.bfcp_bind;
-        // The join secret is never stored.
-        self.join_secret = own.join_secret.clone();
-    }
-}
-
-impl ClusterSection {
-    pub fn keep_host_settings(&mut self, own: &ClusterSection) {
-        self.region = own.region.clone();
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    /// The settings that belong to a host rather than to the service stay
+    /// each node's own when a section every conference node shares is
+    /// loaded from the database (`fcp_core::load_section`): two nodes would
+    /// otherwise run on one node's RTP ports, directories and device.
     #[test]
     fn a_node_keeps_its_own_host_settings_over_the_shared_section() {
-        let mut shared: super::ConferenceServerConfig = toml::from_str(
-            r#"
-[media]
-rtp_port_start = 20000
-rtp_port_end = 20100
-codecs = ["PCMA"]
-
-[conference]
-recordings_dir = "/var/lib/fcp/recordings-a"
-recording_format = "wav"
-
-[cluster]
-region = "us-east"
-trunk_srtp = false
-"#,
-        )
-        .unwrap();
         let own: super::ConferenceServerConfig = toml::from_str(
             r#"
 [media]
 rtp_port_start = 30000
 rtp_port_end = 30100
+public_ip = "5.6.7.8"
 
 [conference]
 recordings_dir = "/var/lib/fcp/recordings-b"
+announcements_dir = "/var/lib/fcp/ann-b"
+video_device = "cuda:0"
+video_codec_threads = 4
 join_secret = "s3cret"
 
 [cluster]
@@ -1581,26 +1542,29 @@ region = "eu-west"
 "#,
         )
         .unwrap();
-        shared.media.keep_host_settings(&own.media);
-        shared.conference.keep_host_settings(&own.conference);
-        shared.cluster.keep_host_settings(&own.cluster);
-        assert_eq!(
-            (shared.media.rtp_port_start, shared.media.rtp_port_end),
-            (30000, 30100)
-        );
-        assert_eq!(
-            shared.media.codecs,
-            vec!["PCMA"],
+        let kept = |value: serde_json::Value| fcp_core::split_section(&value).1;
+        let media = kept(serde_json::to_value(&own.media).unwrap());
+        for key in ["rtp_port_start", "rtp_port_end", "public_ip"] {
+            assert!(media.get(key).is_some(), "media.{key}");
+        }
+        let conference = kept(serde_json::to_value(&own.conference).unwrap());
+        for key in [
+            "recordings_dir",
+            "announcements_dir",
+            "video_device",
+            "video_codec_threads",
+            "bfcp_bind",
+            "join_secret",
+        ] {
+            assert!(conference.get(key).is_some(), "conference.{key}");
+        }
+        assert!(
+            conference.get("recording_format").is_none(),
             "service settings stay shared"
         );
-        assert_eq!(
-            shared.conference.recordings_dir,
-            "/var/lib/fcp/recordings-b"
-        );
-        assert_eq!(shared.conference.recording_format, "wav");
-        assert_eq!(shared.conference.join_secret.as_deref(), Some("s3cret"));
-        assert_eq!(shared.cluster.region.as_deref(), Some("eu-west"));
-        assert!(!shared.cluster.trunk_srtp);
+        let cluster = kept(serde_json::to_value(&own.cluster).unwrap());
+        assert!(cluster.get("region").is_some());
+        assert!(cluster.get("trunk_srtp").is_none());
     }
 
     use super::*;
