@@ -506,6 +506,19 @@ Changes that need something of a configuration the operator keeps:
   keys v0.25.747 lists for the SBC's `[core.b2bua]`. The shipped
   call-manager files set the first six; they are taken out. `[events]`
   `redis_channel` and `redis_stream_key` are refused at start, as before.
+- **v0.25.749: the conference, IVR, voicemail and media servers and the
+  WebRTC gateway warn of keys they never read** too: `[media] codecs` on
+  the conference, IVR and voicemail servers; the conference server's
+  `[conference]` `enable_vad` and `default_max_participants` (a room's
+  limit is its meeting's); the IVR's `[flows]` `tts_api_key` and
+  `audio_path`; the voicemail server's `[voicemail]` `beep_audio_path`
+  (the beep is a generated tone); the media server's `[media]`
+  `public_ip` (also set by `FCP_MEDIA_PUBLIC_IP`) and `[service]`
+  `shutdown_timeout_secs`, and the gateway's `[service]`
+  `shutdown_timeout_secs`, which were only logged; and in `[b2bua]` the
+  keys v0.25.747 lists. The shipped conference files set `codecs` and
+  `enable_vad`, and the media server's `shutdown_timeout_secs`; they are
+  taken out.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

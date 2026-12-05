@@ -7,17 +7,7 @@ use std::path::PathBuf;
 
 /// Binaries whose configuration has not moved into `fcp-settings` yet; each
 /// part of C1 takes its own off, and C1 ends with none.
-const PENDING: &[&str] = &[
-    "fcp-presence-server",
-    "fcp-media-server",
-    "fcp-tts-server",
-    "fcp-conference-server",
-    "fcp-ivr",
-    "fcp-voicemail-server",
-    "fcp-webrtc-gateway",
-    "fcp-admin",
-    "fcp-events-server",
-];
+const PENDING: &[&str] = &["fcp-presence-server", "fcp-admin", "fcp-events-server"];
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")

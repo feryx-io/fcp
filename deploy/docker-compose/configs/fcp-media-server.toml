@@ -4,7 +4,6 @@
 [service]
 service_type = "media"
 node_id = "media-docker-01"
-shutdown_timeout_secs = 30
 
 [http]
 bind_address = "0.0.0.0:8085"
