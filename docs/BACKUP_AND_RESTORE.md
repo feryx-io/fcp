@@ -530,6 +530,16 @@ Changes that need something of a configuration the operator keeps:
   admin files set `service_type`, the events files `max_message_size` and
   `buffer_size`, and the presence files `shutdown_timeout_secs`; they are
   taken out.
+- **v0.25.751: the settings store's tables** (`docs/CONFIGURATION_IN_DATABASE.md`
+  C2a). Migration 185 adds `settings` (a row per key and layer, a secret
+  sealed in its `sealed` column or named by a secret-manager reference) and
+  `settings_history`, and platform administrators can change them under
+  `/api/v1/system/settings`. Nothing reads them to run a node yet: every
+  binary still takes its configuration from its file, `config_settings` and
+  `/api/v1/config` work as before, and a value saved there takes effect
+  only once delivery (C3) and each binary's move (C5–C8) land. The tables
+  are not synced to sites. The sealed column is in the re-encrypt pass, and
+  a backup holds them with the rest of the database.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

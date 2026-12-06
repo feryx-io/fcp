@@ -61,6 +61,7 @@ pub mod registrations;
 pub mod routing;
 pub mod schedules;
 pub mod self_service;
+pub mod settings;
 pub mod sign_in_security;
 pub mod sign_in_sources;
 pub mod signup;
@@ -547,6 +548,35 @@ pub fn router() -> Router<ApiState> {
             post(voicemail_pin::unlock_mailbox),
         )
         .route("/voicemail/pin-check", post(voicemail_pin::pin_check))
+        // The settings store (docs/CONFIGURATION_IN_DATABASE.md §3, C2a).
+        .route(
+            "/system/settings",
+            get(settings::effective_settings).put(settings::save_settings),
+        )
+        .route("/system/settings/schema", get(settings::schema))
+        .route(
+            "/system/settings/validate",
+            post(settings::validate_settings),
+        )
+        .route("/system/settings/nodes/:id", get(settings::node_settings))
+        .route(
+            "/system/settings/platform/:key",
+            delete(settings::delete_platform),
+        )
+        .route(
+            "/system/settings/service/:kind/:key",
+            delete(settings::delete_service),
+        )
+        .route(
+            "/system/settings/node/:node/:key",
+            delete(settings::delete_node),
+        )
+        .route("/system/settings/history", get(settings::history))
+        .route("/system/settings/history/:change", get(settings::change))
+        .route(
+            "/system/settings/history/:change/revert",
+            post(settings::revert),
+        )
         // docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5.
         .route(
             "/system/email/relay",

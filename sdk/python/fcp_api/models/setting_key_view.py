@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, TypeVar, BinaryIO, TextIO, TYPE_CHECKING, Generator
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+from ..models.layer import Layer
+from ..types import UNSET, Unset
+from typing import cast
+
+
+
+
+
+
+T = TypeVar("T", bound="SettingKeyView")
+
+
+
+@_attrs_define
+class SettingKeyView:
+    """ One key the store takes, as the page draws it.
+
+        Attributes:
+            key (str): The key within its service, as its file writes it.
+            description (str):
+            scope (str): `platform`, `service` or `node`.
+            layers (list[Layer]): The layers it may be set at.
+            apply (str): `live` or `restart`.
+            secret (bool): Kept sealed, shown as set or not, never returned.
+            kind (str): The value's shape in words: `integer`, `string or none`, …
+            collection (bool): A list or table of tables, set whole.
+            schema (Any): Its JSON Schema, with `$ref`s into the service's `defs`.
+            restart_reason (None | str | Unset): Why it takes a restart.
+            format_ (None | str | Unset):
+            default (Any | Unset): The code's default (never a secret's).
+     """
+
+    key: str
+    description: str
+    scope: str
+    layers: list[Layer]
+    apply: str
+    secret: bool
+    kind: str
+    collection: bool
+    schema: Any
+    restart_reason: None | str | Unset = UNSET
+    format_: None | str | Unset = UNSET
+    default: Any | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+
+
+
+
+    def to_dict(self) -> dict[str, Any]:
+        key = self.key
+
+        description = self.description
+
+        scope = self.scope
+
+        layers = []
+        for layers_item_data in self.layers:
+            layers_item = layers_item_data.value
+            layers.append(layers_item)
+
+
+
+        apply = self.apply
+
+        secret = self.secret
+
+        kind = self.kind
+
+        collection = self.collection
+
+        schema = self.schema
+
+        restart_reason: None | str | Unset
+        if isinstance(self.restart_reason, Unset):
+            restart_reason = UNSET
+        else:
+            restart_reason = self.restart_reason
+
+        format_: None | str | Unset
+        if isinstance(self.format_, Unset):
+            format_ = UNSET
+        else:
+            format_ = self.format_
+
+        default = self.default
+
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update({
+            "key": key,
+            "description": description,
+            "scope": scope,
+            "layers": layers,
+            "apply": apply,
+            "secret": secret,
+            "kind": kind,
+            "collection": collection,
+            "schema": schema,
+        })
+        if restart_reason is not UNSET:
+            field_dict["restart_reason"] = restart_reason
+        if format_ is not UNSET:
+            field_dict["format"] = format_
+        if default is not UNSET:
+            field_dict["default"] = default
+
+        return field_dict
+
+
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        key = d.pop("key")
+
+        description = d.pop("description")
+
+        scope = d.pop("scope")
+
+        layers = []
+        _layers = d.pop("layers")
+        for layers_item_data in (_layers):
+            layers_item = Layer(layers_item_data)
+
+
+
+            layers.append(layers_item)
+
+
+        apply = d.pop("apply")
+
+        secret = d.pop("secret")
+
+        kind = d.pop("kind")
+
+        collection = d.pop("collection")
+
+        schema = d.pop("schema")
+
+        def _parse_restart_reason(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        restart_reason = _parse_restart_reason(d.pop("restart_reason", UNSET))
+
+
+        def _parse_format_(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        format_ = _parse_format_(d.pop("format", UNSET))
+
+
+        default = d.pop("default", UNSET)
+
+        setting_key_view = cls(
+            key=key,
+            description=description,
+            scope=scope,
+            layers=layers,
+            apply=apply,
+            secret=secret,
+            kind=kind,
+            collection=collection,
+            schema=schema,
+            restart_reason=restart_reason,
+            format_=format_,
+            default=default,
+        )
+
+
+        setting_key_view.additional_properties = d
+        return setting_key_view
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

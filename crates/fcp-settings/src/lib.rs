@@ -14,6 +14,7 @@
 
 pub mod catalog;
 pub mod markdown;
+pub mod store;
 
 pub mod admin;
 pub mod api_gateway;
@@ -36,27 +37,68 @@ pub use catalog::{Apply, Scope, Service, Setting};
 pub use fcp_settings_macros::section;
 
 /// Every service in the catalog: every binary that reads a file of its own.
+/// Where a binary refuses a configuration at startup with checks of its
+/// own, the service runs them too (`Service::checked`), so the store can
+/// refuse what the binary would. The SBC's checks only warn, and the
+/// events server's listener check lives in the binary: theirs are
+/// deserialized only.
 pub fn services() -> Vec<Service> {
     vec![
-        Service::of::<registrar::RegistrarConfig>("registrar", "fcp-registrar", false),
+        Service::checked::<registrar::RegistrarConfig>(
+            "registrar",
+            "fcp-registrar",
+            false,
+            registrar::validate_config,
+        ),
         Service::of::<api_gateway::GatewayConfig>("api-gateway", "fcp-api-gateway", false),
         Service::of::<jobs::JobsConfig>("jobs", "fcp-jobs", false),
-        Service::of::<backup::BackupConfig>("backup", "fcp-backup", false),
-        Service::of::<link::LinkFileConfig>("link", "fcp-link", false),
+        Service::checked::<backup::BackupConfig>("backup", "fcp-backup", false, backup::validate),
+        Service::checked::<link::LinkFileConfig>("link", "fcp-link", false, link::validate_config),
         Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", false),
-        Service::of::<call_manager::CallManagerConfig>("call-manager", "fcp-call-manager", false),
-        Service::of::<conference::ConferenceServerConfig>(
+        Service::checked::<call_manager::CallManagerConfig>(
+            "call-manager",
+            "fcp-call-manager",
+            false,
+            call_manager::validate_config,
+        ),
+        Service::checked::<conference::ConferenceServerConfig>(
             "conference",
             "fcp-conference-server",
             false,
+            conference::validate_config,
         ),
-        Service::of::<ivr::IvrConfig>("ivr", "fcp-ivr", false),
-        Service::of::<voicemail::VoicemailServerConfig>("voicemail", "fcp-voicemail-server", false),
-        Service::of::<media_server::MediaServerConfig>("media", "fcp-media-server", false),
-        Service::of::<webrtc_gateway::GatewayConfig>("webrtc-gateway", "fcp-webrtc-gateway", false),
-        Service::of::<tts::TtsServerConfig>("tts", "fcp-tts-server", false),
-        Service::of::<presence::PresenceServerConfig>("presence", "fcp-presence-server", false),
-        Service::of::<admin::AdminConfig>("admin", "fcp-admin", false),
+        Service::checked::<ivr::IvrConfig>("ivr", "fcp-ivr", false, ivr::validate_config),
+        Service::checked::<voicemail::VoicemailServerConfig>(
+            "voicemail",
+            "fcp-voicemail-server",
+            false,
+            voicemail::validate_config,
+        ),
+        Service::checked::<media_server::MediaServerConfig>(
+            "media",
+            "fcp-media-server",
+            false,
+            media_server::validate_config,
+        ),
+        Service::checked::<webrtc_gateway::GatewayConfig>(
+            "webrtc-gateway",
+            "fcp-webrtc-gateway",
+            false,
+            webrtc_gateway::validate_config,
+        ),
+        Service::checked::<tts::TtsServerConfig>(
+            "tts",
+            "fcp-tts-server",
+            false,
+            tts::validate_runtime_config,
+        ),
+        Service::checked::<presence::PresenceServerConfig>(
+            "presence",
+            "fcp-presence-server",
+            false,
+            presence::validate_config,
+        ),
+        Service::checked::<admin::AdminConfig>("admin", "fcp-admin", false, admin::validate_config),
         Service::of::<events::EventsConfig>("events", "fcp-events-server", false),
     ]
 }

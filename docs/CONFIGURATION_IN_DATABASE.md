@@ -255,6 +255,57 @@ become pins and keep their names.
 `config_settings` and `config_audit_log` are imported into these tables
 (§2.7) and dropped a release later.
 
+**As built (C2a, migration 185):**
+- **Keys.** A row's `key` is the catalog's key within its service, as the
+  service's file writes it (`b2bua.session_timer.enabled`), and its
+  `service` column names the kind: empty for the platform, the kind for the
+  service and node layers. The unique key is (`layer`, `target`, `service`,
+  `key`). A fully qualified key (`call-manager.b2bua…`) was not used,
+  because a platform setting is not any one service's.
+- **A platform key across services.** Twelve platform keys appear under
+  the same name in several services' files (`events.auth_token` and
+  `events.server_url` in six, `service.default_tenant_id` in seven,
+  `b2bua.cloud_edge_uri` in four, the realm in two). A platform row names
+  no service: it applies to every service whose catalog has that key as a
+  platform setting, so it is written once. The value must type-check and
+  validate in each of them. A section embedded under another path (the
+  SBC's `[core.b2bua]` beside the call manager's `[b2bua]`) is a different
+  key; folding such duplicates is §2.10's work (C8).
+- **Scope and layer.** `platform` keys are set at the platform layer only.
+  `service` keys are set at the service layer only: at the platform layer
+  they would mean every kind sharing the name, which `service` does not
+  say. `node` keys are set per service, as the kind's default, and per
+  node.
+- **Lists of tables** (`[[webrtc.turn_servers]]`) are stored whole under the
+  key that holds them, secret if any entry's field is, restart if any is.
+- **Refused:** bootstrap, never-read and content keys, an entry of a list,
+  and a key the catalog lacks, each with why.
+- **Values.** `value` JSONB for a plain value; for a secret, `sealed` (its
+  JSON text, sealed with the ring) or `reference` (a `gcp-sm://` or
+  `aws-sm://` reference, given instead of a value). `id` is text, so the
+  re-encrypt pass reaches `settings.sealed`.
+- **One sequence.** A change takes one number from `settings_version_seq`:
+  the `version` of every row it writes and the `change_id` of its history.
+  The store's version is `MAX(change_id)`, so a removal counts too.
+- **History** keeps old and new values, `old_set`/`new_set`, the actor, the
+  request id and the change a revert undid; a secret's values are never
+  written (a check constraint holds it).
+- **Not journaled** for sites (Q10).
+- **Validation.** Each value is checked against its key's JSON Schema. Then
+  every service the change touches is resolved, for the kind and for each
+  node with values of its own, from the code's defaults and the store's
+  layers, deserialized into the service's struct and put through its
+  startup checks (`validate_config`; the SBC's only warn and the events
+  server's live in the binary, so theirs are deserialized only). The store
+  holds no bootstrap keys and no pins, so a configuration resolved from it
+  alone may be refused already (the backup service lacks its database URL,
+  the TTS server its providers). A change is refused when it makes a
+  refusal, or a different one. A refusal the store already had is not
+  counted against it. Until pins are known (C3), a check that needs a value
+  a node pins is met only by storing it. For example, any `[api]` key of
+  the admin's needs `api.auth_token` in the store, since the admin refuses
+  `[api]` with auth on and no token.
+
 ### 2.5 Delivery
 
 1. A save writes the rows and bumps the global version. It publishes
@@ -359,6 +410,14 @@ The shipped compose files and examples shrink to bootstrap. Each binary's
   TLS settings, needs the value typed back. It applies only on the next
   restart of that admin, and a second admin, where there is one, is told
   first.
+
+  As built (C2a): the admin's lifelines are `api.bind_address`,
+  `api.auth_enabled`, `api.auth_token`, `api.session.signing_key` and
+  `api.session.previous_signing_keys` (`fcp_settings::store::ADMIN_LIFELINES`;
+  the admin has no TLS listener of its own, since TLS ends at the proxy). A
+  write to one needs `confirm` equal to the value, or the reference, and a
+  removal needs `confirm` equal to the key. Telling a second admin first
+  comes with delivery (C3).
 - **Recovery without the page.**
   - `fcp-admin --reset-setting <key> [--node <id>]` removes a row while the
     admin is down.
@@ -428,6 +487,33 @@ Under `/api/v1/system/settings`, platform administrators only
 `/api/v1/config/*` stays, reading and writing through the new tables, for one
 release, then goes. The internal fetch (`/internal/v1/settings`) is on the
 admin, behind the service token.
+
+**As built (C2a).** Every route is in `route_permissions::ROUTES` under
+`system_config`, and each handler also requires a platform administrator.
+Every save is audited with the change's number and keys, never a value,
+and publishes `system.settings_changed`.
+- A change's item is `{layer, target?, service?, key, value | reference |
+  remove, confirm?}`. For a node, `service` may be left out when the admin
+  has seen the node (`service_instances`) or the node already has values.
+- `PUT /` and `POST /validate` name the known nodes a restart-only key
+  concerns. These are the nodes of its kind, or the one node, that the
+  admin has seen. Pending restarts and drift per node come with delivery
+  (C3), and `GET /nodes/{id}` leaves them out until then.
+- `GET /` and `GET /schema` take `?service=` for one kind.
+- `DELETE /{layer}/{target}/{key}` is three routes, since a platform value
+  has no target and a key has dots:
+  - `DELETE /platform/{key}`;
+  - `DELETE /service/{kind}/{key}`;
+  - `DELETE /node/{node}/{key}`, where the node's id names its kind, since a
+    node runs one.
+
+  A removal of a key not set is 404.
+- `POST /history/{change}/revert` writes each key back as it was before the
+  change. A secret's old value is never kept, so a change that wrote one
+  is refused (409) unless `skip_secrets` leaves the secrets as they are.
+  Any lifelines it touches are named in `confirm`.
+- `GET /export`, `POST /import` and `GET /conflicts` are C2b's.
+  `POST /nodes/{id}/restart` is C3's.
 
 ## 4. The page
 
@@ -572,12 +658,19 @@ Until a binary reads the store (C5–C8) it reads its file at startup, so a
 change to any of its settings takes a restart; each setting's mark is what
 it will do once it has moved, and `docs/SETTINGS.md` says so per service.
 
-**C2 — The store and the API.**
-- `settings` and `settings_history`, sealing, the layers, validation through
-  `fcp-settings`, history and revert.
-- §3's routes; the import from `config_settings` and from files, with
-  conflicts.
-- `--export-settings`, `--import-settings`, `--reset-setting`.
+**C2 — The store and the API.** Two PRs:
+- **C2a** (v0.25.751): `settings` and `settings_history` (migration 185;
+  `fcp_core::settings`, the Postgres store, the sealed column in the
+  re-encrypt pass), the layers and their rules, resolution and validation
+  in `fcp_settings::store` (each value against its key's schema, then the
+  resolved configuration through the service's struct and startup checks),
+  §3's routes but import, export, restart and conflicts, history and revert,
+  the admin's lifelines typed back, `system.settings_changed`. No binary
+  reads the tables yet.
+- **C2b**: the import from `config_settings` and from files, with
+  conflicts (`GET /conflicts`); `GET /export`, `POST /import`;
+  `fcp-admin --export-settings`, `--import-settings`, `--reset-setting`;
+  `/api/v1/config` reading and writing through the new tables.
 
 **C3 — Delivery.**
 - The version on Redis and the beacon tick; the admin's internal fetch.

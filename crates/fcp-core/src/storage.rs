@@ -3871,6 +3871,7 @@ pub struct DynStorage {
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     email_relay_store: Option<Arc<dyn crate::email_relay::EmailRelayStore>>,
+    settings_store: Option<Arc<dyn crate::settings::SettingsStore>>,
     pstn_account_store: Option<Arc<dyn crate::pstn::PstnAccountStore>>,
     email_delivery_store: Option<Arc<dyn crate::email_delivery::EmailDeliveryStore>>,
     contact_store: Option<Arc<dyn crate::contact::ContactStore>>,
@@ -3970,6 +3971,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            settings_store: None,
             pstn_account_store: None,
             email_delivery_store: None,
             contact_store: None,
@@ -4078,6 +4080,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            settings_store: None,
             pstn_account_store: None,
             email_delivery_store: None,
             contact_store: None,
@@ -4593,6 +4596,17 @@ impl DynStorage {
 
     pub fn pstn_account_store(&self) -> Option<&Arc<dyn crate::pstn::PstnAccountStore>> {
         self.pstn_account_store.as_ref()
+    }
+
+    pub fn with_settings_store(mut self, store: Arc<dyn crate::settings::SettingsStore>) -> Self {
+        self.settings_store = Some(store);
+        self
+    }
+
+    /// The platform's settings by key and layer
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.4).
+    pub fn settings_store(&self) -> Option<&Arc<dyn crate::settings::SettingsStore>> {
+        self.settings_store.as_ref()
     }
 
     pub fn with_email_relay_store(

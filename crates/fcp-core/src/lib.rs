@@ -69,6 +69,7 @@ pub mod service;
 pub mod service_health;
 pub mod service_registry;
 pub mod session;
+pub mod settings;
 pub mod sign_in_security;
 pub mod sigv4;
 pub mod sip_trace;

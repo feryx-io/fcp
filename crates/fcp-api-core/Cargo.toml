@@ -14,6 +14,8 @@ fcp-sip = { path = "../fcp-sip" }
 fcp-media = { path = "../fcp-media" }
 fcp-pbx = { path = "../fcp-pbx" }
 fcp-events = { path = "../fcp-events" }
+# The settings catalog the store checks against (docs/CONFIGURATION_IN_DATABASE.md §2.1).
+fcp-settings = { path = "../fcp-settings" }
 fcp-policy = { path = "../fcp-policy" }
 fcp-billing = { path = "../fcp-billing" }
 fcp-flow = { path = "../fcp-flow" }

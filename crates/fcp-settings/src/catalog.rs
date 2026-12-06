@@ -3,8 +3,10 @@
 //! (`docs/CONFIGURATION_IN_DATABASE.md` §2.1).
 
 use schemars::{JsonSchema, Schema};
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// Who a setting is one value for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -54,7 +56,23 @@ pub struct Setting {
     /// The value's shape: `integer`, `string or none`, `list of string`,
     /// `one of a, b`.
     pub kind: String,
+    /// The field's JSON Schema, as the service's schema has it (`$ref`s
+    /// into its `$defs`): what a stored value is checked against.
+    #[serde(skip)]
+    pub schema: Value,
 }
+
+/// A list or table of tables (`[[x]]`, `[x.*]`): the key that holds it, and
+/// its schema. Its entries' settings are stored as the whole list or table
+/// under this key (`crate::store`).
+#[derive(Debug, Clone)]
+pub struct Collection {
+    pub key: String,
+    pub schema: Value,
+}
+
+/// Deserialize a whole configuration and run the service's own checks.
+type Check = Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>;
 
 /// A service whose configuration is in the catalog.
 pub struct Service {
@@ -67,16 +85,85 @@ pub struct Service {
     /// a restart, whatever a setting's own mark says.
     pub reads_store: bool,
     schema: fn() -> Schema,
+    check: Check,
+}
+
+impl std::fmt::Debug for Service {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Service")
+            .field("kind", &self.kind)
+            .field("binary", &self.binary)
+            .field("reads_store", &self.reads_store)
+            .finish()
+    }
 }
 
 impl Service {
-    pub fn of<T: JsonSchema>(kind: &'static str, binary: &'static str, reads_store: bool) -> Self {
+    /// A service whose configuration is `T`, checked by deserializing it.
+    pub fn of<T: JsonSchema + DeserializeOwned + 'static>(
+        kind: &'static str,
+        binary: &'static str,
+        reads_store: bool,
+    ) -> Self {
         Self {
             kind,
             binary,
             reads_store,
             schema: || schemars::schema_for!(T),
+            check: Arc::new(|v| {
+                serde_json::from_value::<T>(v)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            }),
         }
+    }
+
+    /// The same, with the checks the service runs at startup
+    /// (`validate_config`) run on the deserialized configuration too.
+    pub fn checked<T: JsonSchema + DeserializeOwned + 'static>(
+        kind: &'static str,
+        binary: &'static str,
+        reads_store: bool,
+        validate: fn(&T) -> anyhow::Result<()>,
+    ) -> Self {
+        Self {
+            check: Arc::new(move |v| {
+                let config = serde_json::from_value::<T>(v).map_err(|e| e.to_string())?;
+                validate(&config).map_err(|e| format!("{e:#}"))
+            }),
+            ..Self::of::<T>(kind, binary, reads_store)
+        }
+    }
+
+    /// Deserialize a whole configuration, as JSON, into the service's
+    /// struct and run its checks; the service's own message when it
+    /// refuses.
+    pub fn check(&self, config: Value) -> Result<(), String> {
+        (self.check)(config)
+    }
+
+    /// The JSON Schema's `$defs`, which a setting's schema refers into.
+    pub fn defs(&self) -> Map<String, Value> {
+        self.schema()
+            .as_value()
+            .get("$defs")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The lists and tables of tables, by the key that holds each.
+    pub fn collections(&self) -> Vec<Collection> {
+        let schema = self.schema();
+        let root = schema.as_value();
+        let mut walk = Walk {
+            defs: self.defs(),
+            settings: Vec::new(),
+            collections: Vec::new(),
+            problems: Vec::new(),
+        };
+        walk.section("", root, 0);
+        walk.collections
     }
 
     /// The JSON Schema of the service's whole file, marks and all.
@@ -96,6 +183,7 @@ impl Service {
         let mut walk = Walk {
             defs,
             settings: Vec::new(),
+            collections: Vec::new(),
             problems: Vec::new(),
         };
         walk.section("", root, 0);
@@ -110,6 +198,7 @@ impl Service {
 struct Walk {
     defs: Map<String, Value>,
     settings: Vec<Setting>,
+    collections: Vec<Collection>,
     problems: Vec<String>,
 }
 
@@ -147,6 +236,16 @@ impl Walk {
         let schema = self.value_schema(schema).clone();
         let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
             // An array of tables or a table of tables.
+            if schema.get("items").is_some()
+                || schema
+                    .get("additionalProperties")
+                    .is_some_and(Value::is_object)
+            {
+                self.collections.push(Collection {
+                    key: prefix.to_string(),
+                    schema: schema.clone(),
+                });
+            }
             if let Some(items) = schema.get("items") {
                 return self.section(&format!("{prefix}[]"), items, depth + 1);
             }
@@ -226,6 +325,7 @@ impl Walk {
             format: text(field, "x-fcp-format"),
             default,
             kind: self.kind(field),
+            schema: field.clone(),
         })
     }
 

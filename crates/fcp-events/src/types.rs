@@ -1113,6 +1113,26 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A platform administrator saved a change to the settings store
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C2a): its keys, never
+    /// their values. Nothing applies it to a node yet (C3).
+    SettingsChanged {
+        /// The change's number, and the store's version after it.
+        change_id: i64,
+        /// Each key as `platform:<key>`, `service <kind>:<key>` or
+        /// `node <id> (<kind>):<key>`.
+        keys: Vec<String>,
+        actor: String,
+        /// The change a revert undid.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverts: Option<i64>,
+        /// The nodes the admin knows of that will need a restart to take it.
+        #[serde(default)]
+        restart_nodes: Vec<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A service stopped saying it is there (`docs/SERVICES.md` §2). Said
     /// once, by the admin, when its beacon expired; never while Redis
     /// itself cannot be read.
@@ -2559,6 +2579,7 @@ impl PlatformEvent {
         "system.kek_recovered",
         "system.sip_source_blocked",
         "system.sip_source_denied",
+        "system.settings_changed",
         "device.firmware_behind",
         "device.push_failed",
         "email.failed",
@@ -2754,6 +2775,7 @@ impl PlatformEvent {
                 SystemEvent::KekRecovered { .. } => "system.kek_recovered",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
+                SystemEvent::SettingsChanged { .. } => "system.settings_changed",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
                 SystemEvent::EmailFailed { .. } => "email.failed",
@@ -3062,7 +3084,8 @@ impl PlatformEvent {
                 | SystemEvent::KekUnreachable { .. }
                 | SystemEvent::KekRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
-                | SystemEvent::SipSourceDenied { .. } => None,
+                | SystemEvent::SipSourceDenied { .. }
+                | SystemEvent::SettingsChanged { .. } => None,
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
@@ -3350,6 +3373,7 @@ impl SystemEvent {
             | SystemEvent::KekRecovered { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
+            | SystemEvent::SettingsChanged { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
             | SystemEvent::DevicePushFailed { timestamp, .. }
             | SystemEvent::EmailFailed { timestamp, .. } => *timestamp,

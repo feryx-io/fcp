@@ -19023,6 +19023,535 @@
         }
       }
     },
+    "/api/v1/system/settings/schema": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/schema — every service's keys: scope, layers,\napply, secret, description, JSON Schema.",
+        "operationId": "settings_schema",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "description": "A kind: `call-manager`, `sbc`, …",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSchemaView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings — the effective settings by service: each key's\nvalue (a secret as set or not), where it comes from, and the nodes with\nvalues of their own.",
+        "operationId": "settings_effective",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "description": "A kind: `call-manager`, `sbc`, …",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "PUT /system/settings — save a change set: every key checked against\nits schema and the layers its scope allows, the services it touches\nresolved and put through their own checks, all saved as one change.",
+        "operationId": "settings_save",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsChangeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSavedView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/nodes/{id}": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/nodes/{id} — one node's resolved settings. Its\nkind is the one the admin has seen it run, else `?service=`, else the\none its values name.",
+        "operationId": "settings_node",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "description": "A kind: `call-manager`, `sbc`, …",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/validate": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "POST /system/settings/validate — what a change set would come to,\nsaving nothing.",
+        "operationId": "settings_validate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsChangeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsValidationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/platform/{key}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "DELETE /system/settings/platform/{key} — remove a platform value: back\nto the code's default.",
+        "operationId": "settings_delete_platform",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSavedView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/service/{kind}/{key}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "DELETE /system/settings/service/{kind}/{key} — remove a kind's value:\nback to the platform's, or the default.",
+        "operationId": "settings_delete_service",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "The service kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSavedView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/node/{node}/{key}": {
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "DELETE /system/settings/node/{node}/{key} — remove a node's own value:\nback to its kind's. A node runs one kind, so its id names the row.",
+        "operationId": "settings_delete_node",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "description": "The node's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSavedView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/history": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/history — changes, newest first.",
+        "operationId": "settings_history",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SettingsChangeView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/history/{change}": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/history/{change} — one change's keys.",
+        "operationId": "settings_change",
+        "parameters": [
+          {
+            "name": "change",
+            "in": "path",
+            "description": "The change's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChangeView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/history/{change}/revert": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "POST /system/settings/history/{change}/revert — a new change that puts\neach key the change wrote back as it was, checked as any change is.",
+        "operationId": "settings_revert",
+        "parameters": [
+          {
+            "name": "change",
+            "in": "path",
+            "description": "The change's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Reverted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSavedView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/email/relay": {
       "get": {
         "tags": [
@@ -35903,6 +36432,76 @@
           }
         ]
       },
+      "EffectiveSettingView": {
+        "type": "object",
+        "description": "One key's effective value.",
+        "required": [
+          "key",
+          "secret",
+          "set"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "The value in effect; none for a secret, and for a key left at its\ndefault."
+          },
+          "set": {
+            "type": "boolean",
+            "description": "Whether any layer sets it (for a secret: whether it is set where it\ntakes effect)."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret's secret-manager reference, when it is given as one."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceView",
+                "description": "Where it comes from; none for the code's default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeValueView"
+            },
+            "description": "Nodes with values of their own (a node setting, for the kind)."
+          }
+        }
+      },
+      "EffectiveSettingsView": {
+        "type": "object",
+        "description": "Every service's effective settings.",
+        "required": [
+          "version",
+          "services"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The store's version: the last change's number."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceSettingsView"
+            }
+          }
+        }
+      },
       "EmergencyCallResponse": {
         "type": "object",
         "required": [
@@ -37799,6 +38398,15 @@
           }
         }
       },
+      "Layer": {
+        "type": "string",
+        "description": "Where a value is set, from lowest to highest.",
+        "enum": [
+          "platform",
+          "service",
+          "node"
+        ]
+      },
       "LcrRouteResponse": {
         "type": "object",
         "required": [
@@ -39631,6 +40239,61 @@
             "format": "int32",
             "description": "Calls started in the last second.",
             "minimum": 0
+          }
+        }
+      },
+      "NodeSettingsView": {
+        "type": "object",
+        "description": "One node's resolved settings. Its applied version, pending restarts and\ndrift come with delivery (C3).",
+        "required": [
+          "node",
+          "kind",
+          "known",
+          "version",
+          "settings"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "known": {
+            "type": "boolean",
+            "description": "Whether the admin has seen the node (`/system/services`)."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveSettingView"
+            }
+          }
+        }
+      },
+      "NodeValueView": {
+        "type": "object",
+        "description": "A value set at one node.",
+        "required": [
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The value; none for a secret."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret's secret-manager reference, when it is given as one."
           }
         }
       },
@@ -48313,6 +48976,78 @@
           }
         }
       },
+      "Page_SettingsChangeView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A change: keys saved together.",
+              "required": [
+                "id",
+                "actor",
+                "at",
+                "entries"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Its number, and the store's version after it."
+                },
+                "actor": {
+                  "type": "string"
+                },
+                "api_request_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The request's `X-Request-Id`, as its audit row has it."
+                },
+                "reverts": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "The change it undid."
+                },
+                "at": {
+                  "type": "string"
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SettingsEntryView"
+                  }
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SiteDatabaseView": {
         "type": "object",
         "description": "A page of a list.",
@@ -54254,6 +54989,30 @@
           }
         }
       },
+      "RestartNoticeView": {
+        "type": "object",
+        "description": "A known node a change's restart-only keys concern.",
+        "required": [
+          "node",
+          "kind",
+          "keys"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The restart-only keys it takes at its next start."
+          }
+        }
+      },
       "RestoreCapabilities": {
         "type": "object",
         "description": "What restores the backup service may do: switched on by\n`docker-compose.restore.yml`.",
@@ -54483,6 +55242,23 @@
           }
         },
         "additionalProperties": false
+      },
+      "RevertInput": {
+        "type": "object",
+        "description": "How to revert a change.",
+        "properties": {
+          "skip_secrets": {
+            "type": "boolean",
+            "description": "A secret's old value is never kept, so a change that set one\ncannot put it back: revert the rest and leave the secrets as they\nare."
+          },
+          "confirm": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The admin's lifelines the revert touches, each key typed back."
+          }
+        }
       },
       "RewrapReport": {
         "type": "object",
@@ -55156,6 +55932,63 @@
           }
         }
       },
+      "ServiceSchemaView": {
+        "type": "object",
+        "description": "A service's keys.",
+        "required": [
+          "kind",
+          "binary",
+          "reads_store",
+          "keys",
+          "defs"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`call-manager`, `sbc`, …"
+          },
+          "binary": {
+            "type": "string"
+          },
+          "reads_store": {
+            "type": "boolean",
+            "description": "Whether the binary reads the store yet; until it does, every change\ntakes effect at its next start, whatever a key's mark says."
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingKeyView"
+            }
+          },
+          "defs": {
+            "type": "object",
+            "description": "The `$defs` the keys' schemas refer to."
+          }
+        }
+      },
+      "ServiceSettingsView": {
+        "type": "object",
+        "description": "A service's effective settings.",
+        "required": [
+          "kind",
+          "reads_store",
+          "settings"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "reads_store": {
+            "type": "boolean"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveSettingView"
+            }
+          }
+        }
+      },
       "ServiceView": {
         "type": "object",
         "description": "One service.",
@@ -55433,6 +56266,290 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SettingChangeInput": {
+        "type": "object",
+        "description": "One key to set or remove.",
+        "required": [
+          "layer",
+          "key"
+        ],
+        "properties": {
+          "layer": {
+            "$ref": "#/components/schemas/Layer"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A node's id, for the node layer; ignored otherwise."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind, for the service and node layers (for a node the admin\nhas seen, or one with values already, it may be left out)."
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The value (`null` is a value: an optional setting left unset). For\na secret, the secret itself: sealed, never returned."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret given as a secret-manager reference (`gcp-sm://…`,\n`aws-sm://…`) instead of a value."
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "Remove the key at this layer: back to the layer below."
+          },
+          "confirm": {
+            "description": "The value typed back, for the admin's own listener and access\n(§2.8); for a removal, the key."
+          }
+        }
+      },
+      "SettingKeyView": {
+        "type": "object",
+        "description": "One key the store takes, as the page draws it.",
+        "required": [
+          "key",
+          "description",
+          "scope",
+          "layers",
+          "apply",
+          "secret",
+          "kind",
+          "collection",
+          "schema"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key within its service, as its file writes it."
+          },
+          "description": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "`platform`, `service` or `node`."
+          },
+          "layers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Layer"
+            },
+            "description": "The layers it may be set at."
+          },
+          "apply": {
+            "type": "string",
+            "description": "`live` or `restart`."
+          },
+          "restart_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it takes a restart."
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "Kept sealed, shown as set or not, never returned."
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default": {
+            "description": "The code's default (never a secret's)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "The value's shape in words: `integer`, `string or none`, …"
+          },
+          "collection": {
+            "type": "boolean",
+            "description": "A list or table of tables, set whole."
+          },
+          "schema": {
+            "description": "Its JSON Schema, with `$ref`s into the service's `defs`."
+          }
+        }
+      },
+      "SettingsChangeInput": {
+        "type": "object",
+        "description": "A change set: validated as a whole, saved as one change.",
+        "required": [
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingChangeInput"
+            }
+          }
+        }
+      },
+      "SettingsChangeView": {
+        "type": "object",
+        "description": "A change: keys saved together.",
+        "required": [
+          "id",
+          "actor",
+          "at",
+          "entries"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its number, and the store's version after it."
+          },
+          "actor": {
+            "type": "string"
+          },
+          "api_request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request's `X-Request-Id`, as its audit row has it."
+          },
+          "reverts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The change it undid."
+          },
+          "at": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingsEntryView"
+            }
+          }
+        }
+      },
+      "SettingsEntryView": {
+        "type": "object",
+        "description": "One key of a change, as kept.",
+        "required": [
+          "layer",
+          "target",
+          "service",
+          "key",
+          "secret",
+          "old_set",
+          "new_set"
+        ],
+        "properties": {
+          "layer": {
+            "$ref": "#/components/schemas/Layer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "A secret's values are never kept, only whether it was set."
+          },
+          "old_set": {
+            "type": "boolean"
+          },
+          "new_set": {
+            "type": "boolean"
+          },
+          "old_value": {},
+          "new_value": {}
+        }
+      },
+      "SettingsSavedView": {
+        "type": "object",
+        "description": "A saved change, and the known nodes that need a restart to take it.",
+        "required": [
+          "change",
+          "restart"
+        ],
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/SettingsChangeView"
+          },
+          "restart": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RestartNoticeView"
+            }
+          }
+        }
+      },
+      "SettingsSchemaView": {
+        "type": "object",
+        "description": "The catalog.",
+        "required": [
+          "services"
+        ],
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceSchemaView"
+            }
+          }
+        }
+      },
+      "SettingsValidationView": {
+        "type": "object",
+        "description": "What a change would do.",
+        "required": [
+          "valid",
+          "problems",
+          "confirm_required",
+          "restart"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why it would be refused."
+          },
+          "confirm_required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The admin's own lifelines it touches (§2.8): each needs `confirm`."
+          },
+          "restart": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RestartNoticeView"
+            }
           }
         }
       },
@@ -56384,6 +57501,23 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SourceView": {
+        "type": "object",
+        "description": "Where an effective value comes from.",
+        "required": [
+          "layer",
+          "target"
+        ],
+        "properties": {
+          "layer": {
+            "$ref": "#/components/schemas/Layer"
+          },
+          "target": {
+            "type": "string",
+            "description": "Empty for the platform; the kind or the node's id."
           }
         }
       },
@@ -62721,6 +63855,7 @@
               "system.kek_recovered",
               "system.sip_source_blocked",
               "system.sip_source_denied",
+              "system.settings_changed",
               "device.firmware_behind",
               "device.push_failed",
               "email.failed",

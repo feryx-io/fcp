@@ -17,6 +17,8 @@ fcp-queue = { path = "../fcp-queue" }
 fcp-presence = { path = "../fcp-presence" }
 forge-core = { path = "../../external/forge-media/crates/forge-core" }
 anyhow = { workspace = true }
+# A stored value checked against its setting's schema (`store`).
+jsonschema = { version = "0.58", default-features = false }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
