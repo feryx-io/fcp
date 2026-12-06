@@ -232,6 +232,9 @@ pub struct ServiceBeacon {
     /// The node's SIP block table, kept in step with the cluster's
     /// (`crate::auth_blocks`).
     auth_blocks: Option<AuthBlocksFn>,
+    /// The process's settings client: told the store's version each tick,
+    /// asked what it runs on (`crate::settings`).
+    settings: Option<Arc<dyn crate::settings::SettingsBeacon>>,
     health: ServiceHealth,
     interval: Duration,
     ttl: u64,
@@ -247,6 +250,7 @@ impl ServiceBeacon {
             disk_dirs: Vec::new(),
             disks: Vec::new(),
             auth_blocks: None,
+            settings: None,
             health: ServiceHealth::new(),
             interval: Duration::from_secs(SERVICE_INTERVAL_SECS),
             ttl: SERVICE_TTL_SECS,
@@ -294,6 +298,14 @@ impl ServiceBeacon {
         control: fn() -> Option<Arc<dyn fcp_core::sign_in_security::AuthBlockControl>>,
     ) -> Self {
         self.auth_blocks = Some(control);
+        self
+    }
+
+    /// Tell the process's settings client the store's version on each
+    /// tick, and report what it applied
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
+    pub fn settings(mut self, client: Arc<dyn crate::settings::SettingsBeacon>) -> Self {
+        self.settings = Some(client);
         self
     }
 
@@ -439,6 +451,17 @@ impl ServiceBeacon {
                         crate::logging::set_level(level.as_deref());
                     }
                 }
+                // The settings store's version: the client fetches when
+                // it moved (`crate::settings`).
+                if let Some(client) = self.settings.as_ref().filter(|_| !stopping) {
+                    match tokio::time::timeout(CHECK_TIMEOUT, crate::settings::read_version(s))
+                        .await
+                    {
+                        Ok(Ok(version)) => client.version_seen(version),
+                        Ok(Err(e)) => debug!(error = %e, "Settings: no version this round"),
+                        Err(_) => debug!("Settings: no version this round (no answer)"),
+                    }
+                }
                 if let Some(control) = self
                     .auth_blocks
                     .filter(|_| !stopping)
@@ -519,6 +542,7 @@ impl ServiceBeacon {
             load: self.health.load(),
             disks: self.disks.clone(),
             beat_at: unix_now(),
+            settings: self.settings.as_ref().and_then(|c| c.status()),
         }
     }
 

@@ -361,7 +361,7 @@ pub struct Row {
 }
 
 /// Where a value a service resolves to came from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Source {
     pub layer: Layer,
     /// Empty for the platform, else the kind or the node's id.

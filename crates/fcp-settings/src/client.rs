@@ -1,0 +1,703 @@
+//! A node's settings, delivered by the admin
+//! (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C3a).
+//!
+//! At start the node imports its own file through the admin, once per node
+//! (§2.7), and fetches what the store resolves to for it. It makes its
+//! configuration from that, its file and its pins ([`crate::delivery`]),
+//! keeps it as its last-known-good file, and starts. Afterwards its service
+//! beacon tells it the store's version on Redis every tick
+//! ([`fcp_cluster::SettingsBeacon`]); when the version moves it fetches again,
+//! applies the `live` keys at once through its [`Settings`] handles and
+//! holds the `restart` keys as pending. Without a Redis it asks the admin
+//! once a minute.
+//!
+//! When the admin cannot be reached at start the node starts on its
+//! last-known-good file, says so in its log and on its beacon, and fetches
+//! when the admin is back. A node with neither refuses to start, naming what
+//! it could not reach. `FCP_SETTINGS=bootstrap-only` starts it on its file
+//! and defaults alone. Without `[settings] admin_url` the node runs on its
+//! file alone, as before C3.
+
+use crate::delivery::{
+    self, compose, hold_restart, Delivery, ImportAnswer, ImportRequest, Keys, NodeFile,
+    NodeSettingsSection, Pins,
+};
+use anyhow::{anyhow, Context};
+use fcp_core::service_health::SettingsStatus;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{watch, Notify};
+use tracing::{error, info, warn};
+
+/// How long one request to the admin may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often a node asks the admin when nothing told it to: the safety
+/// net under the beacon's version, and all there is without a Redis.
+const POLL: Duration = Duration::from_secs(60);
+/// How often while the admin is not answering.
+const RETRY: Duration = Duration::from_secs(5);
+
+/// What a node needs to take its settings.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Its kind in the catalog (`registrar`).
+    pub kind: &'static str,
+    /// Its id (`[service] node_id`).
+    pub node: String,
+    /// Its `[settings]`.
+    pub section: NodeSettingsSection,
+    /// Its configuration file, for the cache's default place.
+    pub config_path: Option<PathBuf>,
+    pub file: NodeFile,
+    pub pins: Pins,
+}
+
+/// How the node takes its settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// From the admin.
+    Delivered,
+    /// From its file alone: no `[settings] admin_url`.
+    FileOnly,
+    /// `FCP_SETTINGS=bootstrap-only`.
+    BootstrapOnly,
+}
+
+/// The mode the environment and `[settings]` ask for.
+pub fn mode(section: &NodeSettingsSection) -> Mode {
+    match std::env::var(delivery::MODE_ENV).ok().as_deref() {
+        Some("bootstrap-only") => Mode::BootstrapOnly,
+        _ if section
+            .admin_url
+            .as_deref()
+            .is_none_or(|u| u.trim().is_empty()) =>
+        {
+            Mode::FileOnly
+        }
+        _ => Mode::Delivered,
+    }
+}
+
+/// Where the last-known-good file is.
+pub fn cache_path(options: &Options) -> PathBuf {
+    if let Some(p) = options
+        .section
+        .cache_file
+        .as_deref()
+        .filter(|p| !p.is_empty())
+    {
+        return PathBuf::from(p);
+    }
+    let name = format!("{}.settings.json", options.node);
+    match options.config_path.as_deref().and_then(Path::parent) {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(name),
+        _ => PathBuf::from(name),
+    }
+}
+
+/// The last-known-good file, if there is one that reads.
+pub fn read_cache(path: &Path) -> Option<Delivery> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            warn!(path = %path.display(), error = %e, "Settings: the last-known-good file does not read; ignored");
+            None
+        }
+    }
+}
+
+fn write_cache(path: &Path, delivery: &Delivery) -> anyhow::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut f = options
+            .open(&tmp)
+            .with_context(|| format!("{}", tmp.display()))?;
+        f.write_all(serde_json::to_string_pretty(delivery)?.as_bytes())?;
+        f.sync_all()?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, path).with_context(|| format!("{}", path.display()))?;
+    Ok(())
+}
+
+/// The current value of one part of a node's settings, kept current: a
+/// component reads [`Settings::get`] per call, or waits on
+/// [`Settings::changed`] to rebuild what it holds.
+#[derive(Clone)]
+pub struct Settings<S> {
+    rx: watch::Receiver<Arc<S>>,
+    /// For a fixed value: its sender, kept so `changed` waits rather than
+    /// ending.
+    _fixed: Option<Arc<watch::Sender<Arc<S>>>>,
+}
+
+impl<S> Settings<S> {
+    /// A value that never changes (a test, or a node on its file alone).
+    pub fn fixed(value: S) -> Self {
+        let (tx, rx) = watch::channel(Arc::new(value));
+        Self {
+            rx,
+            _fixed: Some(Arc::new(tx)),
+        }
+    }
+
+    pub fn get(&self) -> Arc<S> {
+        self.rx.borrow().clone()
+    }
+
+    /// Wait for the next change; `Err` once the client is gone.
+    pub async fn changed(&mut self) -> Result<(), watch::error::RecvError> {
+        self.rx.changed().await
+    }
+}
+
+struct State {
+    /// The configuration the process runs on, as JSON: restart keys as it
+    /// started.
+    applied: Value,
+    status: SettingsStatus,
+    /// The version the beacon last saw on Redis.
+    seen: Option<i64>,
+    /// The admin was not reached last time.
+    degraded: bool,
+}
+
+struct Inner<T> {
+    mode: Mode,
+    keys: Keys,
+    options: Options,
+    cache: PathBuf,
+    http: reqwest::Client,
+    /// The configuration the process started on.
+    started: Value,
+    state: Mutex<State>,
+    tx: watch::Sender<Arc<T>>,
+    wake: Notify,
+    validate: fn(&T) -> anyhow::Result<()>,
+}
+
+/// A node's settings: the configuration it started on, kept current.
+pub struct SettingsClient<T> {
+    inner: Arc<Inner<T>>,
+}
+
+impl<T> Clone for SettingsClient<T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+/// Why a node could not reach the admin, or what it said.
+#[derive(Debug)]
+enum FetchError {
+    Unreachable(String),
+    Refused(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreachable(e) | Self::Refused(e) => f.write_str(e),
+        }
+    }
+}
+
+impl<T> SettingsClient<T>
+where
+    T: DeserializeOwned + Send + Sync + 'static,
+{
+    /// Take the node's settings (see the module's notes). `validate` is the
+    /// binary's startup check: a configuration it refuses is not started
+    /// on, nor applied later.
+    pub async fn start(
+        options: Options,
+        validate: fn(&T) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
+        let keys = Keys::for_kind(options.kind).map_err(|e| anyhow!("settings: {e}"))?;
+        let mode = mode(&options.section);
+        let cache = cache_path(&options);
+        let http = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .context("settings: an HTTP client")?;
+        let mut status = SettingsStatus::default();
+        let (delivered, from_cache) = match mode {
+            Mode::FileOnly => {
+                info!("Settings: no [settings] admin_url; running on the file alone");
+                (None, false)
+            }
+            Mode::BootstrapOnly => {
+                warn!(
+                    "Settings: FCP_SETTINGS=bootstrap-only — running on the file and defaults \
+                     alone, the store ignored"
+                );
+                status.source = "bootstrap_only".into();
+                (None, false)
+            }
+            Mode::Delivered => {
+                let cached = read_cache(&cache);
+                let probe = Probe {
+                    http: &http,
+                    options: &options,
+                };
+                if !cached.as_ref().is_some_and(|c| c.imported) {
+                    if let Err(e) = probe.import().await {
+                        warn!(error = %e, "Settings: this node's file was not imported; tried again later");
+                        status.error = Some(format!("import: {e}"));
+                    }
+                }
+                match probe.fetch(None).await {
+                    Ok(Some(d)) => {
+                        status.source = "admin".into();
+                        (Some(d), false)
+                    }
+                    Ok(None) => unreachable!("a fetch without `since` always answers"),
+                    Err(e) => match cached {
+                        Some(d) => {
+                            warn!(
+                                error = %e,
+                                cache = %cache.display(),
+                                version = d.version,
+                                "Settings: the admin could not be reached; starting on the \
+                                 last-known-good settings"
+                            );
+                            status.source = "last_known_good".into();
+                            status.error = Some(e.to_string());
+                            (Some(d), true)
+                        }
+                        None => {
+                            return Err(anyhow!(
+                                "settings: the admin at {} could not be reached ({e}) and \
+                                 there is no last-known-good file at {}: a node starts the \
+                                 first time with the admin up (or with \
+                                 FCP_SETTINGS=bootstrap-only)",
+                                options.section.admin_url.as_deref().unwrap_or_default(),
+                                cache.display()
+                            ));
+                        }
+                    },
+                }
+            }
+        };
+        let composed = Self::compose(&keys, delivered.as_ref(), &options)?;
+        let config: T = serde_json::from_value(composed.config.clone())
+            .map_err(|e| anyhow!("settings: the configuration does not read: {e}"))?;
+        validate(&config).context("settings: the configuration is refused")?;
+        if let Some(d) = &delivered {
+            status.version = d.version;
+            status.imported = d.imported;
+            if !from_cache {
+                if let Err(e) = write_cache(&cache, d) {
+                    warn!(error = %e, "Settings: the last-known-good file could not be written");
+                }
+            }
+            report_drift(&composed.drift, d.imported);
+        }
+        status.drift = composed.drift.clone();
+        status.pins = composed.pins.clone();
+        let degraded = from_cache || status.error.is_some();
+        let (tx, _) = watch::channel(Arc::new(config));
+        let inner = Arc::new(Inner {
+            mode,
+            keys,
+            options,
+            cache,
+            http,
+            started: composed.config.clone(),
+            state: Mutex::new(State {
+                applied: composed.config,
+                status,
+                seen: None,
+                degraded,
+            }),
+            tx,
+            wake: Notify::new(),
+            validate,
+        });
+        if mode == Mode::Delivered {
+            tokio::spawn(run(Arc::clone(&inner)));
+        }
+        Ok(Self { inner })
+    }
+
+    fn compose(
+        keys: &Keys,
+        delivered: Option<&Delivery>,
+        options: &Options,
+    ) -> anyhow::Result<delivery::Composed> {
+        let mut resolved = delivered.cloned();
+        if let Some(d) = resolved.as_mut() {
+            delivery::resolve_references(&mut d.config, "")
+                .context("settings: a secret reference")?;
+        }
+        Ok(compose(
+            keys,
+            resolved.as_ref(),
+            &options.file,
+            &options.pins,
+        ))
+    }
+
+    /// The configuration now.
+    pub fn current(&self) -> Arc<T> {
+        self.inner.tx.borrow().clone()
+    }
+
+    /// Every change, whole.
+    pub fn subscribe(&self) -> watch::Receiver<Arc<T>> {
+        self.inner.tx.subscribe()
+    }
+
+    /// One part of it, kept current: told only when that part changes.
+    pub fn section<S, F>(&self, part: F) -> Settings<S>
+    where
+        S: Serialize + Send + Sync + 'static,
+        F: Fn(&T) -> S + Send + Sync + 'static,
+    {
+        let mut whole = self.inner.tx.subscribe();
+        let (tx, rx) = watch::channel(Arc::new(part(&whole.borrow_and_update())));
+        tokio::spawn(async move {
+            while whole.changed().await.is_ok() {
+                let next = part(&whole.borrow_and_update());
+                tx.send_if_modified(|have| {
+                    let differs =
+                        serde_json::to_value(&**have).ok() != serde_json::to_value(&next).ok();
+                    if differs {
+                        *have = Arc::new(next);
+                    }
+                    differs
+                });
+                if tx.is_closed() {
+                    break;
+                }
+            }
+        });
+        Settings { rx, _fixed: None }
+    }
+
+    /// How the node takes its settings.
+    pub fn mode(&self) -> Mode {
+        self.inner.mode
+    }
+
+    /// What it runs on, as its beacon reports it; none on its file alone.
+    pub fn status(&self) -> Option<SettingsStatus> {
+        self.inner.status()
+    }
+
+    /// For the service beacon (`ServiceBeacon::settings`).
+    pub fn beacon(&self) -> Arc<dyn fcp_cluster::SettingsBeacon> {
+        Arc::clone(&self.inner) as Arc<dyn fcp_cluster::SettingsBeacon>
+    }
+
+    /// Fetch now rather than at the next tick.
+    pub fn wake(&self) {
+        self.inner.wake.notify_one();
+    }
+}
+
+impl<T: Send + Sync> Inner<T> {
+    fn status(&self) -> Option<SettingsStatus> {
+        if self.mode == Mode::FileOnly {
+            return None;
+        }
+        Some(
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .status
+                .clone(),
+        )
+    }
+}
+
+impl<T: Send + Sync> fcp_cluster::SettingsBeacon for Inner<T> {
+    fn version_seen(&self, version: Option<i64>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if version.is_some() && version != state.seen {
+            state.seen = version;
+            if version != Some(state.status.version) {
+                drop(state);
+                self.wake.notify_one();
+            }
+        }
+    }
+
+    fn status(&self) -> Option<SettingsStatus> {
+        Inner::status(self)
+    }
+}
+
+fn report_drift(drift: &[String], imported: bool) {
+    if imported && !drift.is_empty() {
+        warn!(
+            keys = ?drift,
+            "Settings: the file still sets keys the store holds now; they are not applied \
+             (remove them from the file)"
+        );
+    }
+}
+
+/// The requests to the admin.
+struct Probe<'a> {
+    http: &'a reqwest::Client,
+    options: &'a Options,
+}
+
+impl Probe<'_> {
+    fn url(&self, path: &str) -> String {
+        format!(
+            "{}{path}",
+            self.options
+                .section
+                .admin_url
+                .as_deref()
+                .unwrap_or_default()
+                .trim_end_matches('/')
+        )
+    }
+
+    fn token(&self) -> &str {
+        self.options.section.token.as_deref().unwrap_or_default()
+    }
+
+    /// Import this node's file, once per node; the admin says when it was
+    /// before.
+    async fn import(&self) -> Result<ImportAnswer, FetchError> {
+        let Some(text) = &self.options.file.text else {
+            // No file: nothing to import, and nothing to drift.
+            return Ok(ImportAnswer::default());
+        };
+        let res = self
+            .http
+            .post(self.url(delivery::IMPORT_PATH))
+            .bearer_auth(self.token())
+            .json(&ImportRequest {
+                node: self.options.node.clone(),
+                service: self.options.kind.to_string(),
+                toml: text.clone(),
+            })
+            .send()
+            .await
+            .map_err(|e| FetchError::Unreachable(short(&e)))?;
+        let code = res.status();
+        if !code.is_success() {
+            let body = res.text().await.unwrap_or_default();
+            return Err(refusal(code.as_u16(), &body));
+        }
+        let answer: ImportAnswer = res
+            .json()
+            .await
+            .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))?;
+        if !answer.already {
+            info!(
+                written = ?answer.written,
+                skipped = ?answer.skipped,
+                conflicts = ?answer.conflicts,
+                "Settings: this node's file imported into the store"
+            );
+        }
+        Ok(answer)
+    }
+
+    /// The node's settings, or `None` when `since` is still the store's
+    /// version.
+    async fn fetch(&self, since: Option<i64>) -> Result<Option<Delivery>, FetchError> {
+        let mut query = vec![
+            ("node", self.options.node.clone()),
+            ("service", self.options.kind.to_string()),
+        ];
+        if let Some(v) = since {
+            query.push(("since", v.to_string()));
+        }
+        let res = self
+            .http
+            .get(self.url(delivery::FETCH_PATH))
+            .bearer_auth(self.token())
+            .query(&query)
+            .send()
+            .await
+            .map_err(|e| FetchError::Unreachable(short(&e)))?;
+        let code = res.status();
+        if code == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        if !code.is_success() {
+            let body = res.text().await.unwrap_or_default();
+            return Err(refusal(code.as_u16(), &body));
+        }
+        res.json()
+            .await
+            .map(Some)
+            .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))
+    }
+}
+
+fn refusal(code: u16, body: &str) -> FetchError {
+    let said = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| body.chars().take(200).collect());
+    let why = match code {
+        401 | 403 => format!(
+            "the admin refused this node's token ({said}): [settings] token must be the \
+             admin's [settings] node_token"
+        ),
+        404 => {
+            format!("the admin does not deliver settings ({said}): set its [settings] node_token")
+        }
+        _ => format!("the admin answered {code}: {said}"),
+    };
+    if code >= 500 {
+        FetchError::Unreachable(why)
+    } else {
+        FetchError::Refused(why)
+    }
+}
+
+fn short(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "no answer".into()
+    } else if e.is_connect() {
+        "connection refused".into()
+    } else {
+        e.to_string()
+    }
+}
+
+/// The node's loop: wait for the beacon's word or the poll, import if it
+/// has not, fetch, apply.
+async fn run<T>(inner: Arc<Inner<T>>)
+where
+    T: DeserializeOwned + Send + Sync + 'static,
+{
+    loop {
+        let wait = if inner.state.lock().map(|s| s.degraded).unwrap_or(true) {
+            RETRY
+        } else {
+            POLL
+        };
+        tokio::select! {
+            _ = inner.wake.notified() => {}
+            _ = tokio::time::sleep(wait) => {}
+        }
+        if Arc::strong_count(&inner) == 1 {
+            // The client and its beacon are gone.
+            return;
+        }
+        let probe = Probe {
+            http: &inner.http,
+            options: &inner.options,
+        };
+        let (imported, since) = {
+            let s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            (s.status.imported, s.status.version)
+        };
+        let mut import_error = None;
+        if !imported {
+            if let Err(e) = probe.import().await {
+                import_error = Some(format!("import: {e}"));
+            }
+        }
+        match probe.fetch(Some(since)).await {
+            Ok(None) => {
+                let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.degraded {
+                    info!("Settings: the admin answers again; nothing changed");
+                }
+                s.degraded = import_error.is_some();
+                s.status.source = "admin".into();
+                s.status.error = import_error;
+            }
+            Ok(Some(d)) => apply(&inner, d, import_error),
+            Err(e) => {
+                let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !s.degraded {
+                    warn!(error = %e, "Settings: the admin could not be reached; running on what was applied");
+                }
+                s.degraded = true;
+                s.status.error = Some(e.to_string());
+            }
+        }
+    }
+}
+
+fn apply<T>(inner: &Inner<T>, d: Delivery, import_error: Option<String>)
+where
+    T: DeserializeOwned + Send + Sync + 'static,
+{
+    let composed = match SettingsClient::<T>::compose(&inner.keys, Some(&d), &inner.options) {
+        Ok(c) => c,
+        Err(e) => return refuse(inner, &d, format!("{e:#}")),
+    };
+    let (applied, pending) = hold_restart(&inner.keys, &inner.started, &composed.config);
+    let config: T = match serde_json::from_value(applied.clone()) {
+        Ok(c) => c,
+        Err(e) => return refuse(inner, &d, format!("the configuration does not read: {e}")),
+    };
+    if let Err(e) = (inner.validate)(&config) {
+        return refuse(inner, &d, format!("the configuration is refused: {e:#}"));
+    }
+    let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+    let live = delivery::changed(&inner.keys, &s.applied, &applied);
+    let new_pending: Vec<&String> = pending
+        .iter()
+        .filter(|k| !s.status.pending_restart.contains(k))
+        .collect();
+    if !live.is_empty() {
+        info!(version = d.version, keys = ?live, "Settings: applied live");
+    }
+    if !new_pending.is_empty() {
+        warn!(
+            version = d.version,
+            keys = ?new_pending,
+            "Settings: changed, taken at this node's next restart"
+        );
+    }
+    if !s.status.imported && d.imported {
+        report_drift(&composed.drift, true);
+    }
+    let changed = s.applied != applied;
+    s.applied = applied;
+    s.status.version = d.version;
+    s.status.source = "admin".into();
+    s.status.pending_restart = pending;
+    s.status.drift = composed.drift;
+    s.status.pins = composed.pins;
+    s.status.imported = d.imported;
+    s.degraded = import_error.is_some();
+    s.status.error = import_error;
+    drop(s);
+    if changed {
+        inner.tx.send_replace(Arc::new(config));
+    }
+    if let Err(e) = write_cache(&inner.cache, &d) {
+        warn!(error = %e, "Settings: the last-known-good file could not be written");
+    }
+}
+
+/// A delivered configuration the node would refuse: kept off, said.
+fn refuse<T>(inner: &Inner<T>, d: &Delivery, why: String) {
+    error!(version = d.version, error = %why, "Settings: not applied; running on what was");
+    let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+    s.status.error = Some(format!("version {}: {why}", d.version));
+}

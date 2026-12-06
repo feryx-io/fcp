@@ -62,6 +62,7 @@ pub mod routing;
 pub mod schedules;
 pub mod self_service;
 pub mod settings;
+pub mod settings_delivery;
 pub mod settings_import;
 pub mod sign_in_security;
 pub mod sign_in_sources;
