@@ -200,6 +200,248 @@ pub struct SectionQuery {
     pub tenant_id: String,
 }
 
+// ── Through the settings store (docs/CONFIGURATION_IN_DATABASE.md C2b) ─────
+//
+// For one release these routes read and write through the settings store
+// as well as `config_settings`. A `_system` section a service reads
+// (`fcp_settings::import::CONFIG_SECTIONS`) is its key in the kind's file:
+// - read: the row, with the values the settings resolve to for the kind
+//   laid over it (a section with settings and no row is made from them);
+// - written: each key that differs from the value in force saved as one
+//   settings change, at its scope's layer (a platform key at the
+//   platform's), checked as any change is; a key the section leaves out
+//   that the kind's layer holds removed; then the row, as before, since
+//   the nodes read `config_settings` until they move to the store (C3,
+//   C5–C8);
+// - deleted: the kind's values under the section removed as a change,
+//   and the row.
+// A tenant's rows, and sections no service reads, stay on
+// `config_settings` alone: settings have no tenant layer.
+
+use fcp_core::settings::{Layer, SettingsStore, StoredSetting};
+use fcp_settings::import::{config_section, config_sections_of, value_at};
+use fcp_settings::Scope;
+
+fn mapped(service: &str, section: &str, tenant_id: &str) -> Option<(&'static str, &'static str)> {
+    (tenant_id == "_system")
+        .then(|| config_section(service, section))
+        .flatten()
+}
+
+/// `over` laid on `base`, tables merged key by key.
+fn lay_over(base: &mut serde_json::Value, over: &serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(o)) => {
+            for (k, v) in o {
+                match b.get_mut(k) {
+                    Some(slot) if slot.is_object() && v.is_object() => lay_over(slot, v),
+                    _ => {
+                        b.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o.clone(),
+    }
+}
+
+/// What the settings resolve a section to for its kind: the values (no
+/// secret) and the rows they come from.
+struct Overlay {
+    value: serde_json::Value,
+    rows: Vec<StoredSetting>,
+}
+
+fn overlay_of(kind: &str, prefix: &str, stored: &[StoredSetting]) -> Option<Overlay> {
+    let catalog = super::settings::catalog().ok()?;
+    let (service, keys) = catalog.service(kind)?;
+    let rows = super::settings::rows_of(stored);
+    let resolved = fcp_settings::store::resolve(service, keys, &rows, None);
+    let value = value_at(&resolved.config, prefix)?.clone();
+    if value.as_object().is_none_or(|m| m.is_empty()) {
+        return None;
+    }
+    let under = format!("{prefix}.");
+    let rows = resolved
+        .sources
+        .iter()
+        .filter(|(k, _)| k.starts_with(&under))
+        .filter_map(|(k, src)| {
+            stored.iter().find(|s| {
+                s.address.key == *k
+                    && s.address.layer == src.layer
+                    && s.address.target == src.target
+                    && (src.layer == Layer::Platform || s.address.service == kind)
+            })
+        })
+        .cloned()
+        .collect();
+    Some(Overlay { value, rows })
+}
+
+fn settings_of(state: &ApiState) -> Option<&std::sync::Arc<dyn SettingsStore>> {
+    state.storage.as_ref().and_then(|s| s.settings_store())
+}
+
+async fn stored_settings(state: &ApiState) -> Result<Vec<StoredSetting>, ApiError> {
+    match settings_of(state) {
+        Some(store) => store
+            .list_settings(false)
+            .await
+            .map_err(|e| ApiError::Internal(format!("failed to read settings: {e}"))),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// A row with the settings laid over it.
+fn with_settings(
+    mut entry: fcp_core::config_store::ConfigEntry,
+    stored: &[StoredSetting],
+) -> fcp_core::config_store::ConfigEntry {
+    if let Some((kind, prefix)) = mapped(&entry.service, &entry.section, &entry.tenant_id) {
+        if let Some(o) = overlay_of(kind, prefix, stored) {
+            lay_over(&mut entry.value, &o.value);
+        }
+    }
+    entry
+}
+
+/// A section the settings hold and `config_settings` does not.
+fn from_settings(
+    service: &str,
+    section: &str,
+    stored: &[StoredSetting],
+) -> Option<fcp_core::config_store::ConfigEntry> {
+    let (kind, prefix) = mapped(service, section, "_system")?;
+    let o = overlay_of(kind, prefix, stored)?;
+    let newest = o.rows.iter().max_by_key(|r| r.version)?;
+    Some(fcp_core::config_store::ConfigEntry {
+        service: service.to_string(),
+        section: section.to_string(),
+        tenant_id: "_system".into(),
+        value: o.value,
+        version: newest.version,
+        updated_at: chrono::DateTime::<chrono::Utc>::from(newest.updated_at),
+        updated_by: Some(newest.updated_by.clone()),
+    })
+}
+
+/// The rows of `service` (every service's, without one), with the
+/// settings laid over them, and the sections the settings alone hold.
+fn merged_entries(
+    entries: Vec<fcp_core::config_store::ConfigEntry>,
+    service: Option<&str>,
+    tenant_id: &str,
+    stored: &[StoredSetting],
+) -> Vec<fcp_core::config_store::ConfigEntry> {
+    let mut out: Vec<_> = entries
+        .into_iter()
+        .map(|e| with_settings(e, stored))
+        .collect();
+    if tenant_id != "_system" {
+        return out;
+    }
+    let sections: Vec<(String, &'static str)> = match service {
+        Some(svc) => config_sections_of(svc)
+            .into_iter()
+            .map(|(sec, _, _)| (svc.to_string(), sec))
+            .collect(),
+        None => fcp_settings::import::CONFIG_SECTIONS
+            .iter()
+            .map(|(svc, sec, _, _)| (svc.to_string(), *sec))
+            .collect(),
+    };
+    for (svc, sec) in sections {
+        if out.iter().any(|e| e.service == svc && e.section == sec) {
+            continue;
+        }
+        if let Some(e) = from_settings(&svc, sec, stored) {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The settings change a section written whole makes: each key that
+/// differs from the value in force, and the kind's own values the section
+/// leaves out removed. Secrets the section leaves out are kept.
+fn section_changes(
+    kind: &str,
+    prefix: &str,
+    value: &serde_json::Value,
+    stored: &[StoredSetting],
+) -> Result<Vec<super::settings::SettingChangeInput>, ApiError> {
+    let catalog = super::settings::catalog()?;
+    let Some((service, keys)) = catalog.service(kind) else {
+        return Ok(Vec::new());
+    };
+    let rows = super::settings::rows_of(stored);
+    let resolved = fcp_settings::store::resolve(service, keys, &rows, None);
+    let defaults = service.defaults();
+    let under = format!("{prefix}.");
+    let mut inputs = Vec::new();
+    for k in keys.iter().filter(|k| k.key.starts_with(&under)) {
+        let within = &k.key[under.len()..];
+        let platform = k.scope == Scope::Platform;
+        let input = |value, remove| super::settings::SettingChangeInput {
+            layer: if platform {
+                Layer::Platform
+            } else {
+                Layer::Service
+            },
+            target: None,
+            service: (!platform).then(|| kind.to_string()),
+            key: k.key.clone(),
+            value,
+            reference: None,
+            remove,
+            confirm: None,
+        };
+        match value_at(value, within) {
+            Some(v) => {
+                let in_force = value_at(&resolved.config, &k.key)
+                    .cloned()
+                    .or_else(|| match &defaults {
+                        Some(d) => value_at(d, &k.key).cloned(),
+                        None => k.schema.get("default").cloned(),
+                    })
+                    .unwrap_or(serde_json::Value::Null);
+                if *v != in_force {
+                    inputs.push(input(Some(v.clone()), false));
+                }
+            }
+            None if !platform && !k.secret => {
+                let own = stored.iter().any(|s| {
+                    s.address.layer == Layer::Service
+                        && s.address.service == kind
+                        && s.address.key == k.key
+                });
+                if own {
+                    inputs.push(input(None, true));
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(inputs)
+}
+
+/// Save a section's settings change, when it makes one.
+async fn save_section(
+    state: &ApiState,
+    headers: &axum::http::HeaderMap,
+    identity: Option<&AuthIdentity>,
+    inputs: Vec<super::settings::SettingChangeInput>,
+) -> Result<(), ApiError> {
+    if inputs.is_empty() || settings_of(state).is_none() {
+        return Ok(());
+    }
+    let checked = super::settings::check_change(state, &inputs).await?;
+    let identity = identity.cloned().unwrap_or(AuthIdentity::StaticToken);
+    super::settings::commit_checked(state, &identity, headers, checked, None).await?;
+    Ok(())
+}
+
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
 /// GET /api/v1/config -- list all config entries
@@ -231,6 +473,8 @@ pub async fn list_configs(
         .list_configs(params.service.as_deref(), Some(&tid))
         .await
         .map_err(|e| ApiError::Internal(format!("failed to list configs: {e}")))?;
+    let stored = stored_settings(&state).await?;
+    let entries = merged_entries(entries, params.service.as_deref(), &tid, &stored);
 
     Ok(Json(crate::page::paginate(
         entries.into_iter().map(Into::into).collect(),
@@ -270,6 +514,8 @@ pub async fn list_service_config(
         .get_service_config(&service, &scoped_tenant_id)
         .await
         .map_err(|e| ApiError::Internal(format!("failed to get service config: {e}")))?;
+    let stored = stored_settings(&state).await?;
+    let entries = merged_entries(entries, Some(&service), &scoped_tenant_id, &stored);
 
     Ok(Json(crate::page::paginate(
         entries.into_iter().map(Into::into).collect(),
@@ -304,10 +550,17 @@ pub async fn get_config(
         identity.as_ref().map(|ext| &ext.0),
         Some(&params.tenant_id),
     );
+    let stored = stored_settings(&state).await?;
     let entry = store
         .get_config(&service, &section, &scoped_tenant_id)
         .await
         .map_err(|e| ApiError::Internal(format!("failed to get config: {e}")))?
+        .map(|e| with_settings(e, &stored))
+        .or_else(|| {
+            (scoped_tenant_id == "_system")
+                .then(|| from_settings(&service, &section, &stored))
+                .flatten()
+        })
         .ok_or_else(|| {
             ApiError::NotFound(format!(
                 "config not found: {service}/{section} (tenant: {})",
@@ -336,6 +589,7 @@ pub async fn update_config(
     tenant: TenantContext,
     identity: Option<Extension<AuthIdentity>>,
     Path((service, section)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<UpdateConfigRequest>,
 ) -> Result<Json<UpdateConfigResponse>, ApiError> {
     let store = get_store(&state)?;
@@ -348,6 +602,17 @@ pub async fn update_config(
     let problems = section_problems(&req.value);
     if !problems.is_empty() {
         return Err(ApiError::BadRequest(problems.join("; ")));
+    }
+    if let Some((kind, prefix)) = mapped(&service, &section, &tenant_id) {
+        let stored = stored_settings(&state).await?;
+        let inputs = section_changes(kind, prefix, &req.value, &stored)?;
+        save_section(
+            &state,
+            &headers,
+            identity.as_ref().map(|ext| &ext.0),
+            inputs,
+        )
+        .await?;
     }
     let actor = identity.as_ref().map(|ext| ext.0.actor());
 
@@ -382,6 +647,7 @@ pub async fn delete_config(
     identity: Option<Extension<AuthIdentity>>,
     Path((service, section)): Path<(String, String)>,
     Query(params): Query<SectionQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<DeleteConfigResponse>, ApiError> {
     let store = get_store(&state)?;
     let scoped_tenant_id = scoped_config_tenant_id(
@@ -389,12 +655,46 @@ pub async fn delete_config(
         identity.as_ref().map(|ext| &ext.0),
         Some(&params.tenant_id),
     );
+    let mut removed = false;
+    if let Some((kind, prefix)) = mapped(&service, &section, &scoped_tenant_id) {
+        let under = format!("{prefix}.");
+        let inputs: Vec<_> = stored_settings(&state)
+            .await?
+            .into_iter()
+            .filter(|s| {
+                s.address.layer == Layer::Service
+                    && s.address.service == kind
+                    && s.address.key.starts_with(&under)
+                    && !s.value.is_secret()
+            })
+            .map(|s| super::settings::SettingChangeInput {
+                layer: Layer::Service,
+                target: None,
+                service: Some(kind.to_string()),
+                key: s.address.key,
+                value: None,
+                reference: None,
+                remove: true,
+                confirm: None,
+            })
+            .collect();
+        removed = !inputs.is_empty();
+        save_section(
+            &state,
+            &headers,
+            identity.as_ref().map(|ext| &ext.0),
+            inputs,
+        )
+        .await?;
+    }
     let deleted = store
         .delete_config(&service, &section, &scoped_tenant_id)
         .await
         .map_err(|e| ApiError::Internal(format!("failed to delete config: {e}")))?;
 
-    Ok(Json(DeleteConfigResponse { deleted }))
+    Ok(Json(DeleteConfigResponse {
+        deleted: deleted || removed,
+    }))
 }
 
 /// GET /api/v1/config/audit -- the configuration's changes, newest first:
@@ -451,10 +751,32 @@ pub async fn get_audit_log(
     ),
 )]
 pub async fn validate_config(
-    Path((_service, _section)): Path<(String, String)>,
+    State(state): State<ApiState>,
+    tenant: TenantContext,
+    identity: Option<Extension<AuthIdentity>>,
+    Path((service, section)): Path<(String, String)>,
     Json(req): Json<UpdateConfigRequest>,
 ) -> Result<Json<ValidateConfigResponse>, ApiError> {
-    let errors = section_problems(&req.value);
+    let mut errors = section_problems(&req.value);
+    let tenant_id = scoped_config_tenant_id(
+        &tenant,
+        identity.as_ref().map(|ext| &ext.0),
+        Some(&req.tenant_id),
+    );
+    if let (true, Some((kind, prefix))) = (
+        errors.is_empty() && settings_of(&state).is_some(),
+        mapped(&service, &section, &tenant_id),
+    ) {
+        let stored = stored_settings(&state).await?;
+        let inputs = section_changes(kind, prefix, &req.value, &stored)?;
+        if !inputs.is_empty() {
+            errors.extend(
+                super::settings::check_change(&state, &inputs)
+                    .await?
+                    .problems,
+            );
+        }
+    }
 
     Ok(Json(ValidateConfigResponse {
         valid: errors.is_empty(),

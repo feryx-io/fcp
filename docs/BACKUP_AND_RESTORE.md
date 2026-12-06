@@ -540,6 +540,27 @@ Changes that need something of a configuration the operator keeps:
   only once delivery (C3) and each binary's move (C5–C8) land. The tables
   are not synced to sites. The sealed column is in the re-encrypt pass, and
   a backup holds them with the rest of the database.
+- **v0.25.752: `config_settings` imported into the settings store, once**
+  (`docs/CONFIGURATION_IN_DATABASE.md` C2b). Migration 186 adds
+  `settings_imports` and `settings_conflicts`. The first time the upgraded
+  admin starts with `_system` rows in `config_settings`, it imports them
+  by §2.7's rule (values that differ from the defaults; a node's own keys
+  never taken from the shared row; where two rows disagree on a platform
+  value the first stands and a conflict is listed at
+  `/api/v1/system/settings/conflicts`), saves it as one change by
+  `fcp-admin (upgrade import)`, and records it so it is not made again; a
+  value a service would refuse is left out and named in the import's
+  record. The nodes still read `config_settings` and their files until
+  delivery (C3), so nothing a node runs with changes. `/api/v1/config`
+  writes go to both stores, checked against the catalog, so a value
+  saved there that a service would refuse is now refused (400). New on
+  the admin's command line, run with its configuration while it is down:
+  `fcp-admin --export-settings [FILE] [--include-secrets]`,
+  `--import-settings FILE [--service KIND [--node ID]] [--dry-run]
+  [--confirm-lifelines]` and `--reset-setting KEY [--service KIND]
+  [--node ID]`. An export holds sealed secrets only with
+  `--include-secrets`; written to a file, it is made readable by its owner
+  alone.
 - **v0.25.453: an emergency test call (`933`) is answered by the call
   manager** (`docs/E911.md` "Test calls"), which reads back what a live
   call would carry and calls no carrier. Migration 120 gives every tenant

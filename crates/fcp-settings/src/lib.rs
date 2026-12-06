@@ -13,6 +13,7 @@
 //! stay in their library and carry the same marks.
 
 pub mod catalog;
+pub mod import;
 pub mod markdown;
 pub mod store;
 

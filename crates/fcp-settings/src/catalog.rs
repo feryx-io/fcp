@@ -74,6 +74,10 @@ pub struct Collection {
 /// Deserialize a whole configuration and run the service's own checks.
 type Check = Arc<dyn Fn(Value) -> Result<(), String> + Send + Sync>;
 
+/// The whole configuration as the code's defaults make it, when an empty
+/// file deserializes.
+type Defaults = fn() -> Option<Value>;
+
 /// A service whose configuration is in the catalog.
 pub struct Service {
     /// The kind, as the store and the page name it: `registrar`.
@@ -86,6 +90,7 @@ pub struct Service {
     pub reads_store: bool,
     schema: fn() -> Schema,
     check: Check,
+    defaults: Defaults,
 }
 
 impl std::fmt::Debug for Service {
@@ -100,7 +105,7 @@ impl std::fmt::Debug for Service {
 
 impl Service {
     /// A service whose configuration is `T`, checked by deserializing it.
-    pub fn of<T: JsonSchema + DeserializeOwned + 'static>(
+    pub fn of<T: JsonSchema + DeserializeOwned + Serialize + 'static>(
         kind: &'static str,
         binary: &'static str,
         reads_store: bool,
@@ -110,6 +115,11 @@ impl Service {
             binary,
             reads_store,
             schema: || schemars::schema_for!(T),
+            defaults: || {
+                serde_json::from_value::<T>(Value::Object(Map::new()))
+                    .ok()
+                    .and_then(|t| serde_json::to_value(t).ok())
+            },
             check: Arc::new(|v| {
                 serde_json::from_value::<T>(v)
                     .map(|_| ())
@@ -120,7 +130,7 @@ impl Service {
 
     /// The same, with the checks the service runs at startup
     /// (`validate_config`) run on the deserialized configuration too.
-    pub fn checked<T: JsonSchema + DeserializeOwned + 'static>(
+    pub fn checked<T: JsonSchema + DeserializeOwned + Serialize + 'static>(
         kind: &'static str,
         binary: &'static str,
         reads_store: bool,
@@ -140,6 +150,14 @@ impl Service {
     /// refuses.
     pub fn check(&self, config: Value) -> Result<(), String> {
         (self.check)(config)
+    }
+
+    /// The whole configuration as the code's defaults make it: an empty
+    /// file deserialized and written back. `None` for a service an empty
+    /// file does not satisfy. A secret is never written back, so it is
+    /// absent.
+    pub fn defaults(&self) -> Option<Value> {
+        (self.defaults)()
     }
 
     /// The JSON Schema's `$defs`, which a setting's schema refers into.

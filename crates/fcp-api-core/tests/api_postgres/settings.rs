@@ -477,3 +477,454 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     }
     app.finish().await;
 }
+
+/// Wait for a `system.settings_changed` and return its change.
+async fn settings_changed(events: &mut fcp_events::EventStream) -> i64 {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.next().await {
+                Some(PlatformEvent::System(SystemEvent::SettingsChanged { change_id, .. })) => {
+                    return change_id
+                }
+                Some(_) => continue,
+                None => panic!("the bus closed"),
+            }
+        }
+    })
+    .await
+    .expect("system.settings_changed")
+}
+
+fn import(toml: &str, kind: Option<&str>, node: Option<&str>, dry_run: bool) -> Value {
+    json!({ "toml": toml, "kind": kind, "node": node, "dry_run": dry_run })
+}
+
+/// C2b: a service's file imported by §2.7's rule (what differs from the
+/// default, platform values first come first served, node values per
+/// node, the rest left out with why), a disagreement kept as a conflict
+/// and settled, the whole store exported as TOML and taken back,
+/// config_settings imported, and /api/v1/config read and written through
+/// the settings.
+#[tokio::test]
+async fn settings_are_imported_exported_and_their_conflicts_settled() {
+    let app = require_app!();
+    seen(&app, "cm-1", "call_manager").await;
+    let mut events = fcp_events::EventSubscriber::subscribe(
+        app.event_bus.as_ref(),
+        fcp_events::EventFilter::new(),
+    )
+    .await
+    .expect("subscribe");
+    let path = "/api/v1/system/settings/import";
+    let cm1 = r#"
+        [storage]
+        database_url = "postgres://db/fcp"
+        [events]
+        server_url = "http://events-a:8090/ingest"
+        redis_channel = "old"
+        [http]
+        bind_address = "127.0.0.1:8091"
+        [b2bua.session_timer]
+        enabled = true
+    "#;
+
+    // Dry: what it would write, nothing saved.
+    let dry = app
+        .admin(
+            Method::POST,
+            path,
+            Some(import(cm1, Some("call-manager"), Some("cm-1"), true)),
+        )
+        .await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.text);
+    assert_eq!(dry.json["dry_run"], true);
+    assert!(dry.json["change"].is_null(), "{}", dry.text);
+    let version = |v: &Response| v.json["version"].as_i64().unwrap();
+    let before = app
+        .admin(Method::GET, "/api/v1/system/settings", None)
+        .await;
+    assert_eq!(version(&before), 0, "{}", before.text);
+
+    // Imported: the platform's, the kind's and the node's; bootstrap and
+    // never-read keys left out, each with why.
+    let first = app
+        .admin(
+            Method::POST,
+            path,
+            Some(import(cm1, Some("call-manager"), Some("cm-1"), false)),
+        )
+        .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text);
+    let change = first.json["change"]["id"].as_i64().expect("a change");
+    assert_eq!(settings_changed(&mut events).await, change);
+    let writes: Vec<String> = first.json["writes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| {
+            format!(
+                "{} {} {}",
+                w["layer"].as_str().unwrap(),
+                w["target"].as_str().unwrap(),
+                w["key"].as_str().unwrap()
+            )
+        })
+        .collect();
+    for want in [
+        "platform  events.server_url",
+        "node cm-1 http.bind_address",
+        "service call-manager b2bua.session_timer.enabled",
+    ] {
+        assert!(writes.contains(&want.to_string()), "{want}: {writes:?}");
+    }
+    let skipped = first.json["skipped"].to_string();
+    assert!(
+        skipped.contains("storage.database_url") && skipped.contains("bootstrap"),
+        "{skipped}"
+    );
+    assert!(
+        skipped.contains("events.redis_channel") && skipped.contains("never read"),
+        "{skipped}"
+    );
+    assert_eq!(first.json["restart"][0]["node"], "cm-1", "{}", first.text);
+    let audited = wait_for_audit(
+        &app,
+        "/api/v1/audit-log?action=POST%20/api/v1/system/settings/import",
+        |e| e["status"] == 200 && e["detail"]["change"].is_number(),
+    )
+    .await;
+    assert_eq!(audited["detail"]["change"], change, "{audited}");
+
+    // A second node disagrees on the platform's value: the first stands,
+    // the disagreement is a conflict; its own address is its own.
+    let cm2 = r#"
+        [events]
+        server_url = "http://events-b:8090/ingest"
+        [http]
+        bind_address = "127.0.0.1:8092"
+    "#;
+    let second = app
+        .admin(
+            Method::POST,
+            path,
+            Some(import(cm2, Some("call-manager"), Some("cm-2"), false)),
+        )
+        .await;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.text);
+    assert_eq!(
+        second.json["conflicts"].as_array().unwrap().len(),
+        1,
+        "{}",
+        second.text
+    );
+    assert_eq!(
+        second.json["conflicts"][0]["kept"],
+        "http://events-a:8090/ingest"
+    );
+    let effective = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings?service=call-manager",
+            None,
+        )
+        .await;
+    let url = find(
+        &effective.json["services"],
+        "call-manager",
+        "events.server_url",
+    );
+    assert_eq!(url["value"], "http://events-a:8090/ingest", "{url}");
+    let node = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings/nodes/cm-2?service=call-manager",
+            None,
+        )
+        .await;
+    let bind = node.json["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["key"] == "http.bind_address")
+        .unwrap()
+        .clone();
+    assert_eq!(bind["value"], "127.0.0.1:8092", "{bind}");
+
+    // Listed, and settled: with a value (a change), or kept.
+    let open = app
+        .admin(Method::GET, "/api/v1/system/settings/conflicts", None)
+        .await;
+    assert_eq!(open.status, StatusCode::OK, "{}", open.text);
+    let conflicts = open.json.as_array().unwrap();
+    assert_eq!(conflicts.len(), 1, "{}", open.text);
+    let id = conflicts[0]["id"].as_i64().unwrap();
+    assert_eq!(conflicts[0]["seen"][0]["node"], "cm-2");
+    assert_eq!(
+        conflicts[0]["seen"][0]["value"],
+        "http://events-b:8090/ingest"
+    );
+    let settle = format!("/api/v1/system/settings/conflicts/{id}/settle");
+    let both = app
+        .admin(
+            Method::POST,
+            &settle,
+            Some(json!({ "keep": true, "value": "x" })),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::BAD_REQUEST, "{}", both.text);
+    let settled = app
+        .admin(
+            Method::POST,
+            &settle,
+            Some(json!({ "value": "http://events-b:8090/ingest" })),
+        )
+        .await;
+    assert_eq!(settled.status, StatusCode::OK, "{}", settled.text);
+    assert_eq!(settled.json["conflict"]["status"], "settled");
+    assert_eq!(settled.json["conflict"]["resolution"], "value");
+    let settle_change = settled.json["change"]["id"].as_i64().unwrap();
+    assert_eq!(settled.json["conflict"]["change_id"], settle_change);
+    let again = app
+        .admin(Method::POST, &settle, Some(json!({ "keep": true })))
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    let none_open = app
+        .admin(Method::GET, "/api/v1/system/settings/conflicts", None)
+        .await;
+    assert_eq!(none_open.json, json!([]), "{}", none_open.text);
+    let all = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings/conflicts?status=all",
+            None,
+        )
+        .await;
+    assert_eq!(all.json.as_array().unwrap().len(), 1, "{}", all.text);
+    // A third node disagrees again: kept as it is.
+    let cm3 = "[events]\nserver_url = \"http://events-c:8090/ingest\"\n";
+    let third = app
+        .admin(
+            Method::POST,
+            path,
+            Some(import(cm3, Some("call-manager"), None, false)),
+        )
+        .await;
+    let id = third.json["conflicts"][0]["id"].as_i64().unwrap();
+    let kept = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/settings/conflicts/{id}/settle"),
+            Some(json!({ "keep": true })),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert!(kept.json["change"].is_null());
+
+    // Refused as a whole: a value of the wrong type, a document with no
+    // kind that is no export, a kind that is none.
+    for (body, why) in [
+        (
+            import(
+                "[http]\nbind_address = 8080\n",
+                Some("call-manager"),
+                None,
+                false,
+            ),
+            "http.bind_address",
+        ),
+        (
+            import("[http]\nbind_address = \"x\"\n", None, None, false),
+            "kind",
+        ),
+        (
+            import("a = 1\n", Some("nobody"), None, false),
+            "not a service",
+        ),
+        (json!({ "from": "elsewhere" }), "config_settings"),
+    ] {
+        let res = app.admin(Method::POST, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text);
+        assert!(res.text.contains(why), "{why}: {}", res.text);
+    }
+
+    // A secret, sealed, and the whole store exported: the secret left out
+    // unless asked for, a reference always written.
+    let secret = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/settings",
+            Some(json!({ "changes": [
+                {"layer": "service", "service": "call-manager", "key": "http.api_token", "value": "s3cret-export"},
+                {"layer": "platform", "key": "events.auth_token", "reference": "gcp-sm://projects/p/secrets/events"},
+            ]})),
+        )
+        .await;
+    assert_eq!(secret.status, StatusCode::OK, "{}", secret.text);
+    let export = app
+        .admin(Method::GET, "/api/v1/system/settings/export", None)
+        .await;
+    assert_eq!(export.status, StatusCode::OK, "{}", export.text);
+    assert!(!export.text.contains("s3cret-export"), "{}", export.text);
+    assert!(
+        export.text.contains("service call-manager:http.api_token"),
+        "{}",
+        export.text
+    );
+    assert!(
+        export.text.contains("gcp-sm://projects/p/secrets/events"),
+        "{}",
+        export.text
+    );
+    assert!(
+        export.text.contains("[node.call-manager.cm-2.http]"),
+        "{}",
+        export.text
+    );
+    let with = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings/export?secrets=include",
+            None,
+        )
+        .await;
+    assert!(with.text.contains("s3cret-export"), "{}", with.text);
+    let audited = wait_for_audit(
+        &app,
+        "/api/v1/audit-log?action=GET%20/api/v1/system/settings/export",
+        |e| e["detail"]["secrets"] == "include",
+    )
+    .await;
+    assert!(!audited.to_string().contains("s3cret"), "{audited}");
+    // Taken back into the store it came from: nothing to change.
+    let back = app
+        .admin(Method::POST, path, Some(json!({ "toml": with.text })))
+        .await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text);
+    assert_eq!(back.json["source"], "export");
+    assert_eq!(back.json["writes"], json!([]), "{}", back.text);
+    assert!(back.json["change"].is_null());
+
+    // config_settings, read again by the same rules: a node's own key in
+    // the shared row is never taken.
+    sqlx::query(
+        "INSERT INTO config_settings (service, section, tenant_id, value, version, updated_by)
+         VALUES ('sbc', 'rate_limit', '_system', $1, 1, 'seed')",
+    )
+    .bind(json!({ "enabled": false }))
+    .execute(app.storage.pool())
+    .await
+    .unwrap();
+    let rows = app
+        .admin(
+            Method::POST,
+            path,
+            Some(json!({ "from": "config_settings" })),
+        )
+        .await;
+    assert_eq!(rows.status, StatusCode::OK, "{}", rows.text);
+    assert_eq!(rows.json["source"], "config_settings");
+    assert!(
+        rows.json["writes"]
+            .to_string()
+            .contains("core.rate_limit.enabled"),
+        "{}",
+        rows.text
+    );
+
+    // /api/v1/config through the settings: a section written is a
+    // settings change at the kind's layer, read back over the row, and
+    // removed with it.
+    let section = "/api/v1/config/call-manager/b2bua";
+    let put = app
+        .admin(
+            Method::PUT,
+            section,
+            Some(json!({ "value": { "session_timer": { "session_expires_secs": 900 } } })),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
+    let effective = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings?service=call-manager",
+            None,
+        )
+        .await;
+    let expires = find(
+        &effective.json["services"],
+        "call-manager",
+        "b2bua.session_timer.session_expires_secs",
+    );
+    assert_eq!(expires["value"], 900, "{expires}");
+    assert_eq!(expires["source"]["layer"], "service", "{expires}");
+    // The import set `enabled = true` at the kind's layer; the section
+    // leaves it out, so that row goes.
+    let enabled = find(
+        &effective.json["services"],
+        "call-manager",
+        "b2bua.session_timer.enabled",
+    );
+    assert_eq!(enabled["set"], false, "{enabled}");
+    let got = app.admin(Method::GET, section, None).await;
+    assert_eq!(
+        got.json["value"]["session_timer"]["session_expires_secs"], 900,
+        "{}",
+        got.text
+    );
+    // A value the service refuses is refused here too.
+    let wrong = app
+        .admin(
+            Method::PUT,
+            section,
+            Some(json!({ "value": { "session_timer": { "session_expires_secs": "soon" } } })),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.text);
+    let check = app
+        .admin(
+            Method::POST,
+            &format!("{section}/validate"),
+            Some(json!({ "value": { "session_timer": { "session_expires_secs": "soon" } } })),
+        )
+        .await;
+    assert_eq!(check.json["valid"], false, "{}", check.text);
+    let gone = app.admin(Method::DELETE, section, None).await;
+    assert_eq!(gone.json["deleted"], true, "{}", gone.text);
+    let effective = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings?service=call-manager",
+            None,
+        )
+        .await;
+    let expires = find(
+        &effective.json["services"],
+        "call-manager",
+        "b2bua.session_timer.session_expires_secs",
+    );
+    assert_eq!(expires["set"], false, "{expires}");
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("ta", "tenant_admin").await;
+    let jwt = app.login("ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, "/api/v1/system/settings/export"),
+        (Method::GET, "/api/v1/system/settings/conflicts"),
+    ] {
+        let res = app.send_as(&jwt, method, p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+    let res = app
+        .send_as(
+            &jwt,
+            Method::POST,
+            path,
+            Some(import(cm3, Some("call-manager"), None, true)),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
+    app.finish().await;
+}
