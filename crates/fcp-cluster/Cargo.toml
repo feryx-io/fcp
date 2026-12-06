@@ -51,7 +51,8 @@ openapi = ["dep:utoipa", "fcp-core/openapi"]
 
 [target.'cfg(unix)'.dependencies]
 # A filesystem's size for the beacon's disks (docs/STORAGE_MONITORING.md T1).
-rustix = { version = "1", features = ["fs"] }
+# A process asked to restart signals itself (C3b).
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 tempfile = "3"

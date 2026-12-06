@@ -5959,6 +5959,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/settings/nodes/{id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/settings/nodes/{id}/restart — drain and restart one node
+         *     (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, Q7): its beacon takes the
+         *     request within seconds, it drains with its own drain and exits 0, and
+         *     its supervisor starts it again on the new settings. One node of a kind
+         *     at a time; 404 for a node the admin has not seen, 409 for one that is
+         *     not up or while another of its kind restarts.
+         */
+        post: operations["settings_node_restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/settings/validate": {
         parameters: {
             query?: never;
@@ -12855,6 +12879,39 @@ export interface components {
             updated_at: string;
         };
         /**
+         * @description What a node's beacon says it runs on of the store
+         *     (`fcp_core::service_health::SettingsStatus`).
+         */
+        NodeAppliedView: {
+            /**
+             * Format: int64
+             * @description The store's version it applied; 0 before it has any.
+             */
+            version: number;
+            /**
+             * @description `admin` (fetched), `last_known_good` (its cache, the admin not
+             *     reached) or `bootstrap_only` (`FCP_SETTINGS=bootstrap-only`).
+             */
+            source: string;
+            /** @description Its version is older than the store's. */
+            behind: boolean;
+            /**
+             * @description Restart-only keys whose stored value differs from the one it started
+             *     with: taken at its next start.
+             */
+            pending_restart: string[];
+            /** @description Keys its file still sets after the import: not applied. */
+            drift: string[];
+            /** @description Keys its environment or command line pins: they win over the store. */
+            pins: string[];
+            /** @description Whether its file has been imported. */
+            imported: boolean;
+            /** @description The last thing that went wrong fetching or applying. */
+            error?: string | null;
+            /** @description When its beacon was last read. */
+            seen_at: string;
+        };
+        /**
          * @description What a node will carry, from its `[admission]` section, and what it
          *     is carrying now (`docs/CAPACITY_AND_SURVIVABILITY.md` §7). Zero means
          *     no limit, as it does in the configuration.
@@ -12886,17 +12943,42 @@ export interface components {
              */
             cps?: number;
         };
+        /** @description A restart asked for. */
+        NodeRestartView: {
+            node: string;
+            kind: string;
+            /** @description The keys waiting for it, as its beacon last said. */
+            pending_restart: string[];
+            /**
+             * @description `requested`: its beacon takes the request within seconds, drains,
+             *     exits and is started again by its supervisor.
+             */
+            status: string;
+        };
         /**
-         * @description One node's resolved settings. Its applied version, pending restarts and
-         *     drift come with delivery (C3).
+         * @description One node's resolved settings, and what its beacon last said it runs on
+         *     (C3b).
          */
         NodeSettingsView: {
             node: string;
             kind: string;
             /** @description Whether the admin has seen the node (`/system/services`). */
             known: boolean;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The store's version.
+             */
             version: number;
+            /** @description Whether its beacon is there now; false for a node never seen. */
+            up: boolean;
+            /**
+             * @description Its state as its last beacon said (`serving`, `draining`,
+             *     `restarting`, `stopping`, …); none for a node never seen.
+             */
+            state?: string | null;
+            /** @description Asked to drain and restart, and not yet back. */
+            restarting: boolean;
+            applied?: components["schemas"]["NodeAppliedView"] | null;
             settings: components["schemas"]["EffectiveSettingView"][];
         };
         /** @description A value set at one node. */
@@ -15613,7 +15695,8 @@ export interface components {
                 host: string;
                 version: string;
                 /**
-                 * @description `serving`, `degraded`, `draining`, `stopping`, `down` (its beacon
+                 * @description `serving`, `degraded`, `draining`, `restarting` (draining to restart,
+                 *     as the admin asked), `stopping`, `down` (its beacon
                  *     went), `stopped` (it said it was stopping), or `unknown` (Redis, or
                  *     the site's link, cannot be read now).
                  */
@@ -15641,6 +15724,9 @@ export interface components {
                 };
                 /** @description The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1). */
                 disks: components["schemas"]["DiskUsage"][];
+                settings?: components["schemas"]["ServiceSettingsBrief"] | null;
+                /** @description Asked to drain and restart, and not yet back. */
+                restarting: boolean;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -18182,6 +18268,32 @@ export interface components {
             /** @description The `$defs` the keys' schemas refer to. */
             defs: Record<string, never>;
         };
+        /** @description A node's settings, in brief. */
+        ServiceSettingsBrief: {
+            /**
+             * Format: int64
+             * @description The store's version it applied.
+             */
+            version: number;
+            /** @description `admin`, `last_known_good` or `bootstrap_only`. */
+            source: string;
+            /** @description Its version is older than the store's. */
+            behind: boolean;
+            /** @description Restart-only keys waiting for its next start. */
+            pending_restart: string[];
+            /**
+             * Format: int64
+             * @description How many keys its file still sets that the store holds.
+             */
+            drift: number;
+            /**
+             * Format: int64
+             * @description How many keys its environment or command line pins.
+             */
+            pins: number;
+            /** @description The last thing that went wrong fetching or applying. */
+            error?: string | null;
+        };
         /** @description A service's effective settings. */
         ServiceSettingsView: {
             kind: string;
@@ -18198,7 +18310,8 @@ export interface components {
             host: string;
             version: string;
             /**
-             * @description `serving`, `degraded`, `draining`, `stopping`, `down` (its beacon
+             * @description `serving`, `degraded`, `draining`, `restarting` (draining to restart,
+             *     as the admin asked), `stopping`, `down` (its beacon
              *     went), `stopped` (it said it was stopping), or `unknown` (Redis, or
              *     the site's link, cannot be read now).
              */
@@ -18226,6 +18339,9 @@ export interface components {
             };
             /** @description The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1). */
             disks: components["schemas"]["DiskUsage"][];
+            settings?: components["schemas"]["ServiceSettingsBrief"] | null;
+            /** @description Asked to drain and restart, and not yet back. */
+            restarting: boolean;
         };
         /** @description Every service in one number each, for the dashboard. */
         ServicesSummary: {
@@ -20972,7 +21088,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "system.settings_changed" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "system.settings_changed" | "system.restart_pending" | "system.restart_completed" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -35058,6 +35174,38 @@ export interface operations {
                 };
             };
             /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_node_restart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The node's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRestartView"];
+                };
+            };
+            /** @description An error: 404 for a node never seen, 409 for one not up or while another of its kind restarts, 503 without Redis */
             default: {
                 headers: {
                     [name: string]: unknown;

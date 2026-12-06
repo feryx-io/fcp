@@ -16,6 +16,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
+use fcp_core::service_health::{ServiceRecord, ServiceState};
 use fcp_core::settings::{
     Layer, NewSettingsChange, SettingAddress, SettingValue, SettingWrite, SettingsChange,
     SettingsStore, StoredSetting,
@@ -199,16 +200,65 @@ pub struct EffectiveSettingsView {
     pub services: Vec<ServiceSettingsView>,
 }
 
-/// One node's resolved settings. Its applied version, pending restarts and
-/// drift come with delivery (C3).
+/// One node's resolved settings, and what its beacon last said it runs on
+/// (C3b).
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct NodeSettingsView {
     pub node: String,
     pub kind: String,
     /// Whether the admin has seen the node (`/system/services`).
     pub known: bool,
+    /// The store's version.
     pub version: i64,
+    /// Whether its beacon is there now; false for a node never seen.
+    pub up: bool,
+    /// Its state as its last beacon said (`serving`, `draining`,
+    /// `restarting`, `stopping`, …); none for a node never seen.
+    pub state: Option<String>,
+    /// Asked to drain and restart, and not yet back.
+    pub restarting: bool,
+    /// What it applied, from its last beacon; none for a node never seen
+    /// or one still on its file alone. Kept after the node has gone.
+    pub applied: Option<NodeAppliedView>,
     pub settings: Vec<EffectiveSettingView>,
+}
+
+/// What a node's beacon says it runs on of the store
+/// (`fcp_core::service_health::SettingsStatus`).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct NodeAppliedView {
+    /// The store's version it applied; 0 before it has any.
+    pub version: i64,
+    /// `admin` (fetched), `last_known_good` (its cache, the admin not
+    /// reached) or `bootstrap_only` (`FCP_SETTINGS=bootstrap-only`).
+    pub source: String,
+    /// Its version is older than the store's.
+    pub behind: bool,
+    /// Restart-only keys whose stored value differs from the one it started
+    /// with: taken at its next start.
+    pub pending_restart: Vec<String>,
+    /// Keys its file still sets after the import: not applied.
+    pub drift: Vec<String>,
+    /// Keys its environment or command line pins: they win over the store.
+    pub pins: Vec<String>,
+    /// Whether its file has been imported.
+    pub imported: bool,
+    /// The last thing that went wrong fetching or applying.
+    pub error: Option<String>,
+    /// When its beacon was last read.
+    pub seen_at: String,
+}
+
+/// A restart asked for.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct NodeRestartView {
+    pub node: String,
+    pub kind: String,
+    /// The keys waiting for it, as its beacon last said.
+    pub pending_restart: Vec<String>,
+    /// `requested`: its beacon takes the request within seconds, drains,
+    /// exits and is started again by its supervisor.
+    pub status: String,
 }
 
 /// One key of a change, as kept.
@@ -939,13 +989,141 @@ pub async fn node_settings(
         .service(&kind)
         .ok_or_else(|| ApiError::NotFound(format!("{kind} is not a service")))?;
     let version = store.settings_version().await.map_err(internal)?;
+    let instance = store.known_node(&id).await.map_err(internal)?;
+    let record = instance
+        .as_ref()
+        .and_then(|i| serde_json::from_value::<ServiceRecord>(i.last.clone()).ok());
+    let applied = record.as_ref().and_then(|r| {
+        r.settings.as_ref().map(|s| NodeAppliedView {
+            version: s.version,
+            source: s.source.clone(),
+            behind: s.version < version,
+            pending_restart: s.pending_restart.clone(),
+            drift: s.drift.clone(),
+            pins: s.pins.clone(),
+            imported: s.imported,
+            error: s.error.clone(),
+            seen_at: crate::time::format_system_time(
+                instance
+                    .as_ref()
+                    .map(|i| i.last_seen)
+                    .unwrap_or(std::time::UNIX_EPOCH),
+            ),
+        })
+    });
     Ok(Json(NodeSettingsView {
         node: id.clone(),
         kind,
         known: seen.is_some(),
         version,
+        up: instance.as_ref().is_some_and(|i| i.up),
+        state: record.as_ref().map(|r| state_name(r.state)),
+        restarting: record.as_ref().is_some_and(|r| r.restarting),
+        applied,
         settings: effective(service, keys, &stored, Some(&id)),
     }))
+}
+
+fn state_name(state: ServiceState) -> String {
+    serde_json::to_value(state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// POST /system/settings/nodes/{id}/restart — drain and restart one node
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, Q7): its beacon takes the
+/// request within seconds, it drains with its own drain and exits 0, and
+/// its supervisor starts it again on the new settings. One node of a kind
+/// at a time; 404 for a node the admin has not seen, 409 for one that is
+/// not up or while another of its kind restarts.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/settings/nodes/{id}/restart",
+    tag = "settings",
+    operation_id = "settings_node_restart",
+    params(("id" = String, Path, description = "The node's id")),
+    responses(
+        (status = 202, description = "Asked", body = NodeRestartView),
+        (status = "default", description = "An error: 404 for a node never seen, 409 for one not up or while another of its kind restarts, 503 without Redis", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn restart_node(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    require_platform(&identity)?;
+    let store = settings_store(&state)?;
+    let instance = store
+        .known_node(&id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| ApiError::NotFound(format!("Node {id} is not one the admin has seen")))?;
+    let record: Option<ServiceRecord> = serde_json::from_value(instance.last.clone()).ok();
+    let leaving = record.as_ref().is_some_and(|r| {
+        r.restarting || matches!(r.state, ServiceState::Stopping | ServiceState::Restarting)
+    });
+    if !instance.up || leaving {
+        return Err(ApiError::Conflict(format!(
+            "{id} is not up: only a running node can be asked to restart"
+        )));
+    }
+    let hub = state.settings_hub.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "Nodes are asked through Redis: add [cluster] redis_url to the admin's configuration"
+                .into(),
+        )
+    })?;
+    let ask = crate::v1::settings_delivery::RestartAsk {
+        node: id.clone(),
+        kind: instance.kind.clone(),
+        started_at: record.as_ref().map(|r| r.started_at).unwrap_or_default(),
+        by: identity.actor(),
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    };
+    match hub.request_restart(&ask).await {
+        Ok(Ok(())) => {}
+        Ok(Err(other)) => {
+            return Err(ApiError::Conflict(format!(
+                "{other} ({}) is restarting: one node of a kind at a time, each back before the \
+                 next",
+                instance.kind
+            )))
+        }
+        Err(e) => {
+            return Err(ApiError::ServiceUnavailable(format!(
+                "The restart could not be asked for: {e}"
+            )))
+        }
+    }
+    let pending = record
+        .as_ref()
+        .and_then(|r| r.settings.as_ref())
+        .map(|s| s.pending_restart.clone())
+        .unwrap_or_default();
+    tracing::info!(node = %id, kind = %instance.kind, by = %ask.by, pending = ?pending, "A node was asked to restart");
+    let mut response = (
+        axum::http::StatusCode::ACCEPTED,
+        Json(NodeRestartView {
+            node: id.clone(),
+            kind: instance.kind.clone(),
+            pending_restart: pending.clone(),
+            status: "requested".into(),
+        }),
+    )
+        .into_response();
+    response
+        .extensions_mut()
+        .insert(crate::audit::AuditDetail(serde_json::json!({
+            "node": id,
+            "kind": instance.kind,
+            "pending_restart": pending,
+        })));
+    Ok(response)
 }
 
 /// PUT /system/settings — save a change set: every key checked against

@@ -172,3 +172,126 @@ async fn a_beacon_started_without_redis_writes_once_redis_is_there() {
     until("listed", &storage, "jobs-01", |r| r.is_some()).await;
     handle.shutdown().await;
 }
+
+/// Drain and restart (`docs/CONFIGURATION_IN_DATABASE.md` C3b): a request
+/// left for a node is taken once by its beacon, which does what the
+/// process restarts by and says `restarting` until its last word; a kind
+/// is held for one node at a time and let go when a newer process of the
+/// node serves.
+#[tokio::test]
+async fn a_node_asked_to_restart_takes_the_request_once() {
+    use fcp_cluster::settings::{self, Restarting};
+    let Some(url) = redis_url() else { return };
+    let prefix = format!("svc-{}:", uuid::Uuid::new_v4().simple());
+    let storage = RedisStorage::new(config(&url, &prefix)).await.unwrap();
+
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let a = asked.clone();
+    let handle = ServiceBeacon::new(ServiceIdentity::new("reg-01", "registrar"))
+        .on_restart(move || {
+            a.fetch_add(1, Ordering::SeqCst);
+        })
+        .with_intervals(Duration::from_millis(200), 2)
+        .start(config(&url, &prefix));
+    let first = until("serving", &storage, "reg-01", |r| {
+        r.as_ref().is_some_and(|r| r.state == ServiceState::Serving)
+    })
+    .await
+    .unwrap();
+    assert!(!first.restarting);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ask = Restarting {
+        node: "reg-01".into(),
+        kind: "registrar".into(),
+        started_at: first.started_at,
+        by: "tester".into(),
+        at: now,
+    };
+    assert_eq!(
+        settings::request_restart(&storage, &ask).await.unwrap(),
+        Ok(())
+    );
+    // Another of the kind while it restarts: refused, naming it.
+    let other = Restarting {
+        node: "reg-02".into(),
+        ..ask.clone()
+    };
+    assert_eq!(
+        settings::request_restart(&storage, &other).await.unwrap(),
+        Err("reg-01".to_string())
+    );
+    let r = until("restarting", &storage, "reg-01", |r| {
+        r.as_ref()
+            .is_some_and(|r| r.state == ServiceState::Restarting)
+    })
+    .await
+    .unwrap();
+    assert!(r.restarting);
+    // Taken once.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        settings::take_restart(&storage, "reg-01").await.unwrap(),
+        None
+    );
+    // Its last word still says so.
+    handle.shutdown().await;
+    let last = read(&storage, "reg-01").await.unwrap();
+    assert_eq!(last.state, ServiceState::Stopping);
+    assert!(last.restarting);
+
+    // The kind stays held while only the old process is seen.
+    assert!(
+        settings::finish_restarts(&storage, std::slice::from_ref(&last))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(settings::restarting(&storage).await.unwrap().len(), 1);
+    // A newer process serving lets it go.
+    let mut back = last.clone();
+    back.started_at = last.started_at + 10;
+    back.state = ServiceState::Serving;
+    back.restarting = false;
+    let done = settings::finish_restarts(&storage, &[back]).await.unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0].node, "reg-01");
+    assert!(settings::restarting(&storage).await.unwrap().is_empty());
+    assert_eq!(
+        settings::request_restart(&storage, &other).await.unwrap(),
+        Ok(())
+    );
+
+    // A request older than the process is not its own.
+    let stale = ServiceBeacon::new(ServiceIdentity::new("reg-02", "registrar"))
+        .on_restart({
+            let a = asked.clone();
+            move || {
+                a.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+        .with_intervals(Duration::from_millis(200), 2);
+    let mut conn = storage.connection();
+    let _: () = redis::cmd("SET")
+        .arg(storage.key(&settings::restart_key("reg-02")))
+        .arg(r#"{"by":"tester","at":1000}"#)
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    let handle = stale.start(config(&url, &prefix));
+    until("the second serving", &storage, "reg-02", |r| {
+        r.as_ref().is_some_and(|r| r.state == ServiceState::Serving)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        asked.load(Ordering::SeqCst),
+        1,
+        "a stale request is ignored"
+    );
+    handle.shutdown().await;
+}

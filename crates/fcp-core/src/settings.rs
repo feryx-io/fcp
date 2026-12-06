@@ -325,6 +325,16 @@ pub trait SettingsStore: Send + Sync {
     /// sites' left out): each id with its beacon's kind (`call_manager`).
     async fn known_nodes(&self) -> anyhow::Result<Vec<(String, String)>>;
 
+    /// One of the platform's own nodes as the admin last saw it
+    /// (`service_instances`): up or down, and its last beacon, whose
+    /// `settings` say what it runs on (C3b). `None` when never seen.
+    async fn known_node(
+        &self,
+        _id: &str,
+    ) -> anyhow::Result<Option<crate::service_registry::ServiceInstance>> {
+        Ok(None)
+    }
+
     /// Save an import (C2b): its change, its conflicts (a value added to
     /// an open conflict on the same key, else a new one) and its record,
     /// in one transaction. `None` when its `once` name was saved before.

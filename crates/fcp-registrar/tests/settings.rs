@@ -14,6 +14,13 @@
 //! - a fresh node with neither the admin nor a cache refuses to start, and
 //!   `FCP_SETTINGS=bootstrap-only` starts it on its file alone.
 //!
+//!
+//! And drain and restart (C3b): the admin shows the restart a node waits
+//! for (`GET /system/settings/nodes/{id}`, the services list, the metric,
+//! `system.restart_pending`), asks it to restart, and the node drains,
+//! exits 0, comes back on its new settings and is said back
+//! (`system.restart_completed`); one node of a kind at a time.
+//!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
 use fcp_testkit::cluster::private_redis_url;
@@ -537,5 +544,269 @@ async fn a_fresh_node_without_the_admin_refuses_and_bootstrap_only_starts() {
     assert!(out.contains("settings.admin_url"), "{out}");
     assert!(out.contains("# pins: http.api_token"), "{out}");
     assert!(out.contains("registrar.realm"), "{out}");
+    db.drop_db().await;
+}
+
+/// The events the admin posts to its events server, as a stand-in keeps
+/// them.
+type Seen = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+
+async fn events_stand_in() -> (u16, Seen) {
+    use axum::routing::post;
+    let seen: Seen = Default::default();
+    let keep = seen.clone();
+    let app = axum::Router::new().route(
+        "/ingest",
+        post(move |axum::Json(event): axum::Json<Value>| {
+            let keep = keep.clone();
+            async move {
+                keep.lock().unwrap().push(event);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (port, seen)
+}
+
+/// The first system event of `event_type` (`restart_pending`) about
+/// `node`, waited for.
+async fn until_event(seen: &Seen, event_type: &str, node: &str) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let found = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == event_type && e["service_id"] == node)
+            .cloned();
+        if let Some(e) = found {
+            return e;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no {event_type} for {node}: {:?}",
+            seen.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+fn count_events(seen: &Seen, event_type: &str) -> usize {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == event_type)
+        .count()
+}
+
+async fn admin_send(http: u16, method: reqwest::Method, path: &str) -> (u16, Value) {
+    let res = reqwest::Client::new()
+        .request(method, loopback(http, path))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .expect("the admin answers");
+    let code = res.status().as_u16();
+    let text = res.text().await.unwrap_or_default();
+    (
+        code,
+        serde_json::from_str(&text).unwrap_or(Value::String(text)),
+    )
+}
+
+/// The admin's record of the node, waited for until `check` holds.
+async fn until_service(http: u16, node: &str, what: &str, check: impl Fn(&Value) -> bool) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let (code, v) = admin_send(
+            http,
+            reqwest::Method::GET,
+            &format!("/api/v1/system/services/{node}"),
+        )
+        .await;
+        if code == 200 && check(&v) {
+            return v;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{what}: {code} {v}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_asked_to_restart_drains_exits_and_comes_back_on_its_settings() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let (events_port, seen) = events_stand_in().await;
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url).replace(
+        "[settings]",
+        &format!("[events]\nserver_url = \"http://127.0.0.1:{events_port}/ingest\"\n\n[settings]"),
+    );
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+
+    const NODE: &str = "reg-restart-1";
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("restart.settings.json");
+    let conf = registrar_config(NODE, sip, http, db.url(), &redis_url, admin_http, &cache);
+    let health = loopback(http, "/health");
+    let registrar = Service::start("registrar", BIN, &conf, &health).await;
+    let first = until_service(
+        admin_http,
+        NODE,
+        "the registrar on the admin's settings",
+        |v| v["state"] == "serving" && v["settings"]["source"] == "admin",
+    )
+    .await;
+    assert_eq!(first["restarting"], false, "{first}");
+    assert_eq!(first["settings"]["behind"], false, "{first}");
+
+    // A restart key: waiting on the beacon, and the admin says so.
+    let tcp = free_port();
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": "registrar", "target": NODE, "key": "sip.tcp_bind", "value": format!("127.0.0.1:{tcp}")}]),
+    )
+    .await;
+    until_beacon(&redis, NODE, "the restart key pending", |s| {
+        lists(s, "pending_restart").contains(&"sip.tcp_bind".to_string())
+    })
+    .await;
+    let pending = until_event(&seen, "restart_pending", NODE).await;
+    assert_eq!(pending["kind"], "registrar", "{pending}");
+    assert_eq!(pending["keys"], json!(["sip.tcp_bind"]), "{pending}");
+    let listed = until_service(admin_http, NODE, "the services list brief", |v| {
+        v["settings"]["pending_restart"] == json!(["sip.tcp_bind"])
+    })
+    .await;
+    assert_eq!(listed["settings"]["behind"], false, "{listed}");
+    let (code, node) = admin_send(
+        admin_http,
+        reqwest::Method::GET,
+        &format!("/api/v1/system/settings/nodes/{NODE}"),
+    )
+    .await;
+    assert_eq!(code, 200, "{node}");
+    assert_eq!(node["up"], true, "{node}");
+    assert_eq!(node["state"], "serving", "{node}");
+    assert_eq!(node["restarting"], false, "{node}");
+    let applied = &node["applied"];
+    assert_eq!(applied["source"], "admin", "{node}");
+    assert_eq!(applied["behind"], false, "{node}");
+    assert_eq!(applied["version"], node["version"], "{node}");
+    assert_eq!(
+        applied["pending_restart"],
+        json!(["sip.tcp_bind"]),
+        "{node}"
+    );
+    assert_eq!(applied["imported"], true, "{node}");
+    assert!(
+        lists(applied, "drift").contains(&"registrar.realm".to_string()),
+        "{node}"
+    );
+    let (code, metrics) = admin_send(admin_http, reqwest::Method::GET, "/metrics").await;
+    assert_eq!(code, 200);
+    let metrics = metrics.as_str().unwrap_or_default().to_string();
+    assert!(
+        metrics.contains(&format!(
+            r#"fcp_settings_restart_pending{{service="registrar",node="{NODE}",site=""}} 1"#
+        )),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains(&format!(
+            r#"fcp_settings_drift{{service="registrar",node="{NODE}""#
+        )),
+        "{metrics}"
+    );
+    // Said once: the same keys still waiting are not said again.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(count_events(&seen, "restart_pending"), 1);
+
+    // A node never seen is 404.
+    let (code, body) = admin_send(
+        admin_http,
+        reqwest::Method::POST,
+        "/api/v1/system/settings/nodes/nobody/restart",
+    )
+    .await;
+    assert_eq!(code, 404, "{body}");
+
+    // Asked: the node drains, exits 0, and is held restarting.
+    let restart = format!("/api/v1/system/settings/nodes/{NODE}/restart");
+    let (code, body) = admin_send(admin_http, reqwest::Method::POST, &restart).await;
+    assert_eq!(code, 202, "{body}");
+    assert_eq!(body["status"], "requested", "{body}");
+    assert_eq!(body["pending_restart"], json!(["sip.tcp_bind"]), "{body}");
+    // One at a time: asked again while it restarts, refused.
+    let (code, body) = admin_send(admin_http, reqwest::Method::POST, &restart).await;
+    assert_eq!(code, 409, "{body}");
+    let (status, logs) = registrar.exited(Duration::from_secs(30)).await;
+    assert!(status.success(), "exit {status}\n{logs}");
+    assert!(logs.contains("Asked to restart"), "{logs}");
+    let gone = until_service(admin_http, NODE, "the node said restarting", |v| {
+        v["restarting"] == true
+    })
+    .await;
+    assert_ne!(gone["state"], "serving", "{gone}");
+    // A node that is not up is not asked.
+    let (code, body) = admin_send(admin_http, reqwest::Method::POST, &restart).await;
+    assert_eq!(code, 409, "{body}");
+
+    // Its supervisor starts it again: on the new settings, said back.
+    let registrar = Service::start("registrar", BIN, &conf, &health).await;
+    let done = until_event(&seen, "restart_completed", NODE).await;
+    assert_eq!(done["requested"], true, "{done}");
+    assert_eq!(done["keys"], json!(["sip.tcp_bind"]), "{done}");
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", tcp))
+            .await
+            .is_ok(),
+        "the restart key taken at the new start"
+    );
+    let back = until_service(admin_http, NODE, "back, nothing waiting", |v| {
+        v["state"] == "serving" && v["restarting"] == false
+    })
+    .await;
+    assert_eq!(back["settings"]["pending_restart"], json!([]), "{back}");
+
+    // Back, its kind is let go: it can be asked again.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let (code, body) = admin_send(admin_http, reqwest::Method::POST, &restart).await;
+        if code == 202 {
+            break;
+        }
+        assert_eq!(code, 409, "{body}");
+        assert!(tokio::time::Instant::now() < deadline, "still held: {body}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let (status, logs) = registrar.exited(Duration::from_secs(30)).await;
+    assert!(status.success(), "exit {status}\n{logs}");
+    admin.stop().await;
     db.drop_db().await;
 }

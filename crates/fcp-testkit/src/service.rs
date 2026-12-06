@@ -128,6 +128,32 @@ impl Service {
         }
     }
 
+    /// Wait up to `within` for the process to exit by itself (a node asked
+    /// to drain and restart, `docs/CONFIGURATION_IN_DATABASE.md` C3b): its
+    /// exit status and output. Panics, killing it, if it is still running.
+    pub async fn exited(mut self, within: Duration) -> (std::process::ExitStatus, String) {
+        match tokio::time::timeout(within, self.child.wait()).await {
+            Ok(Ok(status)) => {
+                let logs = self.drain_logs().await;
+                (status, logs)
+            }
+            Ok(Err(e)) => {
+                let logs = self.drain_logs().await;
+                panic!("{}: wait failed: {e}\n{logs}", self.name)
+            }
+            Err(_) => {
+                let _ = self.child.start_kill();
+                let _ = self.child.wait().await;
+                let logs = self.drain_logs().await;
+                panic!(
+                    "{}: still running after {} s; killed\n{logs}",
+                    self.name,
+                    within.as_secs()
+                )
+            }
+        }
+    }
+
     /// Kill outright (a crash is being simulated, or the test is done
     /// with a node it took down another way).
     pub async fn kill(mut self) -> String {

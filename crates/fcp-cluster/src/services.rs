@@ -95,6 +95,29 @@ pub type CheckFn = Arc<dyn Fn() -> BoxFut<Result<(), String>> + Send + Sync>;
 pub type LoadFn = Arc<dyn Fn() -> BoxFut<BTreeMap<String, u64>> + Send + Sync>;
 /// Whether the service is draining.
 pub type DrainingFn = Arc<dyn Fn() -> bool + Send + Sync>;
+/// What a process does when the admin asks it to drain and restart
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, C3b).
+pub type RestartFn = Arc<dyn Fn() + Send + Sync>;
+
+/// The restart every binary gets: SIGTERM to itself. Every binary that
+/// runs a beacon takes SIGTERM as its shutdown, draining with its own drain
+/// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6) and returning from `main`, so
+/// it exits 0 and its supervisor starts it again.
+pub fn restart_by_sigterm() -> RestartFn {
+    Arc::new(|| {
+        #[cfg(unix)]
+        {
+            if let Err(e) = rustix::process::kill_process(
+                rustix::process::getpid(),
+                rustix::process::Signal::TERM,
+            ) {
+                warn!(error = %e, "Could not signal this process to restart");
+            }
+        }
+        #[cfg(not(unix))]
+        warn!("Restarting is only done on Unix");
+    })
+}
 
 /// One check a beacon runs on its own timer.
 #[derive(Clone)]
@@ -235,6 +258,11 @@ pub struct ServiceBeacon {
     /// The process's settings client: told the store's version each tick,
     /// asked what it runs on (`crate::settings`).
     settings: Option<Arc<dyn crate::settings::SettingsBeacon>>,
+    /// What it does when asked to restart (C3b); SIGTERM to itself unless
+    /// told otherwise.
+    restart: RestartFn,
+    /// Asked to restart, and on its way out.
+    restarting: bool,
     health: ServiceHealth,
     interval: Duration,
     ttl: u64,
@@ -251,6 +279,8 @@ impl ServiceBeacon {
             disks: Vec::new(),
             auth_blocks: None,
             settings: None,
+            restart: restart_by_sigterm(),
+            restarting: false,
             health: ServiceHealth::new(),
             interval: Duration::from_secs(SERVICE_INTERVAL_SECS),
             ttl: SERVICE_TTL_SECS,
@@ -306,6 +336,17 @@ impl ServiceBeacon {
     /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
     pub fn settings(mut self, client: Arc<dyn crate::settings::SettingsBeacon>) -> Self {
         self.settings = Some(client);
+        self
+    }
+
+    /// What to do when the admin asks this process to drain and restart
+    /// (C3b), in place of SIGTERM to itself: for a process that shuts down
+    /// another way, and for tests.
+    pub fn on_restart<F>(mut self, f: F) -> Self
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        self.restart = Arc::new(f);
         self
     }
 
@@ -417,8 +458,41 @@ impl ServiceBeacon {
             }
 
             if let Some(s) = &storage {
+                // Asked to drain and restart (C3b): taken once, said on this
+                // very record, and done by the shutdown the process already
+                // has.
+                if !stopping && !self.restarting {
+                    match tokio::time::timeout(
+                        CHECK_TIMEOUT,
+                        crate::settings::take_restart(s, &self.identity.id),
+                    )
+                    .await
+                    {
+                        // A request left for the process before this one
+                        // (it went before taking it) is not this one's.
+                        Ok(Ok(Some(request))) if request.at + 5 < started_at => {
+                            info!(
+                                id = %self.identity.id, by = %request.by,
+                                "A restart asked of the process before this one; ignored"
+                            );
+                        }
+                        Ok(Ok(Some(request))) => {
+                            info!(
+                                id = %self.identity.id, by = %request.by,
+                                "Asked to restart: draining, then exiting for the supervisor to start this again"
+                            );
+                            self.restarting = true;
+                            (self.restart)();
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => debug!(error = %e, "Restart: not read this round"),
+                        Err(_) => debug!("Restart: not read this round (no answer)"),
+                    }
+                }
                 let state = if stopping {
                     ServiceState::Stopping
+                } else if self.restarting {
+                    ServiceState::Restarting
                 } else if self.draining.as_ref().is_some_and(|d| d()) {
                     ServiceState::Draining
                 } else if self.health.degraded() {
@@ -543,6 +617,7 @@ impl ServiceBeacon {
             disks: self.disks.clone(),
             beat_at: unix_now(),
             settings: self.settings.as_ref().and_then(|c| c.status()),
+            restarting: self.restarting,
         }
     }
 

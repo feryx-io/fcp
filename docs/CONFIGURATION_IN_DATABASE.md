@@ -413,7 +413,8 @@ become pins and keep their names.
   and drift, `system.restart_pending`/`restart_completed`, the
   `fcp_settings_restart_pending` metric, drain and restart
   (`POST /nodes/{id}/restart`), telling a second admin before a lifeline
-  change, and the page's "use the file's value".
+  change, and the page's "use the file's value". (C3b did the first four,
+  §2.6; the second admin is left for C8, §2.8; the page's are C4's.)
 
 ### 2.6 Restarts: as few as possible, and never silent
 
@@ -453,6 +454,59 @@ every binary already has (`docs/CAPACITY_AND_SURVIVABILITY.md`), and then exit
 starts it again on the new settings. Several nodes are done one at a time,
 each waited for healthy, as the runbook's rolling restart says. A node with
 no supervisor is told to the operator, not exited.
+
+**As built (C3b).**
+- **What the admin sees.** No new column: the admin's record of services
+  (`service_instances.last`) already keeps each node's last beacon, and
+  with it `settings` (C3a's `SettingsStatus`), after the node has gone.
+  `GET /system/settings/nodes/{id}` reads it (`SettingsStore::known_node`)
+  and `/system/services` shows it in brief (`settings`: version, source,
+  `behind`, the keys waiting, counts of drift and pins, the error; and
+  `restarting`). `behind` is the node's version against the store's; a
+  site's nodes are never `behind` the cloud's store.
+- **Alerts.** The admin's service sweep compares each beacon with the one
+  it kept (`fcp-admin/src/services.rs`, `restart_change`):
+  - `system.restart_pending` when a node reports a key waiting that it had
+    not reported (`keys`: all waiting, `new_keys`: this change's). The
+    same keys still waiting are not said again, so a second change to a
+    key already waiting is not told twice; a change that clears the wait
+    without a restart (a revert) says nothing.
+  - `system.restart_completed` when a new process of a node (another
+    `started_at`) that had keys waiting, or was asked to restart, serves
+    with none waiting; `requested` says which.
+  - `fcp_settings_restart_pending{service,node,site}` and
+    `fcp_settings_drift{service,node,site}` on the admin's `/metrics`: the
+    number of keys, for every node that is up and reads the store.
+- **Drain and restart.** `POST /system/settings/nodes/{id}/restart`
+  (`system_config`, a platform administrator, audited with the node, its
+  kind and the keys waiting) answers 202. The admin holds the node's kind in
+  Redis (`fcp:settings:restarting:<kind>`, `SET NX`, 15 minutes at most)
+  and leaves the node a request (`fcp:settings:restart:<id>`, two
+  minutes). Every service beacon takes its request on its tick (`GETDEL`,
+  so once), says `restarting` (`ServiceState::Restarting`, and
+  `ServiceRecord.restarting` still on its last word, `stopping`), and
+  signals its own process SIGTERM (`fcp_cluster::restart_by_sigterm`;
+  `ServiceBeacon::on_restart` replaces it). Every binary with a beacon
+  already takes SIGTERM as its shutdown, draining with its own drain, and
+  returns from `main`: it exits 0. A request older than the process (left
+  for the one before it) is ignored. The sweep lets the kind go when a
+  newer process of the node serves (`fcp_cluster::settings::finish_restarts`),
+  so the next node of the kind may be asked; a node that never comes back
+  holds its kind for the 15 minutes. Refused: 404 for a node the admin has
+  never seen, 409 for one that is down or already leaving, 409 naming the
+  node while another of its kind restarts, 503 without Redis.
+- **No supervisor.** A node cannot tell whether something will start it
+  again, so it is not told to the operator as planned: it exits. The route
+  is for deployments under a supervisor (all of the shipped ones); the
+  documents say so.
+- Proved by `fcp-registrar/tests/settings.rs`
+  (`a_node_asked_to_restart_drains_exits_and_comes_back_on_its_settings`:
+  pending on the node, the list, the metric and the event once; 404, 202,
+  409 while it restarts and while it is down; exit 0; back on the new
+  `sip.tcp_bind`, `system.restart_completed`; the kind let go),
+  `fcp-cluster/tests/services.rs` (the request taken once, the hold) and
+  `fcp-api-core`'s `a_node_shows_what_it_runs_on_and_is_asked_to_restart`.
+- The page's banner and Restart button are C4's.
 
 ### 2.7 From TOML to the database
 
@@ -563,6 +617,14 @@ pure; the admin saves what they come to.
   write to one needs `confirm` equal to the value, or the reference, and a
   removal needs `confirm` equal to the key. Telling a second admin first
   comes with delivery (C3).
+
+  As built (C3b): not done, and left for C8. No admin reads the settings
+  store yet: an admin's own keys come from its file until C8 moves the
+  admin onto it, so a saved lifeline changes no admin, at its next start or
+  otherwise, and there is nothing to tell a second admin before. When the
+  admin reads the store (C8), it gets C3a's client like every node; a
+  lifeline change then waits as a restart key on every admin, and the first
+  admin asked to restart is the one the operator is not using.
 - **Recovery without the page.**
   - `fcp-admin --reset-setting <key> [--node <id>]` removes a row while the
     admin is down. As built (C2b): `--reset-setting <key>` removes the
@@ -664,6 +726,18 @@ and publishes `system.settings_changed`.
   Any lifelines it touches are named in `confirm`.
 - `GET /export`, `POST /import` and `GET /conflicts` are C2b's.
   `POST /nodes/{id}/restart` is C3's.
+
+**As built (C3b).**
+- `GET /nodes/{id}` adds `up`, `state` (the last beacon's), `restarting`
+  and `applied`: `{version, source, behind, pending_restart, drift, pins,
+  imported, error, seen_at}` from the node's last beacon, kept after it has
+  gone; `applied` is null for a node never seen or still on its file alone.
+- `POST /nodes/{id}/restart` answers 202 `{node, kind, pending_restart,
+  status: "requested"}`; see §2.6's as built for what follows and what is
+  refused.
+- `/system/services` and `/system/services/{id}` add `settings` (in
+  brief) and `restarting`; the summary counts `restarting` as needing
+  attention.
 
 **As built (C2b).**
 - `GET /export` answers `application/toml` (§2.7's layered document);
@@ -882,8 +956,13 @@ C3 is two PRs:
   last-known-good file, `FCP_SETTINGS=bootstrap-only`), pins and drift
   with `--check-config` reporting them, `settings` on the beacon, and the
   registrar on the store, proved by `fcp-registrar/tests/settings.rs`.
-- **C3b**: the admin showing what the beacons say (`GET /nodes/{id}`, the
-  restart events and metric) and drain and restart.
+- **C3b** (v0.25.754): the admin showing what the beacons say (`GET
+  /nodes/{id}`, the services list, `system.restart_pending` and
+  `system.restart_completed`, `fcp_settings_restart_pending` and
+  `fcp_settings_drift`) and drain and restart (`POST /nodes/{id}/restart`,
+  the request taken by every service beacon, SIGTERM to itself, one node
+  of a kind at a time), proved with the registrar. Telling a second admin
+  before a lifeline change is left for C8 (§2.8).
 
 **C4 — The page:** System › Configuration (§4), proved by Playwright.
 

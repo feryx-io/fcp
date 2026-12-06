@@ -448,6 +448,7 @@ use utoipa::{Modify, OpenApi};
         crate::v1::settings::schema,
         crate::v1::settings::effective_settings,
         crate::v1::settings::node_settings,
+        crate::v1::settings::restart_node,
         crate::v1::settings::save_settings,
         crate::v1::settings::validate_settings,
         crate::v1::settings::delete_platform,

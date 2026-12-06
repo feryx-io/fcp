@@ -17,12 +17,13 @@ import { services, type ServiceView } from '@/api/endpoints'
 import { formatBytes, formatDateTime, formatDuration } from '@/lib/utils'
 import { useWebSocketStore } from '@/stores/websocket'
 
-const STATES = ['serving', 'degraded', 'draining', 'stopping', 'down', 'stopped', 'unknown'] as const
+const STATES = ['serving', 'degraded', 'draining', 'restarting', 'stopping', 'down', 'stopped', 'unknown'] as const
 
 const STATE_HELP: Record<string, string> = {
   serving: 'Taking work, every check passing',
   degraded: 'Taking work, a check failing',
   draining: 'Finishing what it has, taking nothing new',
+  restarting: 'Draining to restart, as an administrator asked',
   stopping: 'Shutting down on purpose',
   down: 'Its heartbeat stopped: lost, not shut down',
   stopped: 'It said it was stopping',
@@ -34,6 +35,7 @@ export const stateBadge = (state: string) => {
     case 'serving': return 'success' as const
     case 'degraded':
     case 'draining':
+    case 'restarting':
     case 'stopping': return 'warning' as const
     case 'down': return 'destructive' as const
     default: return 'outline' as const

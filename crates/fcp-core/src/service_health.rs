@@ -19,6 +19,10 @@ pub enum ServiceState {
     Degraded,
     /// Finishing what it has, taking nothing new.
     Draining,
+    /// Draining to restart, as the admin asked
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, C3b): it exits when it
+    /// has drained, for its supervisor to start it again.
+    Restarting,
     /// Shutting down on purpose: its last word, so the admin can tell a
     /// service stopped from one lost.
     Stopping,
@@ -221,6 +225,11 @@ pub struct ServiceRecord {
     /// still reading its file alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SettingsStatus>,
+    /// Restarting as the admin asked (C3b): said from the request on, and
+    /// still on its last word (`stopping`), so the admin can tell a restart
+    /// from a stop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restarting: bool,
 }
 
 /// What a node runs on of the settings store (`docs/CONFIGURATION_IN_DATABASE.md`

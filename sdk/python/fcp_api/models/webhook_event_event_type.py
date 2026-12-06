@@ -146,6 +146,8 @@ class WebhookEventEventType(StrEnum):
     SYSTEM_NODE_DRAINING = "system.node_draining"
     SYSTEM_NODE_JOINED = "system.node_joined"
     SYSTEM_NODE_LEFT = "system.node_left"
+    SYSTEM_RESTART_COMPLETED = "system.restart_completed"
+    SYSTEM_RESTART_PENDING = "system.restart_pending"
     SYSTEM_SERVICE_DOWN = "system.service_down"
     SYSTEM_SERVICE_UP = "system.service_up"
     SYSTEM_SETTINGS_CHANGED = "system.settings_changed"

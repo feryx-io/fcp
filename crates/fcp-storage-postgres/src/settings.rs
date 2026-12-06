@@ -298,6 +298,15 @@ impl SettingsStore for PostgresStorage {
             .collect()
     }
 
+    async fn known_node(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<Option<fcp_core::service_registry::ServiceInstance>> {
+        let all =
+            fcp_core::service_registry::ServiceInstanceStore::list_service_instances(self).await?;
+        Ok(all.into_iter().find(|i| i.site_id.is_none() && i.id == id))
+    }
+
     async fn save_settings_import(
         &self,
         import: &NewSettingsImport,

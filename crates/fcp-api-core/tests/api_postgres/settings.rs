@@ -928,3 +928,169 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
     app.finish().await;
 }
+
+/// Seed the admin's record of a node with its last beacon.
+async fn seen_with(app: &App, id: &str, kind: &str, up: bool, last: Value) {
+    sqlx::query(
+        "INSERT INTO service_instances (site_id, id, kind, host, version, first_seen,
+                                        last_seen, up, stopped, last)
+         VALUES ('', $1, $2, 'h', '1', now(), now(), $3, false, $4)",
+    )
+    .bind(id)
+    .bind(kind)
+    .bind(up)
+    .bind(last)
+    .execute(app.storage.pool())
+    .await
+    .unwrap();
+}
+
+/// A stand-in for the admin's Redis: one node of a kind restarting at a
+/// time.
+#[derive(Default)]
+struct HeldRestarts(std::sync::Mutex<Vec<(String, String)>>);
+
+#[async_trait::async_trait]
+impl fcp_api_core::v1::settings_delivery::SettingsHub for HeldRestarts {
+    async fn publish_version(&self, _version: i64) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn request_restart(
+        &self,
+        ask: &fcp_api_core::v1::settings_delivery::RestartAsk,
+    ) -> Result<Result<(), String>, String> {
+        let mut held = self.0.lock().unwrap();
+        if let Some((_, node)) = held.iter().find(|(kind, _)| *kind == ask.kind) {
+            return Ok(Err(node.clone()));
+        }
+        held.push((ask.kind.clone(), ask.node.clone()));
+        Ok(Ok(()))
+    }
+}
+
+/// A node's settings as its beacon says (C3b), and drain and restart: the
+/// applied version, its source, behind or not, what waits for a restart,
+/// drift, pins; a restart asked of a node that is up, one of a kind at a
+/// time, audited; 404 for a node never seen, 409 for one that is down,
+/// 503 without Redis.
+#[tokio::test]
+async fn a_node_shows_what_it_runs_on_and_is_asked_to_restart() {
+    let mut app = require_app!();
+    let record = |state: &str, version: i64, pending: Vec<&str>| {
+        json!({
+            "id": "x", "kind": "call_manager", "host": "h", "version": "1",
+            "started_at": 1_700_000_000u64, "state": state, "beat_at": 1_700_000_100u64,
+            "settings": {
+                "version": version, "source": "admin", "pending_restart": pending,
+                "drift": ["b2bua.max_calls"], "pins": ["http.api_token"], "imported": true,
+            },
+        })
+    };
+    // A change, so the store's version is ahead of a node on version 0.
+    let saved = app
+        .admin(
+            Method::PUT,
+            "/api/v1/system/settings",
+            Some(json!({"changes": [{"layer": "platform", "key": "events.server_url", "value": "http://events:8081/ingest"}]})),
+        )
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+    let version = saved.json["change"]["id"].as_i64().unwrap();
+    seen_with(
+        &app,
+        "cm-r1",
+        "call_manager",
+        true,
+        record("serving", version, vec!["sip.tcp_bind"]),
+    )
+    .await;
+    seen_with(
+        &app,
+        "cm-r2",
+        "call_manager",
+        true,
+        record("serving", 0, vec![]),
+    )
+    .await;
+    seen_with(
+        &app,
+        "cm-r3",
+        "call_manager",
+        false,
+        record("stopping", version, vec![]),
+    )
+    .await;
+
+    let node = app
+        .admin(Method::GET, "/api/v1/system/settings/nodes/cm-r1", None)
+        .await;
+    assert_eq!(node.status, StatusCode::OK, "{}", node.text);
+    assert_eq!(node.json["up"], true);
+    assert_eq!(node.json["state"], "serving");
+    assert_eq!(node.json["restarting"], false);
+    let applied = &node.json["applied"];
+    assert_eq!(applied["version"], version);
+    assert_eq!(applied["source"], "admin");
+    assert_eq!(applied["behind"], false);
+    assert_eq!(applied["pending_restart"], json!(["sip.tcp_bind"]));
+    assert_eq!(applied["drift"], json!(["b2bua.max_calls"]));
+    assert_eq!(applied["pins"], json!(["http.api_token"]));
+    assert_eq!(applied["imported"], true);
+    let behind = app
+        .admin(Method::GET, "/api/v1/system/settings/nodes/cm-r2", None)
+        .await;
+    assert_eq!(behind.json["applied"]["behind"], true, "{}", behind.text);
+    // Kept after the node has gone.
+    let gone = app
+        .admin(Method::GET, "/api/v1/system/settings/nodes/cm-r3", None)
+        .await;
+    assert_eq!(gone.json["up"], false, "{}", gone.text);
+    assert_eq!(gone.json["applied"]["version"], version);
+
+    // Without Redis nothing can be asked.
+    let restart = |id: &str| format!("/api/v1/system/settings/nodes/{id}/restart");
+    let res = app.admin(Method::POST, &restart("cm-r1"), None).await;
+    assert_eq!(res.status, StatusCode::SERVICE_UNAVAILABLE, "{}", res.text);
+
+    app.router = create_router(
+        app.state
+            .clone()
+            .with_settings_hub(std::sync::Arc::new(HeldRestarts::default())),
+        &test_api_config(),
+    );
+    let res = app.admin(Method::POST, &restart("nobody"), None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.text);
+    let res = app.admin(Method::POST, &restart("cm-r3"), None).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.text);
+    let res = app.admin(Method::POST, &restart("cm-r1"), None).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.text);
+    assert_eq!(res.json["status"], "requested");
+    assert_eq!(res.json["kind"], "call_manager");
+    assert_eq!(res.json["pending_restart"], json!(["sip.tcp_bind"]));
+    // One of a kind at a time.
+    let res = app.admin(Method::POST, &restart("cm-r2"), None).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.text);
+    assert!(res.text.contains("cm-r1"), "{}", res.text);
+    let audited = wait_for_audit(&app, "/api/v1/audit-log", |e| {
+        e["detail"]["node"] == "cm-r1"
+    })
+    .await;
+    assert_eq!(audited["status"], 202, "{audited}");
+    assert_eq!(
+        audited["detail"]["pending_restart"],
+        json!(["sip.tcp_bind"])
+    );
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("ta2", "tenant_admin").await;
+    let jwt = app.login("ta2", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let res = app
+        .send_as(&jwt, Method::POST, &restart("cm-r2"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
+    app.finish().await;
+}
