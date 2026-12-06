@@ -25,7 +25,6 @@ auth_token = "svc-local-secret"
 rtp_port_start = 26000
 rtp_port_end = 27999
 public_ip = "192.168.1.225"
-codecs = ["PCMU", "PCMA"]
 
 [events]
 server_url = "http://localhost:8081/ingest"
@@ -39,7 +38,6 @@ auth_token = "events-local-secret"
 join_secret = "join-local-secret"
 sample_rate = 8000
 frame_size = 160
-enable_vad = true
 auto_destroy_empty_rooms = true
 recordings_dir = "/tmp/fcp/conference/recordings"
 # What a room is recorded to (docs/VIDEO_CONFERENCING.md §11):

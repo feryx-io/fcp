@@ -533,8 +533,20 @@ the binaries still to move, and C1 ends with it empty:
   apps) and 28 never read, among them the registrar's expiries,
   `call_timeout_seconds`, `enable_refer`, `media.codecs`,
   `queue.default_tenant_id`, presence federation and its per-AOR limits.
-- **C1d**: the conference, IVR, voicemail and media servers, the WebRTC
-  gateway and the TTS server.
+- **C1d** (v0.25.749): the conference, IVR, voicemail and media servers,
+  the WebRTC gateway and the TTS server, each file moved to its module of
+  `fcp_settings` (`conference`, `ivr`, `voicemail`, `media_server`,
+  `webrtc_gateway`, `tts`); what needs the media stack stays in the
+  binaries (the conference server's video and recording checks,
+  forge-api's server config), and fcp-core's S3 bucket is marked. 494
+  settings: conference 188 (132 live, 30 restart, 7 bootstrap, 1 content,
+  18 never read), IVR 90, voicemail 93, media 36, gateway 65, TTS 22. Content:
+  trunks, the IVR's and voicemail's routes, the TTS server's providers and
+  the gateway's emergency numbers. Never read, besides the B2BUA keys of
+  C1b: `media.codecs`, the conference's `enable_vad` and
+  `default_max_participants`, the IVR's `tts_api_key` and `audio_path`,
+  voicemail's `beep_audio_path`, the media server's `public_ip`, and the
+  media server's and gateway's `shutdown_timeout_secs`, only ever logged.
 - **C1e**: the admin and the events server.
 
 Until a binary reads the store (C5–C8) it reads its file at startup, so a

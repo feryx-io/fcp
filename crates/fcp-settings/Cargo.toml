@@ -15,6 +15,7 @@ fcp-media = { path = "../fcp-media" }
 fcp-pbx = { path = "../fcp-pbx" }
 fcp-queue = { path = "../fcp-queue" }
 fcp-presence = { path = "../fcp-presence" }
+forge-core = { path = "../../external/forge-media/crates/forge-core" }
 anyhow = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

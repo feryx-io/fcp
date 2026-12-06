@@ -33,13 +33,11 @@ auth_enabled = true
 [media]
 rtp_port_start = 20000
 rtp_port_end = 20999
-codecs = ["PCMU", "PCMA", "G722"]
 
 [conference]
 video_device = "cuda:0"
 sample_rate = 8000
 frame_size = 160
-enable_vad = true
 auto_destroy_empty_rooms = true
 recordings_dir = "/var/fcp/conference/recordings"
 recording_format = "auto"

@@ -18,10 +18,16 @@ pub mod markdown;
 pub mod api_gateway;
 pub mod backup;
 pub mod call_manager;
+pub mod conference;
+pub mod ivr;
 pub mod jobs;
 pub mod link;
+pub mod media_server;
 pub mod registrar;
 pub mod sbc;
+pub mod tts;
+pub mod voicemail;
+pub mod webrtc_gateway;
 
 pub use catalog::{Apply, Scope, Service, Setting};
 pub use fcp_settings_macros::section;
@@ -37,6 +43,16 @@ pub fn services() -> Vec<Service> {
         Service::of::<link::LinkFileConfig>("link", "fcp-link", false),
         Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", false),
         Service::of::<call_manager::CallManagerConfig>("call-manager", "fcp-call-manager", false),
+        Service::of::<conference::ConferenceServerConfig>(
+            "conference",
+            "fcp-conference-server",
+            false,
+        ),
+        Service::of::<ivr::IvrConfig>("ivr", "fcp-ivr", false),
+        Service::of::<voicemail::VoicemailServerConfig>("voicemail", "fcp-voicemail-server", false),
+        Service::of::<media_server::MediaServerConfig>("media", "fcp-media-server", false),
+        Service::of::<webrtc_gateway::GatewayConfig>("webrtc-gateway", "fcp-webrtc-gateway", false),
+        Service::of::<tts::TtsServerConfig>("tts", "fcp-tts-server", false),
     ]
 }
 

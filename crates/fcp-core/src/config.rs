@@ -870,30 +870,45 @@ pub struct ApiFirmwareConfig {
 }
 
 /// `[api.firmware.s3]`: the bucket images are kept in. Any store that
-/// speaks S3 with SigV4 (AWS, MinIO, Garage, Ceph, R2).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// speaks S3 with SigV4 (AWS, MinIO, Garage, Ceph, R2). The same shape
+/// names the captures' bucket (`[api.captures.s3]`) and the one a
+/// webinar's HLS stream is copied to (`[conference.hls.s3]`).
+#[fcp_settings_macros::section]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FirmwareS3Config {
+    /// The bucket.
+    #[setting(platform, live)]
     pub bucket: String,
+    /// The bucket's region, signed into each request.
+    #[setting(platform, live)]
     #[serde(default = "default_s3_region")]
     pub region: String,
     /// The store's base URL; AWS's regional endpoint when unset.
+    #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub endpoint: Option<String>,
     /// Address the bucket in the path rather than the host name; most
     /// self-hosted stores want this.
+    #[setting(platform, live)]
     #[serde(default)]
     pub path_style: bool,
-    /// Unset, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
-    /// `AWS_SESSION_TOKEN` from the environment.
+    /// The access key. Unset, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+    /// and `AWS_SESSION_TOKEN` from the environment.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub access_key_id: Option<String>,
+    /// The secret of `access_key_id`.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub secret_access_key: Option<String>,
+    /// A session token for temporary credentials.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub session_token: Option<String>,
     /// What every key starts with: `firmware/` for images, `captures/`
     /// for captures, `hls/` for a webinar's streams, unless set.
+    #[setting(platform, live)]
     #[serde(default)]
     pub prefix: Option<String>,
 }
