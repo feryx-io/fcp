@@ -216,6 +216,50 @@ pub struct ServiceRecord {
     pub disks: Vec<DiskUsage>,
     /// When this record was written (Unix seconds).
     pub beat_at: u64,
+    /// The settings it runs on, once it takes them from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C3a); none for a process
+    /// still reading its file alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStatus>,
+}
+
+/// What a node runs on of the settings store (`docs/CONFIGURATION_IN_DATABASE.md`
+/// §2.4–§2.7): the version it applied, what waits for a restart, what its
+/// file still sets, and where its settings came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SettingsStatus {
+    /// The store's version it last applied; 0 before it has any.
+    pub version: i64,
+    /// `admin` (fetched), `last_known_good` (its cache, the admin not
+    /// reached) or `bootstrap_only` (`FCP_SETTINGS=bootstrap-only`: its
+    /// file and defaults alone).
+    pub source: String,
+    /// Restart-only keys whose stored value differs from the one it
+    /// started with: taken at its next start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_restart: Vec<String>,
+    /// Keys its file still sets after its file was imported: not applied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drift: Vec<String>,
+    /// Keys pinned by its environment or command line (or a file value
+    /// naming `${NAME}`): they win over the store.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<String>,
+    /// Whether its file has been imported into the store.
+    #[serde(default)]
+    pub imported: bool,
+    /// The last thing that went wrong fetching or applying, until it
+    /// works again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl SettingsStatus {
+    /// Running on its last-known-good file: the admin was not reached.
+    pub fn last_known_good(&self) -> bool {
+        self.source == "last_known_good"
+    }
 }
 
 /// The checks a service last ran and its load, shared between the beacon

@@ -1,0 +1,566 @@
+//! What a node runs with, from the store, its file and its pins
+//! (`docs/CONFIGURATION_IN_DATABASE.md` §2.3, §2.5–§2.7, C3a).
+//!
+//! Pure: the admin's answer, the node's file and its pins in, the
+//! configuration out, with what its file still sets (drift) and what waits
+//! for a restart. [`crate::client`] fetches and applies; the admin answers
+//! with [`Delivery`] from `GET /internal/v1/settings`.
+//!
+//! **How a configuration is made**, lowest to highest:
+//! 1. the code's defaults (whatever a key not written deserializes to);
+//! 2. the store's layers as the admin resolved them for the node
+//!    (platform, service, node);
+//! 3. the node's file: its bootstrap and content keys always; its store
+//!    keys only until the file has been imported (before that the file is
+//!    what the node has always run on), and a value naming `${NAME}`
+//!    always (the node resolves it: a pin). After the import a store key
+//!    the file still sets is **drift**: reported, never applied (Q2);
+//! 4. **pins**: the binary's environment overrides and command line
+//!    (`FCP_<BIN>_*`), which always win (Q3).
+//!
+//! **Live and restart.** A process starts with what this makes. Later, a
+//! store change is applied to the running process for keys marked `live`;
+//! a `restart` key keeps the value the process started with and is
+//! reported as pending until the next start.
+
+use crate::catalog::{Apply, Service};
+use crate::store::{store_keys, Source, StoreKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where a node fetches its settings from the admin.
+pub const FETCH_PATH: &str = "/internal/v1/settings";
+/// Where a node's file is imported at its first start.
+pub const IMPORT_PATH: &str = "/internal/v1/settings/import";
+/// `FCP_SETTINGS=bootstrap-only` starts a node on its file and defaults
+/// alone, ignoring the store (§2.8).
+pub const MODE_ENV: &str = "FCP_SETTINGS";
+
+/// How a node reaches the admin for its settings: bootstrap, read before
+/// anything else and never stored (§2.3). Without `admin_url` a node runs
+/// on its file alone, as before C3.
+#[crate::section]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NodeSettingsSection {
+    /// The admin this node fetches its settings from (`http://admin:8080`).
+    /// Unset, the node runs on its file alone and the store is not read.
+    #[setting(bootstrap, format = "url")]
+    #[serde(default)]
+    pub admin_url: Option<String>,
+
+    /// The token the admin asks of a node fetching its settings: the
+    /// admin's `[settings] node_token`.
+    #[setting(bootstrap, secret)]
+    #[serde(default)]
+    pub token: Option<String>,
+
+    /// Where the node keeps the settings it last applied, to start on when
+    /// the admin cannot be reached (mode 600; it holds the secrets the node
+    /// needs). Unset, `<node id>.settings.json` beside the node's
+    /// configuration file, else in the working directory.
+    #[setting(bootstrap, format = "path")]
+    #[serde(default)]
+    pub cache_file: Option<String>,
+}
+
+/// The admin's answer to a node's fetch: what the store resolves to for
+/// the node's kind and id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Delivery {
+    /// The store's version this was resolved at.
+    pub version: i64,
+    pub kind: String,
+    pub node: String,
+    /// The store's keys for the node, nested as its file nests them; a
+    /// secret opened (or its `gcp-sm://`/`aws-sm://` reference).
+    pub config: Value,
+    /// Where each key came from.
+    pub sources: BTreeMap<String, Source>,
+    /// Whether this node's file has been imported (once per node).
+    pub imported: bool,
+}
+
+/// What a node's file import asks of the admin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportRequest {
+    pub node: String,
+    pub service: String,
+    /// The file as written, `${NAME}` and all.
+    pub toml: String,
+}
+
+/// What the admin answers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ImportAnswer {
+    /// The file was imported now, or before.
+    pub imported: bool,
+    /// It was imported before, and not again.
+    pub already: bool,
+    /// The keys written.
+    #[serde(default)]
+    pub written: Vec<String>,
+    /// The keys left out, with why.
+    #[serde(default)]
+    pub skipped: Vec<String>,
+    /// The disagreements left for an administrator.
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+}
+
+/// The binary's environment and command-line overrides, by key: they
+/// always win (Q3).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pins(BTreeMap<String, Value>);
+
+impl Pins {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pin `key` (as the file writes it) to `value` when it is given.
+    pub fn set<V: Serialize>(&mut self, key: &str, value: Option<V>) -> &mut Self {
+        if let Some(v) = value.and_then(|v| serde_json::to_value(v).ok()) {
+            self.0.insert(key.to_string(), v);
+        }
+        self
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Lay the pins over `config`.
+    pub fn apply(&self, config: &mut Value) {
+        for (k, v) in &self.0 {
+            set_at(config, k, v.clone());
+        }
+    }
+}
+
+/// The value at the dotted `key`.
+pub fn get_at<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
+    key.split('.').try_fold(doc, |at, part| at.get(part))
+}
+
+/// Put `value` at the dotted `key`, making tables on the way.
+pub fn set_at(doc: &mut Value, key: &str, value: Value) {
+    crate::import::insert_at(doc, key, value)
+}
+
+/// Remove the dotted `key`; a table left empty stays (an empty section is
+/// its defaults, as an absent one is).
+pub fn remove_at(doc: &mut Value, key: &str) {
+    let parts: Vec<&str> = key.split('.').collect();
+    let mut at = doc;
+    for (i, part) in parts.iter().enumerate() {
+        let Value::Object(map) = at else { return };
+        if i + 1 == parts.len() {
+            map.remove(*part);
+            return;
+        }
+        match map.get_mut(*part) {
+            Some(next) => at = next,
+            None => return,
+        }
+    }
+}
+
+/// A node's file read for delivery: expanded as the binary reads it
+/// (`${NAME}` from the environment, secret references fetched), as JSON,
+/// with the dotted paths of the values naming `${NAME}`.
+#[derive(Debug, Clone, Default)]
+pub struct NodeFile {
+    pub text: Option<String>,
+    pub value: Value,
+    /// The paths whose raw value names an environment variable.
+    pub env_paths: BTreeSet<String>,
+}
+
+impl NodeFile {
+    /// No file: the defaults alone.
+    pub fn none() -> Self {
+        Self {
+            text: None,
+            value: Value::Object(Map::new()),
+            env_paths: BTreeSet::new(),
+        }
+    }
+
+    /// Read `text` as the binary does.
+    pub fn read(text: &str) -> anyhow::Result<Self> {
+        let raw: toml::Value = toml::from_str(text)?;
+        let mut env_paths = BTreeSet::new();
+        env_named(&serde_json::to_value(&raw)?, "", &mut env_paths);
+        let mut expanded = raw;
+        fcp_core::config::resolve_toml_references(&mut expanded, &|name| std::env::var(name).ok())?;
+        fcp_core::secrets::resolve_toml_secrets(&mut expanded)?;
+        Ok(Self {
+            text: Some(text.to_string()),
+            value: serde_json::to_value(expanded)?,
+            env_paths,
+        })
+    }
+
+    /// Whether the store key `key` is set in this file by a value naming
+    /// `${NAME}`.
+    fn names_environment(&self, key: &str) -> bool {
+        self.env_paths.iter().any(|p| {
+            p == key || p.starts_with(&format!("{key}.")) || p.starts_with(&format!("{key}["))
+        })
+    }
+}
+
+fn env_named(value: &Value, path: &str, out: &mut BTreeSet<String>) {
+    match value {
+        Value::String(s) if s.contains("${") => {
+            out.insert(path.to_string());
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                env_named(item, &format!("{path}[{i}]"), out);
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map {
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                env_named(v, &p, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A service's keys as delivery needs them.
+#[derive(Debug, Clone)]
+pub struct Keys {
+    pub kind: &'static str,
+    pub keys: Vec<StoreKey>,
+}
+
+impl Keys {
+    pub fn of(service: &Service) -> Result<Self, String> {
+        Ok(Self {
+            kind: service.kind,
+            keys: store_keys(service)?,
+        })
+    }
+
+    pub fn for_kind(kind: &str) -> Result<Self, String> {
+        let service = crate::service(kind).ok_or_else(|| format!("{kind} is not a service"))?;
+        Self::of(&service)
+    }
+
+    fn is_restart(&self, key: &str) -> bool {
+        self.keys
+            .iter()
+            .any(|k| k.key == key && matches!(k.apply, Apply::Restart(_)))
+    }
+}
+
+/// The configuration a node runs with, and what its file says beside it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Composed {
+    pub config: Value,
+    /// Store keys the file sets that are not applied: the file was
+    /// imported, and the store holds them now.
+    pub drift: Vec<String>,
+    /// Keys the file pins by naming `${NAME}`, and the binary's pins.
+    pub pins: Vec<String>,
+}
+
+/// Make a node's configuration (see the module's notes): the store's
+/// answer (none in bootstrap-only mode or before any), the file, the pins.
+pub fn compose(
+    keys: &Keys,
+    delivered: Option<&Delivery>,
+    file: &NodeFile,
+    pins: &Pins,
+) -> Composed {
+    let mut config = file.value.clone();
+    if !config.is_object() {
+        config = Value::Object(Map::new());
+    }
+    let imported = delivered.is_some_and(|d| d.imported);
+    let mut drift = Vec::new();
+    let mut file_pins = Vec::new();
+    for k in &keys.keys {
+        let in_file = get_at(&file.value, &k.key).is_some();
+        let env = in_file && file.names_environment(&k.key);
+        if env {
+            file_pins.push(k.key.clone());
+            continue;
+        }
+        if in_file && !imported && delivered.is_some() {
+            // Not imported yet: the file is what the node runs on.
+            continue;
+        }
+        if in_file && delivered.is_none() {
+            // Bootstrap-only or the file alone.
+            continue;
+        }
+        if in_file {
+            drift.push(k.key.clone());
+        }
+        remove_at(&mut config, &k.key);
+        if let Some(v) = delivered.and_then(|d| get_at(&d.config, &k.key)) {
+            set_at(&mut config, &k.key, v.clone());
+        }
+    }
+    pins.apply(&mut config);
+    drift.sort();
+    let mut all_pins: BTreeSet<String> = file_pins.into_iter().collect();
+    all_pins.extend(pins.keys().cloned());
+    Composed {
+        config,
+        drift,
+        pins: all_pins.into_iter().collect(),
+    }
+}
+
+/// What a running node applies of `desired`: every live key as it is
+/// there, every restart key as the node started with it. Returns the
+/// configuration and the restart keys that differ (pending).
+pub fn hold_restart(keys: &Keys, started: &Value, desired: &Value) -> (Value, Vec<String>) {
+    let mut applied = desired.clone();
+    let mut pending = Vec::new();
+    for k in &keys.keys {
+        if !keys.is_restart(&k.key) {
+            continue;
+        }
+        let was = get_at(started, &k.key);
+        if was != get_at(desired, &k.key) {
+            pending.push(k.key.clone());
+            match was {
+                Some(v) => set_at(&mut applied, &k.key, v.clone()),
+                None => remove_at(&mut applied, &k.key),
+            }
+        }
+    }
+    (applied, pending)
+}
+
+/// The store keys whose values differ between two configurations.
+pub fn changed(keys: &Keys, old: &Value, new: &Value) -> Vec<String> {
+    keys.keys
+        .iter()
+        .filter(|k| get_at(old, &k.key) != get_at(new, &k.key))
+        .map(|k| k.key.clone())
+        .collect()
+}
+
+/// Resolve every secret-manager reference in a delivered configuration
+/// (`gcp-sm://…`, `aws-sm://…`), where it is used (§2.4).
+pub fn resolve_references(value: &mut Value, path: &str) -> anyhow::Result<()> {
+    match value {
+        // A `*_file` key's reader fetches its own, as a file's do.
+        Value::String(s) if fcp_core::secrets::is_reference(s) && !path.ends_with("_file") => {
+            *s = fcp_core::secrets::resolve_value(path, s)?;
+        }
+        Value::Array(items) => {
+            for item in items {
+                resolve_references(item, path)?;
+            }
+        }
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                let p = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                resolve_references(v, &p)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The keys a file sets, by kind, for `--check-config` (§2.7).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FileReport {
+    /// Bootstrap keys the file sets.
+    pub bootstrap: Vec<String>,
+    /// Keys pinned: by `${NAME}` in the file, and by the binary's pins.
+    pub pins: Vec<String>,
+    /// Store keys the file sets: drift once the file has been imported.
+    pub store: Vec<String>,
+}
+
+pub fn file_report(service: &Service, keys: &Keys, file: &NodeFile, pins: &Pins) -> FileReport {
+    let bootstrap = service
+        .settings()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| matches!(s.apply, Apply::Bootstrap))
+        .filter(|s| get_at(&file.value, &s.key).is_some())
+        .map(|s| s.key)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let composed = compose(
+        keys,
+        Some(&Delivery {
+            version: 0,
+            kind: keys.kind.into(),
+            node: String::new(),
+            config: Value::Object(Map::new()),
+            sources: BTreeMap::new(),
+            imported: true,
+        }),
+        file,
+        pins,
+    );
+    FileReport {
+        bootstrap,
+        pins: composed.pins,
+        store: composed.drift,
+    }
+}
+
+impl FileReport {
+    /// As `--check-config` prints it; `imported` when known (from the
+    /// node's last-known-good file).
+    pub fn render(&self, imported: Option<bool>) -> String {
+        let list = |keys: &[String]| {
+            if keys.is_empty() {
+                "none".to_string()
+            } else {
+                keys.join(", ")
+            }
+        };
+        let store = match imported {
+            Some(true) => "drift (the file was imported; not applied)",
+            Some(false) => "imported into the store at the next start",
+            None => "imported at the first start that reaches the admin, drift after",
+        };
+        format!(
+            "# settings (docs/CONFIGURATION_IN_DATABASE.md §2.3, §2.7)\n\
+             # bootstrap: {}\n# pins: {}\n# store keys in the file, {store}: {}\n",
+            list(&self.bootstrap),
+            list(&self.pins),
+            list(&self.store),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn keys() -> Keys {
+        Keys::for_kind("registrar").unwrap()
+    }
+
+    fn delivery(config: Value, imported: bool) -> Delivery {
+        Delivery {
+            version: 7,
+            kind: "registrar".into(),
+            node: "reg-1".into(),
+            config,
+            sources: BTreeMap::new(),
+            imported,
+        }
+    }
+
+    const FILE: &str = r#"
+[service]
+node_id = "reg-1"
+
+[registrar]
+realm = "file.example"
+digest_uri_check = false
+
+[http]
+api_token = "${REG_TOKEN_FOR_TEST}"
+
+[storage]
+database_url = "postgresql://db/fcp"
+"#;
+
+    #[test]
+    fn the_file_wins_until_it_is_imported_then_it_is_drift() {
+        std::env::set_var("REG_TOKEN_FOR_TEST", "from-env");
+        let file = NodeFile::read(FILE).unwrap();
+        let store = json!({"registrar": {"realm": "store.example"}, "http": {"api_token": "s"}});
+        // Before the import: the file's value.
+        let c = compose(
+            &keys(),
+            Some(&delivery(store.clone(), false)),
+            &file,
+            &Pins::new(),
+        );
+        assert_eq!(c.config["registrar"]["realm"], "file.example");
+        assert!(c.drift.is_empty());
+        // After: the store's, and the file's keys are drift; a key the
+        // store does not hold falls to its default.
+        let c = compose(&keys(), Some(&delivery(store, true)), &file, &Pins::new());
+        assert_eq!(c.config["registrar"]["realm"], "store.example");
+        assert!(get_at(&c.config, "registrar.digest_uri_check").is_none());
+        assert_eq!(
+            c.drift,
+            vec!["registrar.digest_uri_check", "registrar.realm"]
+        );
+        // `${NAME}` is the node's own: a pin, never drift.
+        assert_eq!(c.config["http"]["api_token"], "from-env");
+        assert_eq!(c.pins, vec!["http.api_token"]);
+        // Bootstrap stays from the file.
+        assert_eq!(c.config["storage"]["database_url"], "postgresql://db/fcp");
+    }
+
+    #[test]
+    fn a_pin_always_wins() {
+        let file = NodeFile::none();
+        let mut pins = Pins::new();
+        pins.set("sip.udp_bind", Some("127.0.0.1:5999"));
+        pins.set::<String>("sip.tcp_bind", None);
+        let store = json!({"sip": {"udp_bind": "0.0.0.0:5060", "tcp_bind": "0.0.0.0:5070"}});
+        let c = compose(&keys(), Some(&delivery(store, true)), &file, &pins);
+        assert_eq!(c.config["sip"]["udp_bind"], "127.0.0.1:5999");
+        assert_eq!(c.config["sip"]["tcp_bind"], "0.0.0.0:5070");
+        assert_eq!(c.pins, vec!["sip.udp_bind"]);
+    }
+
+    #[test]
+    fn a_restart_key_keeps_what_the_node_started_with() {
+        let k = keys();
+        let started = json!({"sip": {"tcp_bind": "0.0.0.0:5060"}, "registrar": {"realm": "a"}});
+        let desired = json!({"sip": {"tcp_bind": "0.0.0.0:5070"}, "registrar": {"realm": "b"}});
+        let (applied, pending) = hold_restart(&k, &started, &desired);
+        assert_eq!(applied["sip"]["tcp_bind"], "0.0.0.0:5060");
+        assert_eq!(applied["registrar"]["realm"], "b");
+        assert_eq!(pending, vec!["sip.tcp_bind"]);
+        assert_eq!(changed(&k, &started, &applied), vec!["registrar.realm"]);
+        // Back to what it started with: nothing pending.
+        let (_, pending) = hold_restart(&k, &started, &started);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn check_config_names_bootstrap_pins_and_store_keys() {
+        std::env::set_var("REG_TOKEN_FOR_TEST", "from-env");
+        let service = crate::service("registrar").unwrap();
+        let file = NodeFile::read(FILE).unwrap();
+        let mut pins = Pins::new();
+        pins.set("sip.sips_bind", Some("127.0.0.1:5061"));
+        let r = file_report(&service, &keys(), &file, &pins);
+        assert_eq!(r.bootstrap, vec!["service.node_id", "storage.database_url"]);
+        assert_eq!(r.pins, vec!["http.api_token", "sip.sips_bind"]);
+        assert_eq!(
+            r.store,
+            vec!["registrar.digest_uri_check", "registrar.realm"]
+        );
+        assert!(r.render(Some(true)).contains("drift"));
+    }
+}

@@ -426,6 +426,17 @@ pub fn create_router_with(
                 "/internal/voicemail/messages/:id/audio",
                 axum::routing::get(v1::self_service::internal_message_audio),
             )
+            // A node's settings and its file's import
+            // (`docs/CONFIGURATION_IN_DATABASE.md` §2.5), by `[settings]
+            // node_token`: for nodes, not people.
+            .route(
+                "/internal/v1/settings",
+                axum::routing::get(v1::settings_delivery::fetch),
+            )
+            .route(
+                "/internal/v1/settings/import",
+                axum::routing::post(v1::settings_delivery::import),
+            )
             // A brand's assets, public by hash (`docs/BRANDING.md` §6).
             .route(
                 "/brand/v1/assets/:sha256",

@@ -96,6 +96,7 @@ async fn stopped_service(redis_url: &str, http: u16) {
         load: Default::default(),
         disks: Vec::new(),
         beat_at: 1_700_000_000,
+        settings: None,
     };
     let mut conn = redis.connection();
     let _: () = redis::cmd("SET")

@@ -49,6 +49,12 @@ pub struct RegistrarConfig {
     #[serde(default)]
     pub logging: LoggingSection,
 
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5): bootstrap.
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
+
     /// Push (`docs/PUSH.md` §2.1): which phone apps the call managers can
     /// wake, so their push bindings are accepted here; the same `[push]` as
     /// theirs. Unset, a push address is answered 555. Never written out:
@@ -124,7 +130,10 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the SIP transport's limiter is set once, before the first packet"
+    )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -311,7 +320,10 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -456,6 +468,29 @@ pub fn load_config(config_path: Option<&Path>) -> Result<RegistrarConfig> {
     );
 
     Ok(config)
+}
+
+/// The file the registrar reads, and its text: `--config` or
+/// `FCP_REGISTRAR_CONFIG`, else `./fcp-registrar.toml` when there is one,
+/// else none (the defaults, and whatever the admin delivers).
+pub fn read_file(
+    config_path: Option<&Path>,
+) -> Result<(Option<std::path::PathBuf>, Option<String>)> {
+    let path = match config_path {
+        Some(p) => Some(p.to_path_buf()),
+        None => {
+            let default_path = Path::new("fcp-registrar.toml");
+            default_path.exists().then(|| default_path.to_path_buf())
+        }
+    };
+    let Some(path) = path else {
+        info!("No configuration file found, using defaults");
+        return Ok((None, None));
+    };
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read config file: {}", path.display()))?;
+    info!("Configuration read from {}", path.display());
+    Ok((Some(path), Some(text)))
 }
 
 pub fn validate_config(config: &RegistrarConfig) -> Result<()> {

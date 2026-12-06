@@ -859,6 +859,7 @@ mod tests {
             load: BTreeMap::new(),
             disks: Vec::new(),
             beat_at: 0,
+            settings: None,
         }
     }
 
@@ -1276,6 +1277,7 @@ mod storage_tests {
                 dirs: vec!["recording_dir=/app/data/recordings".into()],
             }],
             beat_at: 0,
+            settings: None,
         };
         let now = SystemTime::now();
         let i = ServiceInstance {
@@ -1366,6 +1368,7 @@ mod storage_tests {
             load: BTreeMap::new(),
             disks: vec![],
             beat_at: 0,
+            settings: None,
         }
     }
 

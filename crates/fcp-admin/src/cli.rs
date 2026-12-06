@@ -222,4 +222,14 @@ pub struct Cli {
         hide_env_values = true
     )]
     pub backup_token: Option<String>,
+
+    /// `[settings] node_token`, what nodes show to fetch their settings
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5), from the environment.
+    #[arg(
+        long = "settings-node-token",
+        value_name = "TOKEN",
+        env = "FCP_ADMIN_SETTINGS_NODE_TOKEN",
+        hide_env_values = true
+    )]
+    pub settings_node_token: Option<String>,
 }

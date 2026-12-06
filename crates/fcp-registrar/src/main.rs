@@ -3,7 +3,7 @@
 //! Handles only SIP REGISTER requests with persistent storage.
 //! Returns 405 Method Not Allowed for all other SIP methods.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::{
@@ -20,6 +20,7 @@ use sip_observe::{set_transport_metrics, TracingTransportMetrics};
 use sip_parse::{parse_request, parse_response};
 use sip_transaction::{request_branch_id, TransactionKey, TransactionManager, TransportContext};
 use sip_transport::InboundPacket;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -43,8 +44,8 @@ struct AppState {
     drain: Arc<fcp_sip::drain::Drain>,
     /// `[http] api_token`: what `/status` and `/drain` ask for. `None`
     /// only on a loopback bind, where configuration refuses to run
-    /// without one otherwise.
-    api_token: Option<String>,
+    /// without one otherwise. Live: the current value at each request.
+    api_token: fcp_settings::client::Settings<Option<String>>,
     /// The read replica as of its last probe (`docs/DEPLOYMENT_GAPS.md` §1.7).
     replica: fcp_storage_postgres::ReplicaHealth,
 }
@@ -61,63 +62,94 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7).
+    let (config_path, file_text) =
+        fcp_core::config::check_stage(config::read_file(cli.config.as_deref()), cli.check_config)?;
+    let file_config: RegistrarConfig = fcp_core::config::check_stage(
+        match &file_text {
+            Some(text) => fcp_settings::parse_file("registrar", text).with_context(|| {
+                format!(
+                    "Failed to parse config file: {}",
+                    config_path.as_deref().unwrap_or(Path::new("")).display()
+                )
+            }),
+            None => Ok(RegistrarConfig::default()),
+        },
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = v.clone();
+    let node_file = fcp_core::config::check_stage(
+        match &file_text {
+            Some(text) => fcp_settings::delivery::NodeFile::read(text),
+            None => Ok(fcp_settings::delivery::NodeFile::none()),
+        },
+        cli.check_config,
+    )?;
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let mut section = file_config.settings.clone();
+    if let Some(v) = &cli.settings_admin_url {
+        section.admin_url = Some(v.clone());
     }
-    if let Some(v) = &cli.api_token {
-        config.http.api_token = Some(v.clone());
+    if let Some(v) = &cli.settings_token {
+        section.token = Some(v.clone());
     }
+    let options = fcp_settings::client::Options {
+        kind: "registrar",
+        node: file_config.service.node_id.clone(),
+        section,
+        config_path: config_path.clone(),
+        file: node_file,
+        pins,
+    };
 
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.sip_bind {
-        config.sip.udp_bind = bind.clone();
-        config.sip.tcp_bind = bind.clone();
-    }
-    if let Some(ref bind) = cli.sips_bind {
-        config.sip.sips_bind = bind.clone();
-    }
-    if let Some(ref bind) = cli.ws_bind {
-        config.sip.ws_bind = Some(bind.clone());
-    }
-    if let Some(ref bind) = cli.wss_bind {
-        config.sip.wss_bind = Some(bind.clone());
-    }
-    if let Some(ref cert) = cli.tls_cert {
-        config.sip.tls_cert_path = Some(cert.display().to_string());
-    }
-    if let Some(ref key) = cli.tls_key {
-        config.sip.tls_key_path = Some(key.display().to_string());
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-
-    // 3. Initialize tracing
+    // 3. Check the configuration: what the file and the pins make, with what
+    // the file sets that the store holds (bootstrap, pins, drift).
     if cli.check_config {
+        let keys =
+            fcp_settings::delivery::Keys::for_kind("registrar").map_err(anyhow::Error::msg)?;
+        let composed = fcp_settings::delivery::compose(&keys, None, &options.file, &options.pins);
+        let config: RegistrarConfig = fcp_core::config::check_stage(
+            serde_json::from_value(composed.config)
+                .map_err(|e| anyhow::anyhow!("the configuration does not read: {e}")),
+            true,
+        )?;
+        fcp_core::config::check_stage(config::validate_config(&config), true)?;
         println!(
             "{}",
             fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
         );
+        let service = fcp_settings::service("registrar").expect("in the catalog");
+        let report =
+            fcp_settings::delivery::file_report(&service, &keys, &options.file, &options.pins);
+        let imported = match fcp_settings::client::mode(&options.section) {
+            fcp_settings::client::Mode::Delivered => {
+                fcp_settings::client::read_cache(&fcp_settings::client::cache_path(&options))
+                    .map(|d| d.imported)
+            }
+            _ => Some(false),
+        };
+        print!("{}", report.render(imported));
         return Ok(());
     }
-    init_tracing(&config);
+
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = &cli.log_level {
+            logging.level = level.clone();
+        }
+        if let Some(format) = &cli.log_format {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
+    }
+
+    let settings = fcp_settings::client::SettingsClient::<RegistrarConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    let config = settings.current();
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -136,8 +168,11 @@ async fn run() -> Result<()> {
         replica: replica_health,
     } = storage::initialize_storage(&config.storage).await?;
 
-    // 5. Create FcpRegistrar
-    let registrar = create_registrar(&config, &dyn_storage);
+    // 5. Create FcpRegistrar: made again when a setting it holds changes
+    // (`registrar.realm`, `digest_uri_check`, `service.default_tenant_id`,
+    // `push`), and told `auth_enabled` in place.
+    let (registrar_tx, registrar_rx) =
+        tokio::sync::watch::channel(create_registrar(&config, &dyn_storage));
 
     // 6. Create message channel
     let (tx, mut rx) = mpsc::channel::<InboundPacket>(1024);
@@ -203,6 +238,16 @@ async fn run() -> Result<()> {
     ));
 
     // Say this process is there (`docs/SERVICES.md`).
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md §2.5): what the
+    // registrar reads at start is taken again when the admin changes it.
+    tokio::spawn(apply_live(
+        settings.subscribe(),
+        registrar_tx,
+        Arc::clone(&dyn_storage),
+        Arc::clone(&admission),
+        Arc::clone(&drain),
+    ));
+
     let beacon = config.storage.redis_url.as_ref().map(|url| {
         let (load, leaving) = (Arc::clone(&drain), Arc::clone(&drain));
         let handle = fcp_cluster::ServiceBeacon::new(
@@ -225,6 +270,8 @@ async fn run() -> Result<()> {
             }
         })
         .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon())
         .start(fcp_storage_redis::RedisConfig {
             url: url.clone(),
             ..Default::default()
@@ -238,7 +285,7 @@ async fn run() -> Result<()> {
         start_time: Instant::now(),
         registrations_handled: AtomicU64::new(0),
         drain: Arc::clone(&drain),
-        api_token: config.http.api_token.clone(),
+        api_token: settings.section(|c: &RegistrarConfig| c.http.api_token.clone()),
         replica: replica_health,
     });
     let http_bind = config.http.bind_address;
@@ -289,6 +336,7 @@ async fn run() -> Result<()> {
     loop {
         tokio::select! {
             Some(packet) = rx.recv() => {
+                let registrar = registrar_rx.borrow().clone();
                 handle_packet(&transaction_mgr, &registrar, &gate, packet).await;
             }
             _ = tokio::signal::ctrl_c() => {
@@ -306,7 +354,7 @@ async fn run() -> Result<()> {
     // §6): take no new registrations, and give the devices registered here
     // the wait to come back somewhere that is serving. With
     // `drain_wait_secs = 0` — the default — this is what it always was.
-    if config.service.drain_wait_secs > 0 || drain.is_draining() {
+    if drain.wait_secs() > 0 || drain.is_draining() {
         fcp_sip::drain::drain_for_shutdown(&drain).await;
     } else {
         drain.start().await;
@@ -454,12 +502,115 @@ async fn handle_packet(
 }
 
 /// Initialize tracing subscriber based on configuration.
-fn init_tracing(config: &RegistrarConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
+    }
+}
+
+/// The command line's and environment's overrides (`FCP_REGISTRAR_*`):
+/// pins, which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    pins.set("logging.level", cli.log_level.clone())
+        .set("logging.format", cli.log_format.clone())
+        .set("sip.udp_bind", cli.sip_bind.clone())
+        .set("sip.tcp_bind", cli.sip_bind.clone())
+        .set("sip.sips_bind", cli.sips_bind.clone())
+        .set("sip.ws_bind", cli.ws_bind.clone())
+        .set("sip.wss_bind", cli.wss_bind.clone())
+        .set(
+            "sip.tls_cert_path",
+            cli.tls_cert.as_ref().map(|p| p.display().to_string()),
+        )
+        .set(
+            "sip.tls_key_path",
+            cli.tls_key.as_ref().map(|p| p.display().to_string()),
+        )
+        .set("storage.database_url", cli.database_url.clone())
+        .set("http.api_token", cli.api_token.clone())
+        .set("settings.admin_url", cli.settings_admin_url.clone())
+        .set("settings.token", cli.settings_token.clone());
+    if let Some(bind) = &cli.http_bind {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
+}
+
+/// Take each live setting as the admin changes it: the registrar made
+/// again for what it holds, authentication switched in place, admission,
+/// the exempt sources, the authentication blocks and the drain's wait
+/// changed. Restart-only settings never reach here changed: the client
+/// holds them as the node started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<RegistrarConfig>>,
+    registrar: tokio::sync::watch::Sender<Arc<FcpRegistrar>>,
+    storage: Arc<fcp_core::DynStorage>,
+    admission: Arc<fcp_sbc_core::AdmissionController>,
+    drain: Arc<fcp_sip::drain::Drain>,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        let held = |c: &RegistrarConfig| {
+            (
+                c.registrar.realm.clone(),
+                c.registrar.digest_uri_check,
+                c.service.default_tenant_id,
+                c.push
+                    .as_ref()
+                    .map(|p| (p.max_expires, format!("{:?}", p.payload))),
+            )
+        };
+        if held(&was) != held(&now) {
+            registrar.send_replace(create_registrar(&now, &storage));
+            info!(realm = %now.registrar.realm, "Registrar made again with its new settings");
+        } else if was.registrar.auth_enabled != now.registrar.auth_enabled {
+            let r = registrar.borrow().clone();
+            if now.registrar.auth_enabled {
+                r.enable_auth();
+            } else {
+                r.disable_auth();
+            }
+            info!(
+                auth = now.registrar.auth_enabled,
+                "REGISTER authentication switched"
+            );
+        }
+        if serde_json::to_value(&was.admission).ok() != serde_json::to_value(&now.admission).ok() {
+            if let Err(e) = admission.update_config(now.admission.resolve()) {
+                warn!(error = %e, "[admission] not applied");
+            }
+        }
+        if was.sip.trusted_sources != now.sip.trusted_sources {
+            match fcp_sip::emergency::TrustedEdges::parse(&now.sip.trusted_sources) {
+                Ok(edges) => fcp_sip::ingress::Exemptions::new()
+                    .networks("[sip] trusted_sources", edges)
+                    .install(),
+                Err(e) => warn!(error = %e, "[sip] trusted_sources not applied"),
+            }
+        }
+        if (
+            was.sip.max_auth_failures_per_source,
+            was.sip.auth_block_secs,
+        ) != (
+            now.sip.max_auth_failures_per_source,
+            now.sip.auth_block_secs,
+        ) {
+            if let Some(control) = fcp_sip::auth_block::control() {
+                control.configure(&fcp_core::sign_in_security::SipBlockSettings::from_toml(
+                    now.sip.max_auth_failures_per_source,
+                    now.sip.auth_block_secs,
+                ));
+            }
+        }
+        drain.set_wait_secs(now.service.drain_wait_secs);
+        was = now;
     }
 }
 
@@ -494,7 +645,8 @@ async fn require_api_token(
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(expected_token) = state.api_token.as_deref() else {
+    let expected = state.api_token.get();
+    let Some(expected_token) = expected.as_deref() else {
         return next.run(request).await;
     };
 

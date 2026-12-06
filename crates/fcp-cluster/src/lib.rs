@@ -20,6 +20,7 @@ pub mod membership;
 pub mod node_client;
 pub mod reader;
 pub mod services;
+pub mod settings;
 pub mod trunk_registry;
 pub mod versions;
 pub mod view;
@@ -43,6 +44,7 @@ pub use services::{
     BeaconHandle, Check, ServiceBeacon, ServiceIdentity, ServiceRecord, SERVICE_INTERVAL_SECS,
     SERVICE_TTL_SECS,
 };
+pub use settings::SettingsBeacon;
 pub use trunk_registry::TrunkRegistry;
 pub use versions::{ClusterVersions, VersionGroups, VersionTracker};
 pub use view::{ClusterView, ViewState};

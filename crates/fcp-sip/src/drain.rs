@@ -154,7 +154,9 @@ pub struct Drain {
     target: Arc<dyn DrainTarget>,
     events: Arc<dyn EventPublisher>,
     node_id: String,
-    wait: Duration,
+    /// Seconds a drain waits; changed live from the node's settings
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C3a).
+    wait_secs: AtomicU64,
     /// Bumped by every start and every stop, so a wait that is no longer
     /// the current drain gives up quietly.
     generation: AtomicU64,
@@ -176,7 +178,7 @@ impl Drain {
             target,
             events,
             node_id,
-            wait: Duration::from_secs(wait_secs),
+            wait_secs: AtomicU64::new(wait_secs),
             generation: AtomicU64::new(0),
             health: std::sync::OnceLock::new(),
         }
@@ -199,7 +201,13 @@ impl Drain {
 
     /// How long a drain waits for what this node is carrying.
     pub fn wait_secs(&self) -> u64 {
-        self.wait.as_secs()
+        self.wait_secs.load(Ordering::Relaxed)
+    }
+
+    /// Change how long a drain waits: the next drain, or one waiting now
+    /// from its next look at the clock.
+    pub fn set_wait_secs(&self, secs: u64) {
+        self.wait_secs.store(secs, Ordering::Relaxed);
     }
 
     /// What this node is carrying.
@@ -220,13 +228,13 @@ impl Drain {
         let calls = self.carrying().await;
         info!(
             calls,
-            wait_secs = self.wait.as_secs(),
+            wait_secs = self.wait_secs(),
             "Draining: this node takes no new calls"
         );
         self.publish(SystemEvent::NodeDraining {
             node_id: self.node_id.clone(),
             calls,
-            wait_secs: self.wait.as_secs(),
+            wait_secs: self.wait_secs(),
             timestamp: SystemTime::now(),
         })
         .await;
@@ -255,8 +263,9 @@ impl Drain {
             return None;
         }
         let started = Instant::now();
-        let deadline = started + self.wait;
-        while self.carrying().await > 0 && Instant::now() < deadline {
+        while self.carrying().await > 0
+            && Instant::now() < started + Duration::from_secs(self.wait_secs())
+        {
             tokio::time::sleep(TICK).await;
             if !self.is_current(generation) {
                 return None;

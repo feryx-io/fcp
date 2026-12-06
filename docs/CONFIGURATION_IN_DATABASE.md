@@ -333,6 +333,88 @@ become pins and keep their names.
      what it could not reach.
    - The admin is not on the call path: a running node never needs it.
 
+**As built (C3a).**
+- **The version.** Every save, import, revert and removal through the API
+  ends in `announce`, which publishes `system.settings_changed` and writes
+  the store's version to `fcp:settings:version` (`fcp_cluster::settings`,
+  through the admin's `[cluster]` Redis). The admin also compares the two
+  every 5 s and writes the version when they differ, so a change saved by
+  another admin, by `--import-settings` or `--reset-setting`, or while
+  Redis was away reaches the nodes too.
+- **The token.** A new bootstrap secret on the admin, `[settings]
+  node_token` (`FCP_ADMIN_SETTINGS_NODE_TOKEN`). Nodes carry `[settings]
+  admin_url`, `token` and `cache_file`, all bootstrap
+  (`fcp_settings::delivery::NodeSettingsSection`; the registrar's
+  environment: `FCP_REGISTRAR_SETTINGS_ADMIN_URL`,
+  `FCP_REGISTRAR_SETTINGS_TOKEN`). One token for every node, not one per
+  node (§6 leaves per-pair tokens for later). Without `node_token` the
+  internal routes answer 404.
+- **The fetch.** `GET /internal/v1/settings?node=&service=&since=` on the
+  admin, beside `/internal/voicemail/...` outside `/api/v1`: not in the
+  route table, the OpenAPI document or the audit. It answers
+  `fcp_settings::delivery::Delivery`: the version (read before the rows,
+  so a change saved meanwhile is fetched again, never missed), the kind's
+  store keys resolved for the node with their secrets opened (only the
+  kind's keys are resolved, so only the secrets it reads leave the admin),
+  each key's source, and whether the node's file was imported; `304` when
+  `since` is the version.
+- **The import.** `POST /internal/v1/settings/import` with `{node, service,
+  toml}`: C2b's import of a service's file for that node
+  (`ImportSource::NodeFile`), lenient (what a service would refuse is left
+  out and named), recorded under the `once` name `node-file:<kind>:<node>`,
+  so a node's file is imported once ever; by `node <id>` in the history.
+- **The node** (`fcp_settings::client::SettingsClient<T>`). At start: the
+  file read as the binary reads it (`${NAME}` expanded, references
+  fetched), the import unless its cache says it was done, the fetch, then
+  `fcp_settings::delivery::compose`: the store's values, the file's
+  bootstrap and content keys, the file's store keys only until the import
+  and a `${NAME}` value always (a pin), then the binary's pins. The result
+  is deserialized and put through the binary's `validate_config`. On each
+  beacon tick the version on Redis is handed to the client
+  (`ServiceBeacon::settings`, `fcp_cluster::SettingsBeacon`); when it moved
+  it fetches with `since`, and without a Redis it asks every 60 s (every 5 s
+  while the admin is not answering). A fetched configuration takes the
+  `live` keys as they are and every `restart` key as the process started
+  with it (`hold_restart`); one the binary would refuse is not applied and
+  the error is on the beacon. Components read `Settings<S>` handles
+  (`client.section(|c| …)`, a `tokio::sync::watch` told only when that part
+  changes) or the whole configuration's watch (`subscribe`).
+- **Last known good.** The admin's answer as fetched (not the composed
+  configuration: the file and pins are laid over it again at each start),
+  JSON, mode 600, at `[settings] cache_file`, else `<node id>.settings.json`
+  beside the configuration file, else in the working directory. Written
+  after each applied fetch. A fresh node with neither refuses to start
+  naming the admin's URL and the cache's path. `FCP_SETTINGS=bootstrap-only`
+  runs on the file and defaults. A node without `[settings] admin_url` runs
+  on its file alone, as before C3, and reports no settings on its beacon.
+- **The beacon** carries `settings` (`fcp_core::service_health::SettingsStatus`):
+  the version applied, `source` (`admin`, `last_known_good`,
+  `bootstrap_only`), `pending_restart`, `drift`, `pins`, `imported` and the
+  last `error`. C3b surfaces them in the admin.
+- **Drift and pins.** Once the node's file is imported, a store key the
+  file still sets is drift: not applied (the store's value is, else the
+  default), logged at start, on the beacon, and listed by `--check-config`
+  as "store keys in the file". The start that imports the file already
+  reports them, so the operator knows what to remove. A pin is a value
+  from the binary's command line or `FCP_<BIN>_*` environment (and a file
+  value naming `${NAME}`): it always wins and is never pending.
+- **The registrar** reads every non-bootstrap key through the client
+  (`Service::reads_store`). Live: the operator token (read per request),
+  the realm, `digest_uri_check`, the default tenant and `[push]`'s platform
+  keys (the registrar is made again), `auth_enabled` (switched in place),
+  `[admission]` (`AdmissionController::update_config`), `trusted_sources`
+  (the exemptions installed again), the authentication block limits
+  (`AuthBlockControl::configure`, which keeps the blocks there are) and
+  `drain_wait_secs` (`Drain::set_wait_secs`). Two keys were marked live
+  and are not, and are now `restart`: `sip.max_messages_per_source`
+  (siphon-rs sets its limiter once) and `storage.max_replica_lag_secs`
+  (the replica is set up with it). Everything it binds stays `restart`.
+- **Left for C3b:** `GET /nodes/{id}` with the beacon's pending restarts
+  and drift, `system.restart_pending`/`restart_completed`, the
+  `fcp_settings_restart_pending` metric, drain and restart
+  (`POST /nodes/{id}/restart`), telling a second admin before a lifeline
+  change, and the page's "use the file's value".
+
 ### 2.6 Restarts: as few as possible, and never silent
 
 **Live by default.** Every setting is `live` unless the component that reads
@@ -792,6 +874,16 @@ it will do once it has moved, and `docs/SETTINGS.md` says so per service.
 - Bootstrap pins and drift; `--check-config` reporting them.
 - Drain and restart.
 - Proved with one binary, the registrar (small, with no store today).
+
+C3 is two PRs:
+- **C3a** (v0.25.753): the version on Redis, the admin's internal fetch and
+  import behind `[settings] node_token`, `fcp_settings::client` (the
+  import at first start, `Settings<T>` handles, live and restart keys, the
+  last-known-good file, `FCP_SETTINGS=bootstrap-only`), pins and drift
+  with `--check-config` reporting them, `settings` on the beacon, and the
+  registrar on the store, proved by `fcp-registrar/tests/settings.rs`.
+- **C3b**: the admin showing what the beacons say (`GET /nodes/{id}`, the
+  restart events and metric) and drain and restart.
 
 **C4 — The page:** System › Configuration (§4), proved by Playwright.
 

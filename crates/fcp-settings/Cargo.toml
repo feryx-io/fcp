@@ -15,6 +15,9 @@ fcp-media = { path = "../fcp-media" }
 fcp-pbx = { path = "../fcp-pbx" }
 fcp-queue = { path = "../fcp-queue" }
 fcp-presence = { path = "../fcp-presence" }
+# The beacon that tells a node the store's version, and reports what it
+# applied (C3a).
+fcp-cluster = { path = "../fcp-cluster" }
 forge-core = { path = "../../external/forge-media/crates/forge-core" }
 anyhow = { workspace = true }
 # A stored value checked against its setting's schema (`store`).
@@ -26,6 +29,9 @@ toml = "0.8"
 num_cpus = "1"
 tracing = { workspace = true }
 uuid = { workspace = true }
+# A node fetching its settings from the admin (`client`, C3a).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 
 [dev-dependencies]
 tempfile = "3"
