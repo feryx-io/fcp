@@ -10,7 +10,6 @@ prompts_dir = "/app/data/prompts"
 profile_pictures_dir = "/app/data/profile-pictures"
 
 [service]
-service_type = "admin"
 node_id = "site-admin-01"
 
 [api]

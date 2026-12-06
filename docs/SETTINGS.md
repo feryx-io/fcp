@@ -25,6 +25,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [media](#media) | `fcp-media-server` | 36 | its file, at startup |
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 65 | its file, at startup |
 | [tts](#tts) | `fcp-tts-server` | 22 | its file, at startup |
+| [presence](#presence) | `fcp-presence-server` | 52 | its file, at startup |
+| [admin](#admin) | `fcp-admin` | 116 | its file, at startup |
+| [events](#events) | `fcp-events-server` | 67 | its file, at startup |
 
 ## registrar
 
@@ -2228,3 +2231,578 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `tts.default_provider` | string | `piper` | service | live | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
 | `tts.default_voice` | string or none |  | service | live | The voice a request naming none is spoken in; unset, the provider's own default. |
 | `tts.providers` | records | `[]` |  | content: platform rows of `speech_accounts`, keys sealed (§2.9, C9) | The platform's speech providers, each `[[tts.providers]]` with a `name`, a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`, `elevenlabs`, `azure`, `aws_polly`) and that type's keys. |
+
+## presence
+
+`fcp-presence-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
+
+
+### `[admission]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `admission.drain_register_expiry_secs` | integer or none |  | service | live | The longest registration a draining node grants, so a device comes back soon and is placed on a node that is serving. Zero keeps what the device asked for; unset is 60 seconds. |
+| `admission.max_concurrent_calls` | integer or none |  | node | live | Calls this node may carry at once. |
+| `admission.max_concurrent_registrations` | integer or none |  | node | live | Registrations this node may hold. |
+| `admission.max_cps` | integer or none |  | node | live | Calls this node may start in one second. |
+| `admission.max_register_cps_per_aor` | integer or none |  | service | live | REGISTERs a second for one AOR, across addresses. |
+| `admission.max_register_cps_per_source` | integer or none |  | service | live | REGISTERs a second from one source address. A challenged registration is two REGISTERs, so a limit of `n` admits `n / 2` registrations a second from one address. Unset is 50 ([`DEFAULT_REGISTER_CPS_PER_SOURCE`]), the one limit on by default (#314); `0` is none. Peers that carry many devices (an SBC in front, a site's link, another node) are exempt. |
+| `admission.retry_after_secs` | integer or none |  | service | live | Seconds to put in `Retry-After` when refusing. |
+
+### `[cluster]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+
+### `[http]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `http.api_token` | string or none | secret | service | live | Bearer token for every HTTP route but health. A public bind requires it. |
+| `http.bind_address` | string (address) | `127.0.0.1:8080` | node | restart: the socket is bound at startup | Where the HTTP API (health, status, drain, webhooks, XCAP) listens. Loopback by default (`127.0.0.1:8080`); a non-loopback bind needs `api_token`. |
+
+### `[logging]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `logging.format` | string | `json` |  | bootstrap | Log format: `json`, `pretty` or `compact`. |
+| `logging.level` | string | `info` |  | bootstrap | Log level: `error`, `warn`, `info`, `debug` or `trace`, or a filter. |
+
+### `[presence]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. 60 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0: the sweep's task panics as it starts (a zero interval), and nothing expired is swept. |
+| `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. 3600 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0. |
+| `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. 10000 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0, and every presentity is refused (`docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
+| `presence.max_subscriptions` | integer | `10000` |  | never read: nothing limits subscriptions by it; the service's limit is `max_presentities` | Subscriptions the node holds at most. |
+
+### `[redis]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `redis.node_id` | string or none |  |  | bootstrap | This node's identity on the Pub/Sub, so it ignores its own messages. Unset, `service.node_id`. |
+| `redis.url` | string (url) | secret |  | bootstrap | The Redis presence is published to and heard from by the other presence servers. |
+
+### `[service]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a request is taken to be in when its domain names none: the nil tenant unless set. |
+| `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for this node's watchers to subscribe somewhere else before it ends the subscriptions it still holds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining node grants short subscriptions, so they come back within the minute. Zero — the default — is what this binary always did: it stops where it stands, telling every watcher as it goes. |
+| `service.node_id` | string | `presence-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its Pub/Sub identity unless `redis.node_id` says another. |
+| `service.service_type` | string | `presence` |  | bootstrap | The kind of service this node is in cluster membership, `presence`: leave it unset. |
+| `service.shutdown_timeout_secs` | integer | `10` |  | never read: the server stops when its drain ends (`drain_wait_secs`); nothing waits on this | Seconds to wait for a clean shutdown. |
+
+### `[sip]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `sip.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
+| `sip.auth_enabled` | boolean | `true` | service | live | Challenge SUBSCRIBE and PUBLISH with SIP digest authentication. On by default; must be on for a non-loopback bind. |
+| `sip.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
+| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and Via, and advertises in cluster membership. Unset with an unspecified bind (`0.0.0.0`), it is detected from the host's interfaces. |
+| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, its From and Contact on the NOTIFYs it sends. Unset, `sip:presence@<local_ip>` with the UDP port unless it is 5060. |
+| `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
+| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in: the platform's, the same as the registrars' and call managers' `[registrar] realm` and the admin's `[sip] realm`. Each binary reads its own copy today; the admin's is the one the stored hashes are made in, so a realm that differs here fails digest authentication. Default: `fcp.local`. |
+| `sip.tcp_bind` | string (address) | `127.0.0.1:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. Default: `127.0.0.1:5060`. |
+| `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure WebSocket listener's TLS certificate (PEM). |
+| `sip.tls_key_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure WebSocket listener's TLS private key (PEM). |
+| `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
+| `sip.udp_bind` | string (address) | `127.0.0.1:5060` | node | restart: the socket is bound at startup | SIP over UDP: where it listens. Default: `127.0.0.1:5060`; a non-loopback bind needs `auth_enabled`. |
+| `sip.ws_bind` | string or none (address) |  | node | restart: the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
+| `sip.wss_bind` | string or none (address) |  | node | restart: the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
+
+### `[storage]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
+| `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
+| `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
+
+### `[webhooks]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `webhooks.base_delay_ms` | integer | `1000` | service | live | Milliseconds before a failed delivery's first retry, doubled each time. Default: 1000. |
+| `webhooks.enabled` | boolean | `false` | service | restart: the webhook dispatcher is started, or not, at startup | Deliver presence events to the webhooks registered at `/v1/webhooks`. Off by default. |
+| `webhooks.max_delay_ms` | integer | `30000` | service | live | The longest wait between retries, in milliseconds. Default: 30000. |
+| `webhooks.max_retries` | integer | `3` | service | live | Times a failed delivery is tried again. Default: 3. |
+
+### `[xcap]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `xcap.enabled` | boolean | `true` | service | live | Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored and XCAP is still served at `/xcap-root`: the setting moves it, it does not turn it off. |
+| `xcap.root_path` | string | `/xcap-root` | service | live | The path XCAP is served under, on the HTTP API and behind its `api_token`. Default: `/xcap-root`. |
+
+## admin
+
+`fcp-admin` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
+
+
+### `[api]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.allow_public_signup` | boolean | `false` | platform | live | Let anyone sign a new tenant up at `/api/v1/auth/signup`. Off by default; needs `auth_token`. |
+| `api.auth_enabled` | boolean | `true` | service | live | Require a token or a signed-in session on the API. On by default; must be on for a non-loopback bind, and needs `auth_token`. |
+| `api.auth_token` | string or none | secret | platform | live | The static platform-administrator token. Required while `auth_enabled`; with no `[api]` table at all, a random one is made at each start. Sessions are signed with a key derived from it while `[api.session] signing_key` is unset. `FCP_ADMIN_AUTH_TOKEN` wins. |
+| `api.bind_address` | string (address) | `127.0.0.1:8080` | node | restart: the socket is bound at startup | Where the API and UI listen. Loopback by default (`127.0.0.1:8080`); a non-loopback bind needs `auth_enabled` and `auth_token`. |
+
+### `[api.captures]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.captures.directory` | string or none (path) |  | node | live | Where apps' captures are kept on this admin's disk; with a bucket, where an upload is staged before it goes up (the system's temporary directory when unset). |
+
+### `[api.captures.s3]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.captures.s3.access_key_id` | string or none | secret | platform | live | The access key. Unset, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the environment. |
+| `api.captures.s3.bucket` | string |  | platform | live | The bucket. |
+| `api.captures.s3.endpoint` | string or none (url) |  | platform | live | The store's base URL; AWS's regional endpoint when unset. |
+| `api.captures.s3.path_style` | boolean | `false` | platform | live | Address the bucket in the path rather than the host name; most self-hosted stores want this. |
+| `api.captures.s3.prefix` | string or none |  | platform | live | What every key starts with: `firmware/` for images, `captures/` for captures, `hls/` for a webinar's streams, unless set. |
+| `api.captures.s3.region` | string | `us-east-1` | platform | live | The bucket's region, signed into each request. |
+| `api.captures.s3.secret_access_key` | string or none | secret | platform | live | The secret of `access_key_id`. |
+| `api.captures.s3.session_token` | string or none | secret | platform | live | A session token for temporary credentials. |
+
+### `[api]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.deployment_mode` | one of carrier, service_provider, enterprise | `enterprise` | platform | live | Which permissions exist: `carrier` (routing and trunking for an ITSP), `service_provider` (many tenants, with the carrier's features) or `enterprise` (one organization's PBX, the default). |
+
+### `[api.firmware]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.firmware.directory` | string or none (path) |  | node | live | Where firmware images are kept on this admin's disk; with a bucket, where an upload is staged before it goes up (the system's temporary directory when unset). |
+| `api.firmware.max_image_mb` | integer | `1024` | platform | live | The largest firmware image that may be uploaded, in megabytes (1 to 16384). Default: 1024. |
+
+### `[api.firmware.s3]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.firmware.s3.access_key_id` | string or none | secret | platform | live | The access key. Unset, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` from the environment. |
+| `api.firmware.s3.bucket` | string |  | platform | live | The bucket. |
+| `api.firmware.s3.endpoint` | string or none (url) |  | platform | live | The store's base URL; AWS's regional endpoint when unset. |
+| `api.firmware.s3.path_style` | boolean | `false` | platform | live | Address the bucket in the path rather than the host name; most self-hosted stores want this. |
+| `api.firmware.s3.prefix` | string or none |  | platform | live | What every key starts with: `firmware/` for images, `captures/` for captures, `hls/` for a webinar's streams, unless set. |
+| `api.firmware.s3.region` | string | `us-east-1` | platform | live | The bucket's region, signed into each request. |
+| `api.firmware.s3.secret_access_key` | string or none | secret | platform | live | The secret of `access_key_id`. |
+| `api.firmware.s3.session_token` | string or none | secret | platform | live | A session token for temporary credentials. |
+
+### `[api]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.managed_by` | string or none (url) |  | platform | live | The cloud this admin is a site of (`docs/HYBRID_CONTROL_PLANE.md` §4): the address of the cloud's admin, shown when a write to an object the link keeps in sync — the tenant, users, devices, numbers, routes, trunks, flows and the rest — is refused here. Unset at the cloud and in a deployment that is nobody's site. |
+
+### `[api.provisioning]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.provisioning.ntp_server` | string or none |  | platform | live | The time server phones use; unset, `pool.ntp.org`. |
+| `api.provisioning.public_url` | string or none (url) |  | platform | live | Where phones reach this admin, e.g. `https://pbx.example.com`, for the `provisioning_url` a template can hand them. Unset, `[api.sso] public_url`, then the address the request came to; the same address as `[api.sso] public_url` and the events server's `[voicemail_email] public_url`. |
+| `api.provisioning.sip_port` | integer or none |  | platform | live | Its port; unset, 5061 for TLS and 5060 otherwise. |
+| `api.provisioning.sip_server` | string or none |  | platform | live | The address phones register to, e.g. `sip.example.com`; unset, the SIP realm. |
+| `api.provisioning.sip_transport` | string or none |  | platform | live | `udp` (the default), `tcp` or `tls`, in lower case. |
+
+### `[api]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.provisioning_auth_token` | string or none |  |  | never read: phones fetch from the tenant's provisioning URL since v0.25.323 (`docs/PROVISIONING.md` §9) | The old provisioning route's shared token. |
+| `api.provisioning_require_https` | boolean | `true` | platform | live | Serve provisioning only over HTTPS (as `X-Forwarded-Proto` says): its responses may carry SIP credentials. On by default; `FCP_ADMIN_PROVISIONING_NO_HTTPS` turns it off. |
+
+### `[api.rate_limit]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.rate_limit.enabled` | boolean | `true` | platform | live | Limit API tokens at all. On by default. |
+| `api.rate_limit.per_tenant_per_minute` | integer | `3000` | platform | live | Requests all of one tenant's tokens together may make a minute. Default: 3000. |
+| `api.rate_limit.per_token_per_minute` | integer | `600` | platform | live | Requests one token may make a minute. Default: 600. |
+
+### `[api.redirection]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.redirection.poly_ztp_url` | string (url) | `https://ztpconsole.polycom.com/inboundservlet/GenericServlet` | platform | live | Poly's zero-touch provisioning (ZTP) API. Default: Poly's own. |
+| `api.redirection.yealink_rps_url` | string (url) | `https://api-dm.yealink.com:8443` | platform | live | Yealink's redirection and provisioning service (RPS) API. Default: Yealink's own. |
+
+### `[api.session]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.session.access_ttl_secs` | integer | `900` | platform | live | Seconds an access token lasts (60 to 3600); the UI refreshes it before then. |
+| `api.session.previous_signing_keys` | list of string | secret | platform | live | Keys a rotation replaced: tokens they signed are still accepted until they expire, so a rotation signs nobody out. The events server's `[auth] previous_session_signing_keys` must list the same. |
+| `api.session.signing_key` | string or none | secret | platform | live | The key access tokens are signed with, 32 characters or more and not `api.auth_token`; `FCP_ADMIN_SESSION_SIGNING_KEY` wins. The events server's `[auth] session_signing_key` must say the same, or it refuses signed-in browsers; this one is the key tokens are signed with. Unset, it is derived from `api.auth_token`, and changing that token signs everyone out. |
+| `api.session.ttl_secs` | integer | `43200` | platform | live | Seconds a session lasts, however often it is refreshed: at least `access_ttl_secs`, at most 30 days. |
+
+### `[api.sso]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `api.sso.allow_private_issuers` | boolean | `false` | platform | live | Let an issuer be a private or loopback address, over plain HTTP: a lab's own provider. Off, an issuer must be public and HTTPS. |
+| `api.sso.public_url` | string or none (url) |  | platform | live | Where browsers reach this admin, e.g. `https://pbx.example.com`: a provider sends them back to `<public_url>/api/v1/auth/sso/callback`, the address registered with it. Unset, nobody signs in through a provider (they can still be configured). The same address is `[api.provisioning] public_url` and the events server's `[voicemail_email] public_url`, each read on its own. |
+
+### `[backup]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `backup.token` | string or none | secret | platform | live | Its `[http] token`; `FCP_ADMIN_BACKUP_TOKEN` wins. |
+| `backup.url` | string (url) |  | platform | live | The backup service's API (`http://fcp-backup:8096`). |
+
+### `[call_manager]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `call_manager.auth_token` | string or none | secret | platform | live | That call manager's `[http] api_token`; `FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN` wins. |
+| `call_manager.url` | string or none (url) |  | platform | live | A call manager's HTTP API (`http://fcp-call-manager:8084`). Unset, a healthy, non-draining call manager is found through `[cluster]`. |
+
+### Top level
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `call_recordings_dir` | string or none (path) |  | node | live | Where call recordings are, mounted at the path the recording hosts write under. Recordings are deleted by their rows; the reaper removes the files from here. Unset, the reaper removes no recording files here. |
+
+### `[cluster]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `cluster.key_prefix` | string | `fcp:` | platform | restart: the Redis connection is made with it at startup | The nodes' Redis key prefix. Default: `fcp:`; the other nodes' must be the same. |
+| `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: membership for the Cluster page, the service beacon and the Services and Logs pages, rate limits counted across admins, and sign-in security sent to every node. Unset, all of those are off here. |
+
+### `[compliance]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `compliance.export_ttl_days` | integer | `7` | platform | live | Days a finished export's bundle can be downloaded. |
+| `compliance.exports_dir` | string (path) | `/var/lib/fcp/exports` | node | live | Where subject export bundles are written; the API serves them from here, so every admin replica mounts the same directory. Default: `/var/lib/fcp/exports`. |
+| `compliance.poll_secs` | integer | `30` | service | live | Seconds between looks for subject requests to run. Default: 30; at least 5. |
+
+### `[conference]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `conference.auth_token` | string or none | secret | platform | live | That API's bearer token, when it has `http.auth_enabled`. |
+| `conference.gateway_url` | string or none (url) |  | platform | live | The WebRTC gateway's public base URL (`https://meet.example.com`). With it, a minted token comes with the link to the gateway's join page, and the UI's "Join in browser" opens it. |
+| `conference.join_secret` | string or none | secret | platform | live | The secret browser join tokens are signed with: every conference server's `conference.join_secret` must be the same, and theirs is what checks a token. Without it the join-token endpoints answer 503. |
+| `conference.server_url` | string or none (url) |  | platform | live | A conference server's HTTP API (`http://fcp-conference-server:8090`). Any conference node will do: it applies an operation when it hosts the room and otherwise forwards it to the nodes that do. |
+
+### `[e911.validator]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `e911.validator.name` | string or none |  | platform | live | What a validated address is marked by; the provider's name by default, so several deployments' answers stay distinguishable. |
+| `e911.validator.provider` | string | `basic` | platform | live | `basic` (completeness and structure, no external call; the default) or `http`. |
+| `e911.validator.timeout_secs` | integer | `5` | platform | live | Seconds to wait for the provider; an administrator is waiting. Default: 5; at least 1. |
+| `e911.validator.token` | string or none | secret | platform | live | The bearer token for that URL. A value sealed with the deployment's encryption at rest (`enc:v1:…`, from `POST /api/v1/system/encryption/seal`) is opened at startup. |
+| `e911.validator.token_file` | string or none (path) |  | node | live | A file holding that token instead (a mounted secret). Wins over `token`; its contents may also be sealed. |
+| `e911.validator.url` | string or none (url) |  | platform | live | Where `http` posts the address. Required with `provider = "http"`. |
+
+### `[events]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `events.auth_token` | string or none | secret | platform | live | The events server's `[auth] token`; `FCP_ADMIN_EVENTS_AUTH_TOKEN` wins. |
+| `events.server_url` | string or none (url) |  | platform | live | The events server's ingest endpoint (`http://fcp-events-server:8081/ingest`): this admin's events, people's presence, the Services page's up and down, and sites' events and records are posted there, and the Events pages read from it. Unset, they stay in this process, and sites' events are not forwarded. |
+
+### `[link]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `link.bind` | string (address) | `127.0.0.1:8447` | node | restart: the socket is bound at startup | Where enrolled links heartbeat, sync and ship records, under mutual TLS. Default: `127.0.0.1:8447`. |
+| `link.ca_dir` | string (path) | `/var/lib/fcp/link-ca` | node | restart: the link CA is loaded, or made, at startup | Where the link CA lives (`link-ca.crt`, `link-ca.key`), made on first start when absent. Every admin serving links must hold the same CA. Default: `/var/lib/fcp/link-ca`. |
+| `link.cert` | string or none (path) |  | node | restart: the link listeners' TLS identity is loaded at startup | The link listeners' certificate (PEM). Required when `enabled`. |
+| `link.certificate_days` | integer | `365` | platform | live | Days a site's certificate is good for. Default: 365; at least 1. |
+| `link.enabled` | boolean | `false` | service | restart: the link listeners are started, or not, at startup | Let sites enroll here and keep their links. Off by default. On, `cert` and `key` must be set. |
+| `link.enroll_bind` | string (address) | `127.0.0.1:8446` | node | restart: the socket is bound at startup | Where links enroll, over TLS. Default: `127.0.0.1:8446`. |
+| `link.heartbeat_interval_secs` | integer | `30` | platform | live | Seconds links are told to heartbeat every. Default: 30. |
+| `link.heartbeat_stale_secs` | integer | `90` | platform | live | Seconds without a heartbeat after which a site's link is down. Default: 90; more than `heartbeat_interval_secs`. |
+| `link.key` | string or none (path) |  | node | restart: the link listeners' TLS identity is loaded at startup | The link listeners' private key (PEM). Required when `enabled`. |
+| `link.sip_host` | string or none |  | platform | live | Where a site's calls reach the cloud: the cloud SBC's SIP-over-TLS address, `host:port`, as the site's call manager dials it (`docs/HYBRID_CONTROL_PLANE.md` §3.6). Set, every site enrolled here is given a link trunk to it; unset, sites sync configuration and carry no calls across. |
+| `link.sip_realm` | string | `fcp.local` | platform | live | The realm the cloud SBC challenges a site's registration with: its `external_domain`. The link trunk's credentials are made in it. Default: `fcp.local`. |
+
+### `[logging]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `logging.format` | string | `json` |  | bootstrap | Log format: `json`, `pretty` or `compact`. |
+| `logging.level` | string | `info` |  | bootstrap | Log level: `error`, `warn`, `info`, `debug` or `trace`, or a filter. |
+
+### Top level
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `profile_pictures_dir` | string or none (path) |  | node | live | Where users' profile pictures are kept. Unset, `/tmp/fcp/profile-pictures`. |
+| `prompts_dir` | string or none (path) |  | node | live | Where audio prompts (IVR, voicemail, system prompts) are kept. Unset, `/tmp/fcp/audio/prompts`. |
+
+### `[pstn]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `pstn.edge_uris` | list of string | `[]` | platform | live | FCP's SIP edge as providers reach it, in order (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the proxy in front of the call managers (§3.3). No connection is made without it. |
+
+### `[pstn.providers]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `pstn.providers.telnyx_api_url` | string (url) | `https://api.telnyx.com` | platform | live | Telnyx's API (requests go to `/v2/…` under it). |
+| `pstn.providers.twilio_api_url` | string (url) | `https://api.twilio.com` | platform | live | Twilio's 2010-04-01 API (accounts, numbers, addresses, credential lists). |
+| `pstn.providers.twilio_pricing_url` | string (url) | `https://pricing.twilio.com` | platform | live | Twilio's Pricing API. |
+| `pstn.providers.twilio_trunking_url` | string (url) | `https://trunking.twilio.com` | platform | live | Twilio's Elastic SIP Trunking API. |
+
+### `[pstn.ranges]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `pstn.ranges.telnyx` | list of string or none (cidr) |  | platform | live | Where Telnyx's calls come from, as CIDRs or addresses; unset, the built-in list. |
+| `pstn.ranges.twilio` | list of string or none (cidr) |  | platform | live | Where Twilio's calls come from, as CIDRs or addresses; unset, the built-in list. |
+
+### `[pstn]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `pstn.tls` | boolean or none |  | platform | live | TLS and SRTP to providers. Unset, on when every edge URI asks for TLS (Q4); an account's own `tls` overrides either. |
+
+### `[retention]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `retention.deleted_voicemail_grace_days` | integer | `7` | platform | live | Days after a user deleted a voicemail message before it is removed. Default: 7. |
+| `retention.extra_file_roots` | list of string | `[]` | node | live | More directories orphan files may be removed from (a queue's recording directory mounted here, a voicemail server's). |
+| `retention.orphan_files_days` | integer or none |  | platform | live | Remove files in the recordings, voicemail, greetings and profile picture directories (and `extra_file_roots`) that no row names once they are this many days old. Unset leaves them. |
+| `retention.system_trace_days` | integer or none | `7` | platform | live | Remove SIP traces of no tenant's call after this many days: 7 unset, kept for good at 0. Left unbounded, a D8 server's table grew to 30 GB from a scanner's REGISTERs and filled the disk. |
+| `retention.tenant_trace_days` | integer or none | `30` | platform | live | Remove a tenant's own SIP and flow traces after this many days when its compliance policy sets no window of its own: 30 unset, kept for good at 0. Before v0.25.638 a tenant's traces were kept until it set one, so one busy tenant could fill the disk as the scanner did. |
+
+### `[security]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `security.lockout_duration_secs` | integer | `1800` | platform | live | Seconds an account stays locked, when System › Sign-in security has stored none. Default: 1800. |
+| `security.max_failed_attempts` | integer | `5` | platform | live | Failed web sign-ins before an account is locked, when System › Sign-in security has stored none. Default: 5. |
+| `security.password_expiration_days` | integer or none |  | platform | live | Days a password lasts before it must be changed; unset or 0, for ever. |
+
+### `[service]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant an operation naming none is taken to be in, and whose trunks the health probe watches: the nil tenant unless set. |
+| `service.node_id` | string | `admin-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and the actor its sweeps are recorded as. |
+| `service.service_type` | string | `admin` |  | never read: the binary is always the admin | Service type (always "admin"). |
+
+### `[services]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `services.forget_after_days` | integer | `7` | platform | live | Days a service may be down before its record is dropped from the Services page. Default: 7. |
+
+### `[sip]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `sip.realm` | string or none |  | platform | live | The SIP realm digest hashes are made in: what the registrars' and call managers' `[registrar] realm` and the presence server's `[sip] realm` say. Each binary reads its own copy today, and this one is the realm the stored hashes are made in, again on a change; they must agree. Unset, the call managers' realm from the store, else `fcp.local`. At a site (`api.managed_by`) the users carry the cloud's hashes, which are left alone. |
+
+### `[storage]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL; `FCP_ADMIN_DATABASE_URL` wins. |
+| `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.min_connections` | integer | `5` |  | never read: the pool keeps no minimum; only `max_connections` is passed to it | Minimum database connections. |
+| `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
+
+### `[tts]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `tts.auth_token` | string or none | secret | platform | live | The TTS server's bearer token; `FCP_ADMIN_TTS_AUTH_TOKEN` wins. |
+| `tts.cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | live | Where synthesized prompt audio is cached. Default: `/tmp/fcp/tts_cache`. |
+| `tts.engine` | string or none |  | service | live | A TTS engine run in this process (e.g. `kokoro`), when there is no `remote_url`. |
+| `tts.python_path` | string or none (path) |  | node | live | The Python interpreter `engine` runs under (e.g. `.venv/bin/python3`); unset, the engine's default. |
+| `tts.remote_url` | string or none (url) |  | platform | live | The shared TTS server (`fcp-tts-server`, e.g. `http://127.0.0.1:8093`): prompts are spoken and previewed there, in the voices calls hear, and tenants' recognition previews heard. Wins over `engine`. |
+| `tts.voice` | string or none |  | service | live | The voice prompts are spoken in when none is asked for; unset, the engine's default. |
+
+### Top level
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `voicemail_greetings_dir` | string or none (path) |  | node | live | Where voicemail greetings are uploaded to and served from: the directory the voicemail server and call managers read (`docs/VOICEMAIL.md`). Unset, `/tmp/fcp/voicemail/greetings`. Also swept for orphan files under `[retention]`. |
+| `voicemail_recordings_dir` | string or none (path) |  | node | live | Where voicemail messages' audio is read from for playback. Unset, `/tmp/fcp/voicemail/recordings`. |
+
+### `[webhooks]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `webhooks.allow_private_targets` | boolean | `false` | platform | live | Let a tenant's webhook URL be a loopback, private or link-local address, for its tests and replays here: for a lab, never a deployment tenants use. Off by default. The events server's `[webhook] allow_private_targets` decides the same for deliveries; set both alike. |
+| `webhooks.request_timeout_secs` | integer | `10` | platform | live | Seconds a test delivery or replay may take. Default: 10. |
+
+## events
+
+`fcp-events-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
+
+
+### `[auth]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `auth.previous_session_signing_keys` | list of string | secret | platform | live | The admin's `[api.session] previous_signing_keys`: tokens they signed are still accepted. Keep it the same as the admin's. |
+| `auth.session_signing_key` | string or none | secret | platform | live | The admin's `[api.session] signing_key`, so a signed-in browser's access token is accepted here too (`docs/IDENTITY_AND_DEVICES.md` phase 1). The admin's is the key tokens are signed with; this copy must say the same. Unset, the key is derived from `token`, which works while the admin derives its key from the same token. |
+| `auth.token` | string or none | secret | platform | live | The bearer token for ingest, queries and WebSocket clients (also `?token=` on the WebSocket); the admin's and every node's `[events] auth_token` is this. Required for a non-loopback bind. |
+
+### `[cluster]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership, so the admin and peers see this node. Off by default; the service beacon is written either way. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The Redis membership heartbeats into and the service beacon is written to. Unset, `event_bus.redis_url`; with neither, the node is not listed. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+
+### `[event_bus]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `event_bus.buffer_size` | integer | `1000` |  | never read: the in-memory bus is made without a size | Buffer size for event streams. |
+| `event_bus.bus_type` | string | `in-memory` | service | restart: the event bus is built at startup | `in-memory` (the default: only what this server is posted) or `redis`: the cluster's event stream, read under `consumer_group`, with `/ingest` written to it. |
+| `event_bus.claim_idle_secs` | integer | `60` | service | live | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
+| `event_bus.consumer_group` | string | `fcp-events-server` | service | restart: the event stream is opened at startup | The consumer group the events servers read the stream in: each event is taken by one server of the group. Default: `fcp-events-server`. |
+| `event_bus.consumer_name` | string or none |  | node | restart: the event stream is opened at startup | This server's consumer within the group, unique per instance; the node id when unset. It names one instance, so it is read from the file only and never stored with the section: a value stored once would be every server's sharing the database, and a default made at each start rewrote the section at each start (#341). A node's own key (`fcp_core::config_store::is_node_key`). |
+
+### `[event_bus.peer_regions[]]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `event_bus.peer_regions[].key_prefix` | string or none |  | node | restart: the event bridge is started at startup | The key prefix the peer's nodes use; unset, this server's `redis_key_prefix`. |
+| `event_bus.peer_regions[].redis_url` | string (url) | secret | node | restart: the event bridge is started at startup | The peer region's Redis. |
+| `event_bus.peer_regions[].region` | string |  | node | restart: the event bridge is started at startup | The peer's `[cluster] region` label. |
+
+### `[event_bus]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `event_bus.redis_key_prefix` | string | `fcp:` | platform | restart: the event stream is opened at startup | The nodes' Redis key prefix; the stream is `<prefix>event_stream`. Default: `fcp:`, which the call managers' prefix is: another loses their events. |
+| `event_bus.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis, the event stream's; needed with `bus_type = "redis"`. |
+
+### `[limits]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `limits.max_connections` | integer | `10000` | service | live | WebSocket connections this node holds at most. Default: 10000. |
+| `limits.max_connections_per_tenant` | integer | `100` | service | live | WebSocket connections one tenant may hold on this node. Default: 100. |
+
+### `[logging]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `logging.format` | string | `json` |  | bootstrap | Log format: `json`, `pretty` or `compact`. |
+| `logging.level` | string | `info` |  | bootstrap | Log level: `error`, `warn`, `info`, `debug` or `trace`, or a filter. |
+
+### `[notifications]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `notifications.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before the second attempt; it doubles from there. Default: 30. |
+
+### `[notifications.call]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `notifications.call.auth_token` | string or none | secret | platform | live | That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain; `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins. |
+| `notifications.call.call_manager_url` | string (url) |  | platform | live | A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to ring each contact's extension and speak the notice. |
+| `notifications.call.from` | string or none |  | platform | live | Who the call comes from, a SIP URI; unset, the call manager's own. |
+| `notifications.call.repeat` | integer | `2` | platform | live | Times the notice is spoken once the call is answered. Default: 2. |
+| `notifications.call.ring_timeout_secs` | integer | `30` | platform | live | Seconds a contact's phone rings. Default: 30. |
+
+### `[notifications]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `notifications.enabled` | boolean | `true` | service | restart: the notifier is started, or not, at startup | Deliver emergency notifications from this server. On by default; it runs only with a channel (`smtp`, `sms`, `call`, or webhooks on) and the database. |
+| `notifications.give_up_after_secs` | integer | `1800` | platform | live | Seconds after the call was placed past which nothing is retried: a notice an hour late tells nobody anything useful. Default: 1800. |
+| `notifications.max_attempts` | integer | `5` | platform | live | Attempts per contact, the first included. Default: 5. |
+| `notifications.max_retry_delay_secs` | integer | `300` | platform | live | The longest a delay grows to, in seconds. Default: 300. |
+| `notifications.retry_interval_secs` | integer | `20` | service | live | Seconds between looks for due retries. Default: 20. |
+
+### `[notifications.sms]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `notifications.sms.from` | string or none |  | platform | live | The number texts come from, when the provider wants one. |
+| `notifications.sms.timeout_secs` | integer | `10` | platform | live | Seconds a post may take. Default: 10. |
+| `notifications.sms.token` | string or none | secret | platform | live | The provider's bearer token, sealed (`enc:v1:…`) or plain. |
+| `notifications.sms.url` | string (url) |  | platform | live | Where the text is posted. |
+
+### `[notifications.smtp]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `notifications.smtp.encryption` | string | `starttls` | platform | live | `starttls` (the default), `tls`, or `none`. |
+| `notifications.smtp.from` | string |  | platform | live | The address notices come from. |
+| `notifications.smtp.host` | string |  | platform | live | The mail relay's host name. |
+| `notifications.smtp.password` | string or none | secret | platform | live | The relay's password. May be sealed with encryption at rest (`enc:v1:…`). |
+| `notifications.smtp.port` | integer | `587` | platform | live | Its port. Default: 587. |
+| `notifications.smtp.timeout_secs` | integer | `20` | platform | live | Seconds a send may take. Default: 20. |
+| `notifications.smtp.username` | string or none |  | platform | live | The relay's user name; unset, mail is sent without signing in. |
+
+### `[service]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `service.node_id` | string | `events-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its consumer on the event stream unless `event_bus.consumer_name` says another. |
+| `service.service_type` | string | `events` |  | bootstrap | The kind of service this node is in cluster membership, `events`: leave it unset. |
+
+### `[upstream]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `upstream.call_manager_url` | string | `http://localhost:8084` |  | never read: nothing here asks a call manager: registrations and calls are kept from the events this server receives | Call manager URL for registration data. |
+
+### `[voicemail_email]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `voicemail_email.admin_url` | string or none (url) |  | platform | live | The admin, whose internal route serves a message's audio to this server's `[auth] token`. Unset, the audio is read from the path the message names, which needs the voicemail volume mounted here. |
+| `voicemail_email.enabled` | boolean | `true` | service | restart: the voicemail mailer is started, or not, at startup | Email voicemail from this server to the mailboxes that ask for it. On by default; it runs only where this server opens its database (`webhook.database_url`, with webhooks or notifications on). |
+| `voicemail_email.interval_secs` | integer | `2` | service | live | Seconds between looks for the emails that are due. Default: 2. |
+| `voicemail_email.public_url` | string or none (url) |  | platform | live | Where people reach the admin (`https://pbx.example.com`): the email links to the user's voicemail page and shows the tenant's logo from it. The same address as the admin's `[api.sso] public_url` and `[api.provisioning] public_url`, each read by its own binary; unset, the email has no links. |
+| `voicemail_email.transcription_wait_secs` | integer | `60` | platform | live | Seconds an email waits for its message's transcription before it goes without one. Default: 60. |
+
+### `[webhook]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `webhook.allow_private_targets` | boolean | `false` | platform | live | Deliver to loopback, private and link-local addresses too: for a lab, never a deployment tenants use. Off by default. The admin's `[webhooks] allow_private_targets` decides the same for the URLs a tenant may save, its tests and replays; set both alike. |
+| `webhook.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before a failed delivery's first retry, doubled each time. Default: 30. |
+| `webhook.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL, opened when webhooks or notifications are on: the webhooks, notification contacts, mail relays and voicemail are read there; `FCP_EVENTS_WEBHOOK_DATABASE_URL` wins. |
+| `webhook.enabled` | boolean | `false` | service | restart: the webhook dispatcher is started, or not, at startup | Deliver tenants' webhooks from this server. Off by default. On, `database_url` must open, or the server refuses to start. |
+| `webhook.max_concurrent` | integer | `50` | service | live | Deliveries this node makes at once. Default: 50. |
+| `webhook.max_retries` | integer | `5` | platform | live | Times a failed delivery is tried again. Default: 5. |
+| `webhook.max_retry_delay_secs` | integer | `3600` | platform | live | The longest wait between retries, in seconds. Default: 3600. |
+| `webhook.request_timeout_secs` | integer | `10` | platform | live | Seconds a delivery may take. Default: 10. The admin's `[webhooks] request_timeout_secs` is the same for its test deliveries and replays. |
+| `webhook.retry_interval_secs` | integer | `60` | service | live | Seconds between looks for due retries. Default: 60. |
+
+### `[websocket]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `websocket.batch_size` | integer | `10` | service | live | Events sent to a client in one message at most. Default: 10. |
+| `websocket.batch_timeout` | integer | `100` | service | live | Milliseconds a batch waits to fill before it is sent. Default: 100. |
+| `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | restart: the socket is bound at startup | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
+| `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
+| `websocket.heartbeat_interval` | integer | `30` | service | live | Seconds between pings to each WebSocket client. Default: 30. |
+| `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |

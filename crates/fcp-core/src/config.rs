@@ -837,14 +837,20 @@ pub struct ApiConfig {
 /// directory, or an S3-compatible bucket (`[api.captures.s3]`, keys
 /// `<prefix><tenant>/<capture>.pcapng`, the prefix `captures/` unless set).
 /// Neither set, apps are told they may not capture.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiCapturesConfig {
-    /// The captures, when they are kept on this admin's disk; with a
-    /// bucket, where an upload is staged before it goes up (the system's
-    /// temporary directory when unset).
+    /// Where apps' captures are kept on this admin's disk; with a bucket, where
+    /// an upload is staged before it goes up (the system's temporary directory
+    /// when unset).
+    #[setting(node, live, format = "path")]
     #[serde(default)]
     pub directory: Option<String>,
+    /// The captures in an S3-compatible bucket instead (`[api.captures.s3]`,
+    /// keys `<prefix><tenant>/<capture>.pcapng`, the prefix `captures/` unless
+    /// set).
+    #[setting(section)]
     #[serde(default)]
     pub s3: Option<FirmwareS3Config>,
 }
@@ -853,18 +859,24 @@ pub struct ApiCapturesConfig {
 /// directory, or an S3-compatible bucket (`[api.firmware.s3]`) — and how
 /// large one may be (`docs/PROVISIONING.md` §11). Neither set, firmware
 /// cannot be uploaded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiFirmwareConfig {
-    /// The images, when they are kept on this admin's disk; with a bucket,
+    /// Where firmware images are kept on this admin's disk; with a bucket,
     /// where an upload is staged before it goes up (the system's temporary
     /// directory when unset).
+    #[setting(node, live, format = "path")]
     #[serde(default)]
     pub directory: Option<String>,
+    /// The largest firmware image that may be uploaded, in megabytes (1 to
+    /// 16384). Default: 1024.
+    #[setting(platform, live)]
     #[serde(default = "default_max_image_mb")]
     pub max_image_mb: u64,
-    /// The images in a bucket instead: every admin of the deployment then
-    /// serves the same ones.
+    /// The images in an S3-compatible bucket instead (`[api.firmware.s3]`):
+    /// every admin of the deployment then serves the same ones.
+    #[setting(section)]
     #[serde(default)]
     pub s3: Option<FirmwareS3Config>,
 }
@@ -999,11 +1011,17 @@ impl ApiCapturesConfig {
 /// (`docs/PROVISIONING.md` §10). Set by the operator, not a tenant, so a
 /// tenant's account cannot point FCP at an address of its choosing; the
 /// defaults are the vendors' own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiRedirectionConfig {
+    /// Yealink's redirection and provisioning service (RPS) API. Default:
+    /// Yealink's own.
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_yealink_rps_url")]
     pub yealink_rps_url: String,
+    /// Poly's zero-touch provisioning (ZTP) API. Default: Poly's own.
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_poly_ztp_url")]
     pub poly_ztp_url: String,
 }
@@ -1018,35 +1036,47 @@ fn default_poly_ztp_url() -> String {
 
 /// `[pstn]` on the admin: cloud PSTN providers
 /// (`docs/CLOUD_PSTN_PROVIDERS.md`). Set by the operator.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PstnConfig {
-    /// Where the providers' APIs answer.
+    /// Where the providers' APIs answer (`[pstn.providers]`).
+    #[setting(section)]
     #[serde(default)]
     pub providers: PstnProvidersConfig,
     /// FCP's SIP edge as providers reach it, in order
     /// (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the
     /// proxy in front of the call managers (§3.3). No connection is made
     /// without it.
+    #[setting(platform, live)]
     #[serde(default)]
     pub edge_uris: Vec<String>,
-    /// TLS and SRTP to providers. Unset, on when every edge URI asks for
-    /// TLS (Q4); an account's own `tls` overrides either.
+    /// TLS and SRTP to providers. Unset, on when every edge URI asks for TLS
+    /// (Q4); an account's own `tls` overrides either.
+    #[setting(platform, live)]
     #[serde(default)]
     pub tls: Option<bool>,
-    /// The providers' signalling ranges, in place of the lists FCP ships
-    /// (`fcp_core::pstn::signalling_ranges`).
+    /// The providers' signalling ranges (`[pstn.ranges]`), in place of the
+    /// lists FCP ships.
+    #[setting(section)]
     #[serde(default)]
     pub ranges: PstnRangesConfig,
 }
 
 /// `[pstn.ranges]`: where each provider's calls come from, as CIDRs or
 /// addresses, when the built-in lists are not right for a deployment.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PstnRangesConfig {
+    /// Where Twilio's calls come from, as CIDRs or addresses; unset, the
+    /// built-in list.
+    #[setting(platform, live, format = "cidr")]
     #[serde(default)]
     pub twilio: Option<Vec<String>>,
+    /// Where Telnyx's calls come from, as CIDRs or addresses; unset, the
+    /// built-in list.
+    #[setting(platform, live, format = "cidr")]
     #[serde(default)]
     pub telnyx: Option<Vec<String>>,
 }
@@ -1094,20 +1124,25 @@ impl PstnConfig {
 /// defaults are the providers' own; tests point them at
 /// `fcp_testkit::pstn`'s stand-ins. Set by the operator, never by a
 /// tenant, so an account cannot point FCP at an address of its choosing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PstnProvidersConfig {
     /// Twilio's 2010-04-01 API (accounts, numbers, addresses, credential
     /// lists).
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_api_url")]
     pub twilio_api_url: String,
     /// Twilio's Elastic SIP Trunking API.
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_trunking_url")]
     pub twilio_trunking_url: String,
     /// Twilio's Pricing API.
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_pricing_url")]
     pub twilio_pricing_url: String,
     /// Telnyx's API (requests go to `/v2/…` under it).
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_telnyx_api_url")]
     pub telnyx_api_url: String,
 }
@@ -1192,25 +1227,33 @@ impl ApiRedirectionConfig {
 /// `[api.provisioning]`: what provisioned phones are told — where they
 /// register and how, their time server, and the URL they fetch from
 /// (`docs/PROVISIONING.md` §5).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiProvisioningConfig {
-    /// The address phones register to, e.g. `sip.example.com`; unset,
-    /// the SIP realm.
+    /// The address phones register to, e.g. `sip.example.com`; unset, the SIP
+    /// realm.
+    #[setting(platform, live)]
     #[serde(default)]
     pub sip_server: Option<String>,
     /// Its port; unset, 5061 for TLS and 5060 otherwise.
+    #[setting(platform, live)]
     #[serde(default)]
     pub sip_port: Option<u16>,
-    /// `udp` (the default), `tcp` or `tls`.
+    /// `udp` (the default), `tcp` or `tls`, in lower case.
+    #[setting(platform, live)]
     #[serde(default)]
     pub sip_transport: Option<String>,
     /// The time server phones use; unset, `pool.ntp.org`.
+    #[setting(platform, live)]
     #[serde(default)]
     pub ntp_server: Option<String>,
-    /// Where phones reach this admin, e.g. `https://pbx.example.com`, for
-    /// the `provisioning_url` a template can hand them; unset,
-    /// `[api.sso] public_url`, then the address the request came to.
+    /// Where phones reach this admin, e.g. `https://pbx.example.com`, for the
+    /// `provisioning_url` a template can hand them. Unset, `[api.sso]
+    /// public_url`, then the address the request came to; the same address as
+    /// `[api.sso] public_url` and the events server's `[voicemail_email]
+    /// public_url`.
+    #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub public_url: Option<String>,
 }
@@ -1285,17 +1328,22 @@ impl ApiProvisioningConfig {
 
 /// `[api.sso]`: sign-in through a tenant's identity provider
 /// (`docs/IDENTITY_AND_DEVICES.md` phase 3).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiSsoConfig {
-    /// Where browsers reach this admin, e.g. `https://pbx.example.com`:
-    /// a provider sends them back to `<public_url>/api/v1/auth/sso/callback`,
-    /// the address registered with it. Unset, nobody signs in through a
-    /// provider (they can still be configured).
+    /// Where browsers reach this admin, e.g. `https://pbx.example.com`: a
+    /// provider sends them back to `<public_url>/api/v1/auth/sso/callback`, the
+    /// address registered with it. Unset, nobody signs in through a provider
+    /// (they can still be configured). The same address is `[api.provisioning]
+    /// public_url` and the events server's `[voicemail_email] public_url`, each
+    /// read on its own.
+    #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub public_url: Option<String>,
-    /// Let an issuer be a private or loopback address, over plain HTTP: a
-    /// lab's own provider. Off, an issuer must be public and HTTPS.
+    /// Let an issuer be a private or loopback address, over plain HTTP: a lab's
+    /// own provider. Off, an issuer must be public and HTTPS.
+    #[setting(platform, live)]
     #[serde(default)]
     pub allow_private_issuers: bool,
 }
@@ -1323,22 +1371,33 @@ impl ApiSsoConfig {
 
 /// `[api.session]`: sign-in sessions. A signed-in browser holds an access
 /// token, refreshed from an HttpOnly cookie until the session ends.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiSessionConfig {
-    /// The key access tokens are signed with, 32 characters or more. Unset,
-    /// it is derived from `api.auth_token`, as before this setting existed,
-    /// and changing that token signs everyone out.
+    /// The key access tokens are signed with, 32 characters or more and not
+    /// `api.auth_token`; `FCP_ADMIN_SESSION_SIGNING_KEY` wins. The events
+    /// server's `[auth] session_signing_key` must say the same, or it refuses
+    /// signed-in browsers; this one is the key tokens are signed with. Unset,
+    /// it is derived from `api.auth_token`, and changing that token signs
+    /// everyone out.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub signing_key: Option<String>,
-    /// Keys a rotation replaced: tokens they signed are still accepted
-    /// until they expire, so a rotation signs nobody out.
+    /// Keys a rotation replaced: tokens they signed are still accepted until
+    /// they expire, so a rotation signs nobody out. The events server's `[auth]
+    /// previous_session_signing_keys` must list the same.
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub previous_signing_keys: Vec<String>,
-    /// How long a session lasts, however often it is refreshed.
+    /// Seconds a session lasts, however often it is refreshed: at least
+    /// `access_ttl_secs`, at most 30 days.
+    #[setting(platform, live)]
     #[serde(default = "default_session_ttl_secs")]
     pub ttl_secs: u64,
-    /// How long an access token lasts; the UI refreshes it before then.
+    /// Seconds an access token lasts (60 to 3600); the UI refreshes it before
+    /// then.
+    #[setting(platform, live)]
     #[serde(default = "default_session_access_ttl_secs")]
     pub access_ttl_secs: u64,
 }
@@ -1411,16 +1470,21 @@ impl ApiSessionConfig {
 /// Redis when it has one (so every admin node counts together), else in
 /// the process. Sessions and the static token are not limited: they are
 /// people at the UI and the platform itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[fcp_settings_macros::section]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiRateLimitConfig {
-    /// Whether tokens are limited at all.
+    /// Limit API tokens at all. On by default.
+    #[setting(platform, live)]
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Requests one token may make a minute.
+    /// Requests one token may make a minute. Default: 600.
+    #[setting(platform, live)]
     #[serde(default = "default_per_token_per_minute")]
     pub per_token_per_minute: u32,
-    /// Requests all of one tenant's tokens may make a minute.
+    /// Requests all of one tenant's tokens together may make a minute. Default:
+    /// 3000.
+    #[setting(platform, live)]
     #[serde(default = "default_per_tenant_per_minute")]
     pub per_tenant_per_minute: u32,
 }

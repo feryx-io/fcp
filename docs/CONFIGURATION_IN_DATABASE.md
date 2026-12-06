@@ -547,7 +547,26 @@ the binaries still to move, and C1 ends with it empty:
   `default_max_participants`, the IVR's `tts_api_key` and `audio_path`,
   voicemail's `beep_audio_path`, the media server's `public_ip`, and the
   media server's and gateway's `shutdown_timeout_secs`, only ever logged.
-- **C1e**: the admin and the events server.
+- **C1e** (v0.25.750): the presence server, the admin and the events
+  server, each file moved to its module of `fcp_settings` (`presence`,
+  `admin`, `events`), and the admin's API sections marked where they live
+  in fcp-core (rate limits, sessions, SSO, provisioning, redirection,
+  firmware, captures, PSTN). 235 settings: presence 52 (31 live,
+  10 restart, 9 bootstrap, 2 never read), admin 116 (98 live, 9 restart,
+  6 bootstrap, 3 never read), events 67 (45 live, 12 restart, 7 bootstrap,
+  3 never read). No content: the platform webhooks of §2.9 are the call
+  manager's `[events] webhooks` (C1c). Never read: the admin's
+  `service_type`, `min_connections` and `provisioning_auth_token`; the
+  events server's `max_message_size`, `buffer_size` and
+  `upstream.call_manager_url`; the presence server's
+  `shutdown_timeout_secs` and `max_subscriptions`. The duplicates of
+  §2.10 (session signing keys, the public URL, `allow_private_targets`,
+  the realm) say in each copy's description where the other is and which
+  is used. `PENDING` is gone: the catalog test now requires every binary
+  with a file of its own to be in the catalog.
+
+C1 is complete: sixteen services and 1,293 settings in the catalog, every
+one described and marked.
 
 Until a binary reads the store (C5–C8) it reads its file at startup, so a
 change to any of its settings takes a restart; each setting's mark is what
