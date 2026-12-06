@@ -217,6 +217,80 @@ pub struct SettingsChange {
     pub entries: Vec<SettingHistoryEntry>,
 }
 
+/// Where an import saw a value that disagrees with the one in force
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.7, C2b).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConflictSeen {
+    /// Where it was read: `the file of call-manager node cm-2`,
+    /// `config_settings call-manager/b2bua`.
+    pub source: String,
+    /// The node whose file it is, when there is one.
+    #[serde(default)]
+    pub node: Option<String>,
+    /// The value; never a secret's.
+    #[serde(default)]
+    pub value: Option<serde_json::Value>,
+}
+
+/// A conflict to record: the value that stands, and one seen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewSettingsConflict {
+    pub address: SettingAddress,
+    pub secret: bool,
+    /// The value in force; none for a secret.
+    pub kept: Option<serde_json::Value>,
+    pub seen: ConflictSeen,
+}
+
+/// An import's disagreement, open until an administrator settles it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsConflict {
+    pub id: i64,
+    pub address: SettingAddress,
+    pub secret: bool,
+    /// The value in force when it was found; none for a secret.
+    pub kept: Option<serde_json::Value>,
+    /// Every other value seen, and where.
+    pub seen: Vec<ConflictSeen>,
+    pub open: bool,
+    /// The import that found it.
+    pub import_id: Option<i64>,
+    pub found_at: SystemTime,
+    pub settled_at: Option<SystemTime>,
+    pub settled_by: Option<String>,
+    /// `keep` (the value in force stands) or `value` (another was set).
+    pub resolution: Option<String>,
+    /// The change that set the value it was settled with.
+    pub change_id: Option<i64>,
+}
+
+/// An import to save: its change (when it writes anything), its
+/// conflicts and its report, in one transaction.
+#[derive(Debug, Clone)]
+pub struct NewSettingsImport {
+    /// `file`, `export` or `config_settings`.
+    pub source: String,
+    pub kind: Option<String>,
+    pub node: Option<String>,
+    /// Saved at most once under this name: a second import with it saves
+    /// nothing (the upgrade's import of `config_settings`).
+    pub once: Option<String>,
+    pub change: Option<NewSettingsChange>,
+    pub conflicts: Vec<NewSettingsConflict>,
+    /// What was imported and left out, as the API answered it.
+    pub report: serde_json::Value,
+    pub actor: String,
+}
+
+/// A saved import.
+#[derive(Debug, Clone)]
+pub struct SettingsImportRecord {
+    pub id: i64,
+    pub change: Option<SettingsChange>,
+    /// The conflicts it opened or added a value to.
+    pub conflicts: Vec<i64>,
+}
+
 /// Where the settings are kept.
 #[async_trait]
 pub trait SettingsStore: Send + Sync {
@@ -250,6 +324,35 @@ pub trait SettingsStore: Send + Sync {
     /// The platform's own nodes the admin has seen (`service_instances`,
     /// sites' left out): each id with its beacon's kind (`call_manager`).
     async fn known_nodes(&self) -> anyhow::Result<Vec<(String, String)>>;
+
+    /// Save an import (C2b): its change, its conflicts (a value added to
+    /// an open conflict on the same key, else a new one) and its record,
+    /// in one transaction. `None` when its `once` name was saved before.
+    async fn save_settings_import(
+        &self,
+        import: &NewSettingsImport,
+    ) -> anyhow::Result<Option<SettingsImportRecord>>;
+
+    /// Whether an import was saved under this `once` name.
+    async fn settings_import_done(&self, once: &str) -> anyhow::Result<bool>;
+
+    /// Conflicts, newest first: the open ones alone, or every one.
+    async fn list_settings_conflicts(
+        &self,
+        open_only: bool,
+    ) -> anyhow::Result<Vec<SettingsConflict>>;
+
+    async fn get_settings_conflict(&self, id: i64) -> anyhow::Result<Option<SettingsConflict>>;
+
+    /// Mark an open conflict settled: `keep`, or `value` with the change
+    /// that set it. `None` when there is no such open conflict.
+    async fn settle_settings_conflict(
+        &self,
+        id: i64,
+        actor: &str,
+        resolution: &str,
+        change_id: Option<i64>,
+    ) -> anyhow::Result<Option<SettingsConflict>>;
 }
 
 #[cfg(test)]

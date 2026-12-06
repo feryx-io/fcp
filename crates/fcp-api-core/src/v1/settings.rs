@@ -27,7 +27,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
-fn settings_store(state: &ApiState) -> Result<&Arc<dyn SettingsStore>, ApiError> {
+pub(crate) fn settings_store(state: &ApiState) -> Result<&Arc<dyn SettingsStore>, ApiError> {
     state
         .storage
         .as_ref()
@@ -35,11 +35,11 @@ fn settings_store(state: &ApiState) -> Result<&Arc<dyn SettingsStore>, ApiError>
         .ok_or_else(|| ApiError::ServiceUnavailable("Settings are not stored here".into()))
 }
 
-fn internal(e: anyhow::Error) -> ApiError {
+pub(crate) fn internal(e: anyhow::Error) -> ApiError {
     ApiError::Internal(e.to_string())
 }
 
-fn require_platform(identity: &AuthIdentity) -> Result<(), ApiError> {
+pub(crate) fn require_platform(identity: &AuthIdentity) -> Result<(), ApiError> {
     if identity.is_platform_admin() {
         Ok(())
     } else {
@@ -48,7 +48,7 @@ fn require_platform(identity: &AuthIdentity) -> Result<(), ApiError> {
 }
 
 /// The catalog, read once.
-fn catalog() -> Result<&'static Catalog, ApiError> {
+pub(crate) fn catalog() -> Result<&'static Catalog, ApiError> {
     static CATALOG: OnceLock<Result<Catalog, String>> = OnceLock::new();
     CATALOG
         .get_or_init(Catalog::new)
@@ -359,16 +359,16 @@ pub struct RevertInput {
 // ─── The work ────────────────────────────────────────────────────────────
 
 /// A write checked: its address, its value, the services it applies to.
-struct Planned {
-    write: SettingWrite,
-    restart_keys: Vec<(String, String)>,
-    lifeline: bool,
-    confirmed: bool,
+pub(crate) struct Planned {
+    pub(crate) write: SettingWrite,
+    pub(crate) restart_keys: Vec<(String, String)>,
+    pub(crate) lifeline: bool,
+    pub(crate) confirmed: bool,
 }
 
 /// The node's kind, as the catalog names it: given, else from the
 /// service registry, else from the node's rows.
-fn node_kind(
+pub(crate) fn node_kind(
     given: Option<&str>,
     node: &str,
     known: &[(String, String)],
@@ -488,7 +488,7 @@ fn plan(
 }
 
 /// The known nodes a change's restart-only keys concern.
-fn restarts(planned: &[Planned], known: &[(String, String)]) -> Vec<RestartNoticeView> {
+pub(crate) fn restarts(planned: &[Planned], known: &[(String, String)]) -> Vec<RestartNoticeView> {
     let mut by_node: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     for p in planned {
         for (kind, key) in &p.restart_keys {
@@ -519,7 +519,7 @@ fn restarts(planned: &[Planned], known: &[(String, String)]) -> Vec<RestartNotic
 }
 
 /// Rows as resolution takes them.
-fn rows_of(stored: &[StoredSetting]) -> Vec<Row> {
+pub(crate) fn rows_of(stored: &[StoredSetting]) -> Vec<Row> {
     stored
         .iter()
         .filter_map(|s| {
@@ -554,19 +554,27 @@ fn apply_writes(before: &[Row], writes: &[SettingWrite]) -> Vec<Row> {
 
 /// What a change would come to: its writes and restarts, or every
 /// problem found.
-struct Checked {
-    planned: Vec<Planned>,
-    problems: Vec<String>,
-    confirm_required: Vec<String>,
-    restart: Vec<RestartNoticeView>,
+pub(crate) struct Checked {
+    pub(crate) planned: Vec<Planned>,
+    pub(crate) problems: Vec<String>,
+    pub(crate) confirm_required: Vec<String>,
+    pub(crate) restart: Vec<RestartNoticeView>,
 }
 
-async fn check_change(
+pub(crate) async fn check_change(
     state: &ApiState,
     inputs: &[SettingChangeInput],
 ) -> Result<Checked, ApiError> {
+    check_change_in(settings_store(state)?.as_ref(), inputs).await
+}
+
+/// A change set checked against the catalog, the layers and the services'
+/// own checks, as the store holds it now.
+pub(crate) async fn check_change_in(
+    store: &dyn SettingsStore,
+    inputs: &[SettingChangeInput],
+) -> Result<Checked, ApiError> {
     let catalog = catalog()?;
-    let store = settings_store(state)?;
     if inputs.is_empty() {
         return Err(ApiError::BadRequest(
             "A change needs at least one key".into(),
@@ -625,7 +633,7 @@ async fn check_change(
     })
 }
 
-fn request_id(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn request_id(headers: &HeaderMap) -> Option<String> {
     headers
         .get(crate::shape::REQUEST_ID_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -641,6 +649,44 @@ async fn save(
     checked: Checked,
     reverts: Option<i64>,
 ) -> Result<Response, ApiError> {
+    let (change, restart) = commit_checked(state, identity, headers, checked, reverts).await?;
+    let detail = change_detail(&change, &restart, reverts);
+    let mut response = Json(SettingsSavedView {
+        change: change.into(),
+        restart,
+    })
+    .into_response();
+    response
+        .extensions_mut()
+        .insert(crate::audit::AuditDetail(detail));
+    Ok(response)
+}
+
+/// What an audit row says of a change: its number and keys, never a value.
+pub(crate) fn change_detail(
+    change: &SettingsChange,
+    restart: &[RestartNoticeView],
+    reverts: Option<i64>,
+) -> Value {
+    let keys: Vec<String> = change.entries.iter().map(|e| e.address.label()).collect();
+    let restart_nodes: Vec<String> = restart.iter().map(|r| r.node.clone()).collect();
+    serde_json::json!({
+        "change": change.id,
+        "keys": keys,
+        "reverts": reverts,
+        "restart_nodes": restart_nodes,
+    })
+}
+
+/// Save a checked change, refused unless it is valid and every lifeline is
+/// typed back, and announce it.
+pub(crate) async fn commit_checked(
+    state: &ApiState,
+    identity: &AuthIdentity,
+    headers: &HeaderMap,
+    checked: Checked,
+    reverts: Option<i64>,
+) -> Result<(SettingsChange, Vec<RestartNoticeView>), ApiError> {
     if !checked.problems.is_empty() {
         return Err(ApiError::BadRequest(checked.problems.join("; ")));
     }
@@ -669,36 +715,32 @@ async fn save(
         })
         .await
         .map_err(internal)?;
+    announce(state, &change, &checked.restart, reverts).await;
+    Ok((change, checked.restart))
+}
+
+/// Log a saved change and publish `system.settings_changed`.
+pub(crate) async fn announce(
+    state: &ApiState,
+    change: &SettingsChange,
+    restart: &[RestartNoticeView],
+    reverts: Option<i64>,
+) {
     let keys: Vec<String> = change.entries.iter().map(|e| e.address.label()).collect();
-    let restart_nodes: Vec<String> = checked.restart.iter().map(|r| r.node.clone()).collect();
-    tracing::info!(change = change.id, keys = ?keys, by = %actor, "Settings saved");
+    let restart_nodes: Vec<String> = restart.iter().map(|r| r.node.clone()).collect();
+    tracing::info!(change = change.id, keys = ?keys, by = %change.actor, "Settings saved");
     state
         .publish_event(fcp_events::PlatformEvent::System(
             fcp_events::SystemEvent::SettingsChanged {
                 change_id: change.id,
-                keys: keys.clone(),
-                actor,
+                keys,
+                actor: change.actor.clone(),
                 reverts,
-                restart_nodes: restart_nodes.clone(),
+                restart_nodes,
                 timestamp: std::time::SystemTime::now(),
             },
         ))
         .await;
-    let detail = serde_json::json!({
-        "change": change.id,
-        "keys": keys,
-        "reverts": reverts,
-        "restart_nodes": restart_nodes,
-    });
-    let mut response = Json(SettingsSavedView {
-        change: change.into(),
-        restart: checked.restart,
-    })
-    .into_response();
-    response
-        .extensions_mut()
-        .insert(crate::audit::AuditDetail(detail));
-    Ok(response)
 }
 
 /// The effective settings of `service`, for its kind or one node.

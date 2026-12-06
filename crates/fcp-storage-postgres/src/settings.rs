@@ -5,8 +5,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use fcp_core::settings::{
-    Layer, NewSettingsChange, SettingAddress, SettingHistoryEntry, SettingValue, SettingsChange,
-    SettingsStore, StoredSetting,
+    ConflictSeen, Layer, NewSettingsChange, NewSettingsImport, SettingAddress, SettingHistoryEntry,
+    SettingValue, SettingsChange, SettingsConflict, SettingsImportRecord, SettingsStore,
+    StoredSetting,
 };
 use sqlx::Row;
 
@@ -85,6 +86,136 @@ impl PostgresStorage {
     }
 }
 
+impl PostgresStorage {
+    /// A change checked, and each secret sealed: sealing needs no
+    /// connection, so it is done before the transaction.
+    fn seal_change(&self, change: &NewSettingsChange) -> anyhow::Result<Vec<Option<String>>> {
+        if change.writes.is_empty() {
+            anyhow::bail!("a change needs at least one key");
+        }
+        for w in &change.writes {
+            w.address.check().map_err(anyhow::Error::msg)?;
+            if matches!(w.value, Some(SettingValue::Sealed)) {
+                anyhow::bail!(
+                    "{}: a sealed value cannot be written back",
+                    w.address.label()
+                );
+            }
+        }
+        let mut sealed = Vec::with_capacity(change.writes.len());
+        for w in &change.writes {
+            sealed.push(match &w.value {
+                Some(SettingValue::Secret(v)) => self.seal_opt(Some(&v.to_string()))?,
+                _ => None,
+            });
+        }
+        Ok(sealed)
+    }
+}
+
+/// Write a change's rows and history in `tx` under a new version, which
+/// is returned.
+async fn write_change(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    change: &NewSettingsChange,
+    sealed: Vec<Option<String>>,
+) -> anyhow::Result<i64> {
+    let id: i64 = sqlx::query_scalar("SELECT nextval('settings_version_seq')")
+        .fetch_one(&mut **tx)
+        .await?;
+    for (w, sealed) in change.writes.iter().zip(sealed) {
+        let a = &w.address;
+        let before = sqlx::query(
+            "SELECT value, sealed, reference FROM settings
+              WHERE layer = $1 AND target = $2 AND service = $3 AND key = $4
+              FOR UPDATE",
+        )
+        .bind(a.layer.as_str())
+        .bind(&a.target)
+        .bind(&a.service)
+        .bind(&a.key)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (old_set, old_secret, old_value) = match &before {
+            None => (false, false, None),
+            Some(row) => {
+                let value: Option<serde_json::Value> = row.try_get("value")?;
+                let secret = value.is_none();
+                (true, secret, value)
+            }
+        };
+        let new_secret = w.value.as_ref().is_some_and(SettingValue::is_secret);
+        let secret = old_secret || new_secret;
+        match &w.value {
+            None => {
+                sqlx::query(
+                    "DELETE FROM settings
+                      WHERE layer = $1 AND target = $2 AND service = $3 AND key = $4",
+                )
+                .bind(a.layer.as_str())
+                .bind(&a.target)
+                .bind(&a.service)
+                .bind(&a.key)
+                .execute(&mut **tx)
+                .await?;
+            }
+            Some(value) => {
+                let (plain, reference) = match value {
+                    SettingValue::Value(v) => (Some(v.clone()), None),
+                    SettingValue::Reference(r) => (None, Some(r.clone())),
+                    _ => (None, None),
+                };
+                sqlx::query(
+                    "INSERT INTO settings (layer, target, service, key, value, sealed,
+                                           reference, version, updated_by, updated_at)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+                     ON CONFLICT (layer, target, service, key) DO UPDATE SET
+                         value = EXCLUDED.value, sealed = EXCLUDED.sealed,
+                         reference = EXCLUDED.reference, version = EXCLUDED.version,
+                         updated_by = EXCLUDED.updated_by, updated_at = now()",
+                )
+                .bind(a.layer.as_str())
+                .bind(&a.target)
+                .bind(&a.service)
+                .bind(&a.key)
+                .bind(plain)
+                .bind(sealed)
+                .bind(reference)
+                .bind(id)
+                .bind(&change.actor)
+                .execute(&mut **tx)
+                .await?;
+            }
+        }
+        let new_value = match &w.value {
+            Some(SettingValue::Value(v)) if !secret => Some(v.clone()),
+            _ => None,
+        };
+        sqlx::query(
+            "INSERT INTO settings_history (change_id, layer, target, service, key, secret,
+                                           old_set, new_set, old_value, new_value,
+                                           reverts, actor, request_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+        )
+        .bind(id)
+        .bind(a.layer.as_str())
+        .bind(&a.target)
+        .bind(&a.service)
+        .bind(&a.key)
+        .bind(secret)
+        .bind(old_set)
+        .bind(w.value.is_some())
+        .bind(if secret { None } else { old_value })
+        .bind(new_value)
+        .bind(change.reverts)
+        .bind(&change.actor)
+        .bind(&change.request_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(id)
+}
+
 #[async_trait]
 impl SettingsStore for PostgresStorage {
     async fn list_settings(&self, open_secrets: bool) -> anyhow::Result<Vec<StoredSetting>> {
@@ -119,120 +250,9 @@ impl SettingsStore for PostgresStorage {
         &self,
         change: &NewSettingsChange,
     ) -> anyhow::Result<SettingsChange> {
-        if change.writes.is_empty() {
-            anyhow::bail!("a change needs at least one key");
-        }
-        for w in &change.writes {
-            w.address.check().map_err(anyhow::Error::msg)?;
-            if matches!(w.value, Some(SettingValue::Sealed)) {
-                anyhow::bail!(
-                    "{}: a sealed value cannot be written back",
-                    w.address.label()
-                );
-            }
-        }
-        // Sealed before the transaction: sealing needs no connection.
-        let mut sealed = Vec::with_capacity(change.writes.len());
-        for w in &change.writes {
-            sealed.push(match &w.value {
-                Some(SettingValue::Secret(v)) => self.seal_opt(Some(&v.to_string()))?,
-                _ => None,
-            });
-        }
+        let sealed = self.seal_change(change)?;
         let mut tx = self.writes().begin().await?;
-        let id: i64 = sqlx::query_scalar("SELECT nextval('settings_version_seq')")
-            .fetch_one(&mut *tx)
-            .await?;
-        for (w, sealed) in change.writes.iter().zip(sealed) {
-            let a = &w.address;
-            let before = sqlx::query(
-                "SELECT value, sealed, reference FROM settings
-                  WHERE layer = $1 AND target = $2 AND service = $3 AND key = $4
-                  FOR UPDATE",
-            )
-            .bind(a.layer.as_str())
-            .bind(&a.target)
-            .bind(&a.service)
-            .bind(&a.key)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let (old_set, old_secret, old_value) = match &before {
-                None => (false, false, None),
-                Some(row) => {
-                    let value: Option<serde_json::Value> = row.try_get("value")?;
-                    let secret = value.is_none();
-                    (true, secret, value)
-                }
-            };
-            let new_secret = w.value.as_ref().is_some_and(SettingValue::is_secret);
-            let secret = old_secret || new_secret;
-            match &w.value {
-                None => {
-                    sqlx::query(
-                        "DELETE FROM settings
-                          WHERE layer = $1 AND target = $2 AND service = $3 AND key = $4",
-                    )
-                    .bind(a.layer.as_str())
-                    .bind(&a.target)
-                    .bind(&a.service)
-                    .bind(&a.key)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                Some(value) => {
-                    let (plain, reference) = match value {
-                        SettingValue::Value(v) => (Some(v.clone()), None),
-                        SettingValue::Reference(r) => (None, Some(r.clone())),
-                        _ => (None, None),
-                    };
-                    sqlx::query(
-                        "INSERT INTO settings (layer, target, service, key, value, sealed,
-                                               reference, version, updated_by, updated_at)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
-                         ON CONFLICT (layer, target, service, key) DO UPDATE SET
-                             value = EXCLUDED.value, sealed = EXCLUDED.sealed,
-                             reference = EXCLUDED.reference, version = EXCLUDED.version,
-                             updated_by = EXCLUDED.updated_by, updated_at = now()",
-                    )
-                    .bind(a.layer.as_str())
-                    .bind(&a.target)
-                    .bind(&a.service)
-                    .bind(&a.key)
-                    .bind(plain)
-                    .bind(sealed)
-                    .bind(reference)
-                    .bind(id)
-                    .bind(&change.actor)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-            }
-            let new_value = match &w.value {
-                Some(SettingValue::Value(v)) if !secret => Some(v.clone()),
-                _ => None,
-            };
-            sqlx::query(
-                "INSERT INTO settings_history (change_id, layer, target, service, key, secret,
-                                               old_set, new_set, old_value, new_value,
-                                               reverts, actor, request_id)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
-            )
-            .bind(id)
-            .bind(a.layer.as_str())
-            .bind(&a.target)
-            .bind(&a.service)
-            .bind(&a.key)
-            .bind(secret)
-            .bind(old_set)
-            .bind(w.value.is_some())
-            .bind(if secret { None } else { old_value })
-            .bind(new_value)
-            .bind(change.reverts)
-            .bind(&change.actor)
-            .bind(&change.request_id)
-            .execute(&mut *tx)
-            .await?;
-        }
+        let id = write_change(&mut tx, change, sealed).await?;
         tx.commit().await?;
         self.get_settings_change(id)
             .await?
@@ -277,4 +297,172 @@ impl SettingsStore for PostgresStorage {
             .map(|r| Ok((r.try_get("id")?, r.try_get("kind")?)))
             .collect()
     }
+
+    async fn save_settings_import(
+        &self,
+        import: &NewSettingsImport,
+    ) -> anyhow::Result<Option<SettingsImportRecord>> {
+        let sealed = match &import.change {
+            Some(c) if !c.writes.is_empty() => Some(self.seal_change(c)?),
+            _ => None,
+        };
+        let mut tx = self.writes().begin().await?;
+        // The import's row first: a second import under the same `once`
+        // name stops here, saving nothing.
+        let import_id: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO settings_imports (source, kind, node, once, actor, report)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (once) DO NOTHING
+             RETURNING id",
+        )
+        .bind(&import.source)
+        .bind(&import.kind)
+        .bind(&import.node)
+        .bind(&import.once)
+        .bind(&import.actor)
+        .bind(&import.report)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(import_id) = import_id else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+        let change_id = match (&import.change, sealed) {
+            (Some(change), Some(sealed)) => {
+                let id = write_change(&mut tx, change, sealed).await?;
+                sqlx::query("UPDATE settings_imports SET change_id = $1 WHERE id = $2")
+                    .bind(id)
+                    .bind(import_id)
+                    .execute(&mut *tx)
+                    .await?;
+                Some(id)
+            }
+            _ => None,
+        };
+        let mut conflicts = Vec::with_capacity(import.conflicts.len());
+        for c in &import.conflicts {
+            let a = &c.address;
+            let mut seen = c.seen.clone();
+            if c.secret {
+                seen.value = None;
+            }
+            let seen = serde_json::to_value(vec![seen])?;
+            // Added to the key's open conflict when there is one, unless
+            // it already saw that value from that source.
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO settings_conflicts (layer, target, service, key, secret, kept,
+                                                 seen, import_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (layer, target, service, key) WHERE status = 'open'
+                 DO UPDATE SET
+                     secret = settings_conflicts.secret OR EXCLUDED.secret,
+                     kept = CASE WHEN settings_conflicts.secret OR EXCLUDED.secret
+                                 THEN NULL ELSE settings_conflicts.kept END,
+                     seen = CASE WHEN settings_conflicts.seen @> EXCLUDED.seen
+                                 THEN settings_conflicts.seen
+                                 ELSE settings_conflicts.seen || EXCLUDED.seen END
+                 RETURNING id",
+            )
+            .bind(a.layer.as_str())
+            .bind(&a.target)
+            .bind(&a.service)
+            .bind(&a.key)
+            .bind(c.secret)
+            .bind(if c.secret { None } else { c.kept.clone() })
+            .bind(seen)
+            .bind(import_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            conflicts.push(id);
+        }
+        tx.commit().await?;
+        let change = match change_id {
+            Some(id) => self.get_settings_change(id).await?,
+            None => None,
+        };
+        Ok(Some(SettingsImportRecord {
+            id: import_id,
+            change,
+            conflicts,
+        }))
+    }
+
+    async fn settings_import_done(&self, once: &str) -> anyhow::Result<bool> {
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings_imports WHERE once = $1")
+            .bind(once)
+            .fetch_one(self.writes())
+            .await?;
+        Ok(n > 0)
+    }
+
+    async fn list_settings_conflicts(
+        &self,
+        open_only: bool,
+    ) -> anyhow::Result<Vec<SettingsConflict>> {
+        let rows = sqlx::query(&format!(
+            "{CONFLICT_SELECT} WHERE (NOT $1 OR status = 'open') ORDER BY id DESC"
+        ))
+        .bind(open_only)
+        .fetch_all(self.writes())
+        .await?;
+        rows.iter().map(conflict).collect()
+    }
+
+    async fn get_settings_conflict(&self, id: i64) -> anyhow::Result<Option<SettingsConflict>> {
+        let row = sqlx::query(&format!("{CONFLICT_SELECT} WHERE id = $1"))
+            .bind(id)
+            .fetch_optional(self.writes())
+            .await?;
+        row.as_ref().map(conflict).transpose()
+    }
+
+    async fn settle_settings_conflict(
+        &self,
+        id: i64,
+        actor: &str,
+        resolution: &str,
+        change_id: Option<i64>,
+    ) -> anyhow::Result<Option<SettingsConflict>> {
+        let done = sqlx::query(
+            "UPDATE settings_conflicts
+                SET status = 'settled', settled_at = now(), settled_by = $2,
+                    resolution = $3, change_id = $4
+              WHERE id = $1 AND status = 'open'",
+        )
+        .bind(id)
+        .bind(actor)
+        .bind(resolution)
+        .bind(change_id)
+        .execute(self.writes())
+        .await?;
+        if done.rows_affected() == 0 {
+            return Ok(None);
+        }
+        self.get_settings_conflict(id).await
+    }
+}
+
+const CONFLICT_SELECT: &str = "SELECT id, layer, target, service, key, secret, kept, seen,
+        status, import_id, found_at, settled_at, settled_by, resolution, change_id
+   FROM settings_conflicts";
+
+fn conflict(row: &sqlx::postgres::PgRow) -> anyhow::Result<SettingsConflict> {
+    let seen: serde_json::Value = row.try_get("seen")?;
+    let status: String = row.try_get("status")?;
+    Ok(SettingsConflict {
+        id: row.try_get("id")?,
+        address: address(row)?,
+        secret: row.try_get("secret")?,
+        kept: row.try_get("kept")?,
+        seen: serde_json::from_value::<Vec<ConflictSeen>>(seen)?,
+        open: status == "open",
+        import_id: row.try_get("import_id")?,
+        found_at: datetime_to_system_time(row.try_get::<DateTime<Utc>, _>("found_at")?),
+        settled_at: row
+            .try_get::<Option<DateTime<Utc>>, _>("settled_at")?
+            .map(datetime_to_system_time),
+        settled_by: row.try_get("settled_by")?,
+        resolution: row.try_get("resolution")?,
+        change_id: row.try_get("change_id")?,
+    })
 }

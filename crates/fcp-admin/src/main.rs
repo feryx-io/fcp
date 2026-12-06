@@ -98,6 +98,102 @@ impl fcp_api_core::TrunkNodeReports for ClusterTrunkReports {
     }
 }
 
+/// `--export-settings`, `--import-settings` and `--reset-setting`, run
+/// against the database while the admin is down
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.7, §2.8).
+async fn settings_command(cli: &Cli, config: &config::AdminConfig) -> Result<()> {
+    use fcp_api_core::v1::settings_import as settings;
+    let storage = storage::initialize_storage(&config.storage)
+        .await
+        .context("Failed to initialize storage backend")?;
+    let store = storage.postgres.as_ref();
+    let fail =
+        |e: fcp_api_core::error::ApiError| -> anyhow::Error { anyhow::anyhow!("{}", e.message()) };
+    if let Some(target) = &cli.export_settings {
+        let out = settings::export_settings(store, cli.include_secrets)
+            .await
+            .map_err(fail)?;
+        match target {
+            Some(path) => {
+                write_private(path, &out.toml)?;
+                eprintln!(
+                    "settings written to {}{}",
+                    path.display(),
+                    if out.omitted.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {} secrets left out", out.omitted.len())
+                    }
+                );
+            }
+            None => print!("{}", out.toml),
+        }
+        return Ok(());
+    }
+    if let Some(path) = &cli.import_settings {
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let outcome = settings::run_import(
+            store,
+            Some(store as &dyn fcp_core::config_store::ConfigStore),
+            settings::ImportSource::Document {
+                text: &text,
+                kind: cli.service.as_deref(),
+                node: cli.node.as_deref(),
+            },
+            &settings::ImportOptions {
+                dry_run: cli.dry_run,
+                confirm_lifelines: cli.confirm_lifelines,
+                strict: true,
+                actor: "fcp-admin --import-settings".into(),
+                request_id: None,
+            },
+        )
+        .await
+        .map_err(fail)?;
+        println!("{}", serde_json::to_string_pretty(&outcome.view)?);
+        return Ok(());
+    }
+    if let Some(key) = &cli.reset_setting {
+        let change = settings::reset_setting(
+            store,
+            key,
+            cli.service.as_deref(),
+            cli.node.as_deref(),
+            "fcp-admin --reset-setting",
+        )
+        .await
+        .map_err(fail)?;
+        println!(
+            "removed {} as change {}",
+            change
+                .entries
+                .iter()
+                .map(|e| e.address.label())
+                .collect::<Vec<_>>()
+                .join(", "),
+            change.id
+        );
+    }
+    Ok(())
+}
+
+/// A file only its owner reads: an export may hold secrets.
+fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    file.write_all(text.as_bytes())?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     // Secrets named in a secret manager, in the environment's place
     // before anything reads it (docs/KEY_MANAGEMENT.md §3.4).
@@ -144,19 +240,19 @@ async fn run() -> Result<()> {
     }
 
     // Apply CLI overrides
-    if let Some(log_level) = cli.log_level {
+    if let Some(log_level) = cli.log_level.clone() {
         config.logging.level = log_level;
     }
-    if let Some(log_format) = cli.log_format {
+    if let Some(log_format) = cli.log_format.clone() {
         config.logging.format = log_format;
     }
-    if let Some(bind_addr) = cli.bind_addr {
+    if let Some(bind_addr) = cli.bind_addr.clone() {
         config.api.bind_address = bind_addr.parse().context("Invalid bind address format")?;
     }
-    if let Some(key) = cli.session_signing_key {
+    if let Some(key) = cli.session_signing_key.clone() {
         config.api.session.signing_key = Some(key);
     }
-    if let Some(auth_token) = cli.auth_token {
+    if let Some(auth_token) = cli.auth_token.clone() {
         config.api.auth_token = Some(auth_token);
     }
     if cli.provisioning_no_https {
@@ -215,6 +311,10 @@ async fn run() -> Result<()> {
             }
         };
     }
+    if cli.export_settings.is_some() || cli.import_settings.is_some() || cli.reset_setting.is_some()
+    {
+        return settings_command(&cli, &config).await;
+    }
     init_tracing(&config).context("Failed to initialize tracing")?;
 
     info!(
@@ -233,6 +333,29 @@ async fn run() -> Result<()> {
     let postgres = storage_result.postgres;
 
     info!("Storage backend initialized successfully");
+
+    // config_settings imported into the settings store, once, after the
+    // upgrade (docs/CONFIGURATION_IN_DATABASE.md §2.7, C2b). Until the
+    // nodes read the store (C3), they keep reading config_settings.
+    match fcp_api_core::v1::settings_import::import_config_settings_once(
+        postgres.as_ref(),
+        config_store.as_ref(),
+        "fcp-admin (upgrade import)",
+    )
+    .await
+    {
+        Ok(Some(report)) => info!(
+            change = ?report.change.as_ref().map(|c| c.id),
+            written = report.writes.len(),
+            conflicts = report.conflicts.len(),
+            skipped = report.skipped.len(),
+            "config_settings imported into the settings store"
+        ),
+        Ok(None) => {}
+        Err(e) => {
+            warn!(error = %e, "config_settings could not be imported into the settings store; the next start tries again")
+        }
+    }
 
     // The record table's upkeep: the coming months' partitions and the
     // hourly usage rollups (docs/CDR_PIPELINE.md §8-9).

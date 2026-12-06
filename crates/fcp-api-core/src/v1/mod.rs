@@ -62,6 +62,7 @@ pub mod routing;
 pub mod schedules;
 pub mod self_service;
 pub mod settings;
+pub mod settings_import;
 pub mod sign_in_security;
 pub mod sign_in_sources;
 pub mod signup;
@@ -576,6 +577,17 @@ pub fn router() -> Router<ApiState> {
         .route(
             "/system/settings/history/:change/revert",
             post(settings::revert),
+        )
+        // Import, export and conflicts (C2b).
+        .route("/system/settings/export", get(settings_import::export))
+        .route("/system/settings/import", post(settings_import::import))
+        .route(
+            "/system/settings/conflicts",
+            get(settings_import::conflicts),
+        )
+        .route(
+            "/system/settings/conflicts/:id/settle",
+            post(settings_import::settle),
         )
         // docs/VOICEMAIL_PIN_AND_EMAIL.md §2.5.
         .route(

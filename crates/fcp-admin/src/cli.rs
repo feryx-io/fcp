@@ -113,6 +113,40 @@ pub struct Cli {
     /// by the database's own user; keep it on a tmpfs volume.
     #[arg(long = "secret-to-file", value_name = "NAME=PATH")]
     pub secret_to_file: Vec<String>,
+    /// Write the whole settings store as one TOML document, to the file or
+    /// to standard output, and exit (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// §2.7). Secrets kept sealed are left out unless `--include-secrets`.
+    /// Run with the admin's bootstrap configuration: its database and key
+    /// ring.
+    #[arg(long = "export-settings", value_name = "FILE", num_args = 0..=1)]
+    pub export_settings: Option<Option<PathBuf>>,
+    /// With `--export-settings`: write sealed secrets too.
+    #[arg(long = "include-secrets")]
+    pub include_secrets: bool,
+    /// Import a TOML document into the settings store through the same
+    /// checks as the API, as one change, and exit: an export, or a
+    /// service's file with `--service` (and `--node` for one node's).
+    #[arg(long = "import-settings", value_name = "FILE")]
+    pub import_settings: Option<PathBuf>,
+    /// With `--import-settings`: say what it would do, saving nothing.
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+    /// With `--import-settings`: write the admin's own listener and
+    /// access settings (§2.8) too; they are left out otherwise.
+    #[arg(long = "confirm-lifelines")]
+    pub confirm_lifelines: bool,
+    /// Remove one setting from the store, as a change, and exit: the way
+    /// back in while the admin is down (§2.8). The platform's value, or
+    /// a kind's with `--service`, or a node's with `--node`.
+    #[arg(long = "reset-setting", value_name = "KEY")]
+    pub reset_setting: Option<String>,
+    /// The service kind (`call-manager`, `sbc`, …) for
+    /// `--import-settings` and `--reset-setting`.
+    #[arg(long = "service", value_name = "KIND")]
+    pub service: Option<String>,
+    /// The node's id for `--import-settings` and `--reset-setting`.
+    #[arg(long = "node", value_name = "ID")]
+    pub node: Option<String>,
     /// `[storage] database_url` from the environment, for a secret store or a compose
     /// `.env` to inject; wins over the file (`docs/SHIP_AND_OPERATE.md`
     /// phase 2).

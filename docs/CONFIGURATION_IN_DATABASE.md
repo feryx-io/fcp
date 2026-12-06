@@ -400,6 +400,69 @@ re-read from each node's own file, not from the shared row.
 The shipped compose files and examples shrink to bootstrap. Each binary's
 `--check-config` reports bootstrap, pins and drift.
 
+**As built (C2b, migration 186).** The rules are `fcp_settings::import`,
+pure; the admin saves what they come to.
+- **What is taken.** Every key the store takes that a document sets to
+  something other than the code's default (the service's struct
+  deserialized from an empty file, else the key's schema default). A list
+  of tables is taken whole. Left out and reported, each with why:
+  bootstrap, never-read and content keys (content stays in files until
+  C9), a key the catalog lacks, and a value naming `${NAME}`: the node
+  resolves that, so it stays the node's own (a pin, C3). A secret is
+  sealed, or kept as a reference when it is a `gcp-sm://` or `aws-sm://`
+  one. A value its schema refuses is invalid.
+- **Where it goes.** A platform key to the platform layer, a service key
+  to its kind's, either only when nothing is there: a different value
+  there stands and the disagreement is a conflict. A node key goes to the
+  node's own layer when the file is a named node's, written over what the
+  node had (it is that node's file); for a kind's file with no node it is
+  the kind's default, by the service rule. A secret's conflict holds no
+  values, only that they differ.
+- **`config_settings`.** Each `_system` row is its section of its kind's
+  file by the sections the binaries load (`CONFIG_SECTIONS`: the SBC's
+  are under `core.`, the presence server's `webhook` is `webhooks`, the
+  events server's service is `events-server`). Its node keys, by the
+  catalog's scope, are never taken: C0 kept each node's own out of the
+  shared row, and they come from each node's file. Rows are read by
+  service and section, so where two disagree on a platform key
+  (`events.server_url`) the first in that order stands. A tenant's rows
+  and sections no service reads are reported and left.
+- **Conflicts** are `settings_conflicts`: the key's address, whether it is
+  a secret, the value kept, every value seen with its source and node
+  (never a secret's, a check constraint holds it), open or settled. One
+  open conflict per key: a value seen again is added to it once. Settled
+  by `keep`, or by a value saved as a change.
+- **Imports** are `settings_imports`: source, kind and node, the change,
+  the actor and a report of what was written and left out. Each import is
+  one change in `settings_history`; through the API it is audited and
+  announced as `system.settings_changed`.
+- **Who imports.** The admin imports `config_settings` itself, once: at
+  its start, the first time `_system` rows are there (recorded under the
+  `once` name `config_settings`, so a second admin or start does not;
+  until there are rows, each start looks again, since an admin may start
+  before its nodes have seeded). It is the upgrade's step, and needs no
+  one to remember a route. It is lenient: values a service would refuse
+  are left out by group (the platform's, then each kind's) and named in
+  the record. `POST /import` with `from = config_settings` reads the rows
+  again on demand, strictly. Each node's import of its own file at its
+  first start is delivery's (C3): until then nodes do not reach the
+  store, and an operator imports a node's file with `POST /import` (`kind`
+  and `node`) or `--import-settings`.
+- **An export** is one TOML document with a table per layer:
+  `[platform]`, `[service.<kind>]`, `[node.<kind>.<node>]`, each with its
+  keys nested as a file nests them, `[export] version`, and `[unset]`
+  naming keys set to none (TOML has no null). A secret given as a
+  reference is written as it; a sealed one only with `?secrets=include`
+  (or `--include-secrets`), else it is left out and named in the header.
+  Imported back (`POST /import` without a `kind`), it sets what it says,
+  layer by layer, with no first-come rule; what it leaves out is kept, so
+  an import never removes.
+- **Checks.** Through the API and the command line an import is strict:
+  an invalid value or a refusal by a service's own checks refuses it all.
+  The admin's lifelines are written only when the import confirms them
+  (`confirm_lifelines`, `--confirm-lifelines`); otherwise they are left
+  out and named.
+
 ### 2.8 Safety
 
 - **Validation before saving.** The admin deserializes the resolved result
@@ -420,7 +483,12 @@ The shipped compose files and examples shrink to bootstrap. Each binary's
   comes with delivery (C3).
 - **Recovery without the page.**
   - `fcp-admin --reset-setting <key> [--node <id>]` removes a row while the
-    admin is down.
+    admin is down. As built (C2b): `--reset-setting <key>` removes the
+    platform's value, with `--service <kind>` the kind's, with `--node
+    <id>` the node's (its kind from `--service` or its rows). It is a
+    change in the history by `fcp-admin --reset-setting`, asks for no
+    confirmation and does not consult the catalog, so a key a later
+    release no longer has can still be removed.
   - `FCP_SETTINGS=bootstrap-only` starts a node on its file and defaults
     alone, ignoring the database. Then fix it from the page.
 - **History and revert,** by key or by change (§2.4).
@@ -514,6 +582,47 @@ and publishes `system.settings_changed`.
   Any lifelines it touches are named in `confirm`.
 - `GET /export`, `POST /import` and `GET /conflicts` are C2b's.
   `POST /nodes/{id}/restart` is C3's.
+
+**As built (C2b).**
+- `GET /export` answers `application/toml` (§2.7's layered document);
+  `?secrets=include` writes sealed secrets. It is audited as every export
+  is, with whether secrets were included, never a value.
+- `POST /import` takes `{toml, kind?, node?, dry_run?, confirm_lifelines?}`
+  (a service's file with `kind`, an export without), or `{from:
+  "config_settings"}`. It answers what was written (secrets as sealed),
+  unchanged, left out with why, the conflicts, the known nodes a
+  restart-only key concerns, and the change. A dry run saves nothing.
+- `GET /conflicts?status=open|settled|all` (open by default), paged;
+  `POST /conflicts/{id}/settle` with `{keep: true}`, or `{value}` /
+  `{reference}` (and `confirm` for a lifeline) saved as a change checked
+  as any is; a settled conflict is 409.
+- **`/api/v1/config` through the settings**, for one release. A `_system`
+  section a service reads (`CONFIG_SECTIONS`) is its key in the kind's
+  file:
+  - **read**: the row, with what the settings resolve to for the kind laid
+    over it, secrets never; a section the settings hold and no row is
+    made from them;
+  - **written**: each key of the section that differs from the value in
+    force is saved as one settings change at its scope's layer (a platform
+    key at the platform's, any other at the kind's), checked as any change
+    is, so a value a service refuses is refused (400). A key the section
+    leaves out that the kind's layer holds is removed (a secret never).
+    Then the row is written as before, because the nodes read
+    `config_settings` until they move to the store: writing only the new
+    tables would have stopped an edit reaching any node;
+  - **deleted**: the kind's values under the section removed as a change,
+    and the row;
+  - **validated**: the settings' checks added to the old ones.
+
+  What does not map, and stays on `config_settings` alone: a tenant's rows
+  (settings have no tenant layer, and no service reads them), sections no
+  service reads, and keys in a section that are not settings (content,
+  never read). `/config/audit` stays `config_audit_log`: the settings'
+  history is by key and change, and the routes still write the old log.
+  A section edit can set a platform value, which then applies to every
+  service that has the key (`events.server_url`); it is only written when
+  it differs from the value in force, so a section read and written back
+  changes nothing.
 
 ## 4. The page
 
@@ -667,10 +776,14 @@ it will do once it has moved, and `docs/SETTINGS.md` says so per service.
   §3's routes but import, export, restart and conflicts, history and revert,
   the admin's lifelines typed back, `system.settings_changed`. No binary
   reads the tables yet.
-- **C2b**: the import from `config_settings` and from files, with
-  conflicts (`GET /conflicts`); `GET /export`, `POST /import`;
-  `fcp-admin --export-settings`, `--import-settings`, `--reset-setting`;
-  `/api/v1/config` reading and writing through the new tables.
+- **C2b** (v0.25.752): `fcp_settings::import` (a service's file and
+  `config_settings` by §2.7's rule, conflicts, an export as one layered
+  TOML document taken back as it was), migration 186 (`settings_imports`,
+  `settings_conflicts`), `GET /export`, `POST /import`, `GET /conflicts`
+  and settling one, `config_settings` imported once at the admin's start,
+  `fcp-admin --export-settings`, `--import-settings`, `--reset-setting`,
+  and `/api/v1/config` reading the settings over its rows and writing
+  both stores. Still nothing a node runs with changes.
 
 **C3 — Delivery.**
 - The version on Redis and the beacon tick; the admin's internal fetch.

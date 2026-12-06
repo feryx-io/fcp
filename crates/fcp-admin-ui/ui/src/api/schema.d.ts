@@ -6093,6 +6093,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/settings/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/settings/export — the whole configuration as one TOML
+         *     document, a table per layer, that `POST /import` takes back.
+         */
+        get: operations["settings_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/settings/import — a service's file, an export, or
+         *     `config_settings` read again: what differs from the defaults set by
+         *     §2.7's rules, conflicts recorded, all saved as one change.
+         */
+        post: operations["settings_import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/settings/conflicts — what imports found that disagrees
+         *     with the value in force, newest first.
+         */
+        get: operations["settings_conflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/conflicts/{id}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/settings/conflicts/{id}/settle — keep the value in force,
+         *     or set another as a change (checked as any change is).
+         */
+        post: operations["settings_settle_conflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/email/relay": {
         parameters: {
             query?: never;
@@ -10270,6 +10351,13 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @description A value seen by an import that disagrees with the one in force. */
+        ConflictSeenView: {
+            source: string;
+            node?: string | null;
+            /** @description The value; never a secret's. */
+            value?: unknown;
+        };
         /** @description What an import did. */
         ContactImportResponse: {
             /** @description Contacts made. */
@@ -12041,6 +12129,21 @@ export interface components {
              *     stop ringing there.
              */
             confirm_moves?: boolean;
+        };
+        /** @description A value an import writes (or, dry, would write). */
+        ImportWriteView: {
+            layer: components["schemas"]["Layer"];
+            target: string;
+            service: string;
+            key: string;
+            /** @description Sealed: its value is never shown. */
+            secret: boolean;
+            /** @description The value; none for a secret. */
+            value?: unknown;
+            /** @description A secret given as a secret-manager reference. */
+            reference?: string | null;
+            /** @description Where it was read. */
+            source: string;
         };
         /**
          * @description The role a token admits its holder in.
@@ -15601,6 +15704,46 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SettingsConflictView: {
+            data: {
+                /**
+                 * Format: int64
+                 * @description Its number; none in a dry run's answer.
+                 */
+                id?: number | null;
+                layer: components["schemas"]["Layer"];
+                target: string;
+                service: string;
+                key: string;
+                /** @description A secret's values are never shown, only that they differ. */
+                secret: boolean;
+                /** @description The value in force when it was found, which stands until settled. */
+                kept?: unknown;
+                seen: components["schemas"]["ConflictSeenView"][];
+                /** @description `open` or `settled`. */
+                status: string;
+                /** Format: int64 */
+                import_id?: number | null;
+                found_at?: string | null;
+                settled_at?: string | null;
+                settled_by?: string | null;
+                /** @description `keep` or `value`. */
+                resolution?: string | null;
+                /**
+                 * Format: int64
+                 * @description The change that set the value it was settled with.
+                 */
+                change_id?: number | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SiteDatabaseView: {
             data: {
                 site_id: string;
@@ -18220,6 +18363,37 @@ export interface components {
             at: string;
             entries: components["schemas"]["SettingsEntryView"][];
         };
+        /** @description A disagreement to settle (§2.7). */
+        SettingsConflictView: {
+            /**
+             * Format: int64
+             * @description Its number; none in a dry run's answer.
+             */
+            id?: number | null;
+            layer: components["schemas"]["Layer"];
+            target: string;
+            service: string;
+            key: string;
+            /** @description A secret's values are never shown, only that they differ. */
+            secret: boolean;
+            /** @description The value in force when it was found, which stands until settled. */
+            kept?: unknown;
+            seen: components["schemas"]["ConflictSeenView"][];
+            /** @description `open` or `settled`. */
+            status: string;
+            /** Format: int64 */
+            import_id?: number | null;
+            found_at?: string | null;
+            settled_at?: string | null;
+            settled_by?: string | null;
+            /** @description `keep` or `value`. */
+            resolution?: string | null;
+            /**
+             * Format: int64
+             * @description The change that set the value it was settled with.
+             */
+            change_id?: number | null;
+        };
         /** @description One key of a change, as kept. */
         SettingsEntryView: {
             layer: components["schemas"]["Layer"];
@@ -18232,6 +18406,53 @@ export interface components {
             new_set: boolean;
             old_value?: unknown;
             new_value?: unknown;
+        };
+        /** @description An import. */
+        SettingsImportInput: {
+            /**
+             * @description `document` (the default) or `config_settings`, the store before
+             *     this one, read again by §2.7's rules.
+             */
+            from?: string | null;
+            /**
+             * @description The TOML: a service's file (with `kind`, and its `node` when it is
+             *     one node's), or an export.
+             */
+            toml?: string | null;
+            kind?: string | null;
+            node?: string | null;
+            /** @description Say what it would do, saving nothing. */
+            dry_run?: boolean;
+            /** @description Write the admin's own listener and access (§2.8) too. */
+            confirm_lifelines?: boolean;
+        };
+        /** @description What an import did, or would do. */
+        SettingsImportView: {
+            dry_run: boolean;
+            /** @description `file`, `export` or `config_settings`. */
+            source: string;
+            /**
+             * Format: int64
+             * @description The import's number; none for a dry run, or one made before.
+             */
+            import_id?: number | null;
+            change?: components["schemas"]["SettingsChangeView"] | null;
+            writes: components["schemas"]["ImportWriteView"][];
+            /** @description Keys already set to the value found. */
+            unchanged: string[];
+            /** @description Disagreements left for an administrator to settle. */
+            conflicts: components["schemas"]["SettingsConflictView"][];
+            /**
+             * @description Keys left out, and why: bootstrap, never read, content, a node's
+             *     own setting in a shared row, an environment variable, a lifeline
+             *     not confirmed, or (from `config_settings`) a value its service
+             *     would refuse.
+             */
+            skipped: components["schemas"]["SkippedView"][];
+            /** @description The known nodes a restart-only key it writes concerns. */
+            restart: components["schemas"]["RestartNoticeView"][];
+            /** @description The import was made once before and was not made again. */
+            already_imported: boolean;
         };
         /** @description A saved change, and the known nodes that need a restart to take it. */
         SettingsSavedView: {
@@ -18250,6 +18471,25 @@ export interface components {
             /** @description The admin's own lifelines it touches (§2.8): each needs `confirm`. */
             confirm_required: string[];
             restart: components["schemas"]["RestartNoticeView"][];
+        };
+        /**
+         * @description How to settle a conflict: keep the value in force, or set one (one of
+         *     the values seen, or any other), checked as any change is.
+         */
+        SettleInput: {
+            /** @description The value in force stands. */
+            keep?: boolean;
+            /** @description The value to set (`null` is a value). */
+            value?: unknown;
+            /** @description A secret given as a secret-manager reference. */
+            reference?: string | null;
+            /** @description The value typed back, for the admin's own lifelines. */
+            confirm?: unknown;
+        };
+        /** @description A settled conflict, and the change that set its value. */
+        SettledView: {
+            conflict: components["schemas"]["SettingsConflictView"];
+            change?: components["schemas"]["SettingsChangeView"] | null;
         };
         /**
          * @description What others see of a person.
@@ -18474,6 +18714,11 @@ export interface components {
              *     `stage_left`; none when its last caller left.
              */
             ended_by?: string | null;
+        };
+        /** @description A key left out of an import, and why. */
+        SkippedView: {
+            key: string;
+            why: string;
         };
         /** @description A run's snapshots, as one point a restore or a download takes. */
         SnapshotPoint: {
@@ -35049,6 +35294,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SettingsSavedView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_export: {
+        parameters: {
+            query?: {
+                /**
+                 * @description `include` to write sealed secrets; left out (and named in the
+                 *     header) otherwise. A secret given as a reference is always
+                 *     written as its reference.
+                 */
+                secrets?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings as TOML */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/toml": string;
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_import: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsImportInput"];
+            };
+        };
+        responses: {
+            /** @description Imported, or what would be */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsImportView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_conflicts: {
+        parameters: {
+            query?: {
+                status?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SettingsConflictView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_settle_conflict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conflict's number */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleInput"];
+            };
+        };
+        responses: {
+            /** @description Settled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettledView"];
                 };
             };
             /** @description An error */

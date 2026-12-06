@@ -19552,6 +19552,200 @@
         }
       }
     },
+    "/api/v1/system/settings/export": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/export — the whole configuration as one TOML\ndocument, a table per layer, that `POST /import` takes back.",
+        "operationId": "settings_export",
+        "parameters": [
+          {
+            "name": "secrets",
+            "in": "query",
+            "description": "`include` to write sealed secrets; left out (and named in the\nheader) otherwise. A secret given as a reference is always\nwritten as its reference.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The settings as TOML",
+            "content": {
+              "application/toml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/import": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "POST /system/settings/import — a service's file, an export, or\n`config_settings` read again: what differs from the defaults set by\n§2.7's rules, conflicts recorded, all saved as one change.",
+        "operationId": "settings_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsImportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Imported, or what would be",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsImportView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/conflicts": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "GET /system/settings/conflicts — what imports found that disagrees\nwith the value in force, newest first.",
+        "operationId": "settings_conflicts",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SettingsConflictView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/settings/conflicts/{id}/settle": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "POST /system/settings/conflicts/{id}/settle — keep the value in force,\nor set another as a change (checked as any change is).",
+        "operationId": "settings_settle_conflict",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conflict's number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Settled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettledView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/email/relay": {
       "get": {
         "tags": [
@@ -32742,6 +32936,27 @@
           }
         }
       },
+      "ConflictSeenView": {
+        "type": "object",
+        "description": "A value seen by an import that disagrees with the one in force.",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "The value; never a secret's."
+          }
+        }
+      },
       "ContactImportResponse": {
         "type": "object",
         "description": "What an import did.",
@@ -38256,6 +38471,50 @@
           "confirm_moves": {
             "type": "boolean",
             "description": "Take numbers that ring somewhere else now onto the connection; they\nstop ringing there."
+          }
+        }
+      },
+      "ImportWriteView": {
+        "type": "object",
+        "description": "A value an import writes (or, dry, would write).",
+        "required": [
+          "layer",
+          "target",
+          "service",
+          "key",
+          "secret",
+          "source"
+        ],
+        "properties": {
+          "layer": {
+            "$ref": "#/components/schemas/Layer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "Sealed: its value is never shown."
+          },
+          "value": {
+            "description": "The value; none for a secret."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret given as a secret-manager reference."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where it was read."
           }
         }
       },
@@ -49048,6 +49307,126 @@
           }
         }
       },
+      "Page_SettingsConflictView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A disagreement to settle (§2.7).",
+              "required": [
+                "layer",
+                "target",
+                "service",
+                "key",
+                "secret",
+                "seen",
+                "status"
+              ],
+              "properties": {
+                "id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "Its number; none in a dry run's answer."
+                },
+                "layer": {
+                  "$ref": "#/components/schemas/Layer"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean",
+                  "description": "A secret's values are never shown, only that they differ."
+                },
+                "kept": {
+                  "description": "The value in force when it was found, which stands until settled."
+                },
+                "seen": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConflictSeenView"
+                  }
+                },
+                "status": {
+                  "type": "string",
+                  "description": "`open` or `settled`."
+                },
+                "import_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "found_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "settled_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "settled_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resolution": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`keep` or `value`."
+                },
+                "change_id": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64",
+                  "description": "The change that set the value it was settled with."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SiteDatabaseView": {
         "type": "object",
         "description": "A page of a list.",
@@ -56445,6 +56824,98 @@
           }
         }
       },
+      "SettingsConflictView": {
+        "type": "object",
+        "description": "A disagreement to settle (§2.7).",
+        "required": [
+          "layer",
+          "target",
+          "service",
+          "key",
+          "secret",
+          "seen",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Its number; none in a dry run's answer."
+          },
+          "layer": {
+            "$ref": "#/components/schemas/Layer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean",
+            "description": "A secret's values are never shown, only that they differ."
+          },
+          "kept": {
+            "description": "The value in force when it was found, which stands until settled."
+          },
+          "seen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConflictSeenView"
+            }
+          },
+          "status": {
+            "type": "string",
+            "description": "`open` or `settled`."
+          },
+          "import_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "found_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolution": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`keep` or `value`."
+          },
+          "change_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The change that set the value it was settled with."
+          }
+        }
+      },
       "SettingsEntryView": {
         "type": "object",
         "description": "One key of a change, as kept.",
@@ -56482,6 +56953,126 @@
           },
           "old_value": {},
           "new_value": {}
+        }
+      },
+      "SettingsImportInput": {
+        "type": "object",
+        "description": "An import.",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`document` (the default) or `config_settings`, the store before\nthis one, read again by §2.7's rules."
+          },
+          "toml": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The TOML: a service's file (with `kind`, and its `node` when it is\none node's), or an export."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Say what it would do, saving nothing."
+          },
+          "confirm_lifelines": {
+            "type": "boolean",
+            "description": "Write the admin's own listener and access (§2.8) too."
+          }
+        }
+      },
+      "SettingsImportView": {
+        "type": "object",
+        "description": "What an import did, or would do.",
+        "required": [
+          "dry_run",
+          "source",
+          "writes",
+          "unchanged",
+          "conflicts",
+          "skipped",
+          "restart",
+          "already_imported"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "description": "`file`, `export` or `config_settings`."
+          },
+          "import_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The import's number; none for a dry run, or one made before."
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettingsChangeView",
+                "description": "The change it saved; none when it wrote nothing, or ran dry."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportWriteView"
+            }
+          },
+          "unchanged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys already set to the value found."
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingsConflictView"
+            },
+            "description": "Disagreements left for an administrator to settle."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedView"
+            },
+            "description": "Keys left out, and why: bootstrap, never read, content, a node's\nown setting in a shared row, an environment variable, a lifeline\nnot confirmed, or (from `config_settings`) a value its service\nwould refuse."
+          },
+          "restart": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RestartNoticeView"
+            },
+            "description": "The known nodes a restart-only key it writes concerns."
+          },
+          "already_imported": {
+            "type": "boolean",
+            "description": "The import was made once before and was not made again."
+          }
         }
       },
       "SettingsSavedView": {
@@ -56550,6 +57141,51 @@
             "items": {
               "$ref": "#/components/schemas/RestartNoticeView"
             }
+          }
+        }
+      },
+      "SettleInput": {
+        "type": "object",
+        "description": "How to settle a conflict: keep the value in force, or set one (one of\nthe values seen, or any other), checked as any change is.",
+        "properties": {
+          "keep": {
+            "type": "boolean",
+            "description": "The value in force stands."
+          },
+          "value": {
+            "description": "The value to set (`null` is a value)."
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A secret given as a secret-manager reference."
+          },
+          "confirm": {
+            "description": "The value typed back, for the admin's own lifelines."
+          }
+        }
+      },
+      "SettledView": {
+        "type": "object",
+        "description": "A settled conflict, and the change that set its value.",
+        "required": [
+          "conflict"
+        ],
+        "properties": {
+          "conflict": {
+            "$ref": "#/components/schemas/SettingsConflictView"
+          },
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettingsChangeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -57116,6 +57752,22 @@
               "null"
             ],
             "description": "Who ended a webinar: a host's participant id, `host`, `api` or\n`stage_left`; none when its last caller left."
+          }
+        }
+      },
+      "SkippedView": {
+        "type": "object",
+        "description": "A key left out of an import, and why.",
+        "required": [
+          "key",
+          "why"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
           }
         }
       },

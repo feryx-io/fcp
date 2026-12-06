@@ -166,7 +166,7 @@ pub fn store_keys(service: &Service) -> Result<Vec<StoreKey>, String> {
 
 /// Why the store refuses a key of `service` that is not one of its
 /// [`store_keys`].
-fn refused(service: &Service, key: &str) -> String {
+pub fn refused(service: &Service, key: &str) -> String {
     let kind = service.kind;
     let found = service
         .settings()

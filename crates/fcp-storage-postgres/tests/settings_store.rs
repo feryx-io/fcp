@@ -5,7 +5,8 @@
 //! notice when unset.
 
 use fcp_core::settings::{
-    NewSettingsChange, SettingAddress, SettingValue, SettingWrite, SettingsStore,
+    ConflictSeen, NewSettingsChange, NewSettingsConflict, NewSettingsImport, SettingAddress,
+    SettingValue, SettingWrite, SettingsStore,
 };
 use fcp_core::EncryptionStore;
 use fcp_crypto::EncryptionSettings;
@@ -232,4 +233,137 @@ async fn known_nodes_are_the_platforms_own() {
         ]
     );
     db.drop_db().await;
+}
+
+/// An import (C2b): its change, its record, and its conflicts in one
+/// transaction; an import made once is not made twice; a value seen
+/// again is added to the key's open conflict; a secret's never kept;
+/// settling closes it.
+#[tokio::test]
+async fn an_import_is_kept_with_its_conflicts_and_made_once() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping the settings import test");
+        return;
+    };
+    let store = storage(&db).await;
+    let url = SettingAddress::platform("events.server_url");
+    let token = SettingAddress::platform("events.auth_token");
+    let seen = |source: &str, value: Option<serde_json::Value>| ConflictSeen {
+        source: source.into(),
+        node: Some("cm-2".into()),
+        value,
+    };
+    let import = |once: Option<&str>, value: &str| NewSettingsImport {
+        source: "config_settings".into(),
+        kind: None,
+        node: None,
+        once: once.map(str::to_string),
+        change: Some(change(
+            vec![(url.clone(), Some(SettingValue::Value(json!("http://a"))))],
+            "upgrade",
+        )),
+        conflicts: vec![
+            NewSettingsConflict {
+                address: url.clone(),
+                secret: false,
+                kept: Some(json!("http://a")),
+                seen: seen("cm-2's file", Some(json!(value))),
+            },
+            NewSettingsConflict {
+                address: token.clone(),
+                secret: true,
+                kept: Some(json!("never kept")),
+                seen: seen("cm-2's file", Some(json!("never kept either"))),
+            },
+        ],
+        report: json!({"skipped": []}),
+        actor: "upgrade".into(),
+    };
+    let first = store
+        .save_settings_import(&import(Some("config_settings"), "http://b"))
+        .await
+        .unwrap()
+        .expect("saved");
+    let change = first.change.expect("a change");
+    assert_eq!(change.actor, "upgrade");
+    assert_eq!(store.settings_version().await.unwrap(), change.id);
+    assert_eq!(first.conflicts.len(), 2);
+    assert!(store.settings_import_done("config_settings").await.unwrap());
+    // Once is once: nothing saved, nothing written.
+    assert!(store
+        .save_settings_import(&import(Some("config_settings"), "http://c"))
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.settings_version().await.unwrap(), change.id);
+    // Another import adds what it saw to the open conflicts, once each.
+    let second = store
+        .save_settings_import(&import(None, "http://c"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.conflicts, first.conflicts);
+    store
+        .save_settings_import(&import(None, "http://c"))
+        .await
+        .unwrap()
+        .unwrap();
+    let open = store.list_settings_conflicts(true).await.unwrap();
+    assert_eq!(open.len(), 2);
+    let on_url = open.iter().find(|c| c.address == url).unwrap();
+    assert_eq!(on_url.kept, Some(json!("http://a")));
+    let values: Vec<_> = on_url.seen.iter().map(|s| s.value.clone()).collect();
+    assert_eq!(
+        values,
+        vec![Some(json!("http://b")), Some(json!("http://c"))]
+    );
+    let on_token = open.iter().find(|c| c.address == token).unwrap();
+    assert!(on_token.secret);
+    assert_eq!(on_token.kept, None);
+    assert!(on_token.seen.iter().all(|s| s.value.is_none()));
+    let raw: String = sqlx::query_scalar("SELECT seen::text FROM settings_conflicts WHERE secret")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert!(!raw.contains("never kept"), "{raw}");
+
+    // Settled: closed, by whom and how; a second settle finds nothing.
+    let settled = store
+        .settle_settings_conflict(on_url.id, "ops", "keep", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!settled.open);
+    assert_eq!(settled.settled_by.as_deref(), Some("ops"));
+    assert_eq!(settled.resolution.as_deref(), Some("keep"));
+    assert!(store
+        .settle_settings_conflict(on_url.id, "ops", "keep", None)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.list_settings_conflicts(true).await.unwrap().len(), 1);
+    assert_eq!(store.list_settings_conflicts(false).await.unwrap().len(), 2);
+    // A new disagreement on a settled key opens a new conflict.
+    let third = store
+        .save_settings_import(&import(None, "http://d"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(third.conflicts[0], on_url.id);
+    // An import that writes nothing keeps its record and no change.
+    let quiet = store
+        .save_settings_import(&NewSettingsImport {
+            change: None,
+            conflicts: Vec::new(),
+            ..import(None, "x")
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(quiet.change.is_none());
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM settings_imports")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 5);
 }
