@@ -3,10 +3,10 @@
 //! validated as a whole and saved as one, history and revert. Platform
 //! administrators only.
 //!
-//! Nothing here reaches a node: no binary reads these settings yet (C3
-//! delivers them, C5–C8 move each binary onto them), so a node's pending
-//! restarts and drift are not reported, and a "restart" in an answer says
-//! which known nodes a restart-only key concerns.
+//! A saved change reaches the nodes that read the store (C3a: the
+//! registrar; C5–C8 move the rest) through `settings_delivery`. A node's
+//! pending restarts and drift are on its beacon; a "restart" in an answer
+//! says which known nodes a restart-only key concerns.
 
 use crate::auth::AuthIdentity;
 use crate::error::ApiError;
@@ -741,6 +741,8 @@ pub(crate) async fn announce(
             },
         ))
         .await;
+    // Every node's beacon reads the version and fetches (C3a).
+    crate::v1::settings_delivery::tell_nodes(state).await;
 }
 
 /// The effective settings of `service`, for its kind or one node.

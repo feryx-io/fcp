@@ -12,7 +12,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | service | binary | settings | read from |
 |---|---|---|---|
-| [registrar](#registrar) | `fcp-registrar` | 42 | its file, at startup |
+| [registrar](#registrar) | `fcp-registrar` | 45 | the store |
 | [api-gateway](#api-gateway) | `fcp-api-gateway` | 32 | its file, at startup |
 | [jobs](#jobs) | `fcp-jobs` | 50 | its file, at startup |
 | [backup](#backup) | `fcp-backup` | 26 | its file, at startup |
@@ -26,12 +26,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 65 | its file, at startup |
 | [tts](#tts) | `fcp-tts-server` | 22 | its file, at startup |
 | [presence](#presence) | `fcp-presence-server` | 52 | its file, at startup |
-| [admin](#admin) | `fcp-admin` | 116 | its file, at startup |
+| [admin](#admin) | `fcp-admin` | 117 | its file, at startup |
 | [events](#events) | `fcp-events-server` | 67 | its file, at startup |
 
 ## registrar
-
-`fcp-registrar` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[admission]`
@@ -90,13 +88,21 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.node_id` | string | `registrar-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `registrar` |  | never read: the binary is always a registrar | The kind of service, always `registrar`. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[sip]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `sip.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.sips_bind` | string (address) | `0.0.0.0:5061` | node | restart: the socket is bound at startup | SIP over TLS: where it listens. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The SIP listener's TLS certificate (PEM). |
@@ -112,7 +118,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis this registrar's service beacon is written to, so the admin's Services page lists it (`docs/SERVICES.md`). Unset, it is not listed. |
 
@@ -2608,6 +2614,12 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `services.forget_after_days` | integer | `7` | platform | live | Days a service may be down before its record is dropped from the Services page. Default: 7. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.node_token` | string or none | secret |  | bootstrap | The token every node's `[settings] token` must be to fetch its settings, secrets included. Unset, this admin delivers none (the internal routes answer 404). `FCP_ADMIN_SETTINGS_NODE_TOKEN` wins over the file. |
 
 ### `[sip]`
 

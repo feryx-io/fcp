@@ -175,6 +175,18 @@ pub enum ImportSource<'a> {
     },
     /// The `config_settings` rows; `once`, at most one time ever.
     ConfigSettings { once: bool },
+    /// A node's own file at its first start (C3a): a service's file, of its
+    /// kind and node, imported at most once per node.
+    NodeFile {
+        text: &'a str,
+        kind: &'a str,
+        node: &'a str,
+    },
+}
+
+/// The `once` name a node's own file is imported under.
+pub fn node_file_once(kind: &str, node: &str) -> String {
+    format!("node-file:{kind}:{node}")
 }
 
 /// How an import is made.
@@ -210,6 +222,26 @@ pub async fn run_import(
     options: &ImportOptions,
 ) -> Result<ImportOutcome, ApiError> {
     let catalog = catalog()?;
+    let (source, node_once) = match source {
+        ImportSource::NodeFile { text, kind, node } => {
+            let once = node_file_once(kind, node);
+            if store.settings_import_done(&once).await.map_err(internal)? {
+                return Ok(ImportOutcome {
+                    view: empty_view(options.dry_run, "file", true),
+                    change: None,
+                });
+            }
+            (
+                ImportSource::Document {
+                    text,
+                    kind: Some(kind),
+                    node: Some(node),
+                },
+                Some(once),
+            )
+        }
+        other => (other, None),
+    };
     let existing = store.list_settings(true).await.map_err(internal)?;
     let (plan, label, kind, node, once) = match source {
         ImportSource::Document { text, kind, node } => {
@@ -241,7 +273,7 @@ pub async fn run_import(
                         "file",
                         Some(kind.to_string()),
                         node.map(str::to_string),
-                        None,
+                        node_once.clone(),
                     )
                 }
                 None => {
@@ -263,6 +295,7 @@ pub async fn run_import(
                 }
             }
         }
+        ImportSource::NodeFile { .. } => unreachable!("made a document above"),
         ImportSource::ConfigSettings { once } => {
             let config = config.ok_or_else(|| {
                 ApiError::ServiceUnavailable("config_settings is not reachable here".into())

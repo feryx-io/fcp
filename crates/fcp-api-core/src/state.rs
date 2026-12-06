@@ -132,6 +132,12 @@ pub struct ApiState {
     pub web_lockout: Arc<std::sync::RwLock<Option<fcp_core::sign_in_security::WebLockoutSettings>>>,
     /// Where sign-in security reaches every node (the admin's Redis).
     pub sign_in_hub: Option<Arc<dyn crate::v1::sign_in_security::SignInSecurityHub>>,
+    /// `[settings] node_token`: what a node shows to fetch its settings
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5); unset, none are delivered.
+    pub settings_node_token: Option<String>,
+    /// Where the settings store's version is told to every node (the
+    /// admin's Redis).
+    pub settings_hub: Option<Arc<dyn crate::v1::settings_delivery::SettingsHub>>,
 
     /// TTS service for synthesizing prompt audio (optional)
     pub tts_service: Option<Arc<fcp_media::tts::TtsService>>,
@@ -295,6 +301,8 @@ impl ApiState {
             security_policy: SecurityPolicy::default(),
             web_lockout: Arc::new(std::sync::RwLock::new(None)),
             sign_in_hub: None,
+            settings_node_token: None,
+            settings_hub: None,
             tts_service: None,
             stt_service: None,
             encryption: None,
@@ -455,6 +463,19 @@ impl ApiState {
         hub: Arc<dyn crate::v1::sign_in_security::SignInSecurityHub>,
     ) -> Self {
         self.sign_in_hub = Some(hub);
+        self
+    }
+
+    pub fn with_settings_node_token(mut self, token: Option<String>) -> Self {
+        self.settings_node_token = token.filter(|t| !t.trim().is_empty());
+        self
+    }
+
+    pub fn with_settings_hub(
+        mut self,
+        hub: Arc<dyn crate::v1::settings_delivery::SettingsHub>,
+    ) -> Self {
+        self.settings_hub = Some(hub);
         self
     }
 

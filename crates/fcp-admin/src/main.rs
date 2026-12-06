@@ -238,6 +238,9 @@ async fn run() -> Result<()> {
     if let (Some(v), Some(tts)) = (&cli.tts_auth_token, config.tts.as_mut()) {
         tts.auth_token = Some(v.clone());
     }
+    if let Some(v) = &cli.settings_node_token {
+        config.settings.node_token = Some(v.clone());
+    }
 
     // Apply CLI overrides
     if let Some(log_level) = cli.log_level.clone() {
@@ -1169,6 +1172,19 @@ async fn run() -> Result<()> {
         ))),
         None => api_state,
     };
+    // Settings delivered to nodes (docs/CONFIGURATION_IN_DATABASE.md §2.5):
+    // the store's version told through the same Redis, at every save and
+    // every few seconds, so a change made while this admin was away, by
+    // another admin or from the command line reaches the nodes too.
+    let api_state = api_state.with_settings_node_token(config.settings.node_token.clone());
+    let api_state = match &sign_in_redis {
+        Some(redis) => {
+            let hub = std::sync::Arc::new(SettingsRedisHub(redis.clone()));
+            spawn_settings_version(api_state.clone(), redis.clone());
+            api_state.with_settings_hub(hub)
+        }
+        None => api_state,
+    };
     // The stored settings and rules to every node, and each block recorded;
     // without Redis, the stored web lockout still applies.
     match sign_in_redis {
@@ -1618,6 +1634,44 @@ fn write_secret_file(spec: &str) -> Result<()> {
     }
     println!("wrote {name} to {path}");
     Ok(())
+}
+
+/// The settings store's version, told to every node through Redis
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
+struct SettingsRedisHub(fcp_storage_redis::RedisStorage);
+
+#[async_trait::async_trait]
+impl fcp_api_core::v1::settings_delivery::SettingsHub for SettingsRedisHub {
+    async fn publish_version(&self, version: i64) -> Result<(), String> {
+        fcp_cluster::settings::write_version(&self.0, version).await
+    }
+}
+
+/// Every five seconds, the store's version to Redis when it is not what
+/// Redis says: a change saved by another admin, by `--import-settings` or
+/// `--reset-setting`, or while Redis was away.
+fn spawn_settings_version(state: fcp_api_core::ApiState, redis: fcp_storage_redis::RedisStorage) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            let Some(store) = state.storage.as_ref().and_then(|s| s.settings_store()) else {
+                return;
+            };
+            let Ok(version) = store.settings_version().await else {
+                continue;
+            };
+            let told = fcp_cluster::settings::read_version(&redis)
+                .await
+                .ok()
+                .flatten();
+            if told != Some(version) {
+                if let Err(e) = fcp_cluster::settings::write_version(&redis, version).await {
+                    tracing::debug!(error = %e, "Settings: the version could not be told");
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]

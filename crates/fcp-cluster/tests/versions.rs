@@ -92,8 +92,10 @@ async fn a_node_on_another_release_is_flagged_until_it_goes() {
     let second = node(storage(&url, &prefix).await, "cm-2", "1.0.0");
     let _h1 = first.start();
     let _h2 = second.start();
+    // The members and the versions are read apart: wait on what is
+    // asserted, not only on the members (a CI run read "no nodes").
     until("the nodes see each other", Duration::from_secs(10), || {
-        first.members().len() == 1
+        first.members().len() == 1 && first.versions().summary == "every node on 1.0.0 (2 nodes)"
     })
     .await;
     let versions = first.versions();

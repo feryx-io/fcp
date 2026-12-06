@@ -173,6 +173,27 @@ pub struct AdminConfig {
     #[setting(section)]
     #[serde(default)]
     pub pstn: fcp_core::PstnConfig,
+
+    /// How nodes fetch their settings from this admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5): bootstrap.
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: AdminSettingsSection,
+}
+
+/// `[settings]`: what a node shows to fetch its settings and import its
+/// file (`GET /internal/v1/settings`, `POST /internal/v1/settings/import`).
+#[crate::section]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AdminSettingsSection {
+    /// The token every node's `[settings] token` must be to fetch its
+    /// settings, secrets included. Unset, this admin delivers none (the
+    /// internal routes answer 404). `FCP_ADMIN_SETTINGS_NODE_TOKEN` wins
+    /// over the file.
+    #[setting(bootstrap, secret)]
+    #[serde(default)]
+    pub node_token: Option<String>,
 }
 
 /// `[webhooks]`: how the admin sends a tenant's test deliveries and

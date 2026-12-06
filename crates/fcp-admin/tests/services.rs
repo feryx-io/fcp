@@ -41,6 +41,7 @@ fn record(id: &str, state: ServiceState) -> ServiceRecord {
         load: BTreeMap::from([("calls".to_string(), 2)]),
         disks: Vec::new(),
         beat_at: 1_700_000_200,
+        settings: None,
     }
 }
 
