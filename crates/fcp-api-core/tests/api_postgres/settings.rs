@@ -72,10 +72,39 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
         keys.iter().all(|k| k["key"] != "events.webhooks"),
         "content"
     );
+    assert_eq!(bind["lifeline"], false);
+    // What the store does not take is listed beside it, with why (C4).
+    let not_stored = services[0]["not_stored"].as_array().unwrap();
+    let webhooks = not_stored
+        .iter()
+        .find(|k| k["key"] == "events.webhooks")
+        .expect("content listed");
+    assert_eq!(webhooks["mode"], "content");
+    assert!(webhooks["why"].as_str().unwrap().starts_with("Records"));
+    assert!(not_stored.iter().any(|k| k["mode"] == "bootstrap"));
+    assert!(not_stored
+        .iter()
+        .all(|n| keys.iter().all(|k| k["key"] != n["key"])));
     let all = app
         .admin(Method::GET, "/api/v1/system/settings/schema", None)
         .await;
     assert!(all.json["services"].as_array().unwrap().len() >= 16);
+    // The admin's own lifelines are marked.
+    let admin = all.json["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "admin")
+        .unwrap();
+    let lifelines: Vec<&str> = admin["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| k["lifeline"] == true)
+        .map(|k| k["key"].as_str().unwrap())
+        .collect();
+    assert!(lifelines.contains(&"api.auth_token"), "{lifelines:?}");
+    assert!(lifelines.contains(&"api.bind_address"), "{lifelines:?}");
 
     // Refused, each with why: bootstrap, never read, content, an unknown
     // key, a platform key per kind, a value of the wrong type.

@@ -118,6 +118,9 @@ A **System** section in the sidebar, after Advanced:
 | **Sites** | as today, with each site's services linking to Services filtered by that site |
 | **System Settings**, **Audit Log**, **Compliance** | moved from Advanced |
 
+System Settings, the JSON editor over `config_settings`, was replaced by
+**Configuration** in v0.25.755 (`docs/CONFIGURATION_IN_DATABASE.md` §4).
+
 Advanced keeps what shapes calls: trunks, routing, schedules, classes of service,
 LCR, flows and traces, tokens, webhooks, SSO. The dashboard gets one tile: services up
 of services known, linking to Services filtered to what is not serving.

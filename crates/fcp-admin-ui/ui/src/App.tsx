@@ -60,7 +60,7 @@ const WebhooksPage = lazy(() => import('@/pages/WebhooksPage').then((m) => ({ de
 const IdentityProvidersPage = lazy(() => import('@/pages/IdentityProvidersPage').then((m) => ({ default: m.IdentityProvidersPage })))
 const ApiTokensPage = lazy(() => import('@/pages/ApiTokensPage').then((m) => ({ default: m.ApiTokensPage })))
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })))
-const SystemSettingsPage = lazy(() => import('@/pages/SystemSettingsPage').then((m) => ({ default: m.SystemSettingsPage })))
+const ConfigurationPage = lazy(() => import('@/pages/ConfigurationPage').then((m) => ({ default: m.ConfigurationPage })))
 const PromptsPage = lazy(() => import('@/pages/PromptsPage').then((m) => ({ default: m.PromptsPage })))
 const SipLadderPage = lazy(() => import('@/pages/SipLadderPage').then((m) => ({ default: m.SipLadderPage })))
 
@@ -193,7 +193,8 @@ export function App() {
               <Route path="webhooks" element={<Suspense fallback={<PageLoader />}><WebhooksPage /></Suspense>} />
               <Route path="sso" element={<Suspense fallback={<PageLoader />}><IdentityProvidersPage /></Suspense>} />
               <Route path="settings" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
-              <Route path="system-settings" element={<Suspense fallback={<PageLoader />}><SystemSettingsPage /></Suspense>} />
+              <Route path="configuration" element={<Suspense fallback={<PageLoader />}><ConfigurationPage /></Suspense>} />
+              <Route path="system-settings" element={<Navigate to="/admin/configuration" replace />} />
               <Route path="calls/:callId/sip-trace" element={<Suspense fallback={<PageLoader />}><SipLadderPage /></Suspense>} />
             </Route>
             {/* User portal routes */}

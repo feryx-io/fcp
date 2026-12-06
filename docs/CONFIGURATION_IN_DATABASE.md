@@ -800,7 +800,66 @@ and publishes `system.settings_changed`.
 - **Import and export.**
 
 The existing pages stay where they are and keep their own tables: Sign-in
-security, Email, Encryption, Backups, Speech and the rest. The content of §2.9
+security, Email, Encryption, Backups, Speech and the rest.
+
+**As built (C4, v0.25.755).** `/admin/configuration`, platform administrators
+only, in place of System Settings (removed with its store and the `config`
+endpoints only it called; `/admin/system-settings` redirects). The page is
+`crates/fcp-admin-ui/ui/src/pages/ConfigurationPage.tsx` with its parts in
+`src/components/configuration/` and the schema-to-control rules in
+`src/lib/settingsForm.ts`.
+- **By service:** the kinds in a list; a kind's keys grouped by their first
+  part (`[sip]`, `[admission]`), each section folded until opened. A
+  control per key from its JSON Schema (`$ref`s followed; a switch, a
+  number, text, a select for an enum, one line per entry for a list of
+  strings, JSON for anything else and for lists of tables; empty is none
+  where the schema allows it). A platform key is edited at the platform, a
+  service or node key at the kind; a node key also lists the nodes with
+  values of their own and offers "Set on a node" for the kind's known
+  nodes. The value in effect says where it comes from (default, platform,
+  the kind, the node). A secret shows set or not set and its reference;
+  Set/Replace takes a value in a password field or a `gcp-sm://`/`aws-sm://`
+  reference. Remove stages a removal at that layer. A kind whose binary
+  does not read the store yet says every change waits for its next start.
+- **Kept outside the store:** the schema now lists each kind's bootstrap,
+  never-read and content keys (`ServiceSchemaView.not_stored`: key,
+  description, mode, why; `fcp_settings::store::not_stored`), shown
+  read-only under each kind and found by search.
+- **Search** covers every key and description of every kind, the stored
+  keys editable in place.
+- **Save** collects every staged change on the page into one change: a diff
+  (where, key, was, becomes; a secret as "replaced (hidden)"), `POST
+  /validate`'s problems, the nodes that need a restart (its `restart`), the
+  running nodes that take it live, those whose service still reads its file.
+  Lifelines are marked on the schema (`SettingKeyView.lifeline`) and the
+  dialog asks for each value typed back (a removal, the key) before Save is
+  enabled.
+- **By node:** the nodes `/system/services` lists (the platform's own); a
+  node's state, applied version and source, behind, its file imported or
+  not, its last error, pending restarts with **Drain and restart** (a
+  confirming dialog; 409 and 503 shown as the API words them), drift,
+  pins, and its settings: node settings editable as its own, the rest
+  read-only naming where they are set, pinned and drifting keys marked.
+  "Use the file's value" is not offered: a beacon carries the drifting
+  keys' names, not their values, so the page says to remove them from the
+  file by hand, or set the value here.
+- **History:** changes paged, each opened to its keys (a secret's values
+  never), Revert by change: secrets left as they are only with "revert the
+  rest", lifelines typed back by key.
+- **Import and export:** Download (with sealed secrets only when ticked);
+  a document pasted or chosen, as an export or a kind's file (for the kind
+  or one node), checked dry, then imported, the result shown (written,
+  unchanged, left out with why, conflicts, restarts); lifelines only when
+  ticked. **Conflicts** (open, settled, all): keep the value in force, use a
+  value seen, or set a new secret.
+- **Restart needed:** a banner on every System page while any of the
+  platform's running nodes reports keys waiting, naming each node and its
+  keys and linking to it under By node (`components/RestartBanner.tsx`).
+- Proved by `e2e/configuration.spec.ts`, run by
+  `crates/fcp-admin/tests/ui.rs`, which keeps a serving registrar
+  (`ui-reg-1`) whose beacon reports a restart waiting, drift and a pin.
+
+ The content of §2.9
 gets pages beside the ones there are (Trunks, Queues, …): hunt groups,
 pickup groups, account codes, header rules, SIPREC, push apps.
 
@@ -964,7 +1023,9 @@ C3 is two PRs:
   of a kind at a time), proved with the registrar. Telling a second admin
   before a lifeline change is left for C8 (§2.8).
 
-**C4 — The page:** System › Configuration (§4), proved by Playwright.
+**C4 — The page:** System › Configuration (§4), proved by Playwright. Done (v0.25.755; §4's as built): the schema's `lifeline` and
+`not_stored` added for it; "use the file's value" left out, since a beacon carries
+no drifting values.
 
 **C5 — The call manager:** every non-bootstrap key from the store. Live
 where marked:

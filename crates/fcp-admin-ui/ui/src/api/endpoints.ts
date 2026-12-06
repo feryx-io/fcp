@@ -911,6 +911,57 @@ export const services = {
     apiClient.delete<void>(`/system/services/${encodeURIComponent(id)}${siteQuery(siteId)}`),
 }
 
+// The platform's configuration (docs/CONFIGURATION_IN_DATABASE.md §3):
+// platform administrators only.
+export type SettingsSchema = components['schemas']['SettingsSchemaView']
+export type ServiceSchema = components['schemas']['ServiceSchemaView']
+export type SettingKey = components['schemas']['SettingKeyView']
+export type NotStoredKey = components['schemas']['NotStoredKeyView']
+export type EffectiveSettings = components['schemas']['EffectiveSettingsView']
+export type EffectiveSetting = components['schemas']['EffectiveSettingView']
+export type NodeSettings = components['schemas']['NodeSettingsView']
+export type SettingChange = components['schemas']['SettingChangeInput']
+export type SettingsValidation = components['schemas']['SettingsValidationView']
+export type SettingsSaved = components['schemas']['SettingsSavedView']
+export type SettingsChangeRecord = components['schemas']['SettingsChangeView']
+export type SettingsImport = components['schemas']['SettingsImportView']
+export type SettingsImportInput = components['schemas']['SettingsImportInput']
+export type SettingsConflict = components['schemas']['SettingsConflictView']
+export type SettleInput = components['schemas']['SettleInput']
+export type NodeRestart = components['schemas']['NodeRestartView']
+export type SettingLayer = components['schemas']['Layer']
+
+const key = (k: string) => encodeURIComponent(k)
+
+export const settings = {
+  schema: () => apiClient.get<SettingsSchema>('/system/settings/schema'),
+  effective: () => apiClient.get<EffectiveSettings>('/system/settings'),
+  node: (id: string) => apiClient.get<NodeSettings>(`/system/settings/nodes/${key(id)}`),
+  restart: (id: string) => apiClient.post<NodeRestart>(`/system/settings/nodes/${key(id)}/restart`),
+  validate: (changes: SettingChange[]) =>
+    apiClient.post<SettingsValidation>('/system/settings/validate', { changes }),
+  save: (changes: SettingChange[]) => apiClient.put<SettingsSaved>('/system/settings', { changes }),
+  /** Back to the layer below; `confirm` is the key, for one of the admin's lifelines. */
+  remove: (layer: SettingLayer, target: string, k: string, confirm?: string) => {
+    const q = confirm ? `?confirm=${encodeURIComponent(confirm)}` : ''
+    const path = layer === 'platform' ? `platform/${key(k)}` : `${layer}/${key(target)}/${key(k)}`
+    return apiClient.delete<SettingsSaved>(`/system/settings/${path}${q}`)
+  },
+  history: (params: { limit?: number; cursor?: string }) =>
+    apiClient.getPage<SettingsChangeRecord>(`/system/settings/history${query(params)}`),
+  change: (id: number) => apiClient.get<SettingsChangeRecord>(`/system/settings/history/${id}`),
+  revert: (id: number, body: { skip_secrets?: boolean; confirm?: string[] }) =>
+    apiClient.post<SettingsSaved>(`/system/settings/history/${id}/revert`, body),
+  /** The whole configuration as TOML, as an object URL to download. */
+  exportUrl: (includeSecrets: boolean) =>
+    apiClient.fetchBlobUrl(`/system/settings/export${includeSecrets ? '?secrets=include' : ''}`),
+  import: (body: SettingsImportInput) => apiClient.post<SettingsImport>('/system/settings/import', body),
+  conflicts: (status: 'open' | 'settled' | 'all' = 'open') =>
+    apiClient.getAll<SettingsConflict>(`/system/settings/conflicts?status=${status}`),
+  settle: (id: number, body: SettleInput) =>
+    apiClient.post<{ conflict: SettingsConflict }>(`/system/settings/conflicts/${id}/settle`, body),
+}
+
 // A tenant's speech (docs/TENANT_SPEECH.md).
 export const speech = {
   settings: () => apiClient.get<SpeechSettings>('/speech/settings'),
@@ -1189,18 +1240,7 @@ export type ConfigAuditEntry = components['schemas']['AuditEntryResponse']
 
 export type UpdateConfigResponse = components['schemas']['UpdateConfigResponse']
 
-export type ValidateConfigResponse = components['schemas']['ValidateConfigResponse']
-
 export const config = {
-  list: (service?: string, tenant_id?: string) => {
-    const params = new URLSearchParams()
-    if (service) params.set('service', service)
-    if (tenant_id) params.set('tenant_id', tenant_id)
-    const q = params.toString()
-    return apiClient.getAll<ConfigEntry>(`/config${q ? `?${q}` : ''}`)
-  },
-  listService: (service: string, tenant_id = '_system') =>
-    apiClient.getAll<ConfigEntry>(`/config/${encodeURIComponent(service)}?tenant_id=${encodeURIComponent(tenant_id)}`),
   get: (service: string, section: string, tenant_id = '_system') =>
     apiClient.get<ConfigEntry>(`/config/${encodeURIComponent(service)}/${encodeURIComponent(section)}?tenant_id=${encodeURIComponent(tenant_id)}`),
   update: (service: string, section: string, value: Record<string, unknown>, tenant_id = '_system', updated_by?: string) =>
@@ -1209,22 +1249,6 @@ export const config = {
       tenant_id,
       updated_by,
     }),
-  delete: (service: string, section: string, tenant_id = '_system') =>
-    apiClient.delete<{ deleted: boolean }>(`/config/${encodeURIComponent(service)}/${encodeURIComponent(section)}?tenant_id=${encodeURIComponent(tenant_id)}`),
-  validate: (service: string, section: string, value: Record<string, unknown>, tenant_id = '_system') =>
-    apiClient.post<ValidateConfigResponse>(`/config/${encodeURIComponent(service)}/${encodeURIComponent(section)}/validate`, {
-      value,
-      tenant_id,
-    }),
-  audit: (service?: string, section?: string, limit = 50) => {
-    const params = new URLSearchParams()
-    if (service) params.set('service', service)
-    if (section) params.set('section', section)
-    params.set('limit', String(limit))
-    return apiClient
-      .getPage<ConfigAuditEntry>(`/config/audit?${params.toString()}`)
-      .then((p) => p.data)
-  },
   /** One page of the configuration's changes: every service's without `service`. */
   auditPage: (params: { service?: string; section?: string; limit?: number; cursor?: string }) =>
     apiClient.getPage<ConfigAuditEntry>(`/config/audit${query(params)}`),

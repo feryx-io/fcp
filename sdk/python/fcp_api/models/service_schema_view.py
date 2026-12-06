@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 from typing import cast
 
 if TYPE_CHECKING:
+  from ..models.not_stored_key_view import NotStoredKeyView
   from ..models.service_schema_view_defs import ServiceSchemaViewDefs
   from ..models.setting_key_view import SettingKeyView
 
@@ -32,6 +33,7 @@ class ServiceSchemaView:
             reads_store (bool): Whether the binary reads the store yet; until it does, every change
                 takes effect at its next start, whatever a key's mark says.
             keys (list[SettingKeyView]):
+            not_stored (list[NotStoredKeyView]): The keys of its file the store does not take, each with why.
             defs (ServiceSchemaViewDefs): The `$defs` the keys' schemas refer to.
      """
 
@@ -39,6 +41,7 @@ class ServiceSchemaView:
     binary: str
     reads_store: bool
     keys: list[SettingKeyView]
+    not_stored: list[NotStoredKeyView]
     defs: ServiceSchemaViewDefs
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -47,6 +50,7 @@ class ServiceSchemaView:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.not_stored_key_view import NotStoredKeyView # noqa: PLC0415
         from ..models.service_schema_view_defs import ServiceSchemaViewDefs # noqa: PLC0415
         from ..models.setting_key_view import SettingKeyView # noqa: PLC0415
         kind = self.kind
@@ -62,6 +66,13 @@ class ServiceSchemaView:
 
 
 
+        not_stored = []
+        for not_stored_item_data in self.not_stored:
+            not_stored_item = not_stored_item_data.to_dict()
+            not_stored.append(not_stored_item)
+
+
+
         defs = self.defs.to_dict()
 
 
@@ -72,6 +83,7 @@ class ServiceSchemaView:
             "binary": binary,
             "reads_store": reads_store,
             "keys": keys,
+            "not_stored": not_stored,
             "defs": defs,
         })
 
@@ -81,6 +93,7 @@ class ServiceSchemaView:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.not_stored_key_view import NotStoredKeyView # noqa: PLC0415
         from ..models.service_schema_view_defs import ServiceSchemaViewDefs # noqa: PLC0415
         from ..models.setting_key_view import SettingKeyView # noqa: PLC0415
         d = dict(src_dict)
@@ -100,6 +113,16 @@ class ServiceSchemaView:
             keys.append(keys_item)
 
 
+        not_stored = []
+        _not_stored = d.pop("not_stored")
+        for not_stored_item_data in (_not_stored):
+            not_stored_item = NotStoredKeyView.from_dict(not_stored_item_data)
+
+
+
+            not_stored.append(not_stored_item)
+
+
         defs = ServiceSchemaViewDefs.from_dict(d.pop("defs"))
 
 
@@ -110,6 +133,7 @@ class ServiceSchemaView:
             binary=binary,
             reads_store=reads_store,
             keys=keys,
+            not_stored=not_stored,
             defs=defs,
         )
 

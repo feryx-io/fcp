@@ -189,6 +189,60 @@ pub fn refused(service: &Service, key: &str) -> String {
     }
 }
 
+/// A key of a service's file the store does not take, and why: what the
+/// page lists beside the settings so a search finds it (C4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotStored {
+    /// The key, or the list or table of tables holding it.
+    pub key: String,
+    pub description: String,
+    /// `bootstrap`, `never_read` or `content`.
+    pub mode: &'static str,
+    /// Why, in a sentence.
+    pub why: String,
+}
+
+/// Every key of `service` the store does not take, in the catalog's order:
+/// bootstrap, never-read and content keys. A list's entries are named by
+/// the list, once.
+pub fn not_stored(service: &Service, stored: &[StoreKey]) -> Vec<NotStored> {
+    let taken: BTreeSet<&str> = stored.iter().map(|k| k.key.as_str()).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for s in service.settings().unwrap_or_default() {
+        let key = collection_of(&s.key).unwrap_or(&s.key).to_string();
+        if taken.contains(key.as_str()) || seen.contains(&key) {
+            continue;
+        }
+        let (mode, why) = match &s.apply {
+            Apply::Bootstrap => (
+                "bootstrap",
+                "Read before the database is reached: it stays in the node's file or \
+                 environment."
+                    .to_string(),
+            ),
+            Apply::Unused(why) => ("never_read", format!("Never read: {why}.")),
+            Apply::Content(to) => (
+                "content",
+                format!("Records, not settings: they go to {to}."),
+            ),
+            Apply::Live | Apply::Restart(_) => continue,
+        };
+        seen.insert(key.clone());
+        out.push(NotStored {
+            description: if key == s.key {
+                s.description.clone()
+            } else {
+                format!("Entries of `{key}`: {}", s.description)
+            },
+            key,
+            mode,
+            why: why.replace("..", "."),
+        });
+    }
+    out
+}
+
 /// The catalog the store checks against: each service with its keys.
 pub struct Catalog {
     pub services: Vec<(Service, Vec<StoreKey>)>,
@@ -731,5 +785,23 @@ mod tests {
             );
         }
         assert_eq!(kind_of_beacon("call_manager"), "call-manager");
+    }
+
+    #[test]
+    fn keys_the_store_does_not_take_are_listed_with_why() {
+        let c = catalog();
+        let (service, keys) = c.service("call-manager").unwrap();
+        let other = not_stored(service, keys);
+        let find = |k: &str| other.iter().find(|n| n.key == k);
+        assert_eq!(find("events.webhooks").map(|n| n.mode), Some("content"));
+        assert_eq!(
+            find("events.redis_channel").map(|n| n.mode),
+            Some("never_read")
+        );
+        assert!(other.iter().any(|n| n.mode == "bootstrap"));
+        assert!(other.iter().all(|n| !keys.iter().any(|k| k.key == n.key)));
+        assert!(other.iter().all(|n| !n.key.contains("[]")));
+        let names: BTreeSet<&str> = other.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(names.len(), other.len(), "each named once");
     }
 }
