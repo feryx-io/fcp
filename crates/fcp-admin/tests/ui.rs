@@ -9,8 +9,9 @@
 //! form did through the API), `FCP_UI_ADMIN` (a super admin),
 //! `FCP_UI_TENANT_ADMIN` and `FCP_UI_USER` (each `name:password`). With
 //! `FCP_TEST_REDIS_URL` the admin keeps services (`docs/SERVICES.md`) and
-//! a stopped one, `ui-vm-1`, is waiting for the Services page to forget;
-//! the suite is told so by `FCP_UI_SERVICES`.
+//! a stopped one, `ui-vm-1`, is waiting for the Services page to forget,
+//! and a serving registrar, `ui-reg-1`, has a restart waiting for the
+//! Configuration page; the suite is told so by `FCP_UI_SERVICES`.
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL`, and when the admin was built
 //! without the UI (`npm run build` in `crates/fcp-admin-ui/ui` before
@@ -128,6 +129,93 @@ async fn stopped_service(redis_url: &str, http: u16) {
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+}
+
+/// A registrar, `ui-reg-1`, serving and reading the store, whose beacon
+/// says `sip.tcp_bind` waits for its restart, its file still sets
+/// `registrar.digest_uri_check` and its environment pins `sip.udp_bind`
+/// (configuration.spec.ts). Written every five seconds until the suite
+/// ends; nothing takes a restart asked of it.
+async fn waiting_registrar(redis_url: &str, http: u16) -> tokio::task::JoinHandle<()> {
+    use fcp_core::service_health::{ServiceRecord, ServiceState, SettingsStatus};
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.to_string(),
+        ..Default::default()
+    })
+    .await
+    .expect("redis");
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    };
+    let started_at = now();
+    let beat = move |redis: fcp_storage_redis::RedisStorage| async move {
+        let record = ServiceRecord {
+            id: "ui-reg-1".into(),
+            kind: "registrar".into(),
+            host: "reg-host".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            started_at,
+            region: None,
+            member: false,
+            http_address: Some("10.0.0.6:8083".into()),
+            sip_address: Some("10.0.0.6:5060".into()),
+            public_url: None,
+            state: ServiceState::Serving,
+            checks: Vec::new(),
+            load: Default::default(),
+            disks: Vec::new(),
+            beat_at: now(),
+            settings: Some(SettingsStatus {
+                version: 0,
+                source: "admin".into(),
+                pending_restart: vec!["sip.tcp_bind".into()],
+                drift: vec!["registrar.digest_uri_check".into()],
+                pins: vec!["sip.udp_bind".into()],
+                imported: true,
+                error: None,
+            }),
+            restarting: false,
+        };
+        let mut conn = redis.connection();
+        let _: () = redis::cmd("SET")
+            .arg(redis.key("service:ui-reg-1"))
+            .arg(serde_json::to_string(&record).unwrap())
+            .arg("EX")
+            .arg(30)
+            .query_async(&mut conn)
+            .await
+            .expect("write the beacon");
+    };
+    beat(redis.clone()).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let res = reqwest::Client::new()
+            .get(loopback(http, "/api/v1/system/services/ui-reg-1"))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .expect("the admin answers");
+        if res.status().is_success() {
+            let body: serde_json::Value = res.json().await.unwrap();
+            if body["state"] == "serving" {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "ui-reg-1 never kept as serving"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            beat(redis.clone()).await;
+        }
+    })
 }
 
 /// Make a user through the API; `name:password` for the suite.
@@ -260,8 +348,10 @@ format = "compact"
 
     // A voicemail server that said it was stopping: the Services page
     // shows it stopped, and forgets it.
+    let mut registrar = None;
     if let Some(redis_url) = &redis {
         stopped_service(redis_url, http).await;
+        registrar = Some(waiting_registrar(redis_url, http).await);
     }
 
     // The default tenant's row, which a deployment has and a fresh
@@ -295,6 +385,9 @@ format = "compact"
     })
     .await
     .unwrap();
+    if let Some(beacon) = registrar {
+        beacon.abort();
+    }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {

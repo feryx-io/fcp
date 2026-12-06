@@ -12989,6 +12989,20 @@ export interface components {
             /** @description A secret's secret-manager reference, when it is given as one. */
             reference?: string | null;
         };
+        /** @description A key of a service's file the store does not take: shown, not set. */
+        NotStoredKeyView: {
+            /** @description The key, or the list or table of tables holding it. */
+            key: string;
+            description: string;
+            /**
+             * @description `bootstrap` (stays in the node's file or environment),
+             *     `never_read` (no binary reads it) or `content` (records, moving to
+             *     tables of their own).
+             */
+            mode: string;
+            /** @description Why it is not a setting here. */
+            why: string;
+        };
         /** @description Whether anyone would be told about an emergency call today. */
         NotificationReadiness: {
             contacts: components["schemas"]["ContactReadiness"][];
@@ -18265,6 +18279,8 @@ export interface components {
              */
             reads_store: boolean;
             keys: components["schemas"]["SettingKeyView"][];
+            /** @description The keys of its file the store does not take, each with why. */
+            not_stored: components["schemas"]["NotStoredKeyView"][];
             /** @description The `$defs` the keys' schemas refer to. */
             defs: Record<string, never>;
         };
@@ -18454,6 +18470,11 @@ export interface components {
             kind: string;
             /** @description A list or table of tables, set whole. */
             collection: boolean;
+            /**
+             * @description One of the admin's own listener and access keys (§2.8): a change
+             *     needs the value typed back in `confirm` (a removal, the key).
+             */
+            lifeline: boolean;
             /** @description Its JSON Schema, with `$ref`s into the service's `defs`. */
             schema: unknown;
         };

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import {
-  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock,
+  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock, SlidersHorizontal,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ import { useWebSocketStore } from '@/stores/websocket'
 import { ToastContainer } from '@/components/ToastContainer'
 import { CommandPalette } from '@/components/CommandPalette'
 import { me } from '@/api/endpoints'
+import { RestartBanner } from '@/components/RestartBanner'
 
 interface NavItem {
   label: string
@@ -79,7 +80,7 @@ const navItems: NavItem[] = [
   { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, section: 'System', platformOnly: true },
   { label: 'Email', href: '/admin/email', icon: Mail, section: 'System' },
   { label: 'Sites', href: '/admin/sites', icon: Cable, section: 'System' },
-  { label: 'System Settings', href: '/admin/system-settings', icon: Settings, section: 'System' },
+  { label: 'Configuration', href: '/admin/configuration', icon: SlidersHorizontal, section: 'System', platformOnly: true },
   { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },
   { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System' },
   { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System' },
@@ -143,6 +144,8 @@ export function AdminLayout() {
   })
 
   const ThemeIcon = themeIcon(theme)
+  // A System page: where the restart banner is shown.
+  const systemPage = navItems.some((item) => item.section === 'System' && isActive(item.href))
 
   const sidebarContent = (
     <>
@@ -384,6 +387,7 @@ export function AdminLayout() {
 
           {/* Page content */}
           <main id="main-content" className="flex-1 overflow-y-auto p-4 md:p-6">
+            {platformAdmin && systemPage && <RestartBanner />}
             <Outlet />
           </main>
         </div>

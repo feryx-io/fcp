@@ -34,6 +34,8 @@ class SettingKeyView:
             secret (bool): Kept sealed, shown as set or not, never returned.
             kind (str): The value's shape in words: `integer`, `string or none`, …
             collection (bool): A list or table of tables, set whole.
+            lifeline (bool): One of the admin's own listener and access keys (§2.8): a change
+                needs the value typed back in `confirm` (a removal, the key).
             schema (Any): Its JSON Schema, with `$ref`s into the service's `defs`.
             restart_reason (None | str | Unset): Why it takes a restart.
             format_ (None | str | Unset):
@@ -48,6 +50,7 @@ class SettingKeyView:
     secret: bool
     kind: str
     collection: bool
+    lifeline: bool
     schema: Any
     restart_reason: None | str | Unset = UNSET
     format_: None | str | Unset = UNSET
@@ -80,6 +83,8 @@ class SettingKeyView:
 
         collection = self.collection
 
+        lifeline = self.lifeline
+
         schema = self.schema
 
         restart_reason: None | str | Unset
@@ -108,6 +113,7 @@ class SettingKeyView:
             "secret": secret,
             "kind": kind,
             "collection": collection,
+            "lifeline": lifeline,
             "schema": schema,
         })
         if restart_reason is not UNSET:
@@ -148,6 +154,8 @@ class SettingKeyView:
 
         collection = d.pop("collection")
 
+        lifeline = d.pop("lifeline")
+
         schema = d.pop("schema")
 
         def _parse_restart_reason(data: object) -> None | str | Unset:
@@ -181,6 +189,7 @@ class SettingKeyView:
             secret=secret,
             kind=kind,
             collection=collection,
+            lifeline=lifeline,
             schema=schema,
             restart_reason=restart_reason,
             format_=format_,

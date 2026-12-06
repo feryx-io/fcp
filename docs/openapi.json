@@ -40721,6 +40721,33 @@
           }
         }
       },
+      "NotStoredKeyView": {
+        "type": "object",
+        "description": "A key of a service's file the store does not take: shown, not set.",
+        "required": [
+          "key",
+          "description",
+          "mode",
+          "why"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key, or the list or table of tables holding it."
+          },
+          "description": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "description": "`bootstrap` (stays in the node's file or environment),\n`never_read` (no binary reads it) or `content` (records, moving to\ntables of their own)."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it is not a setting here."
+          }
+        }
+      },
       "NotificationReadiness": {
         "type": "object",
         "description": "Whether anyone would be told about an emergency call today.",
@@ -56500,6 +56527,7 @@
           "binary",
           "reads_store",
           "keys",
+          "not_stored",
           "defs"
         ],
         "properties": {
@@ -56519,6 +56547,13 @@
             "items": {
               "$ref": "#/components/schemas/SettingKeyView"
             }
+          },
+          "not_stored": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotStoredKeyView"
+            },
+            "description": "The keys of its file the store does not take, each with why."
           },
           "defs": {
             "type": "object",
@@ -56957,6 +56992,7 @@
           "secret",
           "kind",
           "collection",
+          "lifeline",
           "schema"
         ],
         "properties": {
@@ -57009,6 +57045,10 @@
           "collection": {
             "type": "boolean",
             "description": "A list or table of tables, set whole."
+          },
+          "lifeline": {
+            "type": "boolean",
+            "description": "One of the admin's own listener and access keys (§2.8): a change\nneeds the value typed back in `confirm` (a removal, the key)."
           },
           "schema": {
             "description": "Its JSON Schema, with `$ref`s into the service's `defs`."

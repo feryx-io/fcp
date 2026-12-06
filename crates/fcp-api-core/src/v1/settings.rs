@@ -90,12 +90,15 @@ pub struct SettingKeyView {
     pub kind: String,
     /// A list or table of tables, set whole.
     pub collection: bool,
+    /// One of the admin's own listener and access keys (§2.8): a change
+    /// needs the value typed back in `confirm` (a removal, the key).
+    pub lifeline: bool,
     /// Its JSON Schema, with `$ref`s into the service's `defs`.
     pub schema: Value,
 }
 
-impl From<&StoreKey> for SettingKeyView {
-    fn from(k: &StoreKey) -> Self {
+impl SettingKeyView {
+    fn of(service: &fcp_settings::Service, k: &StoreKey) -> Self {
         let (apply, restart_reason) = match &k.apply {
             Apply::Restart(why) => ("restart".to_string(), Some(why.clone())),
             _ => ("live".to_string(), None),
@@ -112,9 +115,24 @@ impl From<&StoreKey> for SettingKeyView {
             default: k.default.clone(),
             kind: k.kind.clone(),
             collection: k.collection,
+            lifeline: service.kind == "admin" && store::ADMIN_LIFELINES.contains(&k.key.as_str()),
             schema: k.schema.clone(),
         }
     }
+}
+
+/// A key of a service's file the store does not take: shown, not set.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct NotStoredKeyView {
+    /// The key, or the list or table of tables holding it.
+    pub key: String,
+    pub description: String,
+    /// `bootstrap` (stays in the node's file or environment),
+    /// `never_read` (no binary reads it) or `content` (records, moving to
+    /// tables of their own).
+    pub mode: String,
+    /// Why it is not a setting here.
+    pub why: String,
 }
 
 /// A service's keys.
@@ -127,6 +145,8 @@ pub struct ServiceSchemaView {
     /// takes effect at its next start, whatever a key's mark says.
     pub reads_store: bool,
     pub keys: Vec<SettingKeyView>,
+    /// The keys of its file the store does not take, each with why.
+    pub not_stored: Vec<NotStoredKeyView>,
     /// The `$defs` the keys' schemas refer to.
     #[schema(value_type = Object)]
     pub defs: Value,
@@ -897,7 +917,16 @@ pub async fn schema(
             kind: s.kind.into(),
             binary: s.binary.into(),
             reads_store: s.reads_store,
-            keys: keys.iter().map(SettingKeyView::from).collect(),
+            keys: keys.iter().map(|k| SettingKeyView::of(s, k)).collect(),
+            not_stored: store::not_stored(s, keys)
+                .into_iter()
+                .map(|n| NotStoredKeyView {
+                    key: n.key,
+                    description: n.description,
+                    mode: n.mode.into(),
+                    why: n.why,
+                })
+                .collect(),
             defs: Value::Object(s.defs()),
         })
         .collect::<Vec<_>>();
