@@ -42,6 +42,7 @@ fn record(id: &str, state: ServiceState) -> ServiceRecord {
         disks: Vec::new(),
         beat_at: 1_700_000_200,
         settings: None,
+        restarting: false,
     }
 }
 

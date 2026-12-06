@@ -562,6 +562,10 @@ pub fn router() -> Router<ApiState> {
         )
         .route("/system/settings/nodes/:id", get(settings::node_settings))
         .route(
+            "/system/settings/nodes/:id/restart",
+            post(settings::restart_node),
+        )
+        .route(
             "/system/settings/platform/:key",
             delete(settings::delete_platform),
         )

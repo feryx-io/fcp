@@ -272,7 +272,9 @@ from .my_executive import MyExecutive
 from .my_greeting_upload import MyGreetingUpload
 from .my_presence_response import MyPresenceResponse
 from .network_response import NetworkResponse
+from .node_applied_view import NodeAppliedView
 from .node_capacity import NodeCapacity
+from .node_restart_view import NodeRestartView
 from .node_settings_view import NodeSettingsView
 from .node_value_view import NodeValueView
 from .notification_readiness import NotificationReadiness
@@ -648,6 +650,7 @@ from .seal_response import SealResponse
 from .service_check_view import ServiceCheckView
 from .service_schema_view import ServiceSchemaView
 from .service_schema_view_defs import ServiceSchemaViewDefs
+from .service_settings_brief import ServiceSettingsBrief
 from .service_settings_view import ServiceSettingsView
 from .service_view import ServiceView
 from .service_view_load import ServiceViewLoad
@@ -1126,7 +1129,9 @@ __all__ = (
     "MyGreetingUpload",
     "MyPresenceResponse",
     "NetworkResponse",
+    "NodeAppliedView",
     "NodeCapacity",
+    "NodeRestartView",
     "NodeSettingsView",
     "NodeValueView",
     "NotificationReadiness",
@@ -1502,6 +1507,7 @@ __all__ = (
     "ServiceCheckView",
     "ServiceSchemaView",
     "ServiceSchemaViewDefs",
+    "ServiceSettingsBrief",
     "ServiceSettingsView",
     "ServicesSummary",
     "ServiceView",

@@ -33,6 +33,28 @@ use serde::Deserialize;
 #[async_trait::async_trait]
 pub trait SettingsHub: Send + Sync {
     async fn publish_version(&self, version: i64) -> Result<(), String>;
+
+    /// Ask a node to drain and restart (C3b): hold its kind as restarting
+    /// and leave the node the request its beacon takes. `Ok(Err(node))`
+    /// when a node of the kind (`node`) is restarting already.
+    async fn request_restart(&self, ask: &RestartAsk) -> Result<Result<(), String>, String> {
+        let _ = ask;
+        Err("this admin cannot ask nodes to restart".into())
+    }
+}
+
+/// A request to drain and restart one node (C3b).
+#[derive(Debug, Clone)]
+pub struct RestartAsk {
+    pub node: String,
+    /// Its kind as its beacon names it (`call_manager`): one node of a kind
+    /// at a time.
+    pub kind: String,
+    /// When the process asked had started, so the new one is told apart.
+    pub started_at: u64,
+    pub by: String,
+    /// Unix seconds.
+    pub at: u64,
 }
 
 /// Tell every node the store's version now, when there is a Redis to tell

@@ -763,6 +763,11 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (POST, "/system/settings/validate", Needs(SystemConfig)),
     (GET, "/system/settings/nodes/:id", Needs(SystemConfig)),
     (
+        POST,
+        "/system/settings/nodes/:id/restart",
+        Needs(SystemConfig),
+    ),
+    (
         DELETE,
         "/system/settings/platform/:key",
         Needs(SystemConfig),

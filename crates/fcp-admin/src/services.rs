@@ -141,6 +141,75 @@ pub fn kek_change(previous: Option<&serde_json::Value>, now: &ServiceRecord) -> 
     }
 }
 
+/// A change in what a node waits for a restart to take
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, C3b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestartChange {
+    /// Its beacon reports keys waiting it had not reported: every key now
+    /// waiting, and the new ones.
+    Pending {
+        version: i64,
+        keys: Vec<String>,
+        new_keys: Vec<String>,
+    },
+    /// A new process of a node that had keys waiting, or was asked to
+    /// restart, with none waiting.
+    Completed {
+        version: Option<i64>,
+        keys: Vec<String>,
+        requested: bool,
+    },
+}
+
+/// What the node waited for in a stored record (`last`) and a new one
+/// compared. A node's first record with keys waiting is a change; the same
+/// keys still waiting are not, so each change is said once per node.
+pub fn restart_change(
+    previous: Option<&serde_json::Value>,
+    now: &ServiceRecord,
+) -> Option<RestartChange> {
+    let before: Option<ServiceRecord> =
+        previous.and_then(|v| serde_json::from_value(v.clone()).ok());
+    let pending_before: Vec<String> = before
+        .as_ref()
+        .and_then(|b| b.settings.as_ref())
+        .map(|s| s.pending_restart.clone())
+        .unwrap_or_default();
+    let pending_now: Vec<String> = now
+        .settings
+        .as_ref()
+        .map(|s| s.pending_restart.clone())
+        .unwrap_or_default();
+    let leaving = matches!(now.state, ServiceState::Stopping | ServiceState::Restarting);
+    if let Some(b) = &before {
+        let new_process = now.started_at != b.started_at;
+        if new_process
+            && !leaving
+            && pending_now.is_empty()
+            && (b.restarting || !pending_before.is_empty())
+        {
+            return Some(RestartChange::Completed {
+                version: now.settings.as_ref().map(|s| s.version),
+                keys: pending_before,
+                requested: b.restarting,
+            });
+        }
+    }
+    let new_keys: Vec<String> = pending_now
+        .iter()
+        .filter(|k| !pending_before.contains(k))
+        .cloned()
+        .collect();
+    if !new_keys.is_empty() && !leaving {
+        return Some(RestartChange::Pending {
+            version: now.settings.as_ref().map(|s| s.version).unwrap_or_default(),
+            keys: pending_now,
+            new_keys,
+        });
+    }
+    None
+}
+
 /// What the last look at Redis found.
 #[derive(Debug, Clone, Default)]
 struct Sweep {
@@ -188,6 +257,15 @@ impl ServiceRegistry {
                 kek_change(before.map(|b| &b.last), record).map(|c| (record.id.clone(), c))
             })
             .collect();
+        let restart_changes: Vec<(String, RestartChange)> = live
+            .iter()
+            .filter_map(|record| {
+                let before = known
+                    .iter()
+                    .find(|i| i.id == record.id && i.site_id.as_deref() == site_id);
+                restart_change(before.map(|b| &b.last), record).map(|c| (record.id.clone(), c))
+            })
+            .collect();
         for (instance, change) in reconcile(&known, site_id, live, now) {
             self.store.put_service_instance(&instance).await?;
             if let Some(change) = change {
@@ -195,6 +273,9 @@ impl ServiceRegistry {
             }
             if let Some((_, kek)) = kek_changes.iter().find(|(id, _)| *id == instance.id) {
                 self.announce_kek(&instance, kek.clone(), now).await;
+            }
+            if let Some((_, restart)) = restart_changes.iter().find(|(id, _)| *id == instance.id) {
+                self.announce_restart(&instance, restart.clone(), now).await;
             }
         }
         Ok(())
@@ -229,6 +310,54 @@ impl ServiceRegistry {
         };
         if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
             warn!(error = %e, "Failed to publish a key-encryption key change");
+        }
+    }
+
+    async fn announce_restart(&self, i: &ServiceInstance, change: RestartChange, now: SystemTime) {
+        let event = match change {
+            RestartChange::Pending {
+                version,
+                keys,
+                new_keys,
+            } => {
+                info!(
+                    service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, version,
+                    keys = ?new_keys, "A node has settings waiting for its restart"
+                );
+                SystemEvent::RestartPending {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    version,
+                    keys,
+                    new_keys,
+                    timestamp: now,
+                }
+            }
+            RestartChange::Completed {
+                version,
+                keys,
+                requested,
+            } => {
+                info!(
+                    service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, version = ?version,
+                    requested, "A node restarted onto its settings"
+                );
+                SystemEvent::RestartCompleted {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    version,
+                    keys,
+                    requested,
+                    timestamp: now,
+                }
+            }
+        };
+        if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
+            warn!(error = %e, "Failed to publish a node's restart");
         }
     }
 
@@ -332,6 +461,16 @@ impl ServiceRegistry {
                         if let Err(e) = self.observe(None, &live).await {
                             warn!(error = %e, "The service sweep could not keep its record");
                         }
+                        // A node asked to restart that is back lets its kind
+                        // go, so the next may be restarted (C3b).
+                        match fcp_cluster::settings::finish_restarts(s, &live).await {
+                            Ok(done) => {
+                                for d in done {
+                                    info!(service_id = %d.node, kind = %d.kind, "A requested restart finished");
+                                }
+                            }
+                            Err(e) => warn!(error = %e, "Could not look at the restarts asked for"),
+                        }
                     }
                     // Nothing is said down while the beacons cannot be read.
                     Err(e) => self.swept(Err(e.to_string())),
@@ -421,7 +560,8 @@ pub struct ServiceView {
     pub kind: String,
     pub host: String,
     pub version: String,
-    /// `serving`, `degraded`, `draining`, `stopping`, `down` (its beacon
+    /// `serving`, `degraded`, `draining`, `restarting` (draining to restart,
+    /// as the admin asked), `stopping`, `down` (its beacon
     /// went), `stopped` (it said it was stopping), or `unknown` (Redis, or
     /// the site's link, cannot be read now).
     pub state: String,
@@ -448,6 +588,49 @@ pub struct ServiceView {
     pub load: BTreeMap<String, u64>,
     /// The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
     pub disks: Vec<fcp_core::service_health::DiskUsage>,
+    /// What it runs on of the settings store, in brief
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C3b); none for a process
+    /// still on its file alone. `GET /system/settings/nodes/{id}` has it
+    /// in full.
+    pub settings: Option<ServiceSettingsBrief>,
+    /// Asked to drain and restart, and not yet back.
+    pub restarting: bool,
+}
+
+/// A node's settings, in brief.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ServiceSettingsBrief {
+    /// The store's version it applied.
+    pub version: i64,
+    /// `admin`, `last_known_good` or `bootstrap_only`.
+    pub source: String,
+    /// Its version is older than the store's.
+    pub behind: bool,
+    /// Restart-only keys waiting for its next start.
+    pub pending_restart: Vec<String>,
+    /// How many keys its file still sets that the store holds.
+    pub drift: u64,
+    /// How many keys its environment or command line pins.
+    pub pins: u64,
+    /// The last thing that went wrong fetching or applying.
+    pub error: Option<String>,
+}
+
+impl ServiceSettingsBrief {
+    pub fn of(
+        status: &fcp_core::service_health::SettingsStatus,
+        store_version: Option<i64>,
+    ) -> Self {
+        Self {
+            version: status.version,
+            source: status.source.clone(),
+            behind: store_version.is_some_and(|v| status.version < v),
+            pending_restart: status.pending_restart.clone(),
+            drift: status.drift.len() as u64,
+            pins: status.pins.len() as u64,
+            error: status.error.clone(),
+        }
+    }
 }
 
 /// Every service in one number each, for the dashboard.
@@ -544,6 +727,10 @@ async fn views(state: &ServicesApiState) -> Result<Vec<ServiceView>, ApiError> {
         .map(|s| (s.id.to_string(), (s.name, s.link_up)))
         .collect();
     let platform_unknown = registry.redis_unreadable();
+    let store_version = match state.storage.settings_store() {
+        Some(store) => store.settings_version().await.ok(),
+        None => None,
+    };
     Ok(instances
         .into_iter()
         .map(|i| {
@@ -552,12 +739,23 @@ async fn views(state: &ServicesApiState) -> Result<Vec<ServiceView>, ApiError> {
                 None => platform_unknown,
                 Some(_) => !site.is_some_and(|(_, up)| *up),
             };
-            view(i, site.map(|(name, _)| name.clone()), unknown)
+            // A site's nodes take their site's store, not this one's.
+            let version = if i.site_id.is_none() {
+                store_version
+            } else {
+                None
+            };
+            view(i, site.map(|(name, _)| name.clone()), unknown, version)
         })
         .collect())
 }
 
-fn view(i: ServiceInstance, site_name: Option<String>, unknown: bool) -> ServiceView {
+fn view(
+    i: ServiceInstance,
+    site_name: Option<String>,
+    unknown: bool,
+    store_version: Option<i64>,
+) -> ServiceView {
     let record: Option<ServiceRecord> = serde_json::from_value(i.last.clone()).ok();
     let state = if !i.up {
         if i.stopped { "stopped" } else { "down" }.to_string()
@@ -603,6 +801,13 @@ fn view(i: ServiceInstance, site_name: Option<String>, unknown: bool) -> Service
             })
             .unwrap_or_default(),
         disks: record.as_ref().map(|r| r.disks.clone()).unwrap_or_default(),
+        settings: record
+            .as_ref()
+            .and_then(|r| r.settings.as_ref())
+            .map(|s| ServiceSettingsBrief::of(s, store_version)),
+        // Its last word until a new process writes its own: gone and not
+        // back is still restarting.
+        restarting: record.as_ref().is_some_and(|r| r.restarting),
         load: record.map(|r| r.load).unwrap_or_default(),
     }
 }
@@ -665,7 +870,7 @@ async fn summary(
     Ok(Json(ServicesSummary {
         total: all.len() as u64,
         serving: count(&["serving"]),
-        attention: count(&["degraded", "draining", "stopping"]),
+        attention: count(&["degraded", "draining", "stopping", "restarting"]),
         down: count(&["down", "stopped"]),
         unknown: count(&["unknown"]),
         redis_reachable: sweep.error.is_none() && sweep.read_at.is_some(),
@@ -810,6 +1015,43 @@ impl fcp_api_core::MetricsSource for ServiceRegistry {
             }
         }
         out.push_str(
+            "# HELP fcp_settings_restart_pending Settings a node waits for a restart to take, by count (docs/CONFIGURATION_IN_DATABASE.md §2.6)\n",
+        );
+        out.push_str("# TYPE fcp_settings_restart_pending gauge\n");
+        let with_settings: Vec<(&ServiceInstance, fcp_core::service_health::SettingsStatus)> =
+            instances
+                .iter()
+                .filter(|i| i.up)
+                .filter_map(|i| {
+                    serde_json::from_value::<ServiceRecord>(i.last.clone())
+                        .ok()
+                        .and_then(|r| r.settings)
+                        .map(|s| (i, s))
+                })
+                .collect();
+        for (i, s) in &with_settings {
+            out.push_str(&format!(
+                "fcp_settings_restart_pending{{service=\"{}\",node=\"{}\",site=\"{}\"}} {}\n",
+                label(&i.kind),
+                label(&i.id),
+                label(i.site_id.as_deref().unwrap_or("")),
+                s.pending_restart.len()
+            ));
+        }
+        out.push_str(
+            "# HELP fcp_settings_drift Keys a node's file still sets that the settings store holds, by count\n",
+        );
+        out.push_str("# TYPE fcp_settings_drift gauge\n");
+        for (i, s) in &with_settings {
+            out.push_str(&format!(
+                "fcp_settings_drift{{service=\"{}\",node=\"{}\",site=\"{}\"}} {}\n",
+                label(&i.kind),
+                label(&i.id),
+                label(i.site_id.as_deref().unwrap_or("")),
+                s.drift.len()
+            ));
+        }
+        out.push_str(
             "# HELP fcp_disk_bytes A filesystem a service writes to, by node and mount (docs/STORAGE_MONITORING.md)\n",
         );
         out.push_str("# TYPE fcp_disk_bytes gauge\n");
@@ -860,6 +1102,7 @@ mod tests {
             disks: Vec::new(),
             beat_at: 0,
             settings: None,
+            restarting: false,
         }
     }
 
@@ -868,6 +1111,96 @@ mod tests {
             known.retain(|k| !(k.id == i.id && k.site_id == i.site_id));
             known.push(i.clone());
         }
+    }
+
+    fn with_settings(
+        state: ServiceState,
+        started_at: u64,
+        pending: &[&str],
+        restarting: bool,
+    ) -> ServiceRecord {
+        let mut r = record("reg", state);
+        r.started_at = started_at;
+        r.restarting = restarting;
+        r.settings = Some(fcp_core::service_health::SettingsStatus {
+            version: 7,
+            source: "admin".into(),
+            pending_restart: pending.iter().map(|k| k.to_string()).collect(),
+            ..Default::default()
+        });
+        r
+    }
+
+    fn json(r: &ServiceRecord) -> serde_json::Value {
+        serde_json::to_value(r).unwrap()
+    }
+
+    #[test]
+    fn a_restart_is_said_pending_once_and_completed_when_back() {
+        let serving = ServiceState::Serving;
+        let none = with_settings(serving, 100, &[], false);
+        let one = with_settings(serving, 100, &["sip.tcp_bind"], false);
+        // First reported: pending, with the key.
+        assert_eq!(
+            restart_change(Some(&json(&none)), &one),
+            Some(RestartChange::Pending {
+                version: 7,
+                keys: vec!["sip.tcp_bind".into()],
+                new_keys: vec!["sip.tcp_bind".into()],
+            })
+        );
+        // A node first seen with a key waiting is a change too.
+        assert!(matches!(
+            restart_change(None, &one),
+            Some(RestartChange::Pending { .. })
+        ));
+        // The same keys still waiting: said once.
+        assert_eq!(restart_change(Some(&json(&one)), &one), None);
+        // A second key: a new change.
+        let two = with_settings(serving, 100, &["sip.tcp_bind", "sip.udp_bind"], false);
+        assert_eq!(
+            restart_change(Some(&json(&one)), &two),
+            Some(RestartChange::Pending {
+                version: 7,
+                keys: vec!["sip.tcp_bind".into(), "sip.udp_bind".into()],
+                new_keys: vec!["sip.udp_bind".into()],
+            })
+        );
+        // Cleared without a restart (the change reverted): nothing.
+        assert_eq!(restart_change(Some(&json(&two)), &none), None);
+        // Leaving: nothing yet.
+        let leaving = with_settings(ServiceState::Stopping, 100, &["sip.tcp_bind"], true);
+        assert_eq!(restart_change(Some(&json(&one)), &leaving), None);
+        // A new process with none waiting: completed, asked for.
+        let back = with_settings(serving, 200, &[], false);
+        assert_eq!(
+            restart_change(Some(&json(&leaving)), &back),
+            Some(RestartChange::Completed {
+                version: Some(7),
+                keys: vec!["sip.tcp_bind".into()],
+                requested: true,
+            })
+        );
+        // Restarted by its operator: completed, not asked for.
+        assert_eq!(
+            restart_change(Some(&json(&one)), &back),
+            Some(RestartChange::Completed {
+                version: Some(7),
+                keys: vec!["sip.tcp_bind".into()],
+                requested: false,
+            })
+        );
+        // An ordinary restart with nothing waiting: nothing.
+        assert_eq!(restart_change(Some(&json(&none)), &back), None);
+        // Asked to restart with nothing waiting: completed when back.
+        let asked = with_settings(ServiceState::Restarting, 100, &[], true);
+        assert!(matches!(
+            restart_change(Some(&json(&asked)), &back),
+            Some(RestartChange::Completed {
+                requested: true,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -1278,6 +1611,7 @@ mod storage_tests {
             }],
             beat_at: 0,
             settings: None,
+            restarting: false,
         };
         let now = SystemTime::now();
         let i = ServiceInstance {
@@ -1369,6 +1703,7 @@ mod storage_tests {
             disks: vec![],
             beat_at: 0,
             settings: None,
+            restarting: false,
         }
     }
 

@@ -268,8 +268,14 @@ it went, start it, see it back; stop the TTS server, see voicemail `degraded` wi
 
 ## 5. What this does not do
 
-- No restart button. The admin is not the process supervisor (Docker, systemd,
-  Kubernetes are); a page that cannot restart reliably everywhere should not offer to.
+- Restarting reversed (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, Q7, C3b): the
+  admin is still not the process supervisor, but since v0.25.754 it can ask a node to
+  **drain and restart** (`POST /api/v1/system/settings/nodes/{id}/restart`). The node's
+  beacon takes the request, says `restarting`, and the process shuts down the way
+  SIGTERM always made it, draining with its own drain and exiting 0; its supervisor
+  (compose's `restart: unless-stopped`, systemd, Kubernetes) starts it again. One node
+  of a kind at a time. A node with no supervisor simply stops, so the operator must
+  only use it where something restarts the process.
 - Logs are `docs/LOG_VIEWER.md`'s: since v0.25.642 every service's lines (redacted, at `info` and above) are kept in the cluster's Redis under `fcp:logs:<service id>`, the last 100,000 or 24 hours, for the admin's Logs page. A deployment's own log store, fed from stdout, keeps them longer.
 - The nginx proxy and Postgres, Redis, Prometheus themselves are not FCP services; the
   `database` and `redis` checks of every service stand in for the last two.

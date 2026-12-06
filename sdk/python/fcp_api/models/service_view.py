@@ -15,6 +15,7 @@ import datetime
 if TYPE_CHECKING:
   from ..models.disk_usage import DiskUsage
   from ..models.service_check_view import ServiceCheckView
+  from ..models.service_settings_brief import ServiceSettingsBrief
   from ..models.service_view_load import ServiceViewLoad
 
 
@@ -34,7 +35,8 @@ class ServiceView:
             kind (str):
             host (str):
             version (str):
-            state (str): `serving`, `degraded`, `draining`, `stopping`, `down` (its beacon
+            state (str): `serving`, `degraded`, `draining`, `restarting` (draining to restart,
+                as the admin asked), `stopping`, `down` (its beacon
                 went), `stopped` (it said it was stopping), or `unknown` (Redis, or
                 the site's link, cannot be read now).
             first_seen (datetime.datetime):
@@ -43,6 +45,7 @@ class ServiceView:
             checks (list[ServiceCheckView]):
             load (ServiceViewLoad):
             disks (list[DiskUsage]): The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
+            restarting (bool): Asked to drain and restart, and not yet back.
             site_id (None | str | Unset): The site it runs at; null for the platform's own.
             site_name (None | str | Unset):
             down_since (datetime.datetime | None | Unset):
@@ -51,6 +54,7 @@ class ServiceView:
             http_address (None | str | Unset):
             sip_address (None | str | Unset):
             public_url (None | str | Unset):
+            settings (None | ServiceSettingsBrief | Unset):
      """
 
     id: str
@@ -64,6 +68,7 @@ class ServiceView:
     checks: list[ServiceCheckView]
     load: ServiceViewLoad
     disks: list[DiskUsage]
+    restarting: bool
     site_id: None | str | Unset = UNSET
     site_name: None | str | Unset = UNSET
     down_since: datetime.datetime | None | Unset = UNSET
@@ -72,6 +77,7 @@ class ServiceView:
     http_address: None | str | Unset = UNSET
     sip_address: None | str | Unset = UNSET
     public_url: None | str | Unset = UNSET
+    settings: None | ServiceSettingsBrief | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -81,6 +87,7 @@ class ServiceView:
     def to_dict(self) -> dict[str, Any]:
         from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
+        from ..models.service_settings_brief import ServiceSettingsBrief # noqa: PLC0415
         from ..models.service_view_load import ServiceViewLoad # noqa: PLC0415
         id = self.id
 
@@ -113,6 +120,8 @@ class ServiceView:
             disks.append(disks_item)
 
 
+
+        restarting = self.restarting
 
         site_id: None | str | Unset
         if isinstance(self.site_id, Unset):
@@ -166,6 +175,14 @@ class ServiceView:
         else:
             public_url = self.public_url
 
+        settings: dict[str, Any] | None | Unset
+        if isinstance(self.settings, Unset):
+            settings = UNSET
+        elif isinstance(self.settings, ServiceSettingsBrief):
+            settings = self.settings.to_dict()
+        else:
+            settings = self.settings
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -181,6 +198,7 @@ class ServiceView:
             "checks": checks,
             "load": load,
             "disks": disks,
+            "restarting": restarting,
         })
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
@@ -198,6 +216,8 @@ class ServiceView:
             field_dict["sip_address"] = sip_address
         if public_url is not UNSET:
             field_dict["public_url"] = public_url
+        if settings is not UNSET:
+            field_dict["settings"] = settings
 
         return field_dict
 
@@ -207,6 +227,7 @@ class ServiceView:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
+        from ..models.service_settings_brief import ServiceSettingsBrief # noqa: PLC0415
         from ..models.service_view_load import ServiceViewLoad # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
@@ -255,6 +276,8 @@ class ServiceView:
 
             disks.append(disks_item)
 
+
+        restarting = d.pop("restarting")
 
         def _parse_site_id(data: object) -> None | str | Unset:
             if data is None:
@@ -356,6 +379,26 @@ class ServiceView:
         public_url = _parse_public_url(d.pop("public_url", UNSET))
 
 
+        def _parse_settings(data: object) -> None | ServiceSettingsBrief | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                settings_type_0 = ServiceSettingsBrief.from_dict(data)
+
+
+
+                return settings_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | ServiceSettingsBrief | Unset, data)
+
+        settings = _parse_settings(d.pop("settings", UNSET))
+
+
         service_view = cls(
             id=id,
             kind=kind,
@@ -368,6 +411,7 @@ class ServiceView:
             checks=checks,
             load=load,
             disks=disks,
+            restarting=restarting,
             site_id=site_id,
             site_name=site_name,
             down_since=down_since,
@@ -376,6 +420,7 @@ class ServiceView:
             http_address=http_address,
             sip_address=sip_address,
             public_url=public_url,
+            settings=settings,
         )
 
 

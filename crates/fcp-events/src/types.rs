@@ -1133,6 +1133,51 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A node has settings waiting for its restart
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, C3b): restart-only keys
+    /// whose stored value differs from the one it started with. Said once
+    /// per change and node, by the admin, when the node's beacon first
+    /// reports keys it had not reported waiting.
+    RestartPending {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// The store's version the node applied.
+        version: i64,
+        /// Every key now waiting.
+        keys: Vec<String>,
+        /// The keys this change added.
+        #[serde(default)]
+        new_keys: Vec<String>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A node that had settings waiting, or was asked to restart, is back
+    /// on the new settings with none waiting (C3b).
+    RestartCompleted {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// The store's version it runs on now; none for a node that takes
+        /// no settings from the store.
+        #[serde(default)]
+        version: Option<i64>,
+        /// The keys that were waiting.
+        #[serde(default)]
+        keys: Vec<String>,
+        /// Whether the admin asked it to restart (`POST
+        /// /system/settings/nodes/{id}/restart`), rather than its operator.
+        #[serde(default)]
+        requested: bool,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A service stopped saying it is there (`docs/SERVICES.md` §2). Said
     /// once, by the admin, when its beacon expired; never while Redis
     /// itself cannot be read.
@@ -2580,6 +2625,8 @@ impl PlatformEvent {
         "system.sip_source_blocked",
         "system.sip_source_denied",
         "system.settings_changed",
+        "system.restart_pending",
+        "system.restart_completed",
         "device.firmware_behind",
         "device.push_failed",
         "email.failed",
@@ -2776,6 +2823,8 @@ impl PlatformEvent {
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::SettingsChanged { .. } => "system.settings_changed",
+                SystemEvent::RestartPending { .. } => "system.restart_pending",
+                SystemEvent::RestartCompleted { .. } => "system.restart_completed",
                 SystemEvent::DeviceFirmwareBehind { .. } => "device.firmware_behind",
                 SystemEvent::DevicePushFailed { .. } => "device.push_failed",
                 SystemEvent::EmailFailed { .. } => "email.failed",
@@ -3085,7 +3134,9 @@ impl PlatformEvent {
                 | SystemEvent::KekRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
-                | SystemEvent::SettingsChanged { .. } => None,
+                | SystemEvent::SettingsChanged { .. }
+                | SystemEvent::RestartPending { .. }
+                | SystemEvent::RestartCompleted { .. } => None,
             },
             PlatformEvent::Voicemail(e) => match e {
                 VoicemailEvent::MessageTranscribed { tenant_id, .. }
@@ -3374,6 +3425,8 @@ impl SystemEvent {
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::SettingsChanged { timestamp, .. }
+            | SystemEvent::RestartPending { timestamp, .. }
+            | SystemEvent::RestartCompleted { timestamp, .. }
             | SystemEvent::DeviceFirmwareBehind { timestamp, .. }
             | SystemEvent::DevicePushFailed { timestamp, .. }
             | SystemEvent::EmailFailed { timestamp, .. } => *timestamp,

@@ -1645,6 +1645,23 @@ impl fcp_api_core::v1::settings_delivery::SettingsHub for SettingsRedisHub {
     async fn publish_version(&self, version: i64) -> Result<(), String> {
         fcp_cluster::settings::write_version(&self.0, version).await
     }
+
+    async fn request_restart(
+        &self,
+        ask: &fcp_api_core::v1::settings_delivery::RestartAsk,
+    ) -> Result<Result<(), String>, String> {
+        fcp_cluster::settings::request_restart(
+            &self.0,
+            &fcp_cluster::settings::Restarting {
+                node: ask.node.clone(),
+                kind: ask.kind.clone(),
+                started_at: ask.started_at,
+                by: ask.by.clone(),
+                at: ask.at,
+            },
+        )
+        .await
+    }
 }
 
 /// Every five seconds, the store's version to Redis when it is not what

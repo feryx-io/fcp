@@ -19197,6 +19197,48 @@
         }
       }
     },
+    "/api/v1/system/settings/nodes/{id}/restart": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "POST /system/settings/nodes/{id}/restart — drain and restart one node\n(`docs/CONFIGURATION_IN_DATABASE.md` §2.6, Q7): its beacon takes the\nrequest within seconds, it drains with its own drain and exits 0, and\nits supervisor starts it again on the new settings. One node of a kind\nat a time; 404 for a node the admin has not seen, 409 for one that is\nnot up or while another of its kind restarts.",
+        "operationId": "settings_node_restart",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeRestartView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error: 404 for a node never seen, 409 for one not up or while another of its kind restarts, 503 without Redis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/settings/validate": {
       "post": {
         "tags": [
@@ -40465,6 +40507,71 @@
           }
         }
       },
+      "NodeAppliedView": {
+        "type": "object",
+        "description": "What a node's beacon says it runs on of the store\n(`fcp_core::service_health::SettingsStatus`).",
+        "required": [
+          "version",
+          "source",
+          "behind",
+          "pending_restart",
+          "drift",
+          "pins",
+          "imported",
+          "seen_at"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The store's version it applied; 0 before it has any."
+          },
+          "source": {
+            "type": "string",
+            "description": "`admin` (fetched), `last_known_good` (its cache, the admin not\nreached) or `bootstrap_only` (`FCP_SETTINGS=bootstrap-only`)."
+          },
+          "behind": {
+            "type": "boolean",
+            "description": "Its version is older than the store's."
+          },
+          "pending_restart": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Restart-only keys whose stored value differs from the one it started\nwith: taken at its next start."
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys its file still sets after the import: not applied."
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys its environment or command line pins: they win over the store."
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Whether its file has been imported."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last thing that went wrong fetching or applying."
+          },
+          "seen_at": {
+            "type": "string",
+            "description": "When its beacon was last read."
+          }
+        }
+      },
       "NodeCapacity": {
         "type": "object",
         "description": "What a node will carry, from its `[admission]` section, and what it\nis carrying now (`docs/CAPACITY_AND_SURVIVABILITY.md` §7). Zero means\nno limit, as it does in the configuration.",
@@ -40501,14 +40608,45 @@
           }
         }
       },
+      "NodeRestartView": {
+        "type": "object",
+        "description": "A restart asked for.",
+        "required": [
+          "node",
+          "kind",
+          "pending_restart",
+          "status"
+        ],
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "pending_restart": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys waiting for it, as its beacon last said."
+          },
+          "status": {
+            "type": "string",
+            "description": "`requested`: its beacon takes the request within seconds, drains,\nexits and is started again by its supervisor."
+          }
+        }
+      },
       "NodeSettingsView": {
         "type": "object",
-        "description": "One node's resolved settings. Its applied version, pending restarts and\ndrift come with delivery (C3).",
+        "description": "One node's resolved settings, and what its beacon last said it runs on\n(C3b).",
         "required": [
           "node",
           "kind",
           "known",
           "version",
+          "up",
+          "restarting",
           "settings"
         ],
         "properties": {
@@ -40524,7 +40662,34 @@
           },
           "version": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "The store's version."
+          },
+          "up": {
+            "type": "boolean",
+            "description": "Whether its beacon is there now; false for a node never seen."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its state as its last beacon said (`serving`, `draining`,\n`restarting`, `stopping`, …); none for a node never seen."
+          },
+          "restarting": {
+            "type": "boolean",
+            "description": "Asked to drain and restart, and not yet back."
+          },
+          "applied": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NodeAppliedView",
+                "description": "What it applied, from its last beacon; none for a node never seen\nor one still on its file alone. Kept after the node has gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "settings": {
             "type": "array",
@@ -49019,7 +49184,8 @@
                 "member",
                 "checks",
                 "load",
-                "disks"
+                "disks",
+                "restarting"
               ],
               "properties": {
                 "id": {
@@ -49049,7 +49215,7 @@
                 },
                 "state": {
                   "type": "string",
-                  "description": "`serving`, `degraded`, `draining`, `stopping`, `down` (its beacon\nwent), `stopped` (it said it was stopping), or `unknown` (Redis, or\nthe site's link, cannot be read now)."
+                  "description": "`serving`, `degraded`, `draining`, `restarting` (draining to restart,\nas the admin asked), `stopping`, `down` (its beacon\nwent), `stopped` (it said it was stopping), or `unknown` (Redis, or\nthe site's link, cannot be read now)."
                 },
                 "first_seen": {
                   "type": "string",
@@ -49125,6 +49291,21 @@
                     "$ref": "#/components/schemas/DiskUsage"
                   },
                   "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
+                },
+                "settings": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceSettingsBrief",
+                      "description": "What it runs on of the settings store, in brief\n(`docs/CONFIGURATION_IN_DATABASE.md` C3b); none for a process\nstill on its file alone. `GET /system/settings/nodes/{id}` has it\nin full."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "restarting": {
+                  "type": "boolean",
+                  "description": "Asked to drain and restart, and not yet back."
                 }
               }
             }
@@ -56345,6 +56526,59 @@
           }
         }
       },
+      "ServiceSettingsBrief": {
+        "type": "object",
+        "description": "A node's settings, in brief.",
+        "required": [
+          "version",
+          "source",
+          "behind",
+          "pending_restart",
+          "drift",
+          "pins"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The store's version it applied."
+          },
+          "source": {
+            "type": "string",
+            "description": "`admin`, `last_known_good` or `bootstrap_only`."
+          },
+          "behind": {
+            "type": "boolean",
+            "description": "Its version is older than the store's."
+          },
+          "pending_restart": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Restart-only keys waiting for its next start."
+          },
+          "drift": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many keys its file still sets that the store holds.",
+            "minimum": 0
+          },
+          "pins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many keys its environment or command line pins.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last thing that went wrong fetching or applying."
+          }
+        }
+      },
       "ServiceSettingsView": {
         "type": "object",
         "description": "A service's effective settings.",
@@ -56382,7 +56616,8 @@
           "member",
           "checks",
           "load",
-          "disks"
+          "disks",
+          "restarting"
         ],
         "properties": {
           "id": {
@@ -56412,7 +56647,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`serving`, `degraded`, `draining`, `stopping`, `down` (its beacon\nwent), `stopped` (it said it was stopping), or `unknown` (Redis, or\nthe site's link, cannot be read now)."
+            "description": "`serving`, `degraded`, `draining`, `restarting` (draining to restart,\nas the admin asked), `stopping`, `down` (its beacon\nwent), `stopped` (it said it was stopping), or `unknown` (Redis, or\nthe site's link, cannot be read now)."
           },
           "first_seen": {
             "type": "string",
@@ -56488,6 +56723,21 @@
               "$ref": "#/components/schemas/DiskUsage"
             },
             "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
+          },
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServiceSettingsBrief",
+                "description": "What it runs on of the settings store, in brief\n(`docs/CONFIGURATION_IN_DATABASE.md` C3b); none for a process\nstill on its file alone. `GET /system/settings/nodes/{id}` has it\nin full."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restarting": {
+            "type": "boolean",
+            "description": "Asked to drain and restart, and not yet back."
           }
         }
       },
@@ -64508,6 +64758,8 @@
               "system.sip_source_blocked",
               "system.sip_source_denied",
               "system.settings_changed",
+              "system.restart_pending",
+              "system.restart_completed",
               "device.firmware_behind",
               "device.push_failed",
               "email.failed",
