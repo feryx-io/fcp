@@ -1402,7 +1402,8 @@ fn process_event_for_state(
                 | SystemEvent::KekUnreachable { .. }
                 | SystemEvent::KekRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
-                | SystemEvent::SipSourceDenied { .. } => {
+                | SystemEvent::SipSourceDenied { .. }
+                | SystemEvent::SettingsChanged { .. } => {
                     // Delivered to the tenant's webhooks and live views.
                 }
                 SystemEvent::NodeJoined { node_id, .. } => {

@@ -159,6 +159,13 @@ pub(crate) const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "credentials",
         json_field: None,
     },
+    // A secret setting's value, its JSON text
+    // (docs/CONFIGURATION_IN_DATABASE.md §2.4).
+    SealedColumn {
+        table: "settings",
+        column: "sealed",
+        json_field: None,
+    },
 ];
 
 /// Live encryption state for one backend instance.

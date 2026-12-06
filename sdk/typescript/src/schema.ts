@@ -5892,6 +5892,207 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/settings/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/settings/schema — every service's keys: scope, layers,
+         *     apply, secret, description, JSON Schema.
+         */
+        get: operations["settings_schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/settings — the effective settings by service: each key's
+         *     value (a secret as set or not), where it comes from, and the nodes with
+         *     values of their own.
+         */
+        get: operations["settings_effective"];
+        /**
+         * PUT /system/settings — save a change set: every key checked against
+         *     its schema and the layers its scope allows, the services it touches
+         *     resolved and put through their own checks, all saved as one change.
+         */
+        put: operations["settings_save"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/nodes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/settings/nodes/{id} — one node's resolved settings. Its
+         *     kind is the one the admin has seen it run, else `?service=`, else the
+         *     one its values name.
+         */
+        get: operations["settings_node"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/settings/validate — what a change set would come to,
+         *     saving nothing.
+         */
+        post: operations["settings_validate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/platform/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * DELETE /system/settings/platform/{key} — remove a platform value: back
+         *     to the code's default.
+         */
+        delete: operations["settings_delete_platform"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/service/{kind}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * DELETE /system/settings/service/{kind}/{key} — remove a kind's value:
+         *     back to the platform's, or the default.
+         */
+        delete: operations["settings_delete_service"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/node/{node}/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * DELETE /system/settings/node/{node}/{key} — remove a node's own value:
+         *     back to its kind's. A node runs one kind, so its id names the row.
+         */
+        delete: operations["settings_delete_node"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/settings/history — changes, newest first. */
+        get: operations["settings_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/history/{change}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/settings/history/{change} — one change's keys. */
+        get: operations["settings_change"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/settings/history/{change}/revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/settings/history/{change}/revert — a new change that puts
+         *     each key the change wrote back as it was, checked as any change is.
+         */
+        post: operations["settings_revert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/email/relay": {
         parameters: {
             query?: never;
@@ -11198,6 +11399,35 @@ export interface components {
             validated_by?: string | null;
             provider_reference?: string | null;
         };
+        /** @description One key's effective value. */
+        EffectiveSettingView: {
+            key: string;
+            secret: boolean;
+            /**
+             * @description The value in effect; none for a secret, and for a key left at its
+             *     default.
+             */
+            value?: unknown;
+            /**
+             * @description Whether any layer sets it (for a secret: whether it is set where it
+             *     takes effect).
+             */
+            set: boolean;
+            /** @description A secret's secret-manager reference, when it is given as one. */
+            reference?: string | null;
+            source?: components["schemas"]["SourceView"] | null;
+            /** @description Nodes with values of their own (a node setting, for the kind). */
+            nodes?: components["schemas"]["NodeValueView"][];
+        };
+        /** @description Every service's effective settings. */
+        EffectiveSettingsView: {
+            /**
+             * Format: int64
+             * @description The store's version: the last change's number.
+             */
+            version: number;
+            services: components["schemas"]["ServiceSettingsView"][];
+        };
         EmergencyCallResponse: {
             /** Format: int64 */
             id: number;
@@ -11873,6 +12103,11 @@ export interface components {
              */
             unknown_files: number;
         };
+        /**
+         * @description Where a value is set, from lowest to highest.
+         * @enum {string}
+         */
+        Layer: "platform" | "service" | "node";
         LcrRouteResponse: {
             id: string;
             tenant_id: string;
@@ -12547,6 +12782,27 @@ export interface components {
              * @description Calls started in the last second.
              */
             cps?: number;
+        };
+        /**
+         * @description One node's resolved settings. Its applied version, pending restarts and
+         *     drift come with delivery (C3).
+         */
+        NodeSettingsView: {
+            node: string;
+            kind: string;
+            /** @description Whether the admin has seen the node (`/system/services`). */
+            known: boolean;
+            /** Format: int64 */
+            version: number;
+            settings: components["schemas"]["EffectiveSettingView"][];
+        };
+        /** @description A value set at one node. */
+        NodeValueView: {
+            node: string;
+            /** @description The value; none for a secret. */
+            value?: unknown;
+            /** @description A secret's secret-manager reference, when it is given as one. */
+            reference?: string | null;
         };
         /** @description Whether anyone would be told about an emergency call today. */
         NotificationReadiness: {
@@ -15318,6 +15574,33 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SettingsChangeView: {
+            data: {
+                /**
+                 * Format: int64
+                 * @description Its number, and the store's version after it.
+                 */
+                id: number;
+                actor: string;
+                /** @description The request's `X-Request-Id`, as its audit row has it. */
+                api_request_id?: string | null;
+                /**
+                 * Format: int64
+                 * @description The change it undid.
+                 */
+                reverts?: number | null;
+                at: string;
+                entries: components["schemas"]["SettingsEntryView"][];
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SiteDatabaseView: {
             data: {
                 site_id: string;
@@ -17378,6 +17661,13 @@ export interface components {
             users: number;
             devices: number;
         };
+        /** @description A known node a change's restart-only keys concern. */
+        RestartNoticeView: {
+            node: string;
+            kind: string;
+            /** @description The restart-only keys it takes at its next start. */
+            keys: string[];
+        };
         /**
          * @description What restores the backup service may do: switched on by
          *     `docker-compose.restore.yml`.
@@ -17476,6 +17766,17 @@ export interface components {
              *     call. Unanswered, their own plan decides (their voicemail).
              */
             target: string;
+        };
+        /** @description How to revert a change. */
+        RevertInput: {
+            /**
+             * @description A secret's old value is never kept, so a change that set one
+             *     cannot put it back: revert the rest and leave the secrets as they
+             *     are.
+             */
+            skip_secrets?: boolean;
+            /** @description The admin's lifelines the revert touches, each key typed back. */
+            confirm?: string[];
         };
         /** @description Outcome of moving the key ring to a new KEK. */
         RewrapReport: {
@@ -17724,6 +18025,26 @@ export interface components {
              */
             since: string;
         };
+        /** @description A service's keys. */
+        ServiceSchemaView: {
+            /** @description `call-manager`, `sbc`, … */
+            kind: string;
+            binary: string;
+            /**
+             * @description Whether the binary reads the store yet; until it does, every change
+             *     takes effect at its next start, whatever a key's mark says.
+             */
+            reads_store: boolean;
+            keys: components["schemas"]["SettingKeyView"][];
+            /** @description The `$defs` the keys' schemas refer to. */
+            defs: Record<string, never>;
+        };
+        /** @description A service's effective settings. */
+        ServiceSettingsView: {
+            kind: string;
+            reads_store: boolean;
+            settings: components["schemas"]["EffectiveSettingView"][];
+        };
         /** @description One service. */
         ServiceView: {
             id: string;
@@ -17822,6 +18143,113 @@ export interface components {
         /** @description A level to set for an hour; null goes back now. */
         SetLogLevel: {
             level?: string | null;
+        };
+        /** @description One key to set or remove. */
+        SettingChangeInput: {
+            layer: components["schemas"]["Layer"];
+            /** @description A node's id, for the node layer; ignored otherwise. */
+            target?: string | null;
+            /**
+             * @description The kind, for the service and node layers (for a node the admin
+             *     has seen, or one with values already, it may be left out).
+             */
+            service?: string | null;
+            key: string;
+            /**
+             * @description The value (`null` is a value: an optional setting left unset). For
+             *     a secret, the secret itself: sealed, never returned.
+             */
+            value?: unknown;
+            /**
+             * @description A secret given as a secret-manager reference (`gcp-sm://…`,
+             *     `aws-sm://…`) instead of a value.
+             */
+            reference?: string | null;
+            /** @description Remove the key at this layer: back to the layer below. */
+            remove?: boolean;
+            /**
+             * @description The value typed back, for the admin's own listener and access
+             *     (§2.8); for a removal, the key.
+             */
+            confirm?: unknown;
+        };
+        /** @description One key the store takes, as the page draws it. */
+        SettingKeyView: {
+            /** @description The key within its service, as its file writes it. */
+            key: string;
+            description: string;
+            /** @description `platform`, `service` or `node`. */
+            scope: string;
+            /** @description The layers it may be set at. */
+            layers: components["schemas"]["Layer"][];
+            /** @description `live` or `restart`. */
+            apply: string;
+            /** @description Why it takes a restart. */
+            restart_reason?: string | null;
+            /** @description Kept sealed, shown as set or not, never returned. */
+            secret: boolean;
+            format?: string | null;
+            /** @description The code's default (never a secret's). */
+            default?: unknown;
+            /** @description The value's shape in words: `integer`, `string or none`, … */
+            kind: string;
+            /** @description A list or table of tables, set whole. */
+            collection: boolean;
+            /** @description Its JSON Schema, with `$ref`s into the service's `defs`. */
+            schema: unknown;
+        };
+        /** @description A change set: validated as a whole, saved as one change. */
+        SettingsChangeInput: {
+            changes: components["schemas"]["SettingChangeInput"][];
+        };
+        /** @description A change: keys saved together. */
+        SettingsChangeView: {
+            /**
+             * Format: int64
+             * @description Its number, and the store's version after it.
+             */
+            id: number;
+            actor: string;
+            /** @description The request's `X-Request-Id`, as its audit row has it. */
+            api_request_id?: string | null;
+            /**
+             * Format: int64
+             * @description The change it undid.
+             */
+            reverts?: number | null;
+            at: string;
+            entries: components["schemas"]["SettingsEntryView"][];
+        };
+        /** @description One key of a change, as kept. */
+        SettingsEntryView: {
+            layer: components["schemas"]["Layer"];
+            target: string;
+            service: string;
+            key: string;
+            /** @description A secret's values are never kept, only whether it was set. */
+            secret: boolean;
+            old_set: boolean;
+            new_set: boolean;
+            old_value?: unknown;
+            new_value?: unknown;
+        };
+        /** @description A saved change, and the known nodes that need a restart to take it. */
+        SettingsSavedView: {
+            change: components["schemas"]["SettingsChangeView"];
+            restart: components["schemas"]["RestartNoticeView"][];
+        };
+        /** @description The catalog. */
+        SettingsSchemaView: {
+            services: components["schemas"]["ServiceSchemaView"][];
+        };
+        /** @description What a change would do. */
+        SettingsValidationView: {
+            valid: boolean;
+            /** @description Why it would be refused. */
+            problems: string[];
+            /** @description The admin's own lifelines it touches (§2.8): each needs `confirm`. */
+            confirm_required: string[];
+            restart: components["schemas"]["RestartNoticeView"][];
         };
         /**
          * @description What others see of a person.
@@ -18222,6 +18650,12 @@ export interface components {
             height: number;
             /** Format: int32 */
             kbps: number;
+        };
+        /** @description Where an effective value comes from. */
+        SourceView: {
+            layer: components["schemas"]["Layer"];
+            /** @description Empty for the platform; the kind or the node's id. */
+            target: string;
         };
         /**
          * @description The vendors a tenant may bring an account with.
@@ -20293,7 +20727,7 @@ export interface components {
              * @description A name from `/api/v1/webhooks/event-types`, or `webhook.test`
              * @enum {string}
              */
-            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
+            event_type: "call.initiated" | "call.ringing" | "call.progress" | "call.answered" | "call.ended" | "call.failed" | "call.emergency" | "call.emergency_completed" | "emergency.notification_failed" | "call.parked" | "call.unparked" | "call.park_timed_out" | "call.quality_poor" | "call.held" | "call.resumed" | "call.transcript" | "call.party_joined" | "call.party_left" | "media.session_started" | "media.session_ended" | "media.dtmf_received" | "media.quality_warning" | "ivr.prompt_started" | "ivr.prompt_completed" | "ivr.input_gathered" | "ivr.gather_timeout" | "recording.started" | "recording.completed" | "recording.failed" | "flow.started" | "flow.node_executed" | "flow.waiting_for_input" | "flow.completed" | "flow.failed" | "system.started" | "system.stopping" | "system.health_check" | "system.config_changed" | "system.node_draining" | "system.node_drained" | "system.node_joined" | "system.node_left" | "system.cluster_view_changed" | "system.version_skew" | "system.site_link_changed" | "system.service_up" | "system.service_down" | "system.backup_completed" | "system.backup_failed" | "system.backup_overdue" | "system.storage_low" | "system.storage_recovered" | "system.kek_unreachable" | "system.kek_recovered" | "system.sip_source_blocked" | "system.sip_source_denied" | "system.settings_changed" | "device.firmware_behind" | "device.push_failed" | "email.failed" | "user.created" | "user.updated" | "user.deleted" | "user.deprovisioned" | "user.restored" | "user.renamed" | "user.enabled" | "user.disabled" | "user.calling_changed" | "user.contact_changed" | "user.signed_in" | "user.sign_in_failed" | "hoteling.login" | "hoteling.logout" | "hoteling.pin_locked" | "hoteling.pin_unlocked" | "registration.registered" | "registration.refreshed" | "registration.unregistered" | "registration.expired" | "registration.failed" | "voicemail.message_recorded" | "voicemail.transcribed" | "voicemail.message_deleted" | "voicemail.message_played" | "voicemail.mwi_updated" | "voicemail.mailbox_created" | "voicemail.mailbox_updated" | "voicemail.mailbox_deleted" | "voicemail.pin_locked" | "voicemail.pin_unlocked" | "conference.participant_joined" | "conference.participant_left" | "conference.room_locked" | "conference.room_unlocked" | "conference.recording_started" | "conference.recording_stopped" | "conference.pin_failed" | "conference.room_destroyed" | "conference.meeting_created" | "conference.meeting_updated" | "conference.meeting_deleted" | "conference.meeting_started" | "conference.meeting_ended" | "conference.dial_out_invited" | "conference.dial_out_failed" | "conference.video_state_changed" | "conference.content_started" | "conference.content_stopped" | "conference.video_overload" | "conference.video_layout_changed" | "conference.active_speaker_changed" | "conference.hand_raised" | "conference.hand_lowered" | "conference.stage_joined" | "conference.stage_left" | "conference.question_asked" | "conference.question_published" | "conference.question_answered" | "conference.question_dismissed" | "conference.chat_deleted" | "conference.chat_muted" | "conference.webinar_live" | "conference.webinar_ended" | "conference.rtmp_live" | "conference.rtmp_failed" | "queue.caller_enqueued" | "queue.caller_dequeued" | "queue.caller_abandoned" | "queue.caller_overflowed" | "queue.agent_logged_in" | "queue.agent_logged_out" | "queue.agent_state_changed" | "queue.agent_kicked" | "queue.callback_initiated" | "queue.stats_snapshot" | "queue.caller_transferred" | "queue.supervisor_joined" | "queue.supervisor_left" | "queue.callback_attempted" | "queue.callback_completed" | "queue.callback_failed" | "queue.service_level_warning" | "queue.queue_draining" | "queue.queue_drained" | "queue.campaign_call_placed" | "queue.campaign_call_connected" | "queue.campaign_call_failed" | "presence.status_changed" | "presence.watcher_added" | "presence.watcher_removed" | "presence.publish_received" | "presence.dialog_changed" | "presence.user_changed" | "presence.user_call" | "presence.publish_expiry_warning" | "presence.publish_expired" | "line.appearance_changed" | "sip.message_captured" | "billing.call_rated" | "billing.balance_changed" | "billing.balance_low" | "billing.balance_depleted" | "billing.call_rejected" | "billing.call_cut_off" | "cdr.written" | "cdr.archived" | "trunk.registered" | "trunk.registration_failed" | "trunk.health_changed" | "compliance.hold_placed" | "compliance.hold_released" | "compliance.subject_request_completed" | "speech.cap_near" | "speech.cap_reached" | "pstn.number_bought" | "pstn.number_failed" | "pstn.number_released" | "pstn.connection_drifted" | "pstn.account_failing" | "pstn.emergency_registration_failed" | "webhook.test";
             /**
              * Format: date-time
              * @description When the event happened, RFC 3339.
@@ -34244,6 +34678,377 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PinCheckResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_schema: {
+        parameters: {
+            query?: {
+                /** @description A kind: `call-manager`, `sbc`, … */
+                service?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSchemaView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_effective: {
+        parameters: {
+            query?: {
+                /** @description A kind: `call-manager`, `sbc`, … */
+                service?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSettingsView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsChangeInput"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_node: {
+        parameters: {
+            query?: {
+                /** @description A kind: `call-manager`, `sbc`, … */
+                service?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The node's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSettingsView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_validate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsChangeInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsValidationView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_delete_platform: {
+        parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_delete_service: {
+        parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The service kind */
+                kind: string;
+                /** @description The key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_delete_node: {
+        parameters: {
+            query?: {
+                confirm?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The node's id */
+                node: string;
+                /** @description The key */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_history: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SettingsChangeView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The change's number */
+                change: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsChangeView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settings_revert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The change's number */
+                change: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertInput"];
+            };
+        };
+        responses: {
+            /** @description Reverted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedView"];
                 };
             };
             /** @description An error */

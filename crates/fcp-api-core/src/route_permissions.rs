@@ -755,6 +755,35 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (DELETE, "/voicemail/pin-policy", Needs(VoicemailManage)),
     (GET, "/system/voicemail/pin-policy", Needs(SystemConfig)),
     (PUT, "/system/voicemail/pin-policy", Needs(SystemConfig)),
+    // The settings store (docs/CONFIGURATION_IN_DATABASE.md §3); the
+    // handlers also require a platform administrator.
+    (GET, "/system/settings", Needs(SystemConfig)),
+    (PUT, "/system/settings", Needs(SystemConfig)),
+    (GET, "/system/settings/schema", Needs(SystemConfig)),
+    (POST, "/system/settings/validate", Needs(SystemConfig)),
+    (GET, "/system/settings/nodes/:id", Needs(SystemConfig)),
+    (
+        DELETE,
+        "/system/settings/platform/:key",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/settings/service/:kind/:key",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/settings/node/:node/:key",
+        Needs(SystemConfig),
+    ),
+    (GET, "/system/settings/history", Needs(SystemConfig)),
+    (GET, "/system/settings/history/:change", Needs(SystemConfig)),
+    (
+        POST,
+        "/system/settings/history/:change/revert",
+        Needs(SystemConfig),
+    ),
     (GET, "/system/email/relay", Needs(SystemConfig)),
     (PUT, "/system/email/relay", Needs(SystemConfig)),
     (DELETE, "/system/email/relay", Needs(SystemConfig)),

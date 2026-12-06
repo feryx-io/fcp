@@ -319,6 +319,9 @@ impl App {
                     .with_email_relay_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>
                     )
+                    .with_settings_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::settings::SettingsStore>
+                    )
                     .with_pstn_account_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::pstn::PstnAccountStore>
                     )
@@ -1052,6 +1055,16 @@ fn check_shape(path: &str, at: &str, value: &Value) {
             );
             for (key, v) in map {
                 let here = format!("{at}.{key}");
+                // A setting's value and schema are a service's configuration
+                // and its JSON Schema, not the API's own fields.
+                if path.starts_with("/api/v1/system/settings")
+                    && matches!(
+                        key.as_str(),
+                        "schema" | "defs" | "value" | "default" | "old_value" | "new_value"
+                    )
+                {
+                    continue;
+                }
                 if is_time_key(key) {
                     match v {
                         Value::Null => {}
@@ -18997,6 +19010,9 @@ mod contacts;
 
 #[path = "api_postgres/presence.rs"]
 mod presence;
+
+#[path = "api_postgres/settings.rs"]
+mod settings;
 
 /// `/me/softphone` tells the app whether its calls may carry video and
 /// what it may send: the tenant's word, then the user's class
