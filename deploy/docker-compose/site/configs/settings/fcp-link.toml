@@ -21,8 +21,9 @@ firmware_dir = "/var/lib/fcp/firmware"
 # this link reads read-only where call-manager-data is mounted.
 files_from = "/app/data"
 files_at = "/var/lib/fcp/call-manager"
-# Where people reach the site's admin, for the email's link and logo:
-# public_url = "https://pbx.site.example"
+# Where people reach the site's admin, for the email's link and logo, is
+# the platform's public URL: the site admin's [api.sso] public_url
+# (docs/CONFIGURATION_IN_DATABASE.md §2.10).
 
 [health]
 bind_address = "0.0.0.0:8096"

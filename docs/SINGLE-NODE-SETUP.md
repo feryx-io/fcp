@@ -93,7 +93,10 @@ breaks one prints the rule and exits.
 It must be at least 32 characters and differ from `auth_token`. Unset, it
 is derived from `auth_token`. The events server takes the same key as
 `[auth] session_signing_key` (`FCP_EVENTS_SESSION_SIGNING_KEY`) so the
-admin UI's live views work (`docs/API_TOKENS.md` §7).
+admin UI's live views work (`docs/API_TOKENS.md` §7). On the settings store
+they are one sealed platform setting, `api.session.signing_key`, which both
+read (`docs/CONFIGURATION_IN_DATABASE.md` §2.10): set it once at System ›
+Configuration, typed back, and restart the admin to sign with it.
 
 **Emergency notification calls** are placed for the events server by a
 call manager (`[notifications.call]`, `docs/E911.md` "On-site
@@ -168,7 +171,13 @@ its `*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
 `fcp-webrtc-gw-local.settings.toml`, `fcp-api-gateway-local.settings.toml`,
 `fcp-events-server-local.settings.toml`, `fcp-jobs-local.settings.toml`,
 `fcp-tts-local.settings.toml`) into the settings store, and reads
-neither file's settings again. Start the admin
+neither file's settings again. The admin does the same with its own store:
+`fcp-admin-local.toml` is its bootstrap and `node_token`, and its first
+start imports `fcp-admin-local.settings.toml`; a change to its token,
+listener or session key waits for its restart, and a stored setting that
+stops it starting is removed with `fcp-admin --config fcp-admin-local.toml
+--reset-setting <key>` or stepped round with `FCP_SETTINGS=bootstrap-only`
+(`docs/CONFIGURATION_IN_DATABASE.md` C8b). Start the admin
 first. Change their settings at **System › Configuration** in the admin UI:
 most apply within seconds, the rest are named as waiting for a restart. A
 key still set in a node's file after the import is drift, reported and not

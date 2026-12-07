@@ -240,11 +240,11 @@ export function ConfigurationPage() {
   )
   const notReading = useMemo(() => new Set(services.filter((s) => !s.reads_store).map((s) => s.kind)), [services])
   const platformKinds = useCallback(
-    (key: string) => new Set(services.filter((s) => s.keys.some((k) => k.key === key && k.scope === 'platform')).map((s) => s.kind)),
+    (key: string) => new Set(services.filter((s) => s.keys.some((k) => (k.stored_as ?? k.key) === key && k.scope === 'platform')).map((s) => s.kind)),
     [services],
   )
   const lifelines = useMemo(
-    () => new Set(services.flatMap((s) => s.keys.filter((k) => k.lifeline).map((k) => k.key))),
+    () => new Set(services.flatMap((s) => s.keys.filter((k) => k.lifeline).map((k) => k.stored_as ?? k.key))),
     [services],
   )
 

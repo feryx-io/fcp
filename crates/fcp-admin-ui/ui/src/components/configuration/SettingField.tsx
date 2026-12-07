@@ -107,7 +107,9 @@ function Editor({ k, defs, eff, at, drafts, labelPrefix, compact }: {
   compact?: boolean
 }) {
   const shape = useMemo(() => shapeOf(k, defs), [k, defs])
-  const id = draftId({ ...at, key: k.key })
+  // A shared platform setting is written under its stored name (§2.10).
+  const key = at.layer === 'platform' ? (k.stored_as ?? k.key) : k.key
+  const id = draftId({ ...at, key })
   const draft = drafts.map.get(id)
   const setHere = !!eff?.source && eff.source.layer === at.layer &&
     (at.layer === 'platform' || eff.source.target === at.target)
@@ -141,15 +143,15 @@ function Editor({ k, defs, eff, at, drafts, labelPrefix, compact }: {
     if ('error' in parsed) { setError(`Expected ${parsed.error}`); dropHere(); return }
     setError(null)
     if (!k.secret && JSON.stringify(parsed.value) === JSON.stringify(base)) { dropHere(); return }
-    drafts.set({ ...at, key: k.key, secret: k.secret, value: parsed.value, before })
+    drafts.set({ ...at, key, secret: k.secret, value: parsed.value, before })
   }
   const onReference = (r: string) => {
     setReference(r)
     setText('')
     if (r.trim() === '') { dropHere(); return }
-    drafts.set({ ...at, key: k.key, secret: k.secret, reference: r.trim(), before })
+    drafts.set({ ...at, key, secret: k.secret, reference: r.trim(), before })
   }
-  const remove = () => drafts.set({ ...at, key: k.key, secret: k.secret, remove: true, before })
+  const remove = () => drafts.set({ ...at, key, secret: k.secret, remove: true, before })
 
   if (draft?.remove) {
     return (

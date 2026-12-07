@@ -40,6 +40,8 @@ class SettingKeyView:
             restart_reason (None | str | Unset): Why it takes a restart.
             format_ (None | str | Unset):
             default (Any | Unset): The code's default (never a secret's).
+            stored_as (None | str | Unset): The platform setting it is, when that is shared and named otherwise
+                (§2.10): set at the platform under this name.
      """
 
     key: str
@@ -55,6 +57,7 @@ class SettingKeyView:
     restart_reason: None | str | Unset = UNSET
     format_: None | str | Unset = UNSET
     default: Any | Unset = UNSET
+    stored_as: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -101,6 +104,12 @@ class SettingKeyView:
 
         default = self.default
 
+        stored_as: None | str | Unset
+        if isinstance(self.stored_as, Unset):
+            stored_as = UNSET
+        else:
+            stored_as = self.stored_as
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -122,6 +131,8 @@ class SettingKeyView:
             field_dict["format"] = format_
         if default is not UNSET:
             field_dict["default"] = default
+        if stored_as is not UNSET:
+            field_dict["stored_as"] = stored_as
 
         return field_dict
 
@@ -180,6 +191,16 @@ class SettingKeyView:
 
         default = d.pop("default", UNSET)
 
+        def _parse_stored_as(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        stored_as = _parse_stored_as(d.pop("stored_as", UNSET))
+
+
         setting_key_view = cls(
             key=key,
             description=description,
@@ -194,6 +215,7 @@ class SettingKeyView:
             restart_reason=restart_reason,
             format_=format_,
             default=default,
+            stored_as=stored_as,
         )
 
 

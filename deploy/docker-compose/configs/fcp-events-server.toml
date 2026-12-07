@@ -13,12 +13,6 @@ node_id = "events-docker-01"
 [event_bus]
 redis_url = "redis://redis:6379"
 
-# The email links to the user's voicemail page here. HOST_IP is resolved
-# from the environment when this file loads, so the key stays this node's
-# own (a value naming ${NAME} is never imported).
-[voicemail_email]
-public_url = "https://${HOST_IP}:8444"
-
 [logging]
 level = "info"
 format = "pretty"

@@ -264,6 +264,31 @@ async fn run() -> Result<()> {
 
     fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
 
+    // The admin's own settings (`docs/CONFIGURATION_IN_DATABASE.md` C8b):
+    // its file, the seed it imports at its first start, its pins.
+    let config_path = cli.config.clone().or_else(|| {
+        let p = std::path::PathBuf::from("fcp-admin.toml");
+        p.exists().then_some(p)
+    });
+    let file_text = match &config_path {
+        Some(p) => {
+            Some(std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?)
+        }
+        None => None,
+    };
+    let settings_mode = admin_settings_mode(&config);
+    let node_file = fcp_core::config::check_stage(
+        admin_node_file(file_text.as_deref(), config_path.as_deref(), &config),
+        cli.check_config,
+    )?;
+    let pins = admin_pins(&cli, &config, file_text.as_deref(), settings_mode);
+    if cli.check_config && node_file.import_text.is_some() {
+        fcp_core::config::check_stage(
+            check_seeded(&node_file, &pins).context("[settings] import_file with the file"),
+            true,
+        )?;
+    }
+
     // Initialize tracing/logging
     if cli.check_config {
         println!(
@@ -359,6 +384,73 @@ async fn run() -> Result<()> {
             warn!(error = %e, "config_settings could not be imported into the settings store; the next start tries again")
         }
     }
+
+    // Shared keys' other names folded into theirs (§2.10, C8b): a
+    // disagreement is a conflict to settle at System › Configuration.
+    if let Some(store) = storage.settings_store() {
+        match fcp_api_core::v1::settings_import::fold_shared_keys(
+            store.as_ref(),
+            "fcp-admin (shared keys)",
+        )
+        .await
+        {
+            Ok(Some(view)) => info!(
+                folded = view.skipped.len(),
+                conflicts = view.conflicts.len(),
+                "Settings: shared keys' other names folded into theirs"
+            ),
+            Ok(None) => {}
+            Err(e) => {
+                warn!(error = %e, "Settings: shared keys could not be folded; the next start tries again")
+            }
+        }
+    }
+
+    // This admin's own settings from its store (C8b), as every node's from
+    // it: its file imported at its first start, the store's values then,
+    // the lifelines and restart keys held to its next start.
+    let settings = {
+        let options = fcp_settings::client::Options {
+            kind: "admin",
+            node: config.service.node_id.clone(),
+            section: config.settings.as_node_section(),
+            config_path: config_path.clone(),
+            file: node_file,
+            pins,
+        };
+        let (mode, source): (_, Arc<dyn fcp_settings::client::Source>) =
+            match (settings_mode, storage.settings_store()) {
+                (mode, Some(store)) => (
+                    mode,
+                    Arc::new(fcp_api_core::v1::settings_delivery::StoreSource {
+                        store: Arc::clone(store),
+                    }),
+                ),
+                (fcp_settings::client::Mode::Delivered, None) => {
+                    warn!("Settings: this storage keeps no settings; running on the file alone");
+                    (
+                        fcp_settings::client::Mode::FileOnly,
+                        Arc::new(fcp_settings::client::NoSource),
+                    )
+                }
+                (mode, None) => (mode, Arc::new(fcp_settings::client::NoSource)),
+            };
+        if mode == fcp_settings::client::Mode::FileOnly {
+            info!("Settings: no [settings] node_token; this admin runs on its file alone");
+        }
+        fcp_settings::client::SettingsClient::start_from(
+            options,
+            config::validate_config,
+            mode,
+            source,
+        )
+        .await?
+    };
+    let config = {
+        let mut c = (*settings.current()).clone();
+        overlay(&cli, &mut c);
+        c
+    };
 
     // The record table's upkeep: the coming months' partitions and the
     // hourly usage rollups (docs/CDR_PIPELINE.md §8-9).
@@ -577,25 +669,7 @@ async fn run() -> Result<()> {
         .with_default_tenant_id(config.service.default_tenant_id),
     );
 
-    let api_config = fcp_core::ApiConfig {
-        enabled: true,
-        bind: config.api.bind_address,
-        auth_enabled: config.api.auth_enabled,
-        auth_token: config.api.auth_token.clone(),
-        provisioning_require_https: config.api.provisioning_require_https,
-        allow_public_signup: config.api.allow_public_signup,
-        metrics_enabled: false,
-        metrics_path: "/metrics".to_string(),
-        deployment_mode: config.api.deployment_mode,
-        rate_limit: config.api.rate_limit.clone(),
-        session: config.api.session.clone(),
-        sso: config.api.sso.clone(),
-        provisioning: config.api.provisioning.clone(),
-        redirection: config.api.redirection.clone(),
-        firmware: config.api.firmware.clone(),
-        captures: config.api.captures.clone(),
-        pstn: config.pstn.clone(),
-    };
+    let api_config = api_config_of(&config);
     // The realm digest hashes are computed in, the registrars' (`[sip]
     // realm`, else the call managers' from the settings store or the old
     // operational configuration);
@@ -702,37 +776,13 @@ async fn run() -> Result<()> {
     // (docs/HYBRID_CONTROL_PLANE.md phase 1), when configured.
     // Firmware images: in a bucket ([api.firmware.s3]) or a directory
     // ([api.firmware] directory); the link serves them to sites too.
-    let firmware_files: Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>> = match (
-        &config.api.firmware.s3,
-        config.api.firmware.directory.as_deref(),
-    ) {
-        (Some(s3), _) => {
-            let files = firmware_s3::S3Files::new(s3, "api.firmware.s3", "firmware/")?;
-            info!(
-                location = %fcp_api_core::firmware_files::FirmwareFiles::location(&files),
-                "Firmware images in a bucket"
-            );
-            Some(Arc::new(files))
-        }
-        (None, Some(dir)) => Some(Arc::new(fcp_api_core::firmware_files::DirectoryFiles::new(
-            dir,
-        ))),
-        (None, None) => None,
-    };
-    // Apps' captures in a bucket ([api.captures.s3]); a directory is
-    // made the store below (docs/CALL_DIAGNOSTICS.md §3).
-    let capture_bucket: Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>> =
-        match &config.api.captures.s3 {
-            Some(s3) => {
-                let files = firmware_s3::S3Files::new(s3, "api.captures.s3", "captures/")?;
-                info!(
-                    location = %fcp_api_core::firmware_files::FirmwareFiles::location(&files),
-                    "Captures in a bucket"
-                );
-                Some(Arc::new(files))
-            }
-            None => None,
-        };
+    let (firmware_files, capture_bucket) = file_stores(&config)?;
+    if let Some(files) = &firmware_files {
+        info!(
+            location = %fcp_api_core::firmware_files::FirmwareFiles::location(files.as_ref()),
+            "Firmware images"
+        );
+    }
     let link_state = if config.link.enabled {
         site_link::ensure_crypto_provider();
         let ca = site_link::LinkCa::load_or_create(&site_link::ca_dir(&config.link))
@@ -1116,7 +1166,9 @@ async fn run() -> Result<()> {
         ])
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&storage) as Arc<dyn fcp_core::storage::TenantStore>
-        ));
+        ))
+        // What it runs on, and a restart asked of it (C8b).
+        .settings(settings.beacon());
         if let Some(events) = &events_server_url {
             beacon = beacon.check(fcp_cluster::Check::health("events", events));
         }
@@ -1193,7 +1245,12 @@ async fn run() -> Result<()> {
     // the store's version told through the same Redis, at every save and
     // every few seconds, so a change made while this admin was away, by
     // another admin or from the command line reaches the nodes too.
-    let api_state = api_state.with_settings_node_token(config.settings.node_token.clone());
+    let api_state = api_state
+        .with_settings_node_token(config.settings.node_token.clone())
+        .with_settings_self_node(
+            (settings.mode() == fcp_settings::client::Mode::Delivered)
+                .then(|| config.service.node_id.clone()),
+        );
     let api_state = match &sign_in_redis {
         Some(redis) => {
             let hub = std::sync::Arc::new(SettingsRedisHub(redis.clone()));
@@ -1284,32 +1341,78 @@ async fn run() -> Result<()> {
     );
 
     let bind_addr = config.api.bind_address;
-    let api_handle = tokio::spawn(async move {
-        // Cluster routes live inside the /api/v1 nest next to the core API
-        // (routes merged outside the nest would be shadowed by axum's prefix
-        // matching); create_router_with does the auth/CORS/pre-auth wiring.
-        let cluster_routes: axum::Router<fcp_api_core::ApiState> =
-                // The platform's cluster and every tenant's sites: a
-                // tenant's administrator sees their own sites at `/sites`,
-                // and none of this (`docs/SERVICES.md` §4.3).
-                cluster_api::cluster_router(cluster_state).layer(axum::middleware::from_fn(
+    // Cluster routes live inside the /api/v1 nest next to the core API
+    // (routes merged outside the nest would be shadowed by axum's prefix
+    // matching); create_router_with does the auth/CORS/pre-auth wiring.
+    let cluster_routes: axum::Router<fcp_api_core::ApiState> =
+        // The platform's cluster and every tenant's sites: a tenant's
+        // administrator sees their own sites at `/sites`, and none of this
+        // (`docs/SERVICES.md` §4.3).
+        cluster_api::cluster_router(cluster_state)
+            .layer(axum::middleware::from_fn(
+                fcp_api_core::auth::require_platform_admin,
+            ))
+            // The platform's services: a tenant's administrator sees none of
+            // them (`docs/SERVICES.md` Q5).
+            .merge(
+                services::services_router(services_state).layer(axum::middleware::from_fn(
                     fcp_api_core::auth::require_platform_admin,
-                ))
-                    // The platform's services: a tenant's administrator sees
-                    // none of them (`docs/SERVICES.md` Q5).
-                    .merge(services::services_router(services_state).layer(
-                        axum::middleware::from_fn(fcp_api_core::auth::require_platform_admin),
-                    ))
-                    // Logs: a tenant's administrator sees their tenant's
-                    // lines; the routes hold anyone else to theirs.
-                    .merge(logs::logs_router(logs_state));
-        let mut app = fcp_api_core::create_router_with(api_state, &api_config, cluster_routes);
+                )),
+            )
+            // Logs: a tenant's administrator sees their tenant's lines; the
+            // routes hold anyone else to theirs.
+            .merge(logs::logs_router(logs_state));
+    // The API is rebuilt from the settings it reads when they change
+    // (C8b): what is marked live in `docs/SETTINGS.md`. The lifelines and
+    // the rest wait for a restart, held by the settings client.
+    let build = move |c: &config::AdminConfig| -> axum::Router {
+        let state = live_state(api_state.clone(), c);
+        let mut app =
+            fcp_api_core::create_router_with(state, &api_config_of(c), cluster_routes.clone());
         app = app.merge(fcp_admin_ui::admin_ui_router());
         // The contract and its reference page (docs/DEVELOPER_SURFACE.md
         // §3, phase 3), outside the bearer layer.
-        app = app.merge(api_docs::router());
-
-        let listener = tokio::net::TcpListener::bind(bind_addr).await?;
+        app.merge(api_docs::router())
+    };
+    let live = Arc::new(std::sync::RwLock::new(build(&config)));
+    {
+        let live = Arc::clone(&live);
+        let mut changes = settings.subscribe();
+        let cli = cli.clone();
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let mut c = (**changes.borrow_and_update()).clone();
+                overlay(&cli, &mut c);
+                let app = build(&c);
+                *live.write().unwrap_or_else(|e| e.into_inner()) = app;
+                info!("Admin API rebuilt with the settings applied live");
+            }
+        });
+    }
+    // Bound here, so a listener that cannot be had stops the start with its
+    // reason (and, on the store, how to recover: C8b) rather than leaving
+    // an admin up with nothing listening.
+    let listener = match tokio::net::TcpListener::bind(bind_addr).await {
+        Ok(l) => l,
+        Err(e) if settings_mode == fcp_settings::client::Mode::Delivered => {
+            return Err(anyhow::anyhow!(
+                "the admin cannot listen on {bind_addr} ({e}): if the store set it, remove it \
+                 while the admin is down (fcp-admin --reset-setting api.bind_address --service \
+                 admin [--node <id>]) or start with FCP_SETTINGS=bootstrap-only"
+            ))
+        }
+        Err(e) => return Err(e).with_context(|| format!("the admin cannot listen on {bind_addr}")),
+    };
+    let api_handle = tokio::spawn(async move {
+        let app = axum::Router::new().fallback_service(tower::service_fn(
+            move |req: axum::extract::Request| {
+                let app = live.read().unwrap_or_else(|e| e.into_inner()).clone();
+                async move {
+                    use tower::ServiceExt;
+                    app.oneshot(req).await
+                }
+            },
+        ));
         tracing::info!("API server listening on {}", bind_addr);
         // With the peer's address: the client's address is worked out from
         // it (`fcp_api_core::audit::client_address`).
@@ -1354,6 +1457,205 @@ async fn run() -> Result<()> {
 
     info!("FCP Admin API shutdown complete");
     Ok(())
+}
+
+/// How this admin takes its own settings (C8b): from its store when it
+/// delivers settings (`[settings] node_token`), from its file alone
+/// otherwise, and from its file and defaults under
+/// `FCP_SETTINGS=bootstrap-only`.
+fn admin_settings_mode(config: &config::AdminConfig) -> fcp_settings::client::Mode {
+    use fcp_settings::client::Mode;
+    if std::env::var(fcp_settings::delivery::MODE_ENV)
+        .ok()
+        .as_deref()
+        == Some("bootstrap-only")
+    {
+        return Mode::BootstrapOnly;
+    }
+    match config.settings.node_token.as_deref().map(str::trim) {
+        Some(t) if !t.is_empty() => Mode::Delivered,
+        _ => Mode::FileOnly,
+    }
+}
+
+/// The admin's file as the settings client takes it: expanded, with its
+/// seed, and with the node id it runs as written in (a random one when
+/// the file names none, the same for the file and the store).
+fn admin_node_file(
+    text: Option<&str>,
+    path: Option<&std::path::Path>,
+    config: &config::AdminConfig,
+) -> Result<fcp_settings::delivery::NodeFile> {
+    use fcp_settings::delivery::{get_at, set_at, NodeFile};
+    let file = match text {
+        Some(text) => NodeFile::read(text)?,
+        None => NodeFile::none(),
+    };
+    let mut file = file.with_import_file(config.settings.import_file.as_deref(), path)?;
+    if get_at(&file.value, "service.node_id").is_none() {
+        set_at(
+            &mut file.value,
+            "service.node_id",
+            serde_json::Value::String(config.service.node_id.clone()),
+        );
+    }
+    Ok(file)
+}
+
+/// The admin's pins: its `FCP_ADMIN_*` variables and flags, which win over
+/// the store and its file (§2.3). Without an `[api]` table and a token
+/// given, the token made at this start is kept for it, unless the store
+/// gives the admin its settings.
+fn admin_pins(
+    cli: &Cli,
+    config: &config::AdminConfig,
+    text: Option<&str>,
+    mode: fcp_settings::client::Mode,
+) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    pins.set("storage.database_url", cli.database_url.clone())
+        .set("events.auth_token", cli.events_auth_token.clone())
+        .set(
+            "call_manager.auth_token",
+            cli.call_manager_auth_token.clone(),
+        )
+        .set("conference.auth_token", cli.conference_auth_token.clone())
+        .set("conference.join_secret", cli.conference_join_secret.clone())
+        .set("settings.node_token", cli.settings_node_token.clone())
+        .set("logging.level", cli.log_level.clone())
+        .set("logging.format", cli.log_format.clone())
+        .set("api.bind_address", cli.bind_addr.clone())
+        .set("api.session.signing_key", cli.session_signing_key.clone())
+        .set("api.auth_token", cli.auth_token.clone())
+        .set(
+            "api.provisioning_require_https",
+            cli.provisioning_no_https.then_some(false),
+        );
+    let has_api = text
+        .and_then(|t| toml::from_str::<toml::Value>(t).ok())
+        .is_some_and(|v| v.get("api").is_some());
+    if cli.auth_token.is_none() && !has_api && mode != fcp_settings::client::Mode::Delivered {
+        pins.set("api.auth_token", config.api.auth_token.clone());
+    }
+    pins
+}
+
+/// The tokens for tables a file may leave out: laid on the table when it
+/// is there, so they never make one without its address.
+fn overlay(cli: &Cli, config: &mut config::AdminConfig) {
+    if let (Some(v), Some(b)) = (&cli.backup_token, config.backup.as_mut()) {
+        b.token = Some(v.clone());
+    }
+    if let (Some(v), Some(tts)) = (&cli.tts_auth_token, config.tts.as_mut()) {
+        tts.auth_token = Some(v.clone());
+    }
+}
+
+/// `--check-config` with a seed: the file with its seed, and the pins,
+/// held to the admin's startup checks.
+fn check_seeded(
+    file: &fcp_settings::delivery::NodeFile,
+    pins: &fcp_settings::delivery::Pins,
+) -> Result<()> {
+    let merged = file.import_document().unwrap_or_default();
+    fcp_settings::parse_file::<config::AdminConfig>("admin", &merged)?;
+    let seeded = fcp_settings::delivery::NodeFile::read(&merged)?;
+    let keys = fcp_settings::delivery::Keys::for_kind("admin").map_err(anyhow::Error::msg)?;
+    let composed = fcp_settings::delivery::compose(&keys, None, &seeded, pins);
+    let config: config::AdminConfig = serde_json::from_value(composed.config)?;
+    config::validate_config(&config)
+}
+
+/// The API's own configuration from the admin's.
+fn api_config_of(c: &config::AdminConfig) -> fcp_core::ApiConfig {
+    fcp_core::ApiConfig {
+        enabled: true,
+        bind: c.api.bind_address,
+        auth_enabled: c.api.auth_enabled,
+        auth_token: c.api.auth_token.clone(),
+        provisioning_require_https: c.api.provisioning_require_https,
+        allow_public_signup: c.api.allow_public_signup,
+        metrics_enabled: false,
+        metrics_path: "/metrics".to_string(),
+        deployment_mode: c.api.deployment_mode,
+        rate_limit: c.api.rate_limit.clone(),
+        session: c.api.session.clone(),
+        sso: c.api.sso.clone(),
+        provisioning: c.api.provisioning.clone(),
+        redirection: c.api.redirection.clone(),
+        firmware: c.api.firmware.clone(),
+        captures: c.api.captures.clone(),
+        pstn: c.pstn.clone(),
+    }
+}
+
+/// The firmware images' and captures' stores `[api.firmware]` and
+/// `[api.captures]` name: a bucket, else a directory (the captures'
+/// directory is made the store by `with_captures_config`).
+#[allow(clippy::type_complexity)]
+fn file_stores(
+    c: &config::AdminConfig,
+) -> Result<(
+    Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>>,
+    Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>>,
+)> {
+    let firmware: Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>> =
+        match (&c.api.firmware.s3, c.api.firmware.directory.as_deref()) {
+            (Some(s3), _) => Some(Arc::new(firmware_s3::S3Files::new(
+                s3,
+                "api.firmware.s3",
+                "firmware/",
+            )?)),
+            (None, Some(dir)) => Some(Arc::new(fcp_api_core::firmware_files::DirectoryFiles::new(
+                dir,
+            ))),
+            (None, None) => None,
+        };
+    let captures: Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>> =
+        match &c.api.captures.s3 {
+            Some(s3) => Some(Arc::new(firmware_s3::S3Files::new(
+                s3,
+                "api.captures.s3",
+                "captures/",
+            )?)),
+            None => None,
+        };
+    Ok((firmware, captures))
+}
+
+/// What the API's state takes from the settings marked live (C8b), laid
+/// on the state the admin made at startup.
+fn live_state(state: fcp_api_core::ApiState, c: &config::AdminConfig) -> fcp_api_core::ApiState {
+    let mut state = state
+        .with_security_policy(fcp_api_core::SecurityPolicy {
+            max_failed_attempts: c.security.max_failed_attempts,
+            lockout_duration_secs: c.security.lockout_duration_secs,
+            password_expiration_days: c.security.password_expiration_days,
+        })
+        .with_conference_server_url(c.conference.server_url.clone())
+        .with_conference_server_auth_token(c.conference.auth_token.clone())
+        .with_conference_join_secret(c.conference.join_secret.clone())
+        .with_conference_gateway_url(c.conference.gateway_url.clone())
+        .with_deployment_mode(c.api.deployment_mode);
+    state.backup_service = c.backup.as_ref().map(|b| fcp_api_core::BackupService {
+        url: b.url.trim_end_matches('/').to_string(),
+        token: b.token.clone().unwrap_or_default(),
+    });
+    match file_stores(c) {
+        Ok((firmware, captures)) => {
+            state.firmware_files = firmware;
+            state.capture_files = None;
+            state.capture_staging = None;
+            if let Some(files) = captures {
+                state = state.with_capture_files(files, None);
+            }
+            state = state.with_captures_config(&c.api.captures);
+        }
+        Err(e) => {
+            warn!(error = %e, "The firmware or captures store could not be made; the last kept")
+        }
+    }
+    state
 }
 
 /// The address validator this deployment answers `…/e911/validate` with

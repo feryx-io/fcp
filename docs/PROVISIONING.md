@@ -205,7 +205,7 @@ On the admin:
 | `sip_port` | 5061 for TLS, else 5060 | |
 | `sip_transport` | `udp` | `udp`, `tcp` or `tls`. |
 | `ntp_server` | `pool.ntp.org` | |
-| `public_url` | `[api.sso] public_url`, then the request's host | Where phones reach the admin, for `provisioning_url`. |
+| `public_url` | `[api.sso] public_url`, then the request's host | Where phones reach the admin, for `provisioning_url`. On the settings store it is the platform's one public URL, `api.sso.public_url` (`docs/CONFIGURATION_IN_DATABASE.md` §2.10): set that. |
 
 ## 6. Pending phones
 

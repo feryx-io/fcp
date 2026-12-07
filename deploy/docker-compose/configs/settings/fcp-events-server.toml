@@ -46,6 +46,7 @@ repeat = 2
 # in a mailbox that asks for email goes to its owner through the same relay,
 # with the transcription and the audio when the mailbox asks. The audio is
 # fetched from the admin, which knows this server by FCP_EVENTS_AUTH_TOKEN;
-# the email's link (public_url) is in the node's own file.
+# the email's link is the platform's public URL, the admin's [api.sso]
+# public_url (docs/CONFIGURATION_IN_DATABASE.md §2.10).
 [voicemail_email]
 admin_url = "http://fcp-admin:8080"

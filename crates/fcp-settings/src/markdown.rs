@@ -42,6 +42,20 @@ pub fn render(services: &[Service]) -> String {
             },
         );
     }
+    out.push_str(
+        "\n## Shared keys\n\n\
+         One platform setting each, stored under its first name and read by \
+         each service under its own (`docs/CONFIGURATION_IN_DATABASE.md` \
+         §2.10). Set the first name; the others are refused at the platform.\n\n\
+         | stored as | also read as |\n|---|---|\n",
+    );
+    for (shared, also) in crate::store::SHARED_KEYS {
+        let names: Vec<String> = also
+            .iter()
+            .map(|(kind, key)| format!("{kind} `{key}`"))
+            .collect();
+        let _ = writeln!(out, "| `{shared}` | {} |", names.join(", "));
+    }
     for service in services {
         out.push('\n');
         render_service(&mut out, service);

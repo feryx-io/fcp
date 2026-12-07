@@ -93,6 +93,10 @@ pub struct SettingKeyView {
     /// One of the admin's own listener and access keys (§2.8): a change
     /// needs the value typed back in `confirm` (a removal, the key).
     pub lifeline: bool,
+    /// The platform setting it is, when that is shared and named otherwise
+    /// (§2.10): set at the platform under this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_as: Option<String>,
     /// Its JSON Schema, with `$ref`s into the service's `defs`.
     pub schema: Value,
 }
@@ -115,7 +119,15 @@ impl SettingKeyView {
             default: k.default.clone(),
             kind: k.kind.clone(),
             collection: k.collection,
-            lifeline: service.kind == "admin" && store::ADMIN_LIFELINES.contains(&k.key.as_str()),
+            lifeline: if k.scope == Scope::Platform {
+                store::ADMIN_LIFELINES.contains(&store::platform_name(service.kind, &k.key))
+            } else {
+                service.kind == "admin" && store::ADMIN_LIFELINES.contains(&k.key.as_str())
+            },
+            stored_as: (k.scope == Scope::Platform)
+                .then(|| store::platform_name(service.kind, &k.key))
+                .filter(|n| *n != k.key)
+                .map(str::to_string),
             schema: k.schema.clone(),
         }
     }
@@ -838,7 +850,9 @@ fn effective(
             let source = resolved.sources.get(&k.key);
             let row = source.and_then(|src| {
                 let address = match src.layer {
-                    Layer::Platform => SettingAddress::platform(&k.key),
+                    Layer::Platform => {
+                        SettingAddress::platform(store::platform_name(service.kind, &k.key))
+                    }
                     Layer::Service => SettingAddress::service(service.kind, &k.key),
                     Layer::Node => SettingAddress::node(service.kind, &src.target, &k.key),
                 };
@@ -1097,6 +1111,29 @@ pub async fn restart_node(
         return Err(ApiError::Conflict(format!(
             "{id} is not up: only a running node can be asked to restart"
         )));
+    }
+    // The admin the operator is using goes last (§2.8): while another admin
+    // still has a restart pending, restarting this one would cut the
+    // operator off before the other has proved the change.
+    if state.settings_self_node.as_deref() == Some(id.as_str()) {
+        for (other, kind) in store.known_nodes().await.map_err(internal)? {
+            if other == id || kind != instance.kind {
+                continue;
+            }
+            let Some(peer) = store.known_node(&other).await.map_err(internal)? else {
+                continue;
+            };
+            let pending = serde_json::from_value::<ServiceRecord>(peer.last.clone())
+                .ok()
+                .and_then(|r| r.settings)
+                .is_some_and(|s| !s.pending_restart.is_empty());
+            if peer.up && pending {
+                return Err(ApiError::Conflict(format!(
+                    "{id} is the admin you are using: restart {other} first, sign in there, \
+                     and restart this one from it"
+                )));
+            }
+        }
     }
     let hub = state.settings_hub.as_ref().ok_or_else(|| {
         ApiError::ServiceUnavailable(

@@ -110,7 +110,8 @@ pub fn services() -> Vec<Service> {
             presence::validate_config,
         )
         .with_node_file_check(presence::validate_node_file),
-        Service::checked::<admin::AdminConfig>("admin", "fcp-admin", false, admin::validate_config),
+        Service::checked::<admin::AdminConfig>("admin", "fcp-admin", true, admin::validate_config)
+            .with_node_file_check(admin::validate_node_file),
         Service::checked::<events::EventsConfig>(
             "events",
             "fcp-events-server",

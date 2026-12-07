@@ -1,0 +1,45 @@
+# The site stack's settings for fcp-admin, imported into the site's
+# settings store at the admin's first start ([settings] import_file) and
+# not read again: change them at System › Configuration in the site's admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8b). ${NAME} is the environment's
+# value at that first start, imported as a value.
+
+# Prompts uploaded and spoken here, in the prompts volume the call manager
+# plays them from.
+prompts_dir = "/app/data/prompts"
+# People's pictures, in admin-data with the rest of what is kept here.
+profile_pictures_dir = "/app/data/profile-pictures"
+
+[api]
+bind_address = "0.0.0.0:8080"
+# A non-loopback bind needs auth_enabled and a token: FCP_ADMIN_AUTH_TOKEN
+# comes from .env.
+auth_enabled = true
+# This admin is a site of a cloud: a write to anything the link keeps in
+# sync — the tenant, users, devices, numbers, routes, trunks, flows and
+# the rest — is refused here and names the cloud's admin, where it is
+# made (docs/HYBRID_CONTROL_PLANE.md §4). FCP_CLOUD_ADMIN_URL is in .env.
+managed_by = "${FCP_CLOUD_ADMIN_URL}"
+
+[api.firmware]
+# The firmware the tenant's targets name, fetched from the cloud by the
+# link into the site-firmware volume (docs/PROVISIONING.md §11).
+directory = "/var/lib/fcp/firmware"
+
+[sip]
+# The realm digest hashes are computed in: the call manager's and the
+# registrar's [registrar] realm, which must say the same.
+realm = "fcp.local"
+
+[backup]
+# The site's own fcp-backup (docs/SCHEDULED_BACKUPS.md B5);
+# FCP_ADMIN_BACKUP_TOKEN authenticates.
+url = "http://fcp-backup:8096"
+
+[call_manager]
+# The site's call manager runs on the host's network;
+# FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN authenticates.
+url = "http://host.docker.internal:18084"
+
+[compliance]
+exports_dir = "/app/data/exports"

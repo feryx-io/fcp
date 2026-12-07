@@ -178,8 +178,13 @@ services:
       - "18080:8080"
     volumes:
       - ./configs/fcp-admin.toml:/app/fcp-admin.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8b).
+      - ./configs/settings:/app/settings:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - admin-data:/app/data
+      # Its last-known-good settings; left out of backups.
+      - admin-settings:/app/lkg
       # Prompts, shared with the call manager at one path: a prompt's row
       # names its file by path.
       - prompts:/app/data/prompts
@@ -375,6 +380,8 @@ volumes:
   # The link's last-known-good settings (re-derivable: the admin delivers
   # them again).
   link-settings:
+  # The admin's (re-derivable the same way).
+  admin-settings:
 
 networks:
   default:

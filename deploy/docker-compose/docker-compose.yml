@@ -202,8 +202,14 @@ services:
       - "8447:8447"
     volumes:
       - ./configs/fcp-admin.toml:/app/fcp-admin.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8b).
+      - ./configs/settings:/app/settings:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - admin-data:/app/data
+      # Its last-known-good settings, to start on when the store's are
+      # refused; left out of backups (it holds secrets opened).
+      - admin-settings:/app/lkg
       # Prompts uploaded and spoken in the admin and the system prompts the
       # call manager speaks: one volume at one path, since a prompt's row names
       # its file by path and every node that plays it opens that path.
@@ -1087,6 +1093,7 @@ volumes:
   registrar-data:
   conference-data:
   ivr-data:
+  admin-settings:
   voicemail-settings:
   media-data:
   webrtc-gw-data:

@@ -18475,6 +18475,11 @@ export interface components {
              *     needs the value typed back in `confirm` (a removal, the key).
              */
             lifeline: boolean;
+            /**
+             * @description The platform setting it is, when that is shared and named otherwise
+             *     (§2.10): set at the platform under this name.
+             */
+            stored_as?: string | null;
             /** @description Its JSON Schema, with `$ref`s into the service's `defs`. */
             schema: unknown;
         };

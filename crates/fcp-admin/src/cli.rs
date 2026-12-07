@@ -4,7 +4,7 @@ use clap::Parser;
 use std::path::PathBuf;
 
 /// FCP Admin - Management and Administration API
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(
     name = "fcp-admin",
     version,

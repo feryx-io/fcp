@@ -55,7 +55,9 @@ pub struct VoicemailEmailConfig {
     #[setting(service, restart = "the mailer is started at startup")]
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Where people reach the site's admin, for the email's link and logo.
+    /// Where people reach the site's admin, for the email's link and logo: in
+    /// the site's settings store its admin's `api.sso.public_url`, the
+    /// platform's one public URL (`docs/CONFIGURATION_IN_DATABASE.md` §2.10).
     #[setting(
         platform,
         restart = "the mailer is made at startup with it",

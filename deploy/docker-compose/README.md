@@ -242,9 +242,20 @@ no longer waits for the events server). Their `FCP_CALL_MANAGER_*`,
 overlay's conference seed (`configs/settings/fcp-conference-server.gpu.toml`)
 adds `[conference] video_device`; it is imported only at a first start, so
 on a stack that ran without it set that key for the node at System ›
-Configuration. The admin alone still reads its file. The site project's
-link and fcp-backup take theirs from the site's admin the same way
-(`site/configs/settings/`, the link's in its own `link-settings` volume).
+Configuration. The admin reads the same store itself (C8b):
+`configs/fcp-admin.toml` is its bootstrap, `configs/settings/fcp-admin.toml`
+what it imports at its first start (`${HOST_IP}` resolved then, so the
+public URL `https://${HOST_IP}:8444` is the platform's one public URL, read
+by the events server's voicemail email too). Its last-known-good file is in
+its own `admin-settings` volume, which is not backed up. A change to its
+token, listener or session key waits for its restart. If a stored setting
+stops it starting, `docker compose run --rm fcp-admin fcp-admin --config
+/app/fcp-admin.toml --reset-setting <key> [--service admin] [--node
+admin-docker-01]` removes it, or `FCP_SETTINGS=bootstrap-only` in its
+environment starts it on its file. `FCP_ADMIN_*` variables are pins. The
+site project's admin, link and fcp-backup do the same against the site's
+admin (`site/configs/settings/`, the link's in its own `link-settings`
+volume).
 
 Every configuration under `configs/` is checked by its binary's smoke
 test with this `.env` (`--check-config` must accept it), the compose

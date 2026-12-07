@@ -137,6 +137,9 @@ pub struct ApiState {
     /// `[settings] node_token`: what a node shows to fetch its settings
     /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5); unset, none are delivered.
     pub settings_node_token: Option<String>,
+    /// This admin's own node id, when it takes its settings from the store
+    /// (C8b): it is asked to restart after every other admin.
+    pub settings_self_node: Option<String>,
     /// Where the settings store's version is told to every node (the
     /// admin's Redis).
     pub settings_hub: Option<Arc<dyn crate::v1::settings_delivery::SettingsHub>>,
@@ -314,6 +317,7 @@ impl ApiState {
             web_lockout: Arc::new(std::sync::RwLock::new(None)),
             sign_in_hub: None,
             settings_node_token: None,
+            settings_self_node: None,
             settings_hub: None,
             tts_service: None,
             stt_service: None,
@@ -475,6 +479,11 @@ impl ApiState {
         hub: Arc<dyn crate::v1::sign_in_security::SignInSecurityHub>,
     ) -> Self {
         self.sign_in_hub = Some(hub);
+        self
+    }
+
+    pub fn with_settings_self_node(mut self, node: Option<String>) -> Self {
+        self.settings_self_node = node;
         self
     }
 

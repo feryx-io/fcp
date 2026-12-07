@@ -25,6 +25,8 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use fcp_core::settings::SettingsStore;
+use fcp_settings::client::{FetchError, Source};
 use fcp_settings::delivery::{Delivery, ImportAnswer, ImportRequest};
 use fcp_settings::store;
 use serde::Deserialize;
@@ -109,37 +111,51 @@ pub async fn fetch(
     Query(q): Query<FetchQuery>,
 ) -> Result<Response, ApiError> {
     check_node(&state, &headers)?;
-    if q.node.trim().is_empty() {
+    let store_ = settings_store(&state)?;
+    match delivery_for(store_.as_ref(), &q.node, &q.service, q.since).await? {
+        Some(d) => Ok(Json(d).into_response()),
+        None => Ok(StatusCode::NOT_MODIFIED.into_response()),
+    }
+}
+
+/// What the store resolves to for `node` of `kind`; none when `since` is
+/// still the version. The same for a node over HTTP and the admin itself
+/// ([`StoreSource`]).
+pub async fn delivery_for(
+    store_: &dyn SettingsStore,
+    node: &str,
+    kind: &str,
+    since: Option<i64>,
+) -> Result<Option<Delivery>, ApiError> {
+    if node.trim().is_empty() {
         return Err(ApiError::BadRequest("A node is named".into()));
     }
     let catalog = catalog()?;
     let (service, keys) = catalog
-        .service(&q.service)
-        .ok_or_else(|| ApiError::NotFound(format!("{} is not a service", q.service)))?;
-    let store_ = settings_store(&state)?;
+        .service(kind)
+        .ok_or_else(|| ApiError::NotFound(format!("{kind} is not a service")))?;
     // The version first: a change saved while the rows are read is seen
     // again at the next fetch, never missed.
     let version = store_.settings_version().await.map_err(internal)?;
-    if q.since == Some(version) {
-        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    if since == Some(version) {
+        return Ok(None);
     }
     // Only this kind's keys are resolved, so only the secrets it reads
     // leave the admin.
     let stored = store_.list_settings(true).await.map_err(internal)?;
-    let resolved = store::resolve(service, keys, &rows_of(&stored), Some(&q.node));
+    let resolved = store::resolve(service, keys, &rows_of(&stored), Some(node));
     let imported = store_
-        .settings_import_done(&node_file_once(service.kind, &q.node))
+        .settings_import_done(&node_file_once(service.kind, node))
         .await
         .map_err(internal)?;
-    Ok(Json(Delivery {
+    Ok(Some(Delivery {
         version,
         kind: service.kind.to_string(),
-        node: q.node,
+        node: node.to_string(),
         config: resolved.config,
         sources: resolved.sources,
         imported,
-    })
-    .into_response())
+    }))
 }
 
 fn answer(view: &SettingsImportView) -> ImportAnswer {
@@ -167,12 +183,31 @@ pub async fn import(
     Json(input): Json<ImportRequest>,
 ) -> Result<Json<ImportAnswer>, ApiError> {
     check_node(&state, &headers)?;
+    let store_ = settings_store(&state)?;
+    let request_id = crate::v1::settings::request_id(&headers);
+    let outcome = import_node_file(store_.as_ref(), &input, request_id).await?;
+    if let Some(change) = &outcome.change {
+        announce(&state, change, &outcome.view.restart, None).await;
+    }
+    Ok(Json(answer(&outcome.view)))
+}
+
+/// A node's own file imported once by §2.7's rules
+/// (`settings_import::ImportSource::NodeFile`). The lifelines a file
+/// carries (§2.8) are written with it: the admin's own file holds the ones
+/// it is running with, and the events server's the signing keys it shares
+/// with the admin (§2.10), which an admin takes only at its restart. A
+/// value already there stands, and a different one is a conflict.
+pub async fn import_node_file(
+    store_: &dyn SettingsStore,
+    input: &ImportRequest,
+    request_id: Option<String>,
+) -> Result<crate::v1::settings_import::ImportOutcome, ApiError> {
     if input.node.trim().is_empty() {
         return Err(ApiError::BadRequest("A node is named".into()));
     }
-    let store_ = settings_store(&state)?;
-    let outcome = run_import(
-        store_.as_ref(),
+    run_import(
+        store_,
         None,
         ImportSource::NodeFile {
             text: &input.toml,
@@ -181,17 +216,52 @@ pub async fn import(
         },
         &ImportOptions {
             dry_run: false,
-            confirm_lifelines: false,
+            confirm_lifelines: true,
             // What a service would refuse is left out and named, rather
             // than holding the node's whole file back.
             strict: false,
             actor: format!("node {}", input.node),
-            request_id: crate::v1::settings::request_id(&headers),
+            request_id,
         },
     )
-    .await?;
-    if let Some(change) = &outcome.change {
-        announce(&state, change, &outcome.view.restart, None).await;
+    .await
+}
+
+/// The admin's own settings, from its store
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C8b): the same delivery and import
+/// as a node's over HTTP, without the HTTP.
+pub struct StoreSource {
+    pub store: std::sync::Arc<dyn SettingsStore>,
+}
+
+fn source_error(e: ApiError) -> FetchError {
+    match e {
+        ApiError::Internal(m) | ApiError::ServiceUnavailable(m) => FetchError::Unreachable(m),
+        other => FetchError::Refused(other.message().to_string()),
     }
-    Ok(Json(answer(&outcome.view)))
+}
+
+#[async_trait::async_trait]
+impl Source for StoreSource {
+    async fn import(&self, request: ImportRequest) -> Result<ImportAnswer, FetchError> {
+        let outcome = import_node_file(self.store.as_ref(), &request, None)
+            .await
+            .map_err(source_error)?;
+        Ok(answer(&outcome.view))
+    }
+
+    async fn fetch(
+        &self,
+        node: &str,
+        kind: &str,
+        since: Option<i64>,
+    ) -> Result<Option<Delivery>, FetchError> {
+        delivery_for(self.store.as_ref(), node, kind, since)
+            .await
+            .map_err(source_error)
+    }
+
+    fn unreachable_hint(&self) -> String {
+        "the settings store (this admin's database)".into()
+    }
 }
