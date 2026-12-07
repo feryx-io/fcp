@@ -54,9 +54,10 @@ api_token = "…"                # or FCP_CALL_MANAGER_API_TOKEN
 ```
 
 **Settings from the admin.** The call manager, SBC, presence server,
-registrar, conference server, IVR, voicemail server, media server and
-WebRTC gateway take every setting but their bootstrap from the settings
-store (`docs/CONFIGURATION_IN_DATABASE.md` C5–C7): their files hold the node id,
+registrar, conference server, IVR, voicemail server, media server, WebRTC
+gateway, API gateway, events server, jobs, backup, TTS server and a site's
+link take every setting but their bootstrap from the settings store
+(`docs/CONFIGURATION_IN_DATABASE.md` C5–C8; a link from its site's admin): their files hold the node id,
 database, Redis, logging and `[settings]` (the admin's `admin_url`, its
 `node_token` as `token`, and the `import_file` imported at the node's
 first start). The keys above other than the bootstrap are therefore set at

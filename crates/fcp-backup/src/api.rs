@@ -29,7 +29,6 @@ const DOWNLOAD_TTL: Duration = Duration::from_secs(3600);
 #[derive(Clone)]
 pub struct ApiState {
     pub ctx: Arc<Ctx>,
-    pub token: String,
     pub downloads: Arc<Mutex<HashMap<uuid::Uuid, Download>>>,
     /// The restore of the whole system under way or last run (B3c).
     pub restore: Arc<Mutex<Option<crate::restore_system::Tracker>>>,
@@ -71,7 +70,11 @@ fn authorized(state: &ApiState, headers: &HeaderMap) -> Result<(), Refused> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !state.token.is_empty() && constant_eq(given.as_bytes(), state.token.as_bytes()) {
+    // `[http] token`, read per request: live
+    // (`docs/CONFIGURATION_IN_DATABASE.md` C8). None, no route is open.
+    let config = state.ctx.config();
+    let token = config.http.token.as_deref().unwrap_or_default();
+    if !token.is_empty() && constant_eq(given.as_bytes(), token.as_bytes()) {
         Ok(())
     } else {
         Err(Refused(
@@ -233,7 +236,7 @@ async fn start_download(
     };
     let dir = state
         .ctx
-        .config
+        .config()
         .backup
         .work_dir
         .join("downloads")
@@ -439,7 +442,7 @@ async fn build(
         repo.restore(&files.id, &restored, &[], true).await?;
     }
     let key_name = ctx
-        .config
+        .config()
         .backup
         .key_ring
         .as_ref()
@@ -602,9 +605,9 @@ async fn capabilities(State(state): State<ApiState>, headers: HeaderMap) -> Resp
     if let Err(r) = authorized(&state, &headers) {
         return r.into_response();
     }
-    let mut caps = crate::files::capabilities(&state.ctx.config.backup);
+    let mut caps = crate::files::capabilities(&state.ctx.config().backup);
     caps.full_restore =
-        caps.file_restores && crate::restore_system::Services::of(&state.ctx.config).is_some();
+        caps.file_restores && crate::restore_system::Services::of(&state.ctx.config()).is_some();
     Json(caps).into_response()
 }
 
@@ -622,7 +625,7 @@ async fn check_files(
     if let Err(r) = authorized(&state, &headers) {
         return r.into_response();
     }
-    Json(crate::files::check(&state.ctx.config.backup, &req.paths)).into_response()
+    Json(crate::files::check(&state.ctx.config().backup, &req.paths)).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -648,7 +651,7 @@ async fn find_files(
         Ok(r) => r,
         Err(e) => return error(StatusCode::CONFLICT, format!("{e:#}")),
     };
-    match crate::files::find(&repo, &state.ctx.config.backup, &req.paths).await {
+    match crate::files::find(&repo, &state.ctx.config().backup, &req.paths).await {
         Ok(found) => Json(found).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, format!("{e:#}")),
     }
@@ -686,7 +689,7 @@ async fn restore_files(
     if let Err(r) = authorized(&state, &headers) {
         return r.into_response();
     }
-    let config = &state.ctx.config.backup;
+    let config = &state.ctx.config().backup;
     let caps = crate::files::capabilities(config);
     if !caps.file_restores {
         return error(
@@ -772,7 +775,7 @@ async fn restore_system(
     if let Err(r) = authorized(&state, &headers) {
         return r.into_response();
     }
-    let config = state.ctx.config.clone();
+    let config = (*state.ctx.config()).clone();
     let caps = crate::files::capabilities(&config.backup);
     let Some(services) = crate::restore_system::Services::of(&config) else {
         return error(
@@ -904,7 +907,7 @@ async fn restore_state(State(state): State<ApiState>, headers: HeaderMap) -> Res
     {
         return Json(t.job.lock().unwrap_or_else(|e| e.into_inner()).clone()).into_response();
     }
-    match crate::restore_system::load_last(&state.ctx.config.backup.work_dir) {
+    match crate::restore_system::load_last(&state.ctx.config().backup.work_dir) {
         Some(j) => Json(j).into_response(),
         None => error(StatusCode::NOT_FOUND, "no restore has run".into()),
     }

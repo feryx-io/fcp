@@ -39,7 +39,7 @@ use tower_http::trace::TraceLayer;
 use tracing::{debug, error, info, warn};
 
 use crate::cli::Cli;
-use crate::config::{load_config, EventsConfig};
+use crate::config::EventsConfig;
 use crate::connection::{cleanup_task, handle_websocket, ConnectionManager};
 use crate::nodes::{NodeRegistry, NodeType};
 use crate::state::{CallStateStore, RegistrationStateStore};
@@ -47,8 +47,11 @@ use crate::state::{CallStateStore, RegistrationStateStore};
 /// Application state shared across handlers
 #[derive(Clone)]
 struct AppState {
-    config: EventsConfig,
-    auth: EventsAuthState,
+    /// The configuration, read per use: what the server holds is told of a
+    /// live change by `apply_live` (`docs/CONFIGURATION_IN_DATABASE.md` C8).
+    config: fcp_settings::client::Settings<EventsConfig>,
+    /// `[auth]`, made again when it changes (live).
+    auth: Arc<std::sync::RwLock<Arc<EventsAuthState>>>,
     manager: Arc<ConnectionManager>,
     event_bus: Arc<InMemoryEventBus>,
     call_store: Arc<CallStateStore>,
@@ -80,7 +83,25 @@ struct EventsAuthState {
     login_sessions: Option<Arc<dyn fcp_core::session::LoginSessionStore>>,
 }
 
+impl AppState {
+    /// How requests are authenticated now.
+    fn auth(&self) -> Arc<EventsAuthState> {
+        Arc::clone(&self.auth.read().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
 impl EventsAuthState {
+    /// The same stores, with `[auth]`'s token and session keys as `config`
+    /// says now.
+    fn with_config(&self, config: &config::AuthConfig) -> Self {
+        let (expected_token, session_keys) = auth_keys(config);
+        Self {
+            expected_token,
+            session_keys,
+            ..self.clone()
+        }
+    }
+
     fn auth_enabled(&self) -> bool {
         self.expected_token
             .as_deref()
@@ -135,40 +156,64 @@ async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
 
-    // Load configuration
-    let config_path = cli.config.as_deref();
-    let mut config = fcp_core::config::check_stage(load_config(config_path), cli.check_config)?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.auth_token {
-        config.auth.token = Some(v.clone());
+    // The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-events-server.toml"),
+        cli.check_config,
+    )?;
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<EventsConfig>(
+        "events",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
+    if cli.check_config {
+        return fcp_settings::client::check_config::<EventsConfig>(
+            &options,
+            config::validate_config,
+        );
     }
-    if let Some(v) = &cli.session_signing_key {
-        config.auth.session_signing_key = Some(v.clone());
+
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_logging(&logging.level, &logging.format)?;
     }
-    if let Some(v) = &cli.webhook_database_url {
-        config.webhook.database_url = v.clone();
-    }
-    if let Some(v) = &cli.notify_call_token {
+
+    let settings = fcp_settings::client::SettingsClient::<EventsConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`apply_live`); restart-only ones stay as they are
+    // here until the next start.
+    let mut config: EventsConfig = (*settings.current()).clone();
+    // The call notifier's token: laid on `[notifications.call]` where there
+    // is one, never making one (it would have no address), so not a pin.
+    if let Some(v) = cli
+        .notify_call_token
+        .as_ref()
+        .filter(|v| !v.trim().is_empty())
+    {
         match config.notifications.call.as_mut() {
             Some(call) => call.auth_token = Some(v.clone()),
             None => warn!("FCP_EVENTS_NOTIFY_CALL_TOKEN is set but [notifications.call] is not; it is not used"),
         }
     }
-
-    // Apply CLI overrides
-    if let Some(log_level) = cli.log_level {
-        config.logging.level = log_level;
-    }
-    if let Some(log_format) = cli.log_format {
-        config.logging.format = log_format;
-    }
-    if let Some(bind_addr) = cli.bind_addr {
-        config.websocket.bind_address = bind_addr.parse().context("Invalid bind address format")?;
-    }
-
-    // Initialize logging
-    init_logging(&config.logging.level, &config.logging.format)?;
 
     info!(
         service = "fcp-events-server",
@@ -176,15 +221,6 @@ async fn run() -> Result<()> {
         node_id = %config.service.node_id,
         "Starting FCP Events Server"
     );
-
-    fcp_core::config::check_stage(validate_listener_auth(&config), cli.check_config)?;
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
 
     // Whether this server delivers emergency notifications: it is asked
     // to, and it has somewhere to deliver to (`docs/E911_BLOCK_2.md` §8).
@@ -205,27 +241,6 @@ async fn run() -> Result<()> {
     } else {
         None
     };
-    let config_store: Option<Arc<dyn fcp_core::config_store::ConfigStore>> =
-        storage_result.as_ref().map(|r| Arc::clone(&r.config_store));
-
-    // Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, logging) stay TOML-only.
-    if let Some(ref cs) = config_store {
-        let svc = "events-server";
-
-        config.websocket =
-            fcp_core::load_section(cs.as_ref(), svc, "websocket", &config.websocket).await;
-        config.event_bus =
-            fcp_core::load_section(cs.as_ref(), svc, "event_bus", &config.event_bus).await;
-        config.limits = fcp_core::load_section(cs.as_ref(), svc, "limits", &config.limits).await;
-        config.upstream =
-            fcp_core::load_section(cs.as_ref(), svc, "upstream", &config.upstream).await;
-        config.webhook = fcp_core::load_section(cs.as_ref(), svc, "webhook", &config.webhook).await;
-        config.cluster = fcp_core::load_section(cs.as_ref(), svc, "cluster", &config.cluster).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
-
-    validate_listener_auth(&config)?;
     let auth = build_auth_state(&config, storage_result.as_ref());
 
     // Create event bus. Events that originated in this region go on
@@ -250,7 +265,9 @@ async fn run() -> Result<()> {
                     .region(local_region.clone())
                     .member(config.cluster.enabled)
                     .http(config.websocket.bind_address),
-            );
+            )
+            // The store's version each tick, and what this node applied.
+            .settings(settings.beacon());
             if let Some(storage) = &storage_result {
                 beacon = beacon.check(fcp_cluster::Check::database(
                     storage.pg_storage.ping_check(),
@@ -615,8 +632,8 @@ async fn run() -> Result<()> {
 
     // Create application state
     let state = AppState {
-        config: config.clone(),
-        auth,
+        config: settings.section(|c: &EventsConfig| c.clone()),
+        auth: Arc::new(std::sync::RwLock::new(Arc::new(auth))),
         manager: manager.clone(),
         event_bus: event_bus.clone(),
         call_store: call_store.clone(),
@@ -712,31 +729,9 @@ async fn run() -> Result<()> {
         .await;
     });
 
-    // Spawn config poll loop (checks DB every 10s for config changes)
-    if let Some(cs) = config_store {
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("events-server", "_system").await {
-                    Ok(v) if v != last_version => {
-                        info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md C8): what the
+    // server holds is told when the admin changes it.
+    tokio::spawn(apply_live(settings.subscribe(), state.clone()));
 
     // Start server
     let bind_addr = config.websocket.bind_address;
@@ -774,36 +769,85 @@ fn init_logging(level: &str, format: &str) -> Result<()> {
     fcp_cluster::logging::init(level, format, true)
 }
 
-fn validate_listener_auth(config: &EventsConfig) -> Result<()> {
-    if !config.websocket.bind_address.ip().is_loopback()
-        && config
-            .auth
-            .token
+/// Take each live setting as the admin changes it: `[auth]` (the token
+/// and session keys made again) and `[limits]`; the WebSocket's batching is
+/// read per connection. Restart-only settings never reach here changed:
+/// the client holds them as the server started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<EventsConfig>>,
+    state: AppState,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        if !same(&was.auth, &now.auth) {
+            let next = state.auth().with_config(&now.auth);
+            *state.auth.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(next);
+            info!("[auth] changed");
+        }
+        if !same(&was.limits, &now.limits) {
+            state.manager.set_limits(
+                now.limits.max_connections,
+                now.limits.max_connections_per_tenant,
+            );
+            info!("[limits] changed");
+        }
+        was = now;
+    }
+}
+
+/// Whether two sections say the same.
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// The command line's and environment's overrides (`FCP_EVENTS_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("auth.token", given(&cli.auth_token))
+        .set("auth.session_signing_key", given(&cli.session_signing_key))
+        .set("webhook.database_url", given(&cli.webhook_database_url))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.bind_addr) {
+        let addr: std::net::SocketAddr = bind.parse().context("Invalid bind address format")?;
+        pins.set("websocket.bind_address", Some(addr));
+    }
+    Ok(pins)
+}
+
+/// `[auth]`'s token and the session keys made from it.
+fn auth_keys(
+    config: &config::AuthConfig,
+) -> (Option<String>, Option<fcp_core::session::SessionKeys>) {
+    let expected_token = config
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(ToOwned::to_owned);
+    let session_keys = fcp_core::session::SessionKeys::from_config(
+        config
+            .session_signing_key
             .as_deref()
             .map(str::trim)
-            .filter(|token| !token.is_empty())
-            .is_none()
-    {
-        anyhow::bail!(
-            "Refusing to bind fcp-events-server to {} without auth.token configured",
-            config.websocket.bind_address
-        );
-    }
-
-    Ok(())
+            .filter(|k| !k.is_empty()),
+        &config.previous_session_signing_keys,
+        expected_token.as_deref(),
+    );
+    (expected_token, session_keys)
 }
 
 fn build_auth_state(
     config: &EventsConfig,
     storage_result: Option<&storage::StorageResult>,
 ) -> EventsAuthState {
-    let expected_token = config
-        .auth
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .map(ToOwned::to_owned);
+    let (expected_token, session_keys) = auth_keys(&config.auth);
 
     let api_token_store = storage_result.map(|storage| {
         Arc::new(fcp_storage_postgres::api_token::PostgresApiTokenStore::new(
@@ -819,17 +863,6 @@ fn build_auth_state(
             ),
         ) as Arc<dyn fcp_core::session::LoginSessionStore>
     });
-    let session_keys = fcp_core::session::SessionKeys::from_config(
-        config
-            .auth
-            .session_signing_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty()),
-        &config.auth.previous_session_signing_keys,
-        expected_token.as_deref(),
-    );
-
     EventsAuthState {
         expected_token,
         api_token_store,
@@ -956,13 +989,13 @@ async fn require_api_token(
     mut request: Request,
     next: Next,
 ) -> Response {
-    if !state.auth.auth_enabled() {
+    if !state.auth().auth_enabled() {
         request.extensions_mut().insert(AuthPrincipal::StaticAdmin);
         return next.run(request).await;
     }
 
     if let Some(principal) =
-        authenticate_request_token(&state.auth, request.headers(), request.uri()).await
+        authenticate_request_token(&state.auth(), request.headers(), request.uri()).await
     {
         if !principal.has_operator_access() {
             return (
@@ -990,6 +1023,7 @@ async fn health_handler() -> impl IntoResponse {
 
 /// Status endpoint with connection statistics
 async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let config = state.config.get();
     let call_stats = state.call_store.get_stats();
     let node_stats = state.node_registry.get_stats();
 
@@ -997,10 +1031,10 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
         "status": "operational",
         "service": "fcp-events-server",
         "version": env!("CARGO_PKG_VERSION"),
-        "node_id": state.config.service.node_id,
+        "node_id": config.service.node_id,
         "connections": {
             "total": state.manager.connection_count(),
-            "max": state.config.limits.max_connections,
+            "max": config.limits.max_connections,
         },
         "calls": {
             "active": call_stats.initiated + call_stats.ringing + call_stats.answered,
@@ -1015,9 +1049,9 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
             "bridge": bridge_status(&state),
         },
         "config": {
-            "heartbeat_interval_secs": state.config.websocket.heartbeat_interval.as_secs(),
-            "client_timeout_secs": state.config.websocket.client_timeout.as_secs(),
-            "batch_size": state.config.websocket.batch_size,
+            "heartbeat_interval_secs": config.websocket.heartbeat_interval.as_secs(),
+            "client_timeout_secs": config.websocket.client_timeout.as_secs(),
+            "batch_size": config.websocket.batch_size,
         }
     });
 
@@ -1077,11 +1111,11 @@ async fn websocket_handler(
     };
 
     let mut allow_all_tenants = false;
-    if state.auth.auth_enabled() {
+    if state.auth().auth_enabled() {
         let provided_token = extract_token_from_headers(&headers).or(query.token);
         match provided_token {
             Some(token) => {
-                match authenticate_presented_token(&state.auth, &token).await {
+                match authenticate_presented_token(&state.auth(), &token).await {
                     Some(principal) if principal.has_operator_access() => {
                         if let Some(scope) = principal.tenant_scope() {
                             if scope != &tenant_id {
@@ -1138,7 +1172,11 @@ async fn websocket_handler(
         }
     };
 
-    // Upgrade to WebSocket
+    // Upgrade to WebSocket, batching as the settings say now (live).
+    let (batch_size, batch_timeout) = {
+        let config = state.config.get();
+        (config.websocket.batch_size, config.websocket.batch_timeout)
+    };
     ws.on_upgrade(move |socket| {
         handle_websocket(
             socket,
@@ -1146,8 +1184,8 @@ async fn websocket_handler(
             tenant_id,
             state.manager,
             event_rx,
-            state.config.websocket.batch_size,
-            state.config.websocket.batch_timeout,
+            batch_size,
+            batch_timeout,
         )
     })
     .into_response()

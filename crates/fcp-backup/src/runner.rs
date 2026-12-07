@@ -14,8 +14,17 @@ use crate::config::BackupConfig;
 use crate::restic::Repo;
 
 pub struct Ctx {
-    pub config: BackupConfig,
+    /// Read per run and per request: what a run uses is live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8).
+    pub settings: fcp_settings::client::Settings<BackupConfig>,
     pub store: Arc<dyn BackupStore>,
+}
+
+impl Ctx {
+    /// The configuration now.
+    pub fn config(&self) -> Arc<BackupConfig> {
+        self.settings.get()
+    }
 }
 
 /// What a run did, for its row and its event.
@@ -37,7 +46,7 @@ async fn private(path: &std::path::Path) -> Result<()> {
 /// The repository a destination names, with its secrets in place. An SFTP
 /// destination's host key is pinned by its test and required after.
 pub async fn repo_for(ctx: &Ctx, dest: &mut BackupDestination, testing: bool) -> Result<Repo> {
-    let work = &ctx.config.backup.work_dir;
+    let work = &ctx.config().backup.work_dir;
     let id = dest.id.to_string();
     let password = dest
         .password
@@ -72,7 +81,7 @@ pub async fn repo_for(ctx: &Ctx, dest: &mut BackupDestination, testing: bool) ->
                 if !testing {
                     bail!("the server's host key is not pinned: test the destination first");
                 }
-                let scanned = Command::new(&ctx.config.backup.ssh_keyscan)
+                let scanned = Command::new(&ctx.config().backup.ssh_keyscan)
                     .args(["-p", &port.to_string(), "-T", "10", host.as_str()])
                     .output()
                     .await
@@ -102,7 +111,7 @@ pub async fn repo_for(ctx: &Ctx, dest: &mut BackupDestination, testing: bool) ->
             options.push(format!(
                 "sftp.command={} -i {} -p {} -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes \
                  -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 {}@{} -s sftp",
-                ctx.config.backup.ssh.display(),
+                ctx.config().backup.ssh.display(),
                 key_file.display(),
                 port,
                 known_file.display(),
@@ -152,14 +161,14 @@ pub async fn repo_for(ctx: &Ctx, dest: &mut BackupDestination, testing: bool) ->
             env.push(("RCLONE_CONFIG".into(), file.display().to_string()));
             options.push(format!(
                 "rclone.program={}",
-                ctx.config.backup.rclone.display()
+                ctx.config().backup.rclone.display()
             ));
         }
     }
     let cache_dir = work.join("cache");
     tokio::fs::create_dir_all(&cache_dir).await?;
     Ok(Repo {
-        bin: ctx.config.backup.restic.clone(),
+        bin: ctx.config().backup.restic.clone(),
         repository: dest.target.repository(),
         password,
         env,
@@ -205,7 +214,7 @@ pub async fn carry_out(ctx: &Ctx, dest: &BackupDestination, run: &BackupRun) -> 
             ..Default::default()
         });
     }
-    let host = ctx.config.service.node_id.clone();
+    let host = ctx.config().service.node_id.clone();
     let release = format!("release:{}", env!("CARGO_PKG_VERSION"));
     let kek = ctx
         .store
@@ -217,7 +226,7 @@ pub async fn carry_out(ctx: &Ctx, dest: &BackupDestination, run: &BackupRun) -> 
     let mut out = Outcome::default();
 
     // The database, streamed: never on this service's disk.
-    let mut dump = Command::new(&ctx.config.backup.pg_dump);
+    let mut dump = Command::new(&ctx.config().backup.pg_dump);
     // As backup.sh dumps, so restore.sh takes it.
     dump.args([
         "--format=custom",
@@ -225,7 +234,7 @@ pub async fn carry_out(ctx: &Ctx, dest: &BackupDestination, run: &BackupRun) -> 
         "--no-privileges",
         "--no-password",
     ])
-    .arg(format!("--dbname={}", ctx.config.storage.database_url));
+    .arg(format!("--dbname={}", ctx.config().storage.database_url));
     let db = repo
         .backup_stdin(
             "fcp.dump",
@@ -251,14 +260,14 @@ pub async fn carry_out(ctx: &Ctx, dest: &BackupDestination, run: &BackupRun) -> 
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut tags: Vec<String> = vec!["fcp".into(), "part:files".into(), run_tag, release];
     tags.extend(kek);
-    for (name, path) in &ctx.config.backup.paths {
+    for (name, path) in &ctx.config().backup.paths {
         if path.exists() {
             paths.push(path.clone());
             tags.push(format!("vol:{name}:{}", path.display()));
         }
     }
     let mut excludes = Vec::new();
-    match (&ctx.config.backup.key_ring, dest.include_key) {
+    match (&ctx.config().backup.key_ring, dest.include_key) {
         (Some(k), true) if !paths.iter().any(|p| k.starts_with(p)) => {
             if !k.exists() {
                 bail!("the destination includes the key, and [backup] key_ring is not there");

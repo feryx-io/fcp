@@ -113,6 +113,10 @@ pub fn read_cache(path: &Path) -> Option<Delivery> {
 
 fn write_cache(path: &Path, delivery: &Delivery) -> anyhow::Result<()> {
     use std::io::Write;
+    // Its directory may be a volume not yet written by anything else.
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("{}", dir.display()))?;
+    }
     let tmp = path.with_extension("json.tmp");
     {
         let mut options = std::fs::OpenOptions::new();

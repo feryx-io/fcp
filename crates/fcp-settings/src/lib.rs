@@ -42,8 +42,7 @@ pub use fcp_settings_macros::section;
 /// Every service in the catalog: every binary that reads a file of its own.
 /// Where a binary refuses a configuration at startup with checks of its
 /// own, the service runs them too (`Service::checked`), so the store can
-/// refuse what the binary would. The SBC's checks only warn, and the
-/// events server's listener check lives in the binary: theirs are
+/// refuse what the binary would. The SBC's checks only warn: its are
 /// deserialized only.
 pub fn services() -> Vec<Service> {
     vec![
@@ -54,10 +53,11 @@ pub fn services() -> Vec<Service> {
             registrar::validate_config,
         )
         .with_node_file_check(registrar::validate_node_file),
-        Service::of::<api_gateway::GatewayConfig>("api-gateway", "fcp-api-gateway", false),
-        Service::of::<jobs::JobsConfig>("jobs", "fcp-jobs", false),
-        Service::checked::<backup::BackupConfig>("backup", "fcp-backup", false, backup::validate),
-        Service::checked::<link::LinkFileConfig>("link", "fcp-link", false, link::validate_config),
+        Service::of::<api_gateway::GatewayConfig>("api-gateway", "fcp-api-gateway", true),
+        Service::of::<jobs::JobsConfig>("jobs", "fcp-jobs", true),
+        Service::checked::<backup::BackupConfig>("backup", "fcp-backup", true, backup::validate),
+        Service::checked::<link::LinkFileConfig>("link", "fcp-link", true, link::validate_config)
+            .with_node_file_check(link::validate_node_file),
         Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", true),
         Service::checked::<call_manager::CallManagerConfig>(
             "call-manager",
@@ -99,9 +99,10 @@ pub fn services() -> Vec<Service> {
         Service::checked::<tts::TtsServerConfig>(
             "tts",
             "fcp-tts-server",
-            false,
+            true,
             tts::validate_runtime_config,
-        ),
+        )
+        .with_node_file_check(tts::validate_node_file),
         Service::checked::<presence::PresenceServerConfig>(
             "presence",
             "fcp-presence-server",
@@ -110,7 +111,13 @@ pub fn services() -> Vec<Service> {
         )
         .with_node_file_check(presence::validate_node_file),
         Service::checked::<admin::AdminConfig>("admin", "fcp-admin", false, admin::validate_config),
-        Service::of::<events::EventsConfig>("events", "fcp-events-server", false),
+        Service::checked::<events::EventsConfig>(
+            "events",
+            "fcp-events-server",
+            true,
+            events::validate_config,
+        )
+        .with_node_file_check(events::validate_node_file),
     ]
 }
 

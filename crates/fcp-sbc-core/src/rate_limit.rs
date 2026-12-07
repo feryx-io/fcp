@@ -72,52 +72,128 @@ impl RateLimitEntry {
 pub struct MethodRateLimits {
     /// INVITEs from one source address.
     #[setting(section)]
+    #[serde(default = "default_invite", deserialize_with = "invite_over_default")]
     pub invite: RateLimitEntry,
 
     /// REGISTERs from one source address.
     #[setting(section)]
+    #[serde(
+        default = "default_register",
+        deserialize_with = "register_over_default"
+    )]
     pub register: RateLimitEntry,
 
     /// Every SIP message from one source address, whatever its method, despite
     /// the name: it is the SBC's general per-address gate, checked before the
     /// INVITE and REGISTER limits.
     #[setting(section)]
+    #[serde(default = "default_options", deserialize_with = "options_over_default")]
     pub options: RateLimitEntry,
 
     /// Failed authentication retries from one source address.
     #[setting(
         unused = "failed authentication is limited by `security.max_auth_failures_per_source`"
     )]
+    #[serde(
+        default = "default_auth_attempts",
+        deserialize_with = "auth_attempts_over_default"
+    )]
     pub auth_attempts: RateLimitEntry,
+}
+
+/// A method's entry as written: each key it leaves out is that method's
+/// default, not the table's (`docs/CONFIGURATION_IN_DATABASE.md` §2.10) —
+/// the settings store writes the keys that differ from the default alone.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenEntry {
+    enabled: Option<bool>,
+    max_requests: Option<u32>,
+    window_secs: Option<u64>,
+    #[serde(default, deserialize_with = "written")]
+    burst_capacity: Option<Option<u32>>,
+}
+
+/// A key written, even as `null`, is `Some`.
+fn written<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+fn over_default<'de, D>(d: D, default: RateLimitEntry) -> Result<RateLimitEntry, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let w = WrittenEntry::deserialize(d)?;
+    Ok(RateLimitEntry {
+        enabled: w.enabled.unwrap_or(default.enabled),
+        max_requests: w.max_requests.unwrap_or(default.max_requests),
+        window_secs: w.window_secs.unwrap_or(default.window_secs),
+        burst_capacity: w.burst_capacity.unwrap_or(default.burst_capacity),
+    })
+}
+
+fn default_invite() -> RateLimitEntry {
+    RateLimitEntry {
+        enabled: true,
+        max_requests: 30,
+        window_secs: 60,
+        burst_capacity: Some(10),
+    }
+}
+fn default_register() -> RateLimitEntry {
+    RateLimitEntry {
+        enabled: true,
+        max_requests: 60,
+        window_secs: 3600,
+        burst_capacity: Some(10),
+    }
+}
+fn default_options() -> RateLimitEntry {
+    RateLimitEntry {
+        enabled: true,
+        max_requests: 60,
+        window_secs: 60,
+        burst_capacity: Some(20),
+    }
+}
+fn default_auth_attempts() -> RateLimitEntry {
+    RateLimitEntry {
+        enabled: true,
+        max_requests: 10,
+        window_secs: 300,
+        burst_capacity: Some(3),
+    }
+}
+fn invite_over_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RateLimitEntry, D::Error> {
+    over_default(d, default_invite())
+}
+fn register_over_default<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<RateLimitEntry, D::Error> {
+    over_default(d, default_register())
+}
+fn options_over_default<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<RateLimitEntry, D::Error> {
+    over_default(d, default_options())
+}
+fn auth_attempts_over_default<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<RateLimitEntry, D::Error> {
+    over_default(d, default_auth_attempts())
 }
 
 impl Default for MethodRateLimits {
     fn default() -> Self {
         Self {
-            invite: RateLimitEntry {
-                enabled: true,
-                max_requests: 30,
-                window_secs: 60,
-                burst_capacity: Some(10),
-            },
-            register: RateLimitEntry {
-                enabled: true,
-                max_requests: 60,
-                window_secs: 3600,
-                burst_capacity: Some(10),
-            },
-            options: RateLimitEntry {
-                enabled: true,
-                max_requests: 60,
-                window_secs: 60,
-                burst_capacity: Some(20),
-            },
-            auth_attempts: RateLimitEntry {
-                enabled: true,
-                max_requests: 10,
-                window_secs: 300,
-                burst_capacity: Some(3),
-            },
+            invite: default_invite(),
+            register: default_register(),
+            options: default_options(),
+            auth_attempts: default_auth_attempts(),
         }
     }
 }

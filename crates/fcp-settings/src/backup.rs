@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[crate::section]
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BackupConfig {
     /// This service.
@@ -18,6 +18,7 @@ pub struct BackupConfig {
     pub http: HttpSection,
     /// The platform's database.
     #[setting(section)]
+    #[serde(default)]
     pub storage: StorageSection,
     /// The tools runs use and the files backed up.
     #[setting(section)]
@@ -39,6 +40,12 @@ pub struct BackupConfig {
     #[setting(section)]
     #[serde(default)]
     pub logging: LoggingSection,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 #[crate::section]
@@ -92,7 +99,7 @@ fn default_bind() -> String {
 }
 
 #[crate::section]
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StorageSection {
     /// The platform's database: what is backed up, and where the

@@ -1,45 +1,26 @@
-# fcp-api-gateway in the compose stack: the public face of fcp-admin.
+# fcp-api-gateway in the compose stack, the public face of fcp-admin: its
+# bootstrap alone (docs/CONFIGURATION_IN_DATABASE.md C8). Everything else is
+# in the settings store, edited at System › Configuration in the admin; at
+# this node's first start it imports ./settings/fcp-api-gateway.toml, the
+# stack's shipped settings, with this file. FCP_GATEWAY_* environment
+# overrides are pins: they win over the store.
 
 [service]
 node_id = "gateway-docker-01"
 
-[gateway]
-bind_address = "0.0.0.0:8000"
-request_timeout = 30
-compression_enabled = true
-
-[backends.admin]
-url = "http://fcp-admin:8080"
-health_check_interval = 10
-connection_timeout = 5
-
-[backends.events]
-url = "http://fcp-events-server:8081"
-health_check_interval = 10
-connection_timeout = 5
-
-[backends.jobs]
-url = "http://fcp-jobs:8082"
-health_check_interval = 10
-connection_timeout = 5
-
 [redis]
 url = "redis://redis:6379"
-
-[rate_limit]
-enabled = true
-default_requests_per_minute = 1000
-burst_size = 50
-
-[cache]
-enabled = true
-default_ttl = 60
-get_only = true
-
-[cors]
-enabled = true
-allow_all_origins = true
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_GATEWAY_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/gateway-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-api-gateway.toml"

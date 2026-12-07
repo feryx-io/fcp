@@ -1,19 +1,15 @@
+# fcp-tts on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap
+# alone. Its other settings are in the settings store, edited at
+# System › Configuration in the admin (docs/CONFIGURATION_IN_DATABASE.md C8);
+# at the first start it imports fcp-tts-local.settings.toml with this
+# file.
+
 [service]
 service_type = "tts"
 node_id = "tts-local"
 
-[http]
-bind_address = "0.0.0.0:8093"
-
-[auth]
-tokens = ["tts-local-secret"]
-
-[tts]
-default_provider = "kokoro"
-cache_dir = "/tmp/fcp/tts_cache"
-cache_max_size_mb = 1000
-default_language = "en-US"
-
+# The platform's speech providers stay in this file until they move to the
+# database (§2.9); the store's tts.default_provider names one.
 [[tts.providers]]
 name = "kokoro"
 type = "local"
@@ -41,7 +37,11 @@ level = "info"
 format = "pretty"
 
 [cluster]
-enabled = true
 redis_url = "redis://localhost:6379"
-heartbeat_interval_secs = 5
-heartbeat_ttl_secs = 15
+
+[settings]
+# The admin (fcp-admin-local.toml) and its [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-tts-local.settings.toml"

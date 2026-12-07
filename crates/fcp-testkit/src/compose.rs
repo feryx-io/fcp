@@ -307,12 +307,14 @@ impl ComposeStack {
 }
 
 /// Every service the compose file runs by default, in its start order:
-/// the events server, then the admin and the gateway, then every SIP and
-/// media service and the job worker. Not the TTS server (its provider
-/// needs the image's Python) and not the registrar profile.
+/// the admin, which every other takes its settings from
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C5–C8), then the events server and
+/// the gateway, then every SIP and media service and the job worker. Not
+/// the TTS server (its provider needs the image's Python), not fcp-backup
+/// (restic and its volumes) and not the registrar profile.
 pub const DEFAULT_SERVICES: [&str; 12] = [
-    "fcp-events-server",
     "fcp-admin",
+    "fcp-events-server",
     "fcp-api-gateway",
     "fcp-call-manager",
     "fcp-conference",

@@ -91,8 +91,12 @@ pub struct ConnectionManager {
     tenant_connections: Arc<DashMap<TenantId, Vec<ConnectionId>>>,
     heartbeat_interval: Duration,
     client_timeout: Duration,
-    max_connections: usize,
-    max_connections_per_tenant: usize,
+    /// The limits, changed while the server runs
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8): a connection made counts
+    /// against the limits of the moment, and none open is closed by a
+    /// lower one.
+    max_connections: std::sync::atomic::AtomicUsize,
+    max_connections_per_tenant: std::sync::atomic::AtomicUsize,
 }
 
 impl ConnectionManager {
@@ -107,8 +111,8 @@ impl ConnectionManager {
             tenant_connections: Arc::new(DashMap::new()),
             heartbeat_interval,
             client_timeout,
-            max_connections,
-            max_connections_per_tenant,
+            max_connections: max_connections.into(),
+            max_connections_per_tenant: max_connections_per_tenant.into(),
         }
     }
 
@@ -120,7 +124,8 @@ impl ConnectionManager {
         sender: mpsc::UnboundedSender<PlatformEvent>,
     ) -> Result<ConnectionId, String> {
         // Check global connection limit
-        if self.connections.len() >= self.max_connections {
+        use std::sync::atomic::Ordering;
+        if self.connections.len() >= self.max_connections.load(Ordering::Relaxed) {
             return Err("Maximum connections reached".to_string());
         }
 
@@ -131,10 +136,11 @@ impl ConnectionManager {
             .map(|conns| conns.len())
             .unwrap_or(0);
 
-        if tenant_count >= self.max_connections_per_tenant {
+        let per_tenant = self.max_connections_per_tenant.load(Ordering::Relaxed);
+        if tenant_count >= per_tenant {
             return Err(format!(
                 "Maximum connections per tenant ({}) reached",
-                self.max_connections_per_tenant
+                per_tenant
             ));
         }
 
@@ -250,6 +256,15 @@ impl ConnectionManager {
             .get(tenant_id)
             .map(|conns| conns.len())
             .unwrap_or(0)
+    }
+
+    /// The limits a new connection is held to from now on.
+    pub fn set_limits(&self, max_connections: usize, max_connections_per_tenant: usize) {
+        use std::sync::atomic::Ordering;
+        self.max_connections
+            .store(max_connections, Ordering::Relaxed);
+        self.max_connections_per_tenant
+            .store(max_connections_per_tenant, Ordering::Relaxed);
     }
 
     pub fn heartbeat_interval(&self) -> Duration {

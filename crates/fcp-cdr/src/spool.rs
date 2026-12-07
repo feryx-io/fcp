@@ -201,6 +201,9 @@ impl Spool {
                 match result {
                     Ok(Ok(())) => {}
                     Ok(Err(e)) => error!(error = %e, "Spool fsync failed"),
+                    // The runtime is shutting down: nothing to report, and
+                    // "panicked" in a node's log is what tests look for.
+                    Err(e) if e.is_cancelled() => return,
                     Err(e) => error!(error = %e, "Spool fsync task panicked"),
                 }
             }

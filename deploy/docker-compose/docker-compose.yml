@@ -233,8 +233,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
-      fcp-events-server:
-        condition: service_healthy
+      # Not the events server: it takes its settings from here and waits
+      # for this (docs/CONFIGURATION_IN_DATABASE.md C8).
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/api/v1/health"]
       interval: 10s
@@ -254,13 +254,20 @@ services:
       - "8000:8000"
     volumes:
       - ./configs/fcp-api-gateway.toml:/app/fcp-api-gateway.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - gateway-data:/app/data
     environment:
       <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_GATEWAY_LOG_FORMAT: pretty
+      FCP_GATEWAY_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
       redis:
         condition: service_healthy
+      # Its settings come from the admin.
       fcp-admin:
         condition: service_healthy
     healthcheck:
@@ -282,6 +289,11 @@ services:
       - "8081:8081"
     volumes:
       - ./configs/fcp-events-server.toml:/app/fcp-events-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - events-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
       <<: [*otlp, *encryption, *database]
@@ -292,6 +304,7 @@ services:
       FCP_EVENTS_WEBHOOK_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       # Emergency notification calls are placed by the call manager.
       FCP_EVENTS_NOTIFY_CALL_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
+      FCP_EVENTS_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
       # Voicemail emails link to the admin at this address.
       HOST_IP: ${HOST_IP}
     # The call manager is on the host's network.
@@ -303,6 +316,9 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      # Its settings come from the admin.
+      fcp-admin:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8081/health"]
@@ -503,6 +519,11 @@ services:
       - "8082:8082"
     volumes:
       - ./configs/fcp-jobs.toml:/app/fcp-jobs.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - jobs-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
       <<: [*otlp, *encryption, *database]
@@ -510,7 +531,11 @@ services:
       FCP_JOBS_LOG_FORMAT: pretty
       FCP_JOBS_WORKERS: 4
       FCP_JOBS_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
+      FCP_JOBS_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -536,6 +561,10 @@ services:
     container_name: fcp-backup
     volumes:
       - ./configs/fcp-backup.toml:/app/fcp-backup.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its work, and its last-known-good settings.
       - backup-data:/var/lib/fcp-backup
       - fcp-certs:/var/lib/fcp/certs:ro
       - call-manager-data:/data/call-manager:ro
@@ -552,7 +581,11 @@ services:
       FCP_BACKUP_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_BACKUP_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_BACKUP_API_TOKEN: ${FCP_BACKUP_API_TOKEN}
+      FCP_BACKUP_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -753,6 +786,11 @@ services:
       - "8093:8093"
     volumes:
       - ./configs/fcp-tts-server.toml:/app/fcp-tts-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - tts-data:/app/data
       - tts-cache:/var/lib/fcp/tts_cache
       # The master key, to open tenants' own vendor keys.
       - fcp-certs:/var/lib/fcp/certs:ro
@@ -761,10 +799,14 @@ services:
       RUST_LOG: info
       FCP_TTS_LOG_FORMAT: pretty
       FCP_TTS_AUTH_TOKENS: ${FCP_TTS_AUTH_TOKENS}
+      FCP_TTS_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
       # Tenants' speech settings (docs/TENANT_SPEECH.md).
       FCP_TTS_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       # Tenants' own accounts are sealed with the deployment's key (S3).
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -1048,6 +1090,10 @@ volumes:
   voicemail-settings:
   media-data:
   webrtc-gw-data:
+  gateway-data:
+  events-data:
+  jobs-data:
+  tts-data:
   conference-recordings:
   conference-cdr-spool:
   media-recordings:

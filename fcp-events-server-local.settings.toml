@@ -1,0 +1,33 @@
+# fcp-events-server's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-events-server-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8).
+
+[auth]
+token = "events-local-secret"
+
+[websocket]
+bind_address = "0.0.0.0:8081"
+heartbeat_interval = 30
+client_timeout = 60
+batch_size = 10
+batch_timeout = 100
+
+[event_bus]
+bus_type = "in-memory"
+
+[limits]
+max_connections = 1000
+max_connections_per_tenant = 50
+
+[webhook]
+# Deliver tenants' webhooks (docs/WEBHOOKS.md), read from the admin's database.
+enabled = true
+# Only public HTTPS targets. Set true (here and in the admin's [webhooks])
+# to try a receiver on this machine.
+allow_private_targets = false
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

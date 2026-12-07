@@ -275,6 +275,11 @@ services:
       - "127.0.0.1:18096:8096"
     volumes:
       - ./configs/fcp-link.toml:/app/fcp-link.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - link-settings:/var/lib/fcp/link-settings
       - ./cloud-ca.crt:/var/lib/fcp/cloud/ca.crt:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - link-data:/app/data
@@ -287,6 +292,7 @@ services:
       FCP_LINK_CLOUD_URL: ${FCP_LINK_CLOUD_URL}
       FCP_LINK_LINK_URL: ${FCP_LINK_LINK_URL}
       FCP_LINK_ENROLLMENT_TOKEN: ${FCP_LINK_ENROLLMENT_TOKEN}
+      FCP_LINK_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
       FCP_LINK_SITE_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -318,6 +324,10 @@ services:
     container_name: site-backup
     volumes:
       - ./configs/fcp-backup.toml:/app/fcp-backup.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C8).
+      - ./configs/settings:/app/settings:ro
+      # Its work, and its last-known-good settings.
       - backup-data:/var/lib/fcp-backup
       - fcp-certs:/var/lib/fcp/certs:ro
       - admin-data:/data/admin:ro
@@ -329,7 +339,11 @@ services:
       RUST_LOG: info
       FCP_BACKUP_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_BACKUP_API_TOKEN: ${FCP_BACKUP_API_TOKEN}
+      FCP_BACKUP_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the site's admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -358,6 +372,9 @@ volumes:
   call-manager-data:
   prompts:
   link-data:
+  # The link's last-known-good settings (re-derivable: the admin delivers
+  # them again).
+  link-settings:
 
 networks:
   default:

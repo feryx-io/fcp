@@ -1,26 +1,22 @@
+# fcp-jobs on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap
+# alone. Its other settings are in the settings store, edited at
+# System › Configuration in the admin (docs/CONFIGURATION_IN_DATABASE.md C8);
+# at the first start it imports fcp-jobs-local.settings.toml with this
+# file.
+
 [service]
 node_id = "jobs-local"
 
 [redis]
 url = "redis://localhost:6379"
-queue_prefix = "fcp:jobs"
-
-[workers]
-count = 2
-poll_interval = 5
-job_timeout = 300
-shutdown_timeout = 30
-
-[retry]
-max_retries = 3
-initial_delay = 10
-max_delay = 3600
-backoff_multiplier = 2.0
-
-[health]
-enabled = true
-bind_address = "0.0.0.0:8082"
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin (fcp-admin-local.toml) and its [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-jobs-local.settings.toml"

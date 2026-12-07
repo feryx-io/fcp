@@ -1362,6 +1362,98 @@ every node on the store shares).
 **C8 — The admin, API gateway, events, jobs, backup, TTS and link.** The
 duplicates collapse (§2.10).
 
+**As built (C8a, v0.25.762): the six beside the admin.** `fcp-api-gateway`,
+`fcp-events-server`, `fcp-jobs`, `fcp-backup`, `fcp-tts` and `fcp-link` run
+the C3a `SettingsClient` as C5–C7's binaries do (`reads_store` in the
+catalog): `prepare` and `check_config`, the first-start import with
+`[settings] import_file`, the last-known-good file, pins, drift and pending
+restarts on the beacon, drain and restart. Each gained a `[settings]`
+section and `--settings-admin-url`/`--settings-token`
+(`FCP_GATEWAY_SETTINGS_*`, `FCP_EVENTS_SETTINGS_*`, `FCP_JOBS_SETTINGS_*`,
+`FCP_BACKUP_SETTINGS_*`, `FCP_TTS_SETTINGS_*`, `FCP_LINK_SETTINGS_*`). The
+TTS server's and events server's node-file checks leave their tokens to
+pins (the events server's "a public bind needs `auth.token`" moved from
+`main.rs` into `fcp_settings::events::validate_config`); the link's leaves
+out its two cloud addresses, which are bootstrap. The admin (C8b) still
+reads its file.
+- **The link.** It takes its settings from its site's admin, the same
+  store the site's call manager has used since C5. That is C8's, not
+  C10's: C10's "sites on the store" is the cloud's view of a site through
+  the heartbeat, which this does not touch, and nothing here crosses the
+  link. Its bootstrap is the node id, the cloud's addresses, the
+  enrollment token, `state_dir`, `cloud_ca`, the site's database and
+  Redis, and logging.
+- **`config_settings` retired for them.** The events server's
+  `load_section` of its operational sections and its ten-second poll are
+  gone, with `tests/config_store.rs` (#341's test of the stored
+  `[event_bus]` row).
+- **Pins.** Each binary's `FCP_*` variables and flags: logging, the
+  listeners, Redis and database URLs, the tokens (the gateway has none;
+  `events.auth_token`, `auth.session_signing_key`; the backup's
+  `http.token` and `events.auth_token`; the TTS server's `auth.tokens`,
+  split on commas; the link's `site.push_token` and its cloud addresses
+  and enrollment token), `workers.count`, and the settings flags. The
+  events server's `FCP_EVENTS_NOTIFY_CALL_TOKEN` is not a pin: it is laid
+  on an existing `[notifications.call]` after composition, so that it
+  does not make a table without its `call_manager_url`.
+- **Live.** The gateway: each backend's address and probe (the health
+  loop re-reads its backend each round and wakes on a change), the
+  request timeout, the rate limit (its buckets cleared when the section
+  changes) and the cache, read per request. Jobs: each worker reads its
+  section and the retry policy per job; a changed `[cdr]` or
+  `[cdr_archive]` restarts that role in place; the shutdown wait is read
+  at shutdown. Backup: all but three keys (its listener, restic's layout
+  and what restores may do), read each round (the poll interval, the
+  events client) and per request (the API token).
+  The TTS server: its tokens, per request. The events server: its token
+  and session signing keys (the authenticator rebuilt) and the
+  connection limits (`ConnectionManager::set_limits`). The link: the push
+  token, read per push.
+- **Re-marked restart.** The gateway, 4 (23 live and 1 restart before, 19
+  and 5 after): the three CORS keys and `compression_enabled` (layers
+  built into the router). The TTS server, 10 (12/2 to 2/12): the default
+  provider, cache, language and voice, the recognizer's default and
+  language (the providers are made at startup), and `[cluster]`. The
+  events server, 38 (45/12 to 7/50): the notifier and its channels, the
+  voicemail mailer, the webhook dispatcher, `[cluster]`, the WebSocket
+  heartbeat and timeout, and the stream consumer's claim wait — each
+  made once at startup. The link, 15 (16/3 to 1/18): the heartbeat's
+  first interval, the request timeout, the sync's feed wait, the
+  shipper's batch and interval, `file_roots`, the forwarders' switches,
+  `firmware_dir`, the cluster reader's TTL and the mailer's keys — each
+  given to a task started once. Jobs and backup unchanged.
+- **Defaults that depend on a table** (§2.10): a key alone in its table
+  is now read as the code's default for the others, checked for every
+  service by `catalog.rs`'s `a_key_alone_in_its_table_is_read` — the
+  import writes only what differs from the default, so a table it writes
+  is often partial. Two failed it: the gateway's `[backends.admin]`
+  without `url` (now a per-field default) and the SBC's four
+  `[core.rate_limit.per_ip.*]` entries, each with its own defaults (now
+  each key read over its method's default).
+- **Shipped files.** The compose files for the five cloud services are
+  their bootstrap and `[settings]`, with `configs/settings/fcp-api-gateway.toml`,
+  `fcp-events-server.toml`, `fcp-jobs.toml`, `fcp-backup.toml` and
+  `fcp-tts-server.toml`; the TTS server's speech providers stay in its
+  file (content, C9), and the events server's voicemail `public_url`,
+  which names `${HOST_IP}`, stays its own. Each takes its token from
+  `FCP_SETTINGS_NODE_TOKEN`, waits for a healthy admin (the admin no
+  longer waits for the events server), and keeps its last-known-good file
+  in `gateway-data`, `events-data`, `jobs-data`, `tts-data` (at
+  `/app/data`) or fcp-backup's own `backup-data`, none of them in the
+  backup. The site project's link and fcp-backup do the same against the
+  site's admin (`site/configs/settings/fcp-link.toml`, `fcp-backup.toml`;
+  the link's cache in `link-settings`, apart from `link-data`). The
+  single-node files are reduced with
+  `fcp-{api-gateway,events-server,jobs,tts}-local.settings.toml`.
+- **Proved** by a `tests/settings.rs` in each of the six crates, against a
+  real admin, Postgres and Redis: the import; a live change (the gateway's
+  backend address and rate limit, jobs' retry policy and job timeout, the
+  backup's API token, the TTS server's tokens, the events server's token
+  and connection limit, the link's push token); the listener pending on
+  the beacon; a start on last-known-good with the admin down, the listener
+  taken then; a pin winning. `import.rs`'s `the_shipped_c8_seeds_import_whole`
+  checks the eleven new seeds.
+
 **C9 — Content out of files** (§2.9): imports, tables and pages, one group per
 PR. Trunks first; then queues; then hunt groups, pickup groups and account
 codes; then header rules, ACLs and SIPREC; then push apps and speech

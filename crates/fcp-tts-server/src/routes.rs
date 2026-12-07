@@ -409,6 +409,7 @@ pub(crate) mod tests {
 
         Arc::new(AppState {
             config: crate::config::TtsServerConfig {
+                settings: Default::default(),
                 service: crate::config::ServiceSection::default(),
                 http: crate::config::HttpSection::default(),
                 auth: crate::config::AuthSection {

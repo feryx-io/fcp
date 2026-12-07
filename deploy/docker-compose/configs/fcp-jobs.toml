@@ -1,38 +1,32 @@
 # fcp-jobs in the compose stack: the job workers and the CDR processor,
 # which stores what the call manager and conference server ship to the
-# Redis stream (docs/CDR_PIPELINE.md). FCP_JOBS_DATABASE_URL comes from .env.
+# Redis stream (docs/CDR_PIPELINE.md). Its bootstrap alone
+# (docs/CONFIGURATION_IN_DATABASE.md C8): everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-jobs.toml, the stack's
+# shipped settings, with this file. FCP_JOBS_* environment overrides are
+# pins: they win over the store.
 
 [service]
 node_id = "jobs-docker-01"
 
 [redis]
 url = "redis://redis:6379"
-queue_prefix = "fcp:jobs"
-
-[workers]
-count = 4
-poll_interval = 5
-job_timeout = 300
-shutdown_timeout = 30
-
-[retry]
-max_retries = 5
-initial_delay = 10
-max_delay = 3600
-backoff_multiplier = 2.0
 
 [cdr]
-enabled = true
-# Stored records stay in the Redis stream this long for replay, about
-# 1.1 KB of Redis memory each (docs/CDR_PIPELINE.md §4.2).
-# retain_hours = 24
 # Overridden by FCP_JOBS_DATABASE_URL.
 database_url = "postgresql://fcp:change-me@postgres:5432/fcp"
-
-[health]
-enabled = true
-bind_address = "0.0.0.0:8082"
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_JOBS_SETTINGS_TOKEN is
+# the admin's [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/jobs-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-jobs.toml"

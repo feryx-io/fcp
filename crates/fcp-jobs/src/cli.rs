@@ -66,6 +66,24 @@ pub struct Cli {
         env = "FCP_JOBS_REDIS_URL"
     )]
     pub redis_url: Option<String>,
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_JOBS_SETTINGS_ADMIN_URL"
+    )]
+    pub settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_JOBS_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    pub settings_token: Option<String>,
+
     /// Load and validate the configuration, print it with every secret
     /// masked, and exit: 0 when the node would start, 1 when a startup
     /// rule refuses it, 2 when it does not parse.

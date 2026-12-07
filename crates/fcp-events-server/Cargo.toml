@@ -69,4 +69,8 @@ sha2 = "0.10"
 base64 = "0.22"
 
 [dev-dependencies]
+tempfile = "3"
+# The settings test reads the beacon (C8).
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+fcp-storage-redis = { path = "../fcp-storage-redis" }
 fcp-testkit = { path = "../fcp-testkit" }

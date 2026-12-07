@@ -6,16 +6,17 @@ use axum::{
     http::{Request, StatusCode},
     response::{IntoResponse, Response},
 };
-use std::sync::Arc;
 use tracing::{debug, error};
 
 use crate::config::GatewayConfig;
+use fcp_settings::client::Settings;
 
 /// Proxy state shared across requests
 #[derive(Clone)]
 pub struct ProxyState {
-    /// Configuration
-    pub config: Arc<GatewayConfig>,
+    /// Configuration, read per request: the backends and the request
+    /// timeout are live (`docs/CONFIGURATION_IN_DATABASE.md` C8).
+    pub config: Settings<GatewayConfig>,
 
     /// HTTP client for proxying requests
     pub client: reqwest::Client,
@@ -27,12 +28,12 @@ pub struct ProxyState {
 
 impl ProxyState {
     /// Create a new proxy state
-    pub fn new(config: Arc<GatewayConfig>) -> Self {
+    pub fn new(config: Settings<GatewayConfig>) -> Self {
+        // The timeout is set per request, from the settings of the moment.
         let client = reqwest::Client::builder()
-            .timeout(config.gateway.request_timeout)
             .build()
             .expect("Failed to create HTTP client");
-        let health = crate::health::BackendHealth::new(&config);
+        let health = crate::health::BackendHealth::new();
 
         Self {
             config,
@@ -55,7 +56,8 @@ pub async fn proxy_handler(
         .unwrap_or_default();
 
     // Determine which backend to route to based on path
-    let backend_url = determine_backend(&state.config, path).ok_or(StatusCode::NOT_FOUND)?;
+    let config = state.config.get();
+    let backend_url = determine_backend(&config, path).ok_or(StatusCode::NOT_FOUND)?;
 
     // Construct target URL
     let target_url = format!("{}{}{}", backend_url, path, query);
@@ -68,7 +70,14 @@ pub async fn proxy_handler(
     );
 
     // Forward the request
-    match forward_request(&state.client, req, &target_url).await {
+    match forward_request(
+        &state.client,
+        req,
+        &target_url,
+        config.gateway.request_timeout,
+    )
+    .await
+    {
         Ok(response) => Ok(response),
         Err(e) => {
             error!(error = %e, target = %target_url, "Failed to proxy request");
@@ -93,6 +102,7 @@ async fn forward_request(
     client: &reqwest::Client,
     req: Request<Body>,
     target_url: &str,
+    timeout: std::time::Duration,
 ) -> Result<Response, reqwest::Error> {
     let method = req.method().clone();
     let headers = req.headers().clone();
@@ -113,6 +123,7 @@ async fn forward_request(
     // Build backend request
     let mut backend_req = client
         .request(method.clone(), target_url)
+        .timeout(timeout)
         .body(body_bytes.to_vec());
 
     // Copy relevant headers (excluding Host, Connection, etc.)

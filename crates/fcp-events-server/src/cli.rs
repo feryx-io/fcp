@@ -105,4 +105,22 @@ pub struct Cli {
         hide_env_values = true
     )]
     pub notify_call_token: Option<String>,
+
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_EVENTS_SETTINGS_ADMIN_URL"
+    )]
+    pub settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_EVENTS_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    pub settings_token: Option<String>,
 }

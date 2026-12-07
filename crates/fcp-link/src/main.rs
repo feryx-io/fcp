@@ -37,7 +37,7 @@ use tokio::signal;
 use tracing::{error, info, warn};
 
 use crate::cli::Cli;
-use crate::config::{load_config, LinkFileConfig};
+use crate::config::LinkFileConfig;
 use crate::link::{Link, LinkStatus};
 
 #[derive(Clone)]
@@ -55,46 +55,62 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run() -> Result<()> {
     let cli = Cli::parse();
-    let mut config =
-        fcp_core::config::check_stage(load_config(cli.config.as_deref()), cli.check_config)?;
-    if let Some(v) = &cli.enrollment_token {
-        config.link.enrollment_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.cloud_url {
-        config.link.cloud_url = v.clone();
-    }
-    if let Some(v) = &cli.link_url {
-        config.link.link_url = v.clone();
-    }
-    if let Some(v) = &cli.site_database_url {
-        config.site.database_url = Some(v.clone());
-    }
-    if let Some(v) = &cli.push_token {
-        config.site.push_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.log_level {
-        config.logging.level = v.clone();
-    }
-    if let Some(v) = &cli.log_format {
-        config.logging.format = v.clone();
-    }
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
+    // The file, the pins, and the settings delivered by the site's admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-link.toml"),
+        cli.check_config,
+    )?;
+    let (file_config, options) = fcp_settings::client::prepare::<LinkFileConfig>(
+        "link",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins(&cli),
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
     if cli.check_config {
-        let masked = mask(&config);
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&masked).map_err(anyhow::Error::msg)?
+        return fcp_settings::client::check_config::<LinkFileConfig>(
+            &options,
+            config::validate_config,
         );
-        return Ok(());
     }
-    init_tracing(&config);
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
+    }
     info!(
         version = env!("CARGO_PKG_VERSION"),
         service = "fcp-link",
         "Starting FCP Link"
     );
+    let settings = fcp_settings::client::SettingsClient::<LinkFileConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on: the push token is read per push through
+    // `settings`; the rest is restart-only and stays as it is here until
+    // the next start.
+    let config: LinkFileConfig = (*settings.current()).clone();
 
-    let link = Arc::new(Link::new(config.clone()).await?);
+    let link = Arc::new(
+        Link::new(
+            config.clone(),
+            settings.section(|c: &LinkFileConfig| c.site.push_token.clone()),
+        )
+        .await?,
+    );
     let state = AppState {
         link: Arc::clone(&link),
     };
@@ -129,6 +145,9 @@ async fn run() -> Result<()> {
                 config.site.firmware_dir.clone().unwrap_or_default(),
             ),
         ])
+        // The site admin's settings version each tick, and what this link
+        // applied.
+        .settings(settings.beacon())
         // The cloud: not required, a site goes on alone.
         .check(fcp_cluster::Check::new("cloud", false, move || {
             let status = watched.status();
@@ -201,7 +220,7 @@ async fn push(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    if given != Some(token) {
+    if given != Some(token.as_str()) {
         return refuse(StatusCode::UNAUTHORIZED, "the push token is wrong");
     }
     match state.link.push(&push).await {
@@ -217,23 +236,28 @@ async fn push(
     }
 }
 
-/// The configuration as `--check-config` shows it: the token masked.
-fn mask(config: &LinkFileConfig) -> LinkFileConfig {
-    let mut masked = config.clone();
-    if masked.site.push_token.is_some() {
-        masked.site.push_token = Some("***".to_string());
-    }
-    if masked.link.enrollment_token.is_some() {
-        masked.link.enrollment_token = Some("***".to_string());
-    }
-    masked
+/// The command line's and environment's overrides (`FCP_LINK_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("link.enrollment_token", given(&cli.enrollment_token))
+        .set("link.cloud_url", given(&cli.cloud_url))
+        .set("link.link_url", given(&cli.link_url))
+        .set("site.database_url", given(&cli.site_database_url))
+        .set("site.push_token", given(&cli.push_token))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    pins
 }
 
-fn init_tracing(config: &LinkFileConfig) {
+fn init_tracing(logging: &config::LoggingConfig) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, true)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, true) {
         eprintln!("logging: {e:#}");
     }
 }
