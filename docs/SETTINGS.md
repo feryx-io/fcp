@@ -17,7 +17,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [jobs](#jobs) | `fcp-jobs` | 50 | its file, at startup |
 | [backup](#backup) | `fcp-backup` | 26 | its file, at startup |
 | [link](#link) | `fcp-link` | 30 | its file, at startup |
-| [sbc](#sbc) | `fcp-sbc` | 151 | its file, at startup |
+| [sbc](#sbc) | `fcp-sbc` | 155 | the store |
 | [call-manager](#call-manager) | `fcp-call-manager` | 237 | the store |
 | [conference](#conference) | `fcp-conference-server` | 188 | its file, at startup |
 | [ivr](#ivr) | `fcp-ivr` | 90 | its file, at startup |
@@ -25,7 +25,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [media](#media) | `fcp-media-server` | 36 | its file, at startup |
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 65 | its file, at startup |
 | [tts](#tts) | `fcp-tts-server` | 22 | its file, at startup |
-| [presence](#presence) | `fcp-presence-server` | 52 | its file, at startup |
+| [presence](#presence) | `fcp-presence-server` | 56 | the store |
 | [admin](#admin) | `fcp-admin` | 117 | its file, at startup |
 | [events](#events) | `fcp-events-server` | 67 | its file, at startup |
 
@@ -453,17 +453,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## sbc
 
-`fcp-sbc` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[cluster]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[core.admission]`
 
@@ -582,7 +580,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a call or registration is taken to be in when it cannot be resolved to a named one. Default: the nil tenant. |
+| `core.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart: handed to the registrar and the call handler at startup | The tenant a call or registration is taken to be in when it cannot be resolved to a named one. Default: the nil tenant. |
 
 ### `[core.e911]`
 
@@ -595,7 +593,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.external_domain` | string | `""` | service | live | The SBC's SIP domain: the realm sites' links register under and the domain the registrar serves. Required; the configuration is reported invalid when empty. |
+| `core.external_domain` | string | `""` | service | restart: the registrar and the sites' link accounts are made with it at startup | The SBC's SIP domain: the realm sites' links register under and the domain the registrar serves. Required; the configuration is reported invalid when empty. |
 
 ### `[core.header_manipulation]`
 
@@ -612,7 +610,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `core.lcr.load_balance_strategy` | one of LeastCost, RoundRobin, WeightedRandom, LeastConnections | `LeastCost` | service | live | How trunks of equal cost are chosen between: `LeastCost` (the default, ties broken by priority then weight), `RoundRobin`, `WeightedRandom` or `LeastConnections`. |
 | `core.lcr.max_failover_attempts` | integer | `2` | service | live | Further trunks tried when one fails a call. `0` uses only the first. Default: 2. |
 | `core.lcr.min_asr` | number | `0.0` | service | live | The lowest answer rate (0.0 to 1.0) a trunk may have and still be chosen. 0.0, the default, is no minimum. |
-| `core.lcr.quality_window_secs` | integer | `3600` | service | live | Seconds of history each trunk's answer rate is measured over. Default: 3600. |
+| `core.lcr.quality_window_secs` | integer | `3600` | service | restart: the trunk quality tracker is made at startup with its window | Seconds of history each trunk's answer rate is measured over. Default: 3600. |
 | `core.lcr.routes` | records | `[]` |  | content: `lcr_routes`, with platform rows (§2.9, C9) | Destination prefixes, each with a trunk and its cost per minute. |
 
 ### `[core.metrics]`
@@ -622,18 +620,18 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `core.metrics.enabled` | boolean | `true` |  | never read: metrics are always collected | Whether metrics are collected. |
 | `core.metrics.max_source_ip_entries` | integer | `10000` |  | never read: the runtime metrics are built without per-address tracking | The most source addresses counted. |
 | `core.metrics.per_source_ip_metrics` | boolean | `false` |  | never read: the runtime metrics are built without per-address tracking | Count calls and rejections per source address. |
-| `core.metrics.per_trunk_metrics` | boolean | `true` | service | live | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
+| `core.metrics.per_trunk_metrics` | boolean | `true` | service | restart: the trunk quality tracker is made, or not, at startup | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
 | `core.metrics.snapshot_interval_secs` | integer | `60` | service | live | Seconds between snapshots of the SBC's counters (calls a second, calls, registrations) on its admin API (5 to 3600). Default: 60. |
 
 ### `[core.nat]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.nat.enable_dtmf` | boolean | `false` | service | live | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
+| `core.nat.enable_dtmf` | boolean | `false` | service | restart: the media relay is built at startup | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
 | `core.nat.enable_srtp` | boolean | `false` |  | never read: only logged: SRTP is used when an offer carries `a=crypto` | Encrypt relayed media with SRTP. |
-| `core.nat.enable_transcoding` | boolean | `false` | service | live | Convert between codecs when the two legs share none, in the relay. Off by default. |
+| `core.nat.enable_transcoding` | boolean | `false` | service | restart: the media relay is built at startup | Convert between codecs when the two legs share none, in the relay. Off by default. |
 | `core.nat.enabled` | boolean | `true` | service | restart: the media relay is built at startup | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
-| `core.nat.external_ip` | string or none |  | node | live | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
+| `core.nat.external_ip` | string or none |  | node | restart: the media relay is built at startup and its address handed to the call handler | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
 | `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
 | `core.nat.rewrite_sdp` | boolean | `true` | service | restart: the media relay is built at startup | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
 | `core.nat.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | Last UDP port of the media relay's range, inclusive. Default: 20000. |
@@ -695,7 +693,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `core.security.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
 | `core.security.max_headers` | integer | `100` |  | never read: range-checked, but no header count is ever compared with it | The most headers one message may carry. |
 | `core.security.max_message_size` | integer | `65536` | service | live | The largest SIP message accepted, in bytes (1 to 1,048,576); a larger one is answered 513. Default: 65536. |
-| `core.security.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
+| `core.security.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
 | `core.security.max_tracked_sources` | integer | `100000` |  | never read: range-checked, but nothing is sized by it | The most source addresses tracked for limits. |
 | `core.security.max_uri_length` | integer | `2048` |  | never read: range-checked, but no URI length is ever compared with it | The longest URI accepted, in bytes. |
 | `core.security.media_acl` | any |  |  | never read: checked, but no media is filtered by address | A separate address list for media. |
@@ -708,10 +706,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.siprec.include_metadata` | boolean | `true` |  | never read: the SIPREC metadata is always sent | Include call metadata in SIPREC sessions. |
-| `core.siprec.local_capture_enabled` | boolean | `false` | service | live | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
-| `core.siprec.policy` | one of None, All, Selective | `None` | service | live | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
-| `core.siprec.recording_dir` | string (path) | `./recordings` | node | live | Where local recordings are written. Default: `./recordings`. |
-| `core.siprec.recording_format` | string | `wav` | service | live | Format of local recordings: `wav` (the default) or `opus`. |
+| `core.siprec.local_capture_enabled` | boolean | `false` | service | restart: the recorder and local capture are made at startup and handed to the call hooks | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
+| `core.siprec.policy` | one of None, All, Selective | `None` | service | restart: the recorder and local capture are made at startup and handed to the call hooks | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
+| `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart: the recorder and local capture are made at startup and handed to the call hooks | Where local recordings are written. Default: `./recordings`. |
+| `core.siprec.recording_format` | string | `wav` | service | restart: the recorder and local capture are made at startup and handed to the call hooks | Format of local recordings: `wav` (the default) or `opus`. |
 | `core.siprec.rules` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
 | `core.siprec.servers` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | The SIPREC recording servers calls are sent to, by priority. |
 
@@ -744,7 +742,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `core.storage.database_url` | string (url) | secret |  | bootstrap | The PostgreSQL database, when `enabled`. Default: `postgresql://localhost/fcp`. |
 | `core.storage.enabled` | boolean | `false` |  | bootstrap | Use the database: CDRs are stored or shipped, and trunks and the shared sections are read from it. Off (the default), the SBC runs on its file alone and keeps no records. |
-| `core.storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag in seconds beyond which reads go back to the primary; also the read-after-write window. Default: 5. |
+| `core.storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag in seconds beyond which reads go back to the primary; also the read-after-write window. Default: 5. |
 | `core.storage.read_replica_url` | string or none (url) | secret |  | bootstrap | A streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. Unset, every read goes to the primary (`docs/MULTI_REGION.md`). |
 
 ### `[core]`
@@ -771,6 +769,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the calls this node is carrying before it ends what is left with a BYE that says why. Zero — the default — is what the SBC always did: it stops where it stands. |
 | `service.node_id` | string | `sbc-<random UUID>` |  | bootstrap | This node's id: in cluster membership, in the drain's events, on the calls it carries and on the trunks it registers — one id, the same everywhere (`docs/DEPLOYMENT_GAPS.md` §1.2). `sbc-<uuid>`, fresh per run, when unset. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
 ## call-manager
 
@@ -2248,8 +2255,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## presence
 
-`fcp-presence-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[admission]`
 
@@ -2268,9 +2273,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
@@ -2290,9 +2295,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. 60 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0: the sweep's task panics as it starts (a zero interval), and nothing expired is swept. |
-| `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. 3600 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0. |
-| `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. 10000 when `[presence]` is written without it; when the whole `[presence]` table is left out, 0, and every presentity is refused (`docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
+| `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. Default: 60. |
+| `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
+| `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000 (before C6, 0 when the whole `[presence]` table was left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
 | `presence.max_subscriptions` | integer | `10000` |  | never read: nothing limits subscriptions by it; the service's limit is `max_presentities` | Subscriptions the node holds at most. |
 
 ### `[redis]`
@@ -2306,11 +2311,20 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a request is taken to be in when its domain names none: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart: handed to the presence handler and the HTTP API at startup | The tenant a request is taken to be in when its domain names none: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for this node's watchers to subscribe somewhere else before it ends the subscriptions it still holds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining node grants short subscriptions, so they come back within the minute. Zero — the default — is what this binary always did: it stops where it stands, telling every watcher as it goes. |
 | `service.node_id` | string | `presence-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its Pub/Sub identity unless `redis.node_id` says another. |
 | `service.service_type` | string | `presence` |  | bootstrap | The kind of service this node is in cluster membership, `presence`: leave it unset. |
 | `service.shutdown_timeout_secs` | integer | `10` |  | never read: the server stops when its drain ends (`drain_wait_secs`); nothing waits on this | Seconds to wait for a clean shutdown. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
 ### `[sip]`
 
@@ -2319,10 +2333,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `sip.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
 | `sip.auth_enabled` | boolean | `true` | service | live | Challenge SUBSCRIBE and PUBLISH with SIP digest authentication. On by default; must be on for a non-loopback bind. |
 | `sip.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
-| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and Via, and advertises in cluster membership. Unset with an unspecified bind (`0.0.0.0`), it is detected from the host's interfaces. |
-| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, its From and Contact on the NOTIFYs it sends. Unset, `sip:presence@<local_ip>` with the UDP port unless it is 5060. |
+| `sip.local_ip` | string or none |  | node | restart: the transports, the UAC and the local URI are made with it at startup | The address this node puts in its Contact and Via, and advertises in cluster membership. Unset with an unspecified bind (`0.0.0.0`), it is detected from the host's interfaces. |
+| `sip.local_uri` | string or none |  | node | restart: the UAC and the local URI are made with it at startup | This node's own SIP URI, its From and Contact on the NOTIFYs it sends. Unset, `sip:presence@<local_ip>` with the UDP port unless it is 5060. |
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in: the platform's, the same as the registrars' and call managers' `[registrar] realm` and the admin's `[sip] realm`. Each binary reads its own copy today; the admin's is the one the stored hashes are made in, so a realm that differs here fails digest authentication. Default: `fcp.local`. |
 | `sip.tcp_bind` | string (address) | `127.0.0.1:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. Default: `127.0.0.1:5060`. |
 | `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure WebSocket listener's TLS certificate (PEM). |
@@ -2338,7 +2352,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -2346,17 +2360,17 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webhooks.base_delay_ms` | integer | `1000` | service | live | Milliseconds before a failed delivery's first retry, doubled each time. Default: 1000. |
+| `webhooks.base_delay_ms` | integer | `1000` | service | restart: the webhook dispatcher is made at startup with it | Milliseconds before a failed delivery's first retry, doubled each time. Default: 1000. |
 | `webhooks.enabled` | boolean | `false` | service | restart: the webhook dispatcher is started, or not, at startup | Deliver presence events to the webhooks registered at `/v1/webhooks`. Off by default. |
-| `webhooks.max_delay_ms` | integer | `30000` | service | live | The longest wait between retries, in milliseconds. Default: 30000. |
-| `webhooks.max_retries` | integer | `3` | service | live | Times a failed delivery is tried again. Default: 3. |
+| `webhooks.max_delay_ms` | integer | `30000` | service | restart: the webhook dispatcher is made at startup with it | The longest wait between retries, in milliseconds. Default: 30000. |
+| `webhooks.max_retries` | integer | `3` | service | restart: the webhook dispatcher is made at startup with it | Times a failed delivery is tried again. Default: 3. |
 
 ### `[xcap]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `xcap.enabled` | boolean | `true` | service | live | Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored and XCAP is still served at `/xcap-root`: the setting moves it, it does not turn it off. |
-| `xcap.root_path` | string | `/xcap-root` | service | live | The path XCAP is served under, on the HTTP API and behind its `api_token`. Default: `/xcap-root`. |
+| `xcap.enabled` | boolean | `true` | service | restart: the HTTP routes are made at startup | Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored and XCAP is still served at `/xcap-root`: the setting moves it, it does not turn it off. |
+| `xcap.root_path` | string | `/xcap-root` | service | restart: the HTTP routes are made at startup | The path XCAP is served under, on the HTTP API and behind its `api_token`. Default: `/xcap-root`. |
 
 ## admin
 

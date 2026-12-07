@@ -73,6 +73,24 @@ struct Cli {
         hide_env_values = true
     )]
     api_token: Option<String>,
+
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C6).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_PRESENCE_SETTINGS_ADMIN_URL"
+    )]
+    settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_PRESENCE_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    settings_token: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -86,23 +104,48 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    // Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C6).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-presence-server.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = v.clone();
-    }
-    if let Some(v) = &cli.api_token {
-        config.http.api_token = Some(v.clone());
+    let (file_config, options) = fcp_settings::client::prepare::<PresenceServerConfig>(
+        "presence",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins(&cli),
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
+    if cli.check_config {
+        return fcp_settings::client::check_config::<PresenceServerConfig>(
+            &options,
+            config::validate_config,
+        );
     }
 
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        init_tracing(&logging);
     }
+
+    let settings = fcp_settings::client::SettingsClient::<PresenceServerConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`apply_live`); restart-only ones stay as they are
+    // here until the next start.
+    let mut config: PresenceServerConfig = (*settings.current()).clone();
 
     if config.sip.local_ip.is_none() {
         let bind_unspecified = config
@@ -118,18 +161,6 @@ async fn run() -> Result<()> {
         }
     }
 
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-
-    // Initialize tracing
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
-    init_tracing(&config);
-
     if !set_transport_metrics(Arc::new(TracingTransportMetrics)) {
         warn!("transport metrics already configured");
     }
@@ -143,32 +174,12 @@ async fn run() -> Result<()> {
     // Initialize storage
     let StorageResult {
         dyn_storage,
-        config_store,
         history_store,
         replica: replica_health,
     } = initialize_storage(&config).await?;
 
-    // Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, storage, http, logging) stay TOML-only.
-    {
-        let cs = config_store.as_ref();
-        let svc = "presence";
-
-        config.presence = fcp_core::load_section(cs, svc, "presence", &config.presence).await;
-        config.redis = fcp_core::load_section(cs, svc, "redis", &config.redis).await;
-        config.xcap = fcp_core::load_section(cs, svc, "xcap", &config.xcap).await;
-        config.webhooks = fcp_core::load_section(cs, svc, "webhook", &config.webhooks).await;
-        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
-
     // Create PresenceConfig from our config
-    let presence_config = fcp_presence::PresenceConfig {
-        max_presentities: config.presence.max_presentities,
-        default_subscription_expiry_secs: config.presence.default_subscription_expiry_secs,
-        cleanup_interval_secs: config.presence.cleanup_interval_secs,
-        ..Default::default()
-    };
+    let presence_config = presence_config(&config);
 
     // Create event bus for presence events + analytics
     let event_bus = Arc::new(fcp_events::InMemoryEventBus::new());
@@ -379,7 +390,9 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon());
         let handle = beacon.start(fcp_storage_redis::RedisConfig {
             url: url.clone(),
             ..Default::default()
@@ -424,15 +437,22 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
     fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
-    let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
-        "[sip] trusted_sources",
-        fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
-            .context("[sip] trusted_sources")?,
-    );
-    if let Some(cm) = &_cluster_manager {
-        exempt = exempt.check("cluster members", cm.sip_peer_check());
-    }
-    exempt.install();
+    let exemptions: Exemptions = {
+        let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
+        Arc::new(move |sip: &config::SipSection| {
+            let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
+                "[sip] trusted_sources",
+                fcp_sip::emergency::TrustedEdges::parse(&sip.trusted_sources)
+                    .context("[sip] trusted_sources")?,
+            );
+            if let Some(check) = &members {
+                exempt = exempt.check("cluster members", Arc::clone(check));
+            }
+            exempt.install();
+            Ok(())
+        })
+    };
+    exemptions(&config.sip)?;
     // A source that keeps failing authentication is blocked
     // (`docs/EDGE_SECURITY.md` §2.8).
     fcp_sip::auth_block::install(
@@ -515,16 +535,21 @@ async fn run() -> Result<()> {
 
     // Start background expiry cleanup and NOTIFY retry processing.
     let cleanup_manager = manager.clone();
-    let cleanup_interval = config.presence.cleanup_interval_secs;
+    // Its interval read each time, so a change is taken at the next sweep.
+    let cleanup_every =
+        settings.section(|c: &PresenceServerConfig| c.presence.cleanup_interval_secs);
     let cleanup_presence_handler = Arc::clone(&presence_handler);
     let cleanup_concrete_handler = Arc::clone(&concrete_presence_handler);
     let mut shutdown_rx = manager.shutdown_receiver();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(cleanup_interval));
         let mut retry_interval = tokio::time::interval(Duration::from_secs(10));
+        let mut next_sweep =
+            tokio::time::Instant::now() + Duration::from_secs((*cleanup_every.get()).max(1));
         loop {
             tokio::select! {
-                _ = interval.tick() => {
+                _ = tokio::time::sleep_until(next_sweep) => {
+                    next_sweep = tokio::time::Instant::now()
+                        + Duration::from_secs((*cleanup_every.get()).max(1));
                     let expired = cleanup_manager.cleanup_expired_watchers();
                     if !expired.is_empty() {
                         if let Err(e) = cleanup_presence_handler
@@ -564,7 +589,7 @@ async fn run() -> Result<()> {
         replica: replica_health,
         sip_handler: Some(Arc::clone(&concrete_presence_handler)),
         start_time: Instant::now(),
-        api_token: config.http.api_token.clone(),
+        api_token: settings.section(|c: &PresenceServerConfig| c.http.api_token.clone()),
         resource_list_store: Arc::clone(dyn_storage.resource_list_store()),
         tenant_store: Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>,
         default_tenant_id: config.service.default_tenant_id,
@@ -602,32 +627,19 @@ async fn run() -> Result<()> {
         "fcp-presence ready"
     );
 
-    // Spawn config poll loop (checks DB every 10s for config changes)
-    {
-        let cs = Arc::clone(&config_store);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("presence", "_system").await {
-                    Ok(v) if v != last_version => {
-                        tracing::info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md C6): what the
+    // server holds is told when the admin changes it.
+    tokio::spawn(apply_live(
+        settings.subscribe(),
+        LiveParts {
+            admission: Arc::clone(&admission),
+            manager: manager.clone(),
+            handler: Arc::clone(&concrete_presence_handler),
+            storage: Arc::clone(&dyn_storage),
+            drain: Arc::clone(&drain),
+            exemptions: Arc::clone(&exemptions),
+        },
+    ));
 
     // Wait for shutdown signal
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -668,12 +680,126 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Storage initialization result with both DynStorage and ConfigStore.
+/// Installs the sources exempt from the per-source SIP limit from
+/// `[sip] trusted_sources`, with the cluster's members.
+type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
+
+/// What the server holds that a live change is applied to.
+struct LiveParts {
+    admission: Arc<fcp_sbc_core::AdmissionController>,
+    manager: fcp_presence::PresenceManager,
+    handler: Arc<SipPresenceHandler>,
+    storage: Arc<fcp_core::storage::DynStorage>,
+    drain: Arc<fcp_sip::drain::Drain>,
+    exemptions: Exemptions,
+}
+
+/// The presence service's limits and timers, as `fcp-presence` takes them.
+fn presence_config(config: &PresenceServerConfig) -> fcp_presence::PresenceConfig {
+    fcp_presence::PresenceConfig {
+        max_presentities: config.presence.max_presentities,
+        default_subscription_expiry_secs: config.presence.default_subscription_expiry_secs,
+        cleanup_interval_secs: config.presence.cleanup_interval_secs,
+        ..Default::default()
+    }
+}
+
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// Take each live setting as the admin changes it: admission, the presence
+/// service's limits and the handler's default expiry, digest
+/// authentication (on or off, its realm and URI check), the exempt sources,
+/// the authentication block and the drain's wait. Restart-only settings
+/// never reach here changed: the client holds them as the node started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<PresenceServerConfig>>,
+    parts: LiveParts,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        if !same(&was.admission, &now.admission) {
+            match parts.admission.update_config(now.admission.resolve()) {
+                Ok(()) => info!("Admission limits changed"),
+                Err(e) => warn!(error = %e, "[admission] not applied"),
+            }
+        }
+        if !same(&was.presence, &now.presence) {
+            parts.manager.update_config(presence_config(&now));
+            let rates = parts.manager.config();
+            parts.handler.reconfigure(
+                now.presence.default_subscription_expiry_secs,
+                rates.subscribe_rate_limit_per_ip,
+                rates.publish_rate_limit_per_ip,
+            );
+            info!("Presence settings changed");
+        }
+        let auth = |c: &PresenceServerConfig| {
+            (
+                c.sip.auth_enabled,
+                c.sip.realm.clone(),
+                c.sip.digest_uri_check,
+            )
+        };
+        if auth(&was) != auth(&now) {
+            parts.handler.set_digest_auth(
+                now.sip
+                    .auth_enabled
+                    .then(|| Arc::clone(&parts.storage) as Arc<dyn fcp_core::CredentialStore>),
+                now.sip.realm.clone(),
+                now.sip.digest_uri_check,
+            );
+            info!(
+                auth = now.sip.auth_enabled,
+                realm = %now.sip.realm,
+                "SUBSCRIBE and PUBLISH authentication changed"
+            );
+        }
+        if was.sip.trusted_sources != now.sip.trusted_sources {
+            if let Err(e) = (parts.exemptions)(&now.sip) {
+                warn!(error = %e, "[sip] trusted_sources not applied");
+            }
+        }
+        if (
+            was.sip.max_auth_failures_per_source,
+            was.sip.auth_block_secs,
+        ) != (
+            now.sip.max_auth_failures_per_source,
+            now.sip.auth_block_secs,
+        ) {
+            if let Some(control) = fcp_sip::auth_block::control() {
+                control.configure(&fcp_core::sign_in_security::SipBlockSettings::from_toml(
+                    now.sip.max_auth_failures_per_source,
+                    now.sip.auth_block_secs,
+                ));
+            }
+        }
+        parts.drain.set_wait_secs(now.service.drain_wait_secs);
+        was = now;
+    }
+}
+
+/// The command line's and environment's overrides (`FCP_PRESENCE_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("storage.database_url", given(&cli.database_url))
+        .set("http.api_token", given(&cli.api_token))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    pins
+}
+
+/// What the server keeps in Postgres.
 struct StorageResult {
     dyn_storage: Arc<fcp_core::storage::DynStorage>,
     /// What `/ready` says about the read replica.
     replica: fcp_storage_postgres::ReplicaHealth,
-    config_store: Arc<dyn fcp_core::config_store::ConfigStore>,
     history_store: Arc<dyn fcp_core::storage::PresenceHistoryStore>,
 }
 
@@ -702,7 +828,6 @@ async fn initialize_storage(config: &PresenceServerConfig) -> Result<StorageResu
         dyn_storage: Arc::new(fcp_core::storage::DynStorage::from_all_in_one(
             storage.clone(),
         )),
-        config_store: storage.clone(),
         history_store: storage,
     })
 }
@@ -742,11 +867,10 @@ async fn setup_redis(
     Ok(())
 }
 
-fn init_tracing(config: &PresenceServerConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
 }

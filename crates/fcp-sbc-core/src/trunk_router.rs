@@ -27,9 +27,10 @@ pub struct TrunkRouter {
     trunks: Arc<crate::trunk_set::TrunkSet>,
     health: Arc<TrunkHealthMonitor>,
     cps: Arc<dyn CpsChecker>,
-    lcr: Option<LcrRouteTable>,
-    lcr_config: LcrConfig,
-    quality: Option<Arc<TrunkQualityTracker>>,
+    /// The node's `[lcr]`: its table, its policy and the quality tracker it
+    /// filters by. Swapped whole when the settings change
+    /// ([`TrunkRouter::set_lcr`], `docs/CONFIGURATION_IN_DATABASE.md` C6).
+    lcr: std::sync::RwLock<Arc<Lcr>>,
     /// Whether choosing a route counts a call on its trunk. The SBC's does,
     /// and releases it when the call ends; a node whose handler counts the
     /// calls its trunks carry ([`crate::TrunkCalls`]) turns this off.
@@ -46,9 +47,7 @@ impl TrunkRouter {
             trunks: Arc::new(crate::trunk_set::TrunkSet::platform_only(trunks)),
             health,
             cps,
-            lcr: None,
-            lcr_config: LcrConfig::default(),
-            quality: None,
+            lcr: Lcr::off(),
             counts_calls: true,
         }
     }
@@ -64,9 +63,7 @@ impl TrunkRouter {
             trunks,
             health,
             cps,
-            lcr: None,
-            lcr_config: LcrConfig::default(),
-            quality: None,
+            lcr: Lcr::off(),
             counts_calls: true,
         }
     }
@@ -79,16 +76,11 @@ impl TrunkRouter {
         lcr_config: LcrConfig,
         quality: Arc<TrunkQualityTracker>,
     ) -> Self {
-        let lcr = lcr_config
-            .enabled
-            .then(|| LcrRouteTable::new(&lcr_config.routes));
         Self {
             trunks,
             health,
             cps,
-            lcr,
-            lcr_config,
-            quality: Some(quality),
+            lcr: Lcr::of(lcr_config, Some(quality)),
             counts_calls: true,
         }
     }
@@ -99,6 +91,20 @@ impl TrunkRouter {
     pub fn without_call_counting(mut self) -> Self {
         self.counts_calls = false;
         self
+    }
+
+    /// Route by `lcr_config` from now on, filtering by `quality` (the
+    /// tracker the node made at its start, if any): the node's `[lcr]`
+    /// changed in the settings (`docs/CONFIGURATION_IN_DATABASE.md` C6).
+    /// Its routes are the node's file's, so only the policy changes here.
+    pub fn set_lcr(&self, lcr_config: LcrConfig, quality: Option<Arc<TrunkQualityTracker>>) {
+        let next = Arc::new(Lcr::new(lcr_config, quality));
+        *self.lcr.write().unwrap_or_else(|e| e.into_inner()) = next;
+    }
+
+    /// The node's `[lcr]` as it is now.
+    fn lcr(&self) -> Arc<Lcr> {
+        Arc::clone(&self.lcr.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// The trunks this router routes by.
@@ -114,18 +120,11 @@ impl TrunkRouter {
         lcr_config: LcrConfig,
         quality: Arc<TrunkQualityTracker>,
     ) -> Self {
-        let lcr = if lcr_config.enabled {
-            Some(LcrRouteTable::new(&lcr_config.routes))
-        } else {
-            None
-        };
         Self {
             trunks: Arc::new(crate::trunk_set::TrunkSet::platform_only(trunks)),
             health,
             cps,
-            lcr,
-            lcr_config,
-            quality: Some(quality),
+            lcr: Lcr::of(lcr_config, Some(quality)),
             counts_calls: true,
         }
     }
@@ -219,6 +218,7 @@ impl TrunkRouter {
             return None;
         }
 
+        let lcr = self.lcr();
         let mut candidates: Vec<(&Arc<TrunkConfig>, usize, f64, u32)> = Vec::new();
         for route in &matched_routes {
             let Some(trunk) = pool.iter().find(|t| key(t) == route.trunk_name) else {
@@ -229,12 +229,12 @@ impl TrunkRouter {
             }
 
             // Apply quality filter: skip trunks with ASR < min_asr
-            if self.lcr_config.min_asr > 0.0 {
-                if let Some(ref quality) = self.quality {
+            if lcr.config.min_asr > 0.0 {
+                if let Some(ref quality) = lcr.quality {
                     let sample_count = quality.total_calls_in_window(&trunk.name);
                     if sample_count >= MIN_SAMPLES_FOR_QUALITY_FILTER {
                         let asr = quality.asr(&trunk.name);
-                        if asr < self.lcr_config.min_asr {
+                        if asr < lcr.config.min_asr {
                             continue;
                         }
                     }
@@ -257,7 +257,7 @@ impl TrunkRouter {
         self.apply_load_balancing(&mut candidates);
 
         // Limit to max_failover_attempts + 1
-        let max_results = (self.lcr_config.max_failover_attempts + 1) as usize;
+        let max_results = (lcr.config.max_failover_attempts + 1) as usize;
         candidates.truncate(max_results);
 
         Some(
@@ -298,7 +298,8 @@ impl TrunkRouter {
         direction: TrunkDirection,
         destination: &str,
     ) -> Vec<Arc<TrunkConfig>> {
-        match self.lcr.as_ref().and_then(|table| {
+        let lcr = self.lcr();
+        match lcr.table.as_ref().and_then(|table| {
             self.lcr_ordered(platform, table, direction, destination, |t| t.name.clone())
         }) {
             Some(ordered) => ordered,
@@ -420,8 +421,9 @@ impl TrunkRouter {
                 })
             })
             .unwrap_or_default();
-        let platform_lcr = self
-            .lcr
+        let lcr = self.lcr();
+        let platform_lcr = lcr
+            .table
             .as_ref()
             .and_then(|table| {
                 self.lcr_ordered(&platform, table, direction, destination, |t| t.name.clone())
@@ -482,7 +484,10 @@ impl TrunkRouter {
                 let table = tenant.and_then(|t| self.trunks.lcr_for(t))?;
                 find(&table, &trunk.trunk_id().to_string(), PriceSource::Tenant)
             }
-            None => find(self.lcr.as_ref()?, &trunk.name, PriceSource::Node),
+            None => {
+                let lcr = self.lcr();
+                find(lcr.table.as_ref()?, &trunk.name, PriceSource::Node)
+            }
         }
     }
 
@@ -541,7 +546,7 @@ impl TrunkRouter {
 
     /// Apply load balancing strategy to reorder equal-tier candidates.
     fn apply_load_balancing(&self, candidates: &mut Vec<(&Arc<TrunkConfig>, usize, f64, u32)>) {
-        match self.lcr_config.load_balance_strategy {
+        match self.lcr().config.load_balance_strategy {
             LoadBalanceStrategy::LeastCost => {
                 // Already sorted by prefix_len desc, cost asc, priority asc — no change needed
             }
@@ -585,7 +590,7 @@ impl TrunkRouter {
             }
             let group_len = i - start;
             if group_len > 1 {
-                if let Some(ref quality) = self.quality {
+                if let Some(ref quality) = self.lcr().quality {
                     // Use the first trunk's counter to determine rotation offset
                     let counter = quality.next_round_robin(&candidates[start].0.name);
                     let offset = (counter as usize) % group_len;
@@ -949,8 +954,37 @@ impl TrunkRouter {
         };
         let (own, platform) = self.split_for(tenant);
         let own_table = tenant.and_then(|t| self.trunks.lcr_for(t));
+        let lcr = self.lcr();
         configured(&own, own_table.as_deref(), &|t| t.trunk_id().to_string())
-            || configured(&platform, self.lcr.as_ref(), &|t| t.name.clone())
+            || configured(&platform, lcr.table.as_ref(), &|t| t.name.clone())
+    }
+}
+
+/// The node's `[lcr]` as the router holds it.
+struct Lcr {
+    table: Option<LcrRouteTable>,
+    config: LcrConfig,
+    quality: Option<Arc<TrunkQualityTracker>>,
+}
+
+impl Lcr {
+    fn new(config: LcrConfig, quality: Option<Arc<TrunkQualityTracker>>) -> Self {
+        Self {
+            table: config.enabled.then(|| LcrRouteTable::new(&config.routes)),
+            config,
+            quality,
+        }
+    }
+
+    fn of(
+        config: LcrConfig,
+        quality: Option<Arc<TrunkQualityTracker>>,
+    ) -> std::sync::RwLock<Arc<Self>> {
+        std::sync::RwLock::new(Arc::new(Self::new(config, quality)))
+    }
+
+    fn off() -> std::sync::RwLock<Arc<Self>> {
+        Self::of(LcrConfig::default(), None)
     }
 }
 

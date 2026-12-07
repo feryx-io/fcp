@@ -1,35 +1,22 @@
+# fcp-sbc on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap alone.
+# Its other settings are in the settings store, edited at
+# System › Configuration in the admin (docs/CONFIGURATION_IN_DATABASE.md C6);
+# at the first start it imports fcp-sbc-local.settings.toml with this file.
+# The SIP and health binds are flags (--bind, --health-bind).
+
 # The Redis cluster membership uses: a top-level key, not under [cluster].
 redis_url = "redis://localhost:6379"
 
-[cluster]
-enabled = true
-heartbeat_interval_secs = 5
-heartbeat_ttl_secs = 15
-
-[core]
-external_domain = "fcp.local"
-
-[core.security]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them.
-trusted_sources = ["127.0.0.0/8"]
-max_message_size = 65535
-
-[core.admission]
-max_cps = 100
-max_concurrent_calls = 500
-
-[core.nat]
-external_ip = "192.168.1.225"
-rtp_port_start = 28000
-rtp_port_end = 29999
-enable_transcoding = true
-enable_dtmf = true
+[service]
+node_id = "sbc-local-01"
 
 [core.storage]
 enabled = true
 database_url = "postgresql://fcp:fcp_password@localhost:5432/fcp"
 
-[core.metrics]
-snapshot_interval_secs = 30
+[settings]
+# The admin (fcp-admin-local.toml) and its [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-sbc-local.settings.toml"

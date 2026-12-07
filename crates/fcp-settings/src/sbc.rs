@@ -36,6 +36,12 @@ pub struct SbcDeployConfig {
     #[setting(section)]
     #[serde(default)]
     pub core: fcp_sbc_core::SbcConfig,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C6).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// What this node calls itself, and how long it waits for the calls it is
@@ -90,18 +96,21 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken
     /// to be gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

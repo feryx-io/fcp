@@ -70,7 +70,10 @@ pub struct NatConfig {
 
     /// The public address written into SDP when `enabled`. Unset or empty, the
     /// address the node finds for itself.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the media relay is built at startup and its address handed to the call handler"
+    )]
     pub external_ip: Option<String>,
 
     /// First UDP port of the media relay's range. Default: 10000.
@@ -107,13 +110,13 @@ pub struct NatConfig {
 
     /// Convert between codecs when the two legs share none, in the relay. Off
     /// by default.
-    #[setting(service, live)]
+    #[setting(service, restart = "the media relay is built at startup")]
     #[serde(default)]
     pub enable_transcoding: bool,
 
     /// Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by
     /// default.
-    #[setting(service, live)]
+    #[setting(service, restart = "the media relay is built at startup")]
     #[serde(default)]
     pub enable_dtmf: bool,
 

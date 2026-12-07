@@ -1140,6 +1140,106 @@ have their own).
 limits, the security and NAT rules, header manipulation, STIR/SHAKEN and LCR
 behaviour (rebuilt on change).
 
+**As built (C6, v0.25.759).** `fcp-sbc` and `fcp-presence` run the C3a
+`SettingsClient` as the call manager does (`reads_store` in the catalog):
+the first-start import with `[settings] import_file`, the last-known-good
+file while the admin is away, pins, drift and pending restarts on the
+beacon, drain and restart. Both gained `--settings-admin-url` and
+`--settings-token` (`FCP_SBC_SETTINGS_*`, `FCP_PRESENCE_SETTINGS_*`). The
+start that both share went into `fcp_settings::client::prepare` (the file,
+the node file with its import, the node id written when the file names
+none, the flags over `[settings]`) and `client::check_config`
+(`--check-config` on the composed settings, with the file report);
+`fcp_settings::read_file` reads the file or its default.
+- **`config_settings` retired for them.** Neither reads the rows: the
+  SBC's `load_section("sbc")` and the presence server's, and both
+  ten-second polls, are gone.
+- **The SBC's pins** are `core.tls_bind`, `tls_cert`, `tls_key`,
+  `ws_bind`, `wss_bind` and `core.storage.database_url` from their flags
+  (before C6 the flags were read beside the file, not as pins), with the
+  settings flags. `--bind`, `--health-bind`, `--health-api-token` and the
+  log flags were never settings and stay flags. An empty variable pins
+  nothing. The SBC's own checks only warn (`SbcConfig::validate`), so its
+  settings client refuses nothing at startup; a part `live.rs` cannot make
+  from new values is not applied, said, and the one before stays.
+- **The SBC live** (`crates/fcp-sbc/src/live.rs`), each part told when it
+  changed: admission (`update_config`); the B2BUA's policy on the SIP
+  handler (`set_b2bua_config`); `[core.e911]` trusted edges and vouching;
+  `[core.security]` into the enforcement handler, read per message
+  (`set_security`: the size limit, the malformed policy, the ACL's
+  action), the per-source limit's exemptions installed again (trusted
+  sources and edges with the trunks, bound sites and cluster members) and
+  the authentication block (`auth_block::control().configure`);
+  `[core.rate_limit]` made again (`set_rate_limiter`; its counts start
+  over); the header rules' engine made again into a slot shared by ingress
+  and egress (the HMR dispatcher always wraps the transport now and passes
+  through while it is off); STIR/SHAKEN's verifier and signer made again
+  into slots (the signing dispatcher always wraps, `StirMetrics` always
+  exists, and `/admin/stir-shaken` says `enabled` from the verifier, so
+  turned off it says false with what it counted); LCR's policy on the trunk
+  router (`TrunkRouter::set_lcr`, one `RwLock<Arc<Lcr>>`; the router is
+  always made with the trunk set, so LCR can be turned on); the metrics
+  snapshot's interval read each tick; the drain wait. The routes, rules,
+  trunks, ACL entries and SIPREC servers stay in the node's file (content,
+  §2.9).
+- **The presence server live** (`apply_live` in its `main.rs`): admission;
+  the presence manager's limits (`update_config`) and the handler's
+  default expiry; digest authentication on or off, its realm and URI check
+  (`set_digest_auth`); the exemptions and the authentication block; the
+  cleanup interval read each sweep; `http.api_token` read per request
+  (`AppState.api_token` a settings handle); the drain wait. Its
+  `[presence]` table left out no longer gives zero limits: it defaults as
+  each key says.
+- **Re-marked restart.** The SBC, 16 keys: `core.nat.external_ip`,
+  `enable_transcoding`, `enable_dtmf` (the media relay is built at startup
+  and its address handed to the call handler); `core.siprec.policy`,
+  `local_capture_enabled`, `recording_dir`, `recording_format` (the
+  recorder and local capture are made at startup and handed to the call
+  hooks); `core.lcr.quality_window_secs` and
+  `core.metrics.per_trunk_metrics` (the trunk quality tracker);
+  `core.security.max_messages_per_source` (siphon-rs sets its limiter
+  once); `core.storage.max_replica_lag_secs` (the replica);
+  `core.external_domain` and `core.default_tenant_id` (the registrar, the
+  call handler and the sites' link accounts are made with them);
+  `cluster.region`, `heartbeat_interval_secs`, `heartbeat_ttl_secs`
+  (membership is joined with them). The presence server, 13:
+  `service.default_tenant_id`, `sip.local_ip`, `sip.local_uri`,
+  `sip.max_messages_per_source`, `storage.max_replica_lag_secs`,
+  `xcap.enabled` and `root_path` (the routes), the three `webhooks.*`
+  retry keys (the dispatcher), and the three `cluster.*`. The SBC went
+  from 87 live and 16 restart to 71 and 32; the presence server from 31
+  and 10 to 18 and 23. LCR's `min_asr` turned on while the node runs
+  without a quality tracker (none was made at its start) filters nothing
+  until the next start, and says so.
+- **The registrar** was live where C3a made it (admission, trusted
+  sources, the authentication block, realm, auth, push and the drain
+  wait); `sip.max_messages_per_source` stays restart. Its startup checks
+  are split like the call manager's (`registrar::validate_node_file`, the
+  node-file check), and its compose file is now its bootstrap and
+  `[settings]`, the rest `configs/settings/fcp-registrar.toml`.
+- **Shipped files.** The compose SBC, presence server and registrar files
+  are their bootstrap and `[settings]` (the SBC's trunk to the call manager
+  stays, as content); the rest is `configs/settings/fcp-sbc.toml`,
+  `fcp-presence-server.toml` and `fcp-registrar.toml`, mounted at
+  `/app/settings`. Each has its settings token from `.env`'s
+  `FCP_SETTINGS_NODE_TOKEN`, its last-known-good file in a volume of its
+  own (`sbc-data`, `presence-data`, `registrar-data`, at `/app/data`;
+  re-derivable, so not in the backup), and waits for a healthy admin. The
+  site compose project runs none of the three. The single-node files are
+  `fcp-sbc-local.toml` with `fcp-sbc-local.settings.toml` and
+  `fcp-presence-local.toml` with `fcp-presence-local.settings.toml`. The
+  presence server's and registrar's node-file checks leave a public HTTP
+  bind's token to the node's pins, as the call manager's does.
+- **Proved** by `fcp-sbc/tests/settings.rs` (the import, its trunk left in
+  the file; `max_cps`, STIR/SHAKEN on and the message size limit (a 513)
+  changed live; `core.ws_bind` pending; a start on last-known-good with the
+  admin down, the listener taken then; `FCP_SBC_WS_BIND` winning) and
+  `fcp-presence-server/tests/settings.rs` (the import; the API token and
+  the realm a SUBSCRIBE's challenge names changed live; `sip.tcp_bind`
+  pending; last-known-good; `FCP_PRESENCE_API_TOKEN` winning), against a
+  real admin, Postgres and Redis. `import.rs`'s
+  `the_shipped_c6_seeds_import_whole` checks the five new seeds.
+
 **C7 — The conference, IVR, voicemail and media servers, and the WebRTC
 gateway.**
 

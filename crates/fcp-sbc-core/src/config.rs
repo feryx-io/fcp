@@ -60,7 +60,10 @@ pub struct SbcStorageConfig {
 
     /// Replication lag in seconds beyond which reads go back to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 }
@@ -157,7 +160,10 @@ pub struct SbcConfig {
     /// The SBC's SIP domain: the realm sites' links register under and the
     /// domain the registrar serves. Required; the configuration is reported
     /// invalid when empty.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the registrar and the sites' link accounts are made with it at startup"
+    )]
     pub external_domain: String,
 
     /// Transports the SBC was to enable. Only checked to be non-empty.
@@ -235,7 +241,10 @@ pub struct SbcConfig {
 
     /// The tenant a call or registration is taken to be in when it cannot be
     /// resolved to a named one. Default: the nil tenant.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "handed to the registrar and the call handler at startup"
+    )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: TenantId,
 }

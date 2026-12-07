@@ -1,35 +1,30 @@
-# fcp-presence in the compose stack, on the host's network: SIP 5076,
-# HTTP 8092. Secrets come from .env through the FCP_PRESENCE_* overrides.
+# fcp-presence in the compose stack, on the host's network: its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C6). Everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-presence-server.toml, the
+# stack's shipped settings, with this file. Secrets come from .env through
+# the FCP_PRESENCE_* environment overrides, which are pins: they win over
+# the store.
 
 [service]
 service_type = "presence"
 node_id = "presence-docker-01"
 
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them,
-# nor does blocking a source that keeps failing authentication
-# (max_auth_failures_per_source, default 20 a minute, docs/EDGE_SECURITY.md §2.8).
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5076"
-tcp_bind = "0.0.0.0:5076"
-
 [storage]
 # Overridden by FCP_PRESENCE_DATABASE_URL.
 database_url = "postgresql://fcp:change-me@127.0.0.1:5432/fcp"
-max_connections = 10
 redis_url = "redis://127.0.0.1:6379"
-
-[presence]
-max_presentities = 10000
-default_subscription_expiry_secs = 3600
-cleanup_interval_secs = 60
-
-[http]
-bind_address = "0.0.0.0:8092"
-# api_token: FCP_PRESENCE_API_TOKEN, required on a non-loopback bind.
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_PRESENCE_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/presence-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-presence-server.toml"

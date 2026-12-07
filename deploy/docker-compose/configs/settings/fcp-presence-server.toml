@@ -1,0 +1,26 @@
+# The compose stack's settings for fcp-presence, imported into the settings
+# store at the node's first start ([settings] import_file) and not read
+# again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C6). SIP 5076, HTTP 8092.
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them,
+# nor does blocking a source that keeps failing authentication
+# (max_auth_failures_per_source, default 20 a minute, docs/EDGE_SECURITY.md §2.8).
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5076"
+tcp_bind = "0.0.0.0:5076"
+
+[storage]
+max_connections = 10
+
+[presence]
+max_presentities = 10000
+default_subscription_expiry_secs = 3600
+cleanup_interval_secs = 60
+
+[http]
+bind_address = "0.0.0.0:8092"
+# api_token: FCP_PRESENCE_API_TOKEN, a pin, required on a non-loopback bind.

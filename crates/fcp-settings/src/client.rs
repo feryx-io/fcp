@@ -701,3 +701,130 @@ fn refuse<T>(inner: &Inner<T>, d: &Delivery, why: String) {
     let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
     s.status.error = Some(format!("version {}: {why}", d.version));
 }
+
+/// A node's file read for its start, as the call manager and registrar do
+/// it (`docs/CONFIGURATION_IN_DATABASE.md` C6): the file as the binary
+/// parses it, and the [`Options`] the client starts with — the file with
+/// its `[settings] import_file`, the node's id written into it when the
+/// file names none (a random id, the same for the file and the store), and
+/// the pins. `admin_url` and `token` are the command line's or
+/// environment's `[settings]`, which win over the file's. Under
+/// `--check-config` (`checking`) a refusal exits as
+/// [`fcp_core::config::check_stage`] does.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare<T>(
+    kind: &'static str,
+    config_path: Option<PathBuf>,
+    text: Option<&str>,
+    checking: bool,
+    node_id: fn(&T) -> String,
+    section: fn(&T) -> NodeSettingsSection,
+    pins: Pins,
+    admin_url: Option<String>,
+    token: Option<String>,
+) -> anyhow::Result<(T, Options)>
+where
+    T: DeserializeOwned + Default,
+{
+    use fcp_core::config::check_stage;
+    let file_config: T = check_stage(
+        match text {
+            Some(text) => crate::parse_file(kind, text).with_context(|| {
+                format!(
+                    "Failed to parse config file: {}",
+                    config_path.as_deref().unwrap_or(Path::new("")).display()
+                )
+            }),
+            None => Ok(T::default()),
+        },
+        checking,
+    )?;
+    let mut file = check_stage(
+        match text {
+            Some(text) => NodeFile::read(text),
+            None => Ok(NodeFile::none()),
+        }
+        .and_then(|file| {
+            file.with_import_file(
+                section(&file_config).import_file.as_deref(),
+                config_path.as_deref(),
+            )
+        }),
+        checking,
+    )?;
+    let node = node_id(&file_config);
+    if delivery::get_at(&file.value, "service.node_id").is_none() {
+        delivery::set_at(
+            &mut file.value,
+            "service.node_id",
+            Value::String(node.clone()),
+        );
+    }
+    let mut node_section = section(&file_config);
+    if let Some(v) = admin_url.filter(|v| !v.trim().is_empty()) {
+        node_section.admin_url = Some(v);
+    }
+    if let Some(v) = token.filter(|v| !v.trim().is_empty()) {
+        node_section.token = Some(v);
+    }
+    let options = Options {
+        kind,
+        node,
+        section: node_section,
+        config_path,
+        file,
+        pins,
+    };
+    Ok((file_config, options))
+}
+
+/// `--check-config` for a node on the store: what its file and pins make,
+/// checked by `validate` (with `[settings] import_file` as its first start
+/// imports it), printed with every secret masked, then what the file sets
+/// beside the store (bootstrap, pins, drift). A refusal exits.
+pub fn check_config<T>(
+    options: &Options,
+    validate: fn(&T) -> anyhow::Result<()>,
+) -> anyhow::Result<()>
+where
+    T: DeserializeOwned + Serialize,
+{
+    use fcp_core::config::check_stage;
+    let kind = options.kind;
+    let keys = Keys::for_kind(kind).map_err(anyhow::Error::msg)?;
+    let composed = compose(&keys, None, &options.file, &options.pins);
+    let config: T = check_stage(
+        serde_json::from_value(composed.config)
+            .map_err(|e| anyhow!("the configuration does not read: {e}")),
+        true,
+    )?;
+    check_stage(validate(&config), true)?;
+    if options.file.import_text.is_some() {
+        let merged = options.file.import_document().unwrap_or_default();
+        let seeded_file = check_stage(
+            crate::parse_file::<T>(kind, &merged)
+                .and_then(|_| NodeFile::read(&merged))
+                .context("[settings] import_file with the file"),
+            true,
+        )?;
+        let seeded = compose(&keys, None, &seeded_file, &options.pins);
+        let seeded: T = check_stage(
+            serde_json::from_value(seeded.config)
+                .map_err(|e| anyhow!("[settings] import_file with the file does not read: {e}")),
+            true,
+        )?;
+        check_stage(validate(&seeded), true)?;
+    }
+    println!(
+        "{}",
+        fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
+    );
+    let service = crate::service(kind).ok_or_else(|| anyhow!("{kind} is not a service"))?;
+    let report = delivery::file_report(&service, &keys, &options.file, &options.pins);
+    let imported = match mode(&options.section) {
+        Mode::Delivered => read_cache(&cache_path(options)).map(|d| d.imported),
+        _ => Some(false),
+    };
+    print!("{}", report.render(imported));
+    Ok(())
+}

@@ -1,0 +1,27 @@
+# The compose stack's settings for fcp-registrar, imported into the settings
+# store at the node's first start ([settings] import_file) and not read
+# again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C6). SIP 5062, HTTP 8083.
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them,
+# nor does blocking a source that keeps failing authentication
+# (max_auth_failures_per_source, default 20 a minute, docs/EDGE_SECURITY.md §2.8).
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5062"
+tcp_bind = "0.0.0.0:5062"
+# SIPS and WSS, from the `certs` service's certificate for this service.
+sips_bind = "0.0.0.0:5063"
+wss_bind = "0.0.0.0:5083"
+tls_cert_path = "/var/lib/fcp/certs/fcp-registrar.crt"
+tls_key_path = "/var/lib/fcp/certs/fcp-registrar.key"
+
+[registrar]
+auth_enabled = true
+realm = "fcp.local"
+
+[http]
+bind_address = "0.0.0.0:8083"
+# api_token: FCP_REGISTRAR_API_TOKEN, a pin, required on a non-loopback bind.
