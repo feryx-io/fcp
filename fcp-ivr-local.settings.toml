@@ -1,0 +1,38 @@
+# fcp-ivr's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-ivr-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5070"
+tcp_bind = "0.0.0.0:5070"
+local_ip = "192.168.1.225"
+local_uri = "sip:ivr@192.168.1.225:5070"
+
+[http]
+bind_address = "0.0.0.0:8086"
+api_token = "svc-local-secret"
+
+[media]
+rtp_port_start = 22000
+rtp_port_end = 23999
+public_ip = "192.168.1.225"
+
+[events]
+server_url = "http://localhost:8081/ingest"
+auth_token = "events-local-secret"
+
+[flows]
+tts_provider = "remote"
+tts_remote_url = "http://localhost:8093"
+tts_remote_token = "tts-local-secret"
+tts_language = "en-US"
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

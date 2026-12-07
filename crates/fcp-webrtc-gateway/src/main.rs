@@ -121,6 +121,24 @@ struct Cli {
         hide_env_values = true
     )]
     auth_tokens: Option<String>,
+
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_WEBRTC_GW_SETTINGS_ADMIN_URL"
+    )]
+    settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_WEBRTC_GW_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    settings_token: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -140,38 +158,52 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C7).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-webrtc-gateway.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.auth_tokens {
-        config.auth.tokens = split_tokens(v);
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<GatewayConfig>(
+        "webrtc-gateway",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
+    if cli.check_config {
+        return fcp_settings::client::check_config::<GatewayConfig>(
+            &options,
+            config::validate_config,
+        );
     }
 
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-    if let Some(ref bind) = cli.sip_bind {
-        config.sip.udp_bind = bind.clone();
-    }
-    if let Some(ref ip) = cli.public_ip {
-        if !ip.is_empty() {
-            config.sip.local_ip = Some(ip.clone());
-            config.media.public_ip = Some(ip.clone());
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
         }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
     }
+
+    let settings = fcp_settings::client::SettingsClient::<GatewayConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`apply_live`, and the handles read per request);
+    // restart-only ones stay as they are here until the next start.
+    let mut config: GatewayConfig = (*settings.current()).clone();
 
     // Auto-detect local IP if needed
     if config.sip.local_ip.is_none() {
@@ -191,18 +223,6 @@ async fn run() -> Result<()> {
         }
     }
 
-    // 3. Validate configuration
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-
-    // 4. Initialize tracing
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
-    init_tracing(&config);
     // On a cloud VM whose public address is NAT at the edge, services on
     // this host cannot reach one another by it (`fcp_sip::self_reach`);
     // the dispatcher then gives them the local address (`fcp_sip::sibling`).
@@ -489,7 +509,9 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon());
         let handle = beacon.start(fcp_storage_redis::RedisConfig {
             url: url.clone(),
             ..Default::default()
@@ -525,15 +547,22 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
     fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
-    let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
-        "[sip] trusted_sources",
-        fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
-            .context("[sip] trusted_sources")?,
-    );
-    if let Some(cm) = &_cluster_manager {
-        exempt = exempt.check("cluster members", cm.sip_peer_check());
-    }
-    exempt.install();
+    let exemptions: Exemptions = {
+        let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
+        Arc::new(move |sip: &config::SipSection| {
+            let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
+                "[sip] trusted_sources",
+                fcp_sip::emergency::TrustedEdges::parse(&sip.trusted_sources)
+                    .context("[sip] trusted_sources")?,
+            );
+            if let Some(check) = &members {
+                exempt = exempt.check("cluster members", Arc::clone(check));
+            }
+            exempt.install();
+            Ok(())
+        })
+    };
+    exemptions(&config.sip)?;
 
     let inbound: Arc<dyn InboundMessageHandler> = Arc::new(GatewayInboundHandler::new(
         transaction_manager_ref,
@@ -561,19 +590,29 @@ async fn run() -> Result<()> {
     // 11. Build combined router: forge-api's routes behind its operator
     //     auth; the gateway's own routes behind theirs (operator or session
     //     token, the join page open); rate limiting and tracing over both.
-    let auth_config = AuthConfig::new(config.auth.tokens.clone());
+    // The operator tokens are read per request on both, so a change at
+    // the admin is taken at once (live).
+    let operator_tokens = settings.section(|c: &GatewayConfig| c.auth.tokens.clone());
+    let forge_auth = operator_tokens.clone();
     let forge_router = routes::create_router().with_state(app_state).layer(
         ServiceBuilder::new()
-            .layer(Extension(auth_config))
+            .layer(axum_middleware::from_fn(
+                move |mut request: axum::extract::Request, next: axum_middleware::Next| {
+                    request
+                        .extensions_mut()
+                        .insert(AuthConfig::new(forge_auth.get().iter().cloned()));
+                    next.run(request)
+                },
+            ))
             .layer(axum_middleware::from_fn(middleware::auth::auth_middleware)),
     );
     let gateway_router = http_api::routes(http_api::ApiState {
         sessions: Arc::clone(&sessions),
         drain: Arc::clone(&drain),
-        operator_tokens: Arc::new(config.auth.tokens.clone()),
-        trusted_proxies: Arc::new(config.http.trusted_proxies.clone()),
-        public_join: config.http.public_join,
-        serve_join_page: config.http.serve_join_page,
+        operator_tokens,
+        trusted_proxies: settings.section(|c: &GatewayConfig| c.http.trusted_proxies.clone()),
+        public_join: settings.section(|c: &GatewayConfig| c.http.public_join),
+        serve_join_page: settings.section(|c: &GatewayConfig| c.http.serve_join_page),
     });
     let combined_router = forge_router
         .merge(gateway_router)
@@ -630,13 +669,21 @@ async fn run() -> Result<()> {
         config.http.bind_address
     );
 
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md C7): what the
+    // gateway holds is told when the admin changes it.
+    tokio::spawn(apply_live(
+        settings.subscribe(),
+        Arc::clone(&admission),
+        Arc::clone(&drain),
+        Arc::clone(&exemptions),
+    ));
+
     // 12. Serve with graceful shutdown
     let shutdown_timeout = Duration::from_secs(config.service.shutdown_timeout_secs);
     let shutdown_notify = Arc::new(Notify::new());
     let shutdown_task = {
         let shutdown_notify = Arc::clone(&shutdown_notify);
         let drain = Arc::clone(&drain);
-        let drain_wait_secs = config.service.drain_wait_secs;
         tokio::spawn(async move {
             let mut sigterm =
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -658,7 +705,7 @@ async fn run() -> Result<()> {
             // another node. That polling is why the drain runs while the
             // server is still answering. With `drain_wait_secs = 0` —
             // the default — this is what it always was.
-            if drain_wait_secs > 0 || drain.is_draining() {
+            if drain.wait_secs() > 0 || drain.is_draining() {
                 fcp_sip::drain::drain_for_shutdown(&drain).await;
             } else {
                 drain.start().await;
@@ -764,11 +811,10 @@ async fn tls_config(config: &GatewayConfig) -> Result<RustlsConfig> {
         .map_err(|e| anyhow::anyhow!("Failed to load TLS config: {}", e))
 }
 
-fn init_tracing(config: &GatewayConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
 }
@@ -807,6 +853,70 @@ async fn start_cdr(
     let writer =
         fcp_cdr::start_node(cdr, None, Some(stream)).context("Failed to start the CDR spool")?;
     Ok(Some(writer))
+}
+
+/// Installs the sources exempt from the per-source SIP limit from
+/// `[sip] trusted_sources`, with the cluster's members.
+type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
+
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// Take each live setting as the admin changes it: admission, the exempt
+/// sources and the drain's wait. The operator tokens, trusted proxies and
+/// join switches are read per request. Restart-only settings never reach
+/// here changed: the client holds them as the node started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<GatewayConfig>>,
+    admission: Arc<fcp_sbc_core::AdmissionController>,
+    drain: Arc<fcp_sip::drain::Drain>,
+    exemptions: Exemptions,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        if !same(&was.admission, &now.admission) {
+            match admission.update_config(now.admission.resolve()) {
+                Ok(()) => info!("Admission limits changed"),
+                Err(e) => tracing::warn!(error = %e, "[admission] not applied"),
+            }
+        }
+        if was.sip.trusted_sources != now.sip.trusted_sources {
+            if let Err(e) = exemptions(&now.sip) {
+                tracing::warn!(error = %e, "[sip] trusted_sources not applied");
+            }
+        }
+        drain.set_wait_secs(now.service.drain_wait_secs);
+        was = now;
+    }
+}
+
+/// The command line's and environment's overrides (`FCP_WEBRTC_GW_*`):
+/// pins, which win over the store (`docs/CONFIGURATION_IN_DATABASE.md`
+/// §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("sip.udp_bind", given(&cli.sip_bind))
+        .set("sip.local_ip", given(&cli.public_ip))
+        .set("media.public_ip", given(&cli.public_ip))
+        .set(
+            "auth.tokens",
+            given(&cli.auth_tokens).map(|v| split_tokens(&v)),
+        )
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.http_bind) {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
 }
 
 /// A comma-separated list from the environment, as a token list.

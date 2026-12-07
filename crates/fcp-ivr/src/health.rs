@@ -23,7 +23,9 @@ pub struct IvrState {
     pub replica: fcp_storage_postgres::ReplicaHealth,
     pub flow_handler: Arc<FlowCallHandler>,
     pub start_time: Instant,
-    pub api_token: Option<String>,
+    /// `[http] api_token`, read per request: live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C7).
+    pub api_token: fcp_settings::client::Settings<Option<String>>,
     /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     pub drain: Arc<fcp_sip::drain::Drain>,
 }
@@ -79,7 +81,8 @@ async fn require_api_token(
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(expected_token) = state.api_token.as_deref() else {
+    let expected = state.api_token.get();
+    let Some(expected_token) = expected.as_deref() else {
         return next.run(request).await;
     };
 

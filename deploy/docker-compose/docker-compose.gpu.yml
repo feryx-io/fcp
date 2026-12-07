@@ -3,8 +3,12 @@
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 #
 # Builds the NVIDIA image, hands the container the GPU through the NVIDIA
-# container toolkit, and runs the GPU configuration, which names the
-# device in `[conference] video_device`. Everything else is the base file's.
+# container toolkit, and runs the GPU configuration, whose seed
+# (configs/settings/fcp-conference-server.gpu.toml, imported at the node's
+# first start) names the device in `[conference] video_device`; on a stack
+# that already ran without it, set that key for the node at System ›
+# Configuration (docs/CONFIGURATION_IN_DATABASE.md C7). Everything else is
+# the base file's.
 services:
   fcp-conference:
     # Built here only: the Images workflow pushes no NVIDIA image.

@@ -1,45 +1,24 @@
+# fcp-ivr on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap
+# alone. Its other settings are in the settings store, edited at
+# System › Configuration in the admin (docs/CONFIGURATION_IN_DATABASE.md C7);
+# at the first start it imports fcp-ivr-local.settings.toml with this
+# file.
+
 [service]
 service_type = "ivr"
 node_id = "ivr-local"
-
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them.
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5070"
-tcp_bind = "0.0.0.0:5070"
-local_ip = "192.168.1.225"
-local_uri = "sip:ivr@192.168.1.225:5070"
 
 [storage]
 database_url = "postgresql://fcp:fcp_password@localhost:5432/fcp"
 redis_url = "redis://localhost:6379"
 
-[http]
-bind_address = "0.0.0.0:8086"
-api_token = "svc-local-secret"
-
-[media]
-rtp_port_start = 22000
-rtp_port_end = 23999
-public_ip = "192.168.1.225"
-
-[events]
-server_url = "http://localhost:8081/ingest"
-auth_token = "events-local-secret"
-
-[flows]
-tts_provider = "remote"
-tts_remote_url = "http://localhost:8093"
-tts_remote_token = "tts-local-secret"
-tts_language = "en-US"
-
 [logging]
 level = "info"
 format = "pretty"
 
-[cluster]
-enabled = true
-heartbeat_interval_secs = 5
-heartbeat_ttl_secs = 15
+[settings]
+# The admin (fcp-admin-local.toml) and its [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-ivr-local.settings.toml"

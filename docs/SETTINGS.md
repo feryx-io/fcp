@@ -19,11 +19,11 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [link](#link) | `fcp-link` | 30 | its file, at startup |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
 | [call-manager](#call-manager) | `fcp-call-manager` | 237 | the store |
-| [conference](#conference) | `fcp-conference-server` | 188 | its file, at startup |
-| [ivr](#ivr) | `fcp-ivr` | 90 | its file, at startup |
-| [voicemail](#voicemail) | `fcp-voicemail-server` | 93 | its file, at startup |
-| [media](#media) | `fcp-media-server` | 36 | its file, at startup |
-| [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 65 | its file, at startup |
+| [conference](#conference) | `fcp-conference-server` | 192 | the store |
+| [ivr](#ivr) | `fcp-ivr` | 94 | the store |
+| [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
+| [media](#media) | `fcp-media-server` | 40 | the store |
+| [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
 | [tts](#tts) | `fcp-tts-server` | 22 | its file, at startup |
 | [presence](#presence) | `fcp-presence-server` | 56 | the store |
 | [admin](#admin) | `fcp-admin` | 117 | its file, at startup |
@@ -1211,8 +1211,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## conference
 
-`fcp-conference-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[admission]`
 
@@ -1338,22 +1336,22 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`: the registry of rooms, placement, inter-node trunks and cross-node control. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.migration_timeout_secs` | integer | `15` | service | live | When this node drains, how long (seconds) the holder of a caller's leg has to move the caller to another node after the REFER before the caller is given up on and hung up with the rest (`docs/DISTRIBUTED_CONFERENCING.md`, phase 5). Default: 15. Migration needs `secret`. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
-| `cluster.secret` | string or none | secret | service | live | Shared secret conference nodes present to one another for cross-node control (lock, kick, mute, gain, announce, end) over each other's `/internal` HTTP routes. The same value on every conference node. Without it a control request only reaches the node it was sent to. |
-| `cluster.speaker_interval_ms` | integer | `400` | service | live | How often a node tells the peers hosting a room who is speaking on it, so every node runs the same active-speaker rule over the same candidates (`docs/DISTRIBUTED_CONFERENCING.md`). It has to be well inside the 800 ms a challenger needs to take the floor, or the nodes would decide on stale levels. 0 turns cross-node speaker agreement off: each node then picks from its own callers and a peer's tile never wins. |
-| `cluster.trunk_reconcile_interval_secs` | integer | `2` | service | live | How often inter-node conference trunks are reconciled against the conference registry, in seconds (default: 2). Trunks are also reconciled immediately on every local join and leave; this bounds how long a peer that started hosting a room waits to be trunked. |
-| `cluster.trunk_rtp_timeout_secs` | integer | `30` | service | live | An inter-node trunk that has received no RTP for this long (seconds) is presumed dead — its peer crashed, restarted, or lost the session — and is torn down so the reconciler dials it again. Trunks send a frame every 20 ms even when silent, so this measures liveness, not speech. Default: 30. `0` disables the check. |
-| `cluster.trunk_srtp` | boolean | `true` | service | live | Encrypt inter-node trunk media with SDES-SRTP (AES_CM_128_HMAC_SHA1_80), keyed over the mutual-TLS signaling. Default: true. A dialing node that offers SRTP refuses an answer without it, so set the same value on every conference node. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.migration_timeout_secs` | integer | `15` | service | restart: membership and the cluster's control are made with it at startup | When this node drains, how long (seconds) the holder of a caller's leg has to move the caller to another node after the REFER before the caller is given up on and hung up with the rest (`docs/DISTRIBUTED_CONFERENCING.md`, phase 5). Default: 15. Migration needs `secret`. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.secret` | string or none | secret | service | restart: membership and the cluster's control are made with it at startup | Shared secret conference nodes present to one another for cross-node control (lock, kick, mute, gain, announce, end) over each other's `/internal` HTTP routes. The same value on every conference node. Without it a control request only reaches the node it was sent to. |
+| `cluster.speaker_interval_ms` | integer | `400` | service | restart: the cross-node speaker task takes it at startup | How often a node tells the peers hosting a room who is speaking on it, so every node runs the same active-speaker rule over the same candidates (`docs/DISTRIBUTED_CONFERENCING.md`). It has to be well inside the 800 ms a challenger needs to take the floor, or the nodes would decide on stale levels. 0 turns cross-node speaker agreement off: each node then picks from its own callers and a peer's tile never wins. |
+| `cluster.trunk_reconcile_interval_secs` | integer | `2` | service | restart: the inter-node trunk tasks take it at startup | How often inter-node conference trunks are reconciled against the conference registry, in seconds (default: 2). Trunks are also reconciled immediately on every local join and leave; this bounds how long a peer that started hosting a room waits to be trunked. |
+| `cluster.trunk_rtp_timeout_secs` | integer | `30` | service | restart: the inter-node trunk tasks take it at startup | An inter-node trunk that has received no RTP for this long (seconds) is presumed dead — its peer crashed, restarted, or lost the session — and is torn down so the reconciler dials it again. Trunks send a frame every 20 ms even when silent, so this measures liveness, not speech. Default: 30. `0` disables the check. |
+| `cluster.trunk_srtp` | boolean | `true` | service | restart: the inter-node trunk tasks take it at startup | Encrypt inter-node trunk media with SDES-SRTP (AES_CM_128_HMAC_SHA1_80), keyed over the mutual-TLS signaling. Default: true. A dialing node that offers SRTP refuses an answer without it, so set the same value on every conference node. |
 
 ### `[conference]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `conference.allowed_codecs` | list of string or none |  | service | live | The audio codecs participants may use (`PCMU`, `PCMA`, `G722`, `G729`, `OPUS`, `L16`); unset, all the node supports. |
-| `conference.announcements_dir` | string (path) | `/var/fcp/conference/announcements` | node | live | Where announcement WAV files are kept: relative sound paths are found here. Made at startup if missing. |
+| `conference.announcements_dir` | string (path) | `/var/fcp/conference/announcements` | node | restart: it is made at startup and the beacon measures it | Where announcement WAV files are kept: relative sound paths are found here. Made at startup if missing. |
 | `conference.auto_destroy_empty_rooms` | boolean | `true` | service | live | End a room when its last participant leaves, unless its meeting is permanent. On by default. |
 | `conference.bfcp_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Where BFCP (RFC 8855) floor control for SIP room systems listens, UDP and TCP on the same address (design §15.6, 7e): a caller whose offer carries `m=application … UDP/BFCP` or `TCP/BFCP` beside an `a=content:slides` section is answered as its floor control server here. Unset, such sections are rejected and the floor is implicit. |
 | `conference.cache_ttl_secs` | integer | `5` | service | live | Seconds a meeting looked up is kept in memory; 0 looks it up each time. Default: 5. |
@@ -1416,13 +1414,13 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `conference.pin_prompt_sound` | string or none |  | service | live | The WAV file that asks for the PIN, when a meeting names none of its own. A relative path is found in `announcements_dir`. |
 | `conference.pin_timeout_secs` | integer | `10` | service | live | Seconds a caller has to enter a PIN. Default: 10. |
 | `conference.recording_audio_bitrate` | integer | `64000` | service | live | Opus bitrate for a recording's audio, in bits per second (6000 to 510000). Default: 64000. |
-| `conference.recording_cleanup_interval_secs` | integer | `3600` | service | live | Seconds between retention sweeps of recordings. Default: 3600. |
+| `conference.recording_cleanup_interval_secs` | integer | `3600` | service | restart: the recording cleanup task takes it at startup | Seconds between retention sweeps of recordings. Default: 3600. |
 | `conference.recording_format` | string | `auto` | service | live | What to record a room to: `wav` (mixed audio only, as recordings have always been), `webm` (VP8 or VP9 with Opus), `mp4` (H.264, HEVC or AV1 with Opus, fragmented — the container every player opens, and what a GPU node records on its encoder) or `auto` (design §15.9): MP4 when the meeting has video and this node can encode H.264 — natively or on its device — WebM when it can encode VP8 or VP9 instead, WAV otherwise. A build without the `recording-webm` / `recording-mp4` feature records what it can, and logs that at startup. |
 | `conference.recording_resolution` | string or none |  | service | live | The size a recording's video is written at, e.g. `720p` or `640x360`. The room's own is the default and the cap. |
-| `conference.recording_retention_days` | integer or none |  | service | live | Days a recording is kept when its tenant has no retention policy of its own; the tenant's policy wins. Unset or 0, kept for ever. Also how old a file no row knows must be before the sweep deletes it. |
-| `conference.recording_size_check_interval_secs` | integer | `30` | service | live | Seconds between checks of recordings against `max_recording_size_mb`. Default: 30. |
+| `conference.recording_retention_days` | integer or none |  | service | restart: the recording cleanup task takes it at startup | Days a recording is kept when its tenant has no retention policy of its own; the tenant's policy wins. Unset or 0, kept for ever. Also how old a file no row knows must be before the sweep deletes it. |
+| `conference.recording_size_check_interval_secs` | integer | `30` | service | restart: the recording size monitor takes it at startup | Seconds between checks of recordings against `max_recording_size_mb`. Default: 30. |
 | `conference.recording_video_codec` | string | `auto` | service | live | The codec a recording's video track uses: `auto` (the container's first codec this node encodes — H.264 for MP4, VP8 for WebM), `h264`, `hevc`, `av1` (MP4) or `vp8`, `vp9` (WebM). With `recording_format = auto` a named codec also picks its container. Ignored when the node cannot encode it. |
-| `conference.recordings_dir` | string (path) | `/var/fcp/conference/recordings` | node | live | Where rooms are recorded, and streams written unless `hls.dir` says otherwise. Made at startup if missing. |
+| `conference.recordings_dir` | string (path) | `/var/fcp/conference/recordings` | node | restart: the recording cleanup and the beacon's disk measure take it at startup | Where rooms are recorded, and streams written unless `hls.dir` says otherwise. Made at startup if missing. |
 
 ### `[conference.rtmp]`
 
@@ -1462,12 +1460,12 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.advertised_address` | string or none (address) |  | node | live | Address peer nodes reach this HTTP API on, advertised in cluster membership for cross-node conference control. Defaults to `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by `sip.local_ip`. |
+| `http.advertised_address` | string or none (address) |  | node | restart: membership is joined at startup with it | Address peer nodes reach this HTTP API on, advertised in cluster membership for cross-node conference control. Defaults to `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by `sip.local_ip`. |
 | `http.auth_enabled` | boolean | `false` | service | live | Require `auth_token` on the protected routes. Required on a non-loopback bind. |
 | `http.auth_token` | string or none | secret | service | live | Bearer token for the HTTP API, with `auth_enabled`. |
 | `http.bind_address` | string (address) | `127.0.0.1:8090` | node | restart: the socket is bound at startup | Where the HTTP API listens. Loopback by default (`127.0.0.1:8090`); a non-loopback bind needs `auth_enabled` and `auth_token`. |
-| `http.max_body_size_kb` | integer | `64` | service | live | The largest request body, in kilobytes. Default: 64. |
-| `http.rate_limit_rps` | integer or none |  | service | live | Requests a second one source address may make of the protected routes; unset or 0, no limit. |
+| `http.max_body_size_kb` | integer | `64` | service | restart: the body limit is made with the HTTP routes at startup | The largest request body, in kilobytes. Default: 64. |
+| `http.rate_limit_rps` | integer or none |  | service | restart: the rate limiter is made with the HTTP routes at startup | Requests a second one source address may make of the protected routes; unset or 0, no limit. |
 
 ### `[logging]`
 
@@ -1481,7 +1479,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
-| `media.public_ip` | string or none |  | node | live | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
+| `media.public_ip` | string or none |  | node | restart: the conference handler and the media addresses are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
 
@@ -1489,20 +1487,29 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.config_reload_interval_secs` | integer | `10` | service | live | Seconds between looks at the file and the stored sections for a change, which reloads `[conference]` and `[ai]` live. Default: 10. |
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a room and its meeting are in when nothing names one: the nil tenant unless set. |
+| `service.config_reload_interval_secs` | integer | `10` |  | never read: the node takes every change from the settings store as the admin makes it (C7); there is no file watcher | Seconds between looks at the file and the stored sections for a change, which reloaded `[conference]` and `[ai]` live before C7. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart: the SIP handler, the conference handler and the HTTP API are made with it at startup | The tenant a room and its meeting are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | On shutdown, how long (seconds) to keep serving the callers already here — refusing new ones and, in a cluster, advertised as draining so placement sends new participants elsewhere — before hanging up whoever is still connected. Default: 0 (hang up at once, as before). |
 | `service.node_id` | string | `conference-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `conference` |  | bootstrap | The kind of service this node is in cluster membership, `conference`: leave it unset. |
 | `service.shutdown_timeout_secs` | integer | `30` | service | live | Seconds a stop waits for the rooms' sessions to close before it forces them. Default: 30; 0 waits for ever (not recommended). |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[sip]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and SDP, and advertises in cluster membership in place of an unspecified bind. Unset, it is detected from the host's interfaces. |
-| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, its From and Contact. Unset, `sip:conference@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.local_ip` | string or none |  | node | restart: the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP, and advertises in cluster membership in place of an unspecified bind. Unset, it is detected from the host's interfaces. |
+| `sip.local_uri` | string or none |  | node | restart: the UAC, the SIP handler and the conference handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:conference@<local_ip>`, with the port when it is not 5060. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_bind` | string or none (address) |  | node | restart: the socket is bound at startup | SIP-over-TLS listener bind address (e.g. `0.0.0.0:5061`). Needs `tls_cert_path` / `tls_key_path`. Inter-node conference trunks arrive here and nowhere else. |
 | `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure listeners' TLS certificate (PEM). |
@@ -1523,7 +1530,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -1537,19 +1544,17 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `tts.api_key` | string or none | secret | service | live | The API key of `openai` or `google_cloud`. |
-| `tts.cache_dir` | string (path) | `/var/fcp/conference/tts_cache` | node | live | Where synthesized prompts and tones are cached on this node. |
-| `tts.cache_max_size_mb` | integer | `100` | node | live | The most the cache may hold, in megabytes. Default: 100. |
+| `tts.api_key` | string or none | secret | service | restart: the speech service is made with it at startup | The API key of `openai` or `google_cloud`. |
+| `tts.cache_dir` | string (path) | `/var/fcp/conference/tts_cache` | node | restart: the speech service is made with it at startup, and the generated tones are written there | Where synthesized prompts and tones are cached on this node. |
+| `tts.cache_max_size_mb` | integer | `100` | node | restart: the speech service is made with it at startup | The most the cache may hold, in megabytes. Default: 100. |
 | `tts.enabled` | boolean | `false` | service | restart: the speech service is made, or not, at startup | Synthesize prompts. Off by default: meetings' spoken prompts are then silent unless their files exist. |
-| `tts.engine` | string | `kokoro` | service | live | The local engine, with `provider = "local"`. Default: `kokoro`. |
-| `tts.language` | string | `en-US` | service | live | The language (BCP 47) prompts are spoken in when a meeting names none. Default: `en-US`. |
-| `tts.provider` | string | `local` | service | live | Who speaks: `local` or `kokoro` (a Kokoro process on this node), `openai` or `google_cloud` (with `api_key`). Default: `local`. |
-| `tts.python_path` | string or none (path) |  | node | live | The Python interpreter Kokoro runs under (e.g. `.venv/bin/python3`), with `provider = "local"`. |
-| `tts.voice` | string or none |  | service | live | The voice prompts are spoken in; unset, the provider's default. |
+| `tts.engine` | string | `kokoro` | service | restart: the speech service is made with it at startup | The local engine, with `provider = "local"`. Default: `kokoro`. |
+| `tts.language` | string | `en-US` | service | restart: the speech service is made with it at startup | The language (BCP 47) prompts are spoken in when a meeting names none. Default: `en-US`. |
+| `tts.provider` | string | `local` | service | restart: the speech service is made with it at startup | Who speaks: `local` or `kokoro` (a Kokoro process on this node), `openai` or `google_cloud` (with `api_key`). Default: `local`. |
+| `tts.python_path` | string or none (path) |  | node | restart: the speech service is made with it at startup | The Python interpreter Kokoro runs under (e.g. `.venv/bin/python3`), with `provider = "local"`. |
+| `tts.voice` | string or none |  | service | restart: the speech service is made with it at startup | The voice prompts are spoken in; unset, the provider's default. |
 
 ## ivr
-
-`fcp-ivr` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[admission]`
@@ -1654,9 +1659,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[events]`
 
@@ -1673,11 +1678,11 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `flows.default_flow_id` | string or none |  | service | live | The flow a call runs when no route matches its number. Unset, the first enabled flow in the database of `service.default_tenant_id`. |
 | `flows.routes` | records | `[]` |  | content: numbers' destinations, which phone numbers already have (§2.9, C9) | Numbers and the flow each runs: `[[flows.routes]]` with `did` and `flow_id`. |
 | `flows.tts_api_key` | string or none |  |  | never read: the IVR speaks through `remote` or a local engine; neither takes a key here | A cloud speech provider's API key. |
-| `flows.tts_language` | string | `en-US` | service | live | The language (BCP 47) flows speak in when a node names none. Default: `en-US`. |
+| `flows.tts_language` | string | `en-US` | service | restart: the media manager's speech service is made with it at startup | The language (BCP 47) flows speak in when a node names none. Default: `en-US`. |
 | `flows.tts_provider` | string | `none` | service | restart: the speech service is made, or not, at startup | How flows speak text: `remote` (the shared `fcp-tts-server` at `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node), or `none` (the default: Say and Gather prompts are silent). |
-| `flows.tts_remote_token` | string or none | secret | platform | live | Bearer token for the shared `fcp-tts-server` (one of its `[auth] tokens`). |
-| `flows.tts_remote_url` | string or none (url) |  | platform | live | The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset, `http://localhost:8093`. |
-| `flows.tts_voice` | string or none |  | service | live | The voice flows speak in when a node names none; unset, the provider's default. |
+| `flows.tts_remote_token` | string or none | secret | platform | restart: the media manager's speech service is made with it at startup | Bearer token for the shared `fcp-tts-server` (one of its `[auth] tokens`). |
+| `flows.tts_remote_url` | string or none (url) |  | platform | restart: the media manager's speech service is made with it at startup | The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset, `http://localhost:8093`. |
+| `flows.tts_voice` | string or none |  | service | restart: the media manager's speech service is made with it at startup | The voice flows speak in when a node names none; unset, the provider's default. |
 
 ### `[http]`
 
@@ -1698,7 +1703,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
-| `media.public_ip` | string or none |  | node | live | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
+| `media.public_ip` | string or none |  | node | restart: the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
 
@@ -1706,18 +1711,27 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a call and its flows are in when nothing names one: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart: the SIP handler and the default flow's discovery are made with it at startup | The tenant a call and its flows are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the callers in a flow to finish before the node ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `ivr-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `ivr` |  | bootstrap | The kind of service this node is in cluster membership, `ivr`: leave it unset. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
 ### `[sip]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
-| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, its From and Contact. Unset, `sip:ivr@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.local_ip` | string or none |  | node | restart: the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
+| `sip.local_uri` | string or none |  | node | restart: the UAC, the SIP handler and the flow handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:ivr@<local_ip>`, with the port when it is not 5060. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure listeners' TLS certificate (PEM). |
 | `sip.tls_key_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure listeners' TLS private key (PEM). |
@@ -1732,7 +1746,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -1743,8 +1757,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | Platform trunks kept in the file, for a flow's Dial node to call out through. |
 
 ## voicemail
-
-`fcp-voicemail-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[admission]`
@@ -1849,9 +1861,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[events]`
 
@@ -1879,7 +1891,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
-| `media.public_ip` | string or none |  | node | live | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
+| `media.public_ip` | string or none |  | node | restart: the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
 
@@ -1887,18 +1899,27 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a call, its mailbox and the mailboxes found in the database are in when nothing names one: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart: the SIP handler, the mailbox discovery and the events subscriber are made with it at startup | The tenant a call, its mailbox and the mailboxes found in the database are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the callers leaving a message to finish before the node ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). Whatever is left at the deadline is hung up, and the message spoken so far is still saved. Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `voicemail-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `voicemail` |  | bootstrap | The kind of service this node is in cluster membership, `voicemail`: leave it unset. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
 ### `[sip]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
-| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, its From and Contact. Unset, `sip:voicemail@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.local_ip` | string or none |  | node | restart: the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
+| `sip.local_uri` | string or none |  | node | restart: the UAC, the SIP handler and the flow handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:voicemail@<local_ip>`, with the port when it is not 5060. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart: the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure listeners' TLS certificate (PEM). |
 | `sip.tls_key_path` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The secure listeners' TLS private key (PEM). |
@@ -1913,7 +1934,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -1936,51 +1957,49 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `voicemail.access_extension` | string or none |  | service | live | The number that reaches the voicemail access menu (e.g. `*98` or `8500`), where a caller hears their messages. Unset, the menu is not reachable here. |
 | `voicemail.beep_audio_path` | string or none |  |  | never read: the beep is a generated 1 kHz tone; only a check never run reads it | Path to a beep audio file. |
-| `voicemail.default_greeting_path` | string or none (path) |  | node | live | The greeting played when a mailbox has none of its own, or its file is not on this node. Unset, or this file missing, a second of silence. |
+| `voicemail.default_greeting_path` | string or none (path) |  | node | restart: the voicemail service is made with it at startup | The greeting played when a mailbox has none of its own, or its file is not on this node. Unset, or this file missing, a second of silence. |
 | `voicemail.default_mailbox_id` | string or none |  | service | live | The mailbox a call reaches when no route matches its number. Unset, none. |
-| `voicemail.greetings_dir` | string (path) | `/var/fcp/voicemail/greetings` | node | live | Where greetings are kept: the one directory the admin, call manager and voicemail server share (`docs/VOICEMAIL.md`). Made at startup if missing. |
-| `voicemail.max_message_duration` | integer | `300` | service | live | The longest message, in seconds, on this node: a mailbox's own `max_message_duration` is the limit when it is lower, and the flows this server makes for its routes and mailboxes record up to this. Default: 300. |
-| `voicemail.max_messages_per_mailbox` | integer | `100` | service | live | The most messages a mailbox may hold on this node: a mailbox's own `max_messages` is the limit when it is lower. A full mailbox takes no more. Default: 100. |
-| `voicemail.play_beep` | boolean | `true` | service | live | Play a beep (a 1 kHz tone) before recording. On by default. |
-| `voicemail.recordings_dir` | string (path) | `/var/fcp/voicemail/recordings` | node | live | Where messages are recorded, under `<tenant>/<mailbox>/`. Made at startup if missing. |
+| `voicemail.greetings_dir` | string (path) | `/var/fcp/voicemail/greetings` | node | restart: the voicemail service is made with it at startup | Where greetings are kept: the one directory the admin, call manager and voicemail server share (`docs/VOICEMAIL.md`). Made at startup if missing. |
+| `voicemail.max_message_duration` | integer | `300` | service | restart: the voicemail service and the mailboxes' flows are made with it at startup | The longest message, in seconds, on this node: a mailbox's own `max_message_duration` is the limit when it is lower, and the flows this server makes for its routes and mailboxes record up to this. Default: 300. |
+| `voicemail.max_messages_per_mailbox` | integer | `100` | service | restart: the voicemail service is made with it at startup | The most messages a mailbox may hold on this node: a mailbox's own `max_messages` is the limit when it is lower. A full mailbox takes no more. Default: 100. |
+| `voicemail.play_beep` | boolean | `true` | service | restart: the voicemail service and the mailboxes' flows are made with it at startup | Play a beep (a 1 kHz tone) before recording. On by default. |
+| `voicemail.recordings_dir` | string (path) | `/var/fcp/voicemail/recordings` | node | restart: the voicemail service and the media manager's recorder are made with it at startup | Where messages are recorded, under `<tenant>/<mailbox>/`. Made at startup if missing. |
 | `voicemail.routes` | records | `[]` |  | content: numbers' destinations, which phone numbers already have (§2.9, C9) | Numbers and the mailbox each reaches: `[[voicemail.routes]]` with `did` and `mailbox_id`. |
 
 ## media
-
-`fcp-media-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[ai]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `ai.allowed_endpoints` | list of string | (see the description) | service | live | The AI services' URLs an AI session may connect to; any other is refused. Default: forge-core's list. |
+| `ai.allowed_endpoints` | list of string | (see the description) | service | restart: forge-api's server is built with it at startup | The AI services' URLs an AI session may connect to; any other is refused. Default: forge-core's list. |
 
 ### `[auth]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `auth.disable_auth` | boolean | `false` | service | live | Let the server start with no `tokens`, which leaves the API open to anyone: for local development only. Without it, a server with no token is refused at startup; with tokens set, it changes nothing. |
-| `auth.tokens` | list of string | secret | service | live | Bearer tokens a caller must present. None by default: a server with auth on and no token is refused at startup (#367). |
+| `auth.disable_auth` | boolean | `false` | service | restart: forge-api's server is built with it at startup | Let the server start with no `tokens`, which leaves the API open to anyone: for local development only. Without it, a server with no token is refused at startup; with tokens set, it changes nothing. |
+| `auth.tokens` | list of string | secret | service | restart: forge-api's server is built with it at startup | Bearer tokens a caller must present. None by default: a server with auth on and no token is refused at startup (#367). |
 
 ### `[cluster]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so the admin sees this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.allowed_origins` | list of string | `[]` | service | live | The origins a browser may call the API from, with `enable_cors`. |
+| `http.allowed_origins` | list of string | `[]` | service | restart: forge-api's server is built with it at startup | The origins a browser may call the API from, with `enable_cors`. |
 | `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart: the socket is bound at startup | Where the API listens. Default: `0.0.0.0:8080`. |
-| `http.enable_cors` | boolean | `false` | service | live | Answer cross-origin requests from `allowed_origins`. Off by default. |
-| `http.rate_limit_requests` | integer | `120` | service | live | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
-| `http.rate_limit_window_secs` | integer | `60` | service | live | The rate limit's window, in seconds. Default: 60. |
+| `http.enable_cors` | boolean | `false` | service | restart: forge-api's server is built with it at startup | Answer cross-origin requests from `allowed_origins`. Off by default. |
+| `http.rate_limit_requests` | integer | `120` | service | restart: forge-api's server is built with it at startup | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
+| `http.rate_limit_window_secs` | integer | `60` | service | restart: forge-api's server is built with it at startup | The rate limit's window, in seconds. Default: 60. |
 
 ### `[logging]`
 
@@ -1993,7 +2012,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.mixer_max_buffer_frames` | integer | `50` | service | live | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
+| `media.mixer_max_buffer_frames` | integer | `50` | service | restart: forge-api's server is built with it at startup | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
 | `media.public_ip` | string or none |  |  | never read: forge-api is never given it: its SDP addresses are its own | Public IP for RTP. |
 | `media.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
@@ -2005,9 +2024,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `recording.base_dir` | string (path) | `/var/lib/fcp/media/recordings` | node | live | Where session recordings are written. It must be inside `root_jail`. |
-| `recording.prompts_dir` | string (path) | `/var/lib/fcp/media/prompts` | node | live | Where pre-recorded prompts and announcements are read from. |
-| `recording.root_jail` | string (path) | `/var/lib/fcp/media` | node | live | The directory no recording or prompt path may leave. |
+| `recording.base_dir` | string (path) | `/var/lib/fcp/media/recordings` | node | restart: forge-api's server is built with it at startup | Where session recordings are written. It must be inside `root_jail`. |
+| `recording.prompts_dir` | string (path) | `/var/lib/fcp/media/prompts` | node | restart: forge-api's server is built with it at startup | Where pre-recorded prompts and announcements are read from. |
+| `recording.root_jail` | string (path) | `/var/lib/fcp/media` | node | restart: forge-api's server is built with it at startup | The directory no recording or prompt path may leave. |
 
 ### `[service]`
 
@@ -2017,13 +2036,22 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.service_type` | string | `media` |  | bootstrap | The kind of service this node is in cluster membership, `media`: leave it unset. |
 | `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the API's connections however long they take; the value is only logged | Seconds a stop was to wait for the API's connections to finish. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `storage.database_url` | string or none (url) | secret |  | bootstrap | The platform's PostgreSQL, where this node's shared sections are stored. Unset, the node runs on its file alone. |
 | `storage.max_connections` | integer | `10` | node | restart: the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 10. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | restart: the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -2033,12 +2061,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `tls.bind` | string or none (address) |  | node | restart: the socket is bound at startup | Where HTTPS listens, beside HTTP on `[http] bind_address`; it must differ from it. |
 | `tls.cert` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The HTTPS certificate (PEM). |
-| `tls.enabled` | boolean | `false` | service | restart: the HTTPS listener is started, or not, at startup | Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and `key`. |
+| `tls.enabled` | boolean | `false` | node | restart: the HTTPS listener is started, or not, at startup | Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and `key`. |
 | `tls.key` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The HTTPS private key (PEM). |
 
 ## webrtc-gateway
-
-`fcp-webrtc-gateway` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[admission]`
@@ -2076,19 +2102,19 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement and drain see this node and its peers. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[conference]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `conference.invite_timeout_secs` | integer | `30` | service | live | Seconds to wait for the conference server's final answer to a join's INVITE before giving up. Default: 30. |
-| `conference.node_capacity` | integer | `100` | service | live | Participants a conference node is assumed to take before placement prefers another. Set it to the call managers' `[b2bua] conference_node_capacity`, so both place alike. Default: 100. |
-| `conference.server_uri` | string or none |  | service | live | The conference server a room join INVITEs when cluster placement is off or finds no node: a host, `host:port`, or a `sip:` URI whose host part is used. Without it, and without a cluster, room joins fail with a clear error. |
-| `conference.srtp` | boolean | `true` | service | live | Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server with `enable_srtp` answers with its key; one without ignores the offer and the leg runs plain RTP. |
-| `conference.tenant_id` | string or none |  | service | live | The tenant whose rooms this gateway joins, as the conference registry keys them. Lets placement send a join to the node already hosting the room; without it placement goes by load and region alone. |
+| `conference.invite_timeout_secs` | integer | `30` | service | restart: the session manager is made with it at startup | Seconds to wait for the conference server's final answer to a join's INVITE before giving up. Default: 30. |
+| `conference.node_capacity` | integer | `100` | service | restart: the conference placement is made with it at startup | Participants a conference node is assumed to take before placement prefers another. Set it to the call managers' `[b2bua] conference_node_capacity`, so both place alike. Default: 100. |
+| `conference.server_uri` | string or none |  | service | restart: the conference placement is made with it at startup | The conference server a room join INVITEs when cluster placement is off or finds no node: a host, `host:port`, or a `sip:` URI whose host part is used. Without it, and without a cluster, room joins fail with a clear error. |
+| `conference.srtp` | boolean | `true` | service | restart: the session manager is made with it at startup | Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server with `enable_srtp` answers with its key; one without ignores the offer and the leg runs plain RTP. |
+| `conference.tenant_id` | string or none |  | service | restart: the conference placement and the session records are made with it at startup | The tenant whose rooms this gateway joins, as the conference registry keys them. Lets placement send a join to the node already hosting the room; without it placement goes by load and region alone. |
 
 ### `[e911]`
 
@@ -2102,13 +2128,13 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.allowed_origins` | list of string | `[]` | service | live | The origins a browser may call the API from, with `enable_cors`. |
+| `http.allowed_origins` | list of string | `[]` | service | restart: the HTTP routes and their CORS layer are made at startup | The origins a browser may call the API from, with `enable_cors`. |
 | `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart: the socket is bound at startup | Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default: `0.0.0.0:8080`. |
-| `http.enable_cors` | boolean | `false` | service | live | Answer cross-origin requests from `allowed_origins`. Off by default. |
+| `http.enable_cors` | boolean | `false` | service | restart: the HTTP routes and their CORS layer are made at startup | Answer cross-origin requests from `allowed_origins`. Off by default. |
 | `http.public_join` | boolean | `false` | service | live | Let `POST /v1/rooms/{room}/join` be called without an operator token. The join token inside the request is what admits the caller (the conference server verifies it); the rate limit bounds abuse. |
-| `http.public_url` | string or none (url) |  | node | live | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
-| `http.rate_limit_requests` | integer | `120` | service | live | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
-| `http.rate_limit_window_secs` | integer | `60` | service | live | The rate limit's window, in seconds. Default: 60. |
+| `http.public_url` | string or none (url) |  | node | restart: membership is joined at startup with it, and the beacon names it | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
+| `http.rate_limit_requests` | integer | `120` | service | restart: the rate limiter is made at startup | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
+| `http.rate_limit_window_secs` | integer | `60` | service | restart: the rate limiter is made at startup | The rate limit's window, in seconds. Default: 60. |
 | `http.serve_join_page` | boolean | `false` | service | live | Serve the built-in join page at `/join` (no credential needed to load it; joining still needs `public_join` or an operator token). |
 | `http.trusted_proxies` | list of string | `[]` | service | live | Proxies whose `X-Forwarded-For` names the real client. With none, the connection's own address is the client's — which behind a proxy is the proxy's (`docs/E911_BLOCK_2.md` §6.2). |
 
@@ -2123,7 +2149,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.public_ip` | string or none |  | node | live | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
+| `media.public_ip` | string or none |  | node | restart: the session manager is made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | restart: the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart: the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
 
@@ -2136,14 +2162,23 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.service_type` | string | `webrtc-gateway` |  | bootstrap | The kind of service this node is in cluster membership, `webrtc-gateway`: leave it unset. |
 | `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the HTTP connections however long they take; the value is only logged | Seconds a stop was to wait for the HTTP connections to finish. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[sip]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `sip.local_ip` | string or none |  | node | live | The address this node puts in its Contact and SDP, behind NAT. Unset, it is detected. |
-| `sip.local_uri` | string or none |  | node | live | This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and Contact. |
-| `sip.max_messages_per_source` | integer | `200` | service | live | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
-| `sip.outbound_proxy` | string or none |  | service | live | The call manager calls go through (`host:port`). A bare destination (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and an emergency call always is; without it the gateway refuses emergency calls. |
+| `sip.local_ip` | string or none |  | node | restart: the transports, the UAC and the session manager are made with it at startup | The address this node puts in its Contact and SDP, behind NAT. Unset, it is detected. |
+| `sip.local_uri` | string or none |  | node | restart: the session manager is made with it at startup | This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and Contact. |
+| `sip.max_messages_per_source` | integer | `200` | service | restart: the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.outbound_proxy` | string or none |  | service | restart: the session manager is made with it at startup | The call manager calls go through (`host:port`). A bare destination (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and an emergency call always is; without it the gateway refuses emergency calls. |
 | `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart: the socket is bound at startup | SIP over UDP: where it listens. |
 
@@ -2158,33 +2193,33 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `tls.cert` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The HTTPS certificate (PEM). |
-| `tls.enabled` | boolean | `false` | service | restart: HTTPS or HTTP is chosen at startup | Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs `cert` and `key`. |
+| `tls.enabled` | boolean | `false` | node | restart: HTTPS or HTTP is chosen at startup | Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs `cert` and `key`. |
 | `tls.key` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | The HTTPS private key (PEM). |
 
 ### `[webrtc.browser_ice_servers[]]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.browser_ice_servers[].credential` | string or none | secret | service | live | The TURN server's credential for browsers. |
-| `webrtc.browser_ice_servers[].urls` | list of string |  | service | live | `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`. |
-| `webrtc.browser_ice_servers[].username` | string or none |  | service | live | The TURN server's username for browsers. |
+| `webrtc.browser_ice_servers[].credential` | string or none | secret | service | restart: the session manager is made with it at startup | The TURN server's credential for browsers. |
+| `webrtc.browser_ice_servers[].urls` | list of string |  | service | restart: the session manager is made with it at startup | `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`. |
+| `webrtc.browser_ice_servers[].username` | string or none |  | service | restart: the session manager is made with it at startup | The TURN server's username for browsers. |
 
 ### `[webrtc]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.gather_timeout_ms` | integer | `1500` | service | live | Milliseconds to wait for candidate gathering (the STUN round trip) before the offer is built, so server-reflexive candidates ride in the offer rather than being trickled: the browser never fetches the gateway's candidates after the offer. Default: 1500. |
-| `webrtc.ice_timeout_secs` | integer | `30` | service | live | Seconds a browser has to complete ICE and DTLS after the offer before the session is failed. Default: 30. |
-| `webrtc.inactivity_timeout_secs` | integer | `30` | service | live | Seconds a connected browser may send nothing (no RTP, no RTCP) before its session is ended as gone. Default: 30. |
-| `webrtc.stun_servers` | list of string | `["stun:stun.l.google.com:19302"]` | service | live | STUN servers (`stun:host:port`) the gateway's own ICE agent asks for a server-reflexive candidate — what a browser on the far side of a NAT reaches when the gateway has no public interface. |
+| `webrtc.gather_timeout_ms` | integer | `1500` | service | restart: the session manager is made with it at startup | Milliseconds to wait for candidate gathering (the STUN round trip) before the offer is built, so server-reflexive candidates ride in the offer rather than being trickled: the browser never fetches the gateway's candidates after the offer. Default: 1500. |
+| `webrtc.ice_timeout_secs` | integer | `30` | service | restart: the session manager is made with it at startup | Seconds a browser has to complete ICE and DTLS after the offer before the session is failed. Default: 30. |
+| `webrtc.inactivity_timeout_secs` | integer | `30` | service | restart: the session manager is made with it at startup | Seconds a connected browser may send nothing (no RTP, no RTCP) before its session is ended as gone. Default: 30. |
+| `webrtc.stun_servers` | list of string | `["stun:stun.l.google.com:19302"]` | service | restart: the session manager is made with it at startup | STUN servers (`stun:host:port`) the gateway's own ICE agent asks for a server-reflexive candidate — what a browser on the far side of a NAT reaches when the gateway has no public interface. |
 
 ### `[webrtc.turn_servers[]]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.turn_servers[].password` | string | secret | service | live | The password of the TURN server's long-term credential. |
-| `webrtc.turn_servers[].uri` | string |  | service | live | `turn:host:port` (UDP). |
-| `webrtc.turn_servers[].username` | string |  | service | live | The username of the TURN server's long-term credential. |
+| `webrtc.turn_servers[].password` | string | secret | service | restart: the session manager is made with it at startup | The password of the TURN server's long-term credential. |
+| `webrtc.turn_servers[].uri` | string |  | service | restart: the session manager is made with it at startup | `turn:host:port` (UDP). |
+| `webrtc.turn_servers[].username` | string |  | service | restart: the session manager is made with it at startup | The username of the TURN server's long-term credential. |
 
 ## tts
 

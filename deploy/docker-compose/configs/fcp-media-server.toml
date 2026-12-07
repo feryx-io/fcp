@@ -1,38 +1,30 @@
-# fcp-media in the compose stack, on the host's network: HTTP 8085,
-# RTP 30000-30999. Tokens come from .env through FCP_MEDIA_AUTH_TOKENS.
+# fcp-media in the compose stack, on the host's network: its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C7). Everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-media-server.toml, the
+# stack's shipped settings, with this file. HTTP 8085 (HTTPS 8185),
+# RTP 30000-30999. Its tokens are FCP_MEDIA_AUTH_TOKENS (required; the
+# server refuses to start without one).
+# Secrets come from .env through the FCP_MEDIA_* environment overrides,
+# which are pins: they win over the store.
 
 [service]
 service_type = "media"
 node_id = "media-docker-01"
 
-[http]
-bind_address = "0.0.0.0:8085"
-
-[media]
-rtp_port_start = 30000
-rtp_port_end = 30999
-
-[recording]
-base_dir = "/var/lib/fcp/media/recordings"
-root_jail = "/var/lib/fcp/media"
-prompts_dir = "/var/lib/fcp/media/prompts"
-
-[tls]
-# HTTPS on 8185 beside HTTP on 8085, from the `certs` service's certificate.
-enabled = true
-bind = "0.0.0.0:8185"
-cert = "/var/lib/fcp/certs/fcp-media.crt"
-key = "/var/lib/fcp/certs/fcp-media.key"
-
-[auth]
-# tokens: FCP_MEDIA_AUTH_TOKENS (required; the server refuses to start without one).
-tokens = ["set-by-FCP_MEDIA_AUTH_TOKENS"]
-
 [storage]
-# The service beacon (docs/SERVICES.md): the admin's Services page lists
-# this node from it. Host networking reaches Redis on the host.
 redis_url = "redis://127.0.0.1:6379"
 
 [logging]
 level = "info"
 format = "json"
+
+[settings]
+# The admin this node takes its settings from; FCP_MEDIA_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/media-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-media-server.toml"

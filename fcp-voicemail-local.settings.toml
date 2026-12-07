@@ -1,0 +1,39 @@
+# fcp-voicemail's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-voicemail-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5072"
+tcp_bind = "0.0.0.0:5072"
+local_ip = "192.168.1.225"
+local_uri = "sip:voicemail@192.168.1.225:5072"
+
+[http]
+bind_address = "0.0.0.0:8088"
+api_token = "svc-local-secret"
+
+[media]
+rtp_port_start = 24000
+rtp_port_end = 25999
+public_ip = "192.168.1.225"
+
+[events]
+server_url = "http://localhost:8081/ingest"
+auth_token = "events-local-secret"
+
+[voicemail]
+recordings_dir = "/tmp/fcp/voicemail/recordings"
+greetings_dir = "/tmp/fcp/voicemail/greetings"
+max_message_duration = 300
+max_messages_per_mailbox = 100
+play_beep = true
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

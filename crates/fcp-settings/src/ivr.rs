@@ -75,6 +75,12 @@ pub struct IvrConfig {
     #[setting(content = "platform trunks, the `trunks` table (§2.9, C9)")]
     #[serde(default)]
     pub trunks: Vec<fcp_sbc_core::TrunkConfig>,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// Service identification.
@@ -95,7 +101,10 @@ pub struct ServiceSection {
 
     /// The tenant a call and its flows are in when nothing names one: the nil
     /// tenant unless set.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the SIP handler and the default flow's discovery are made with it at startup"
+    )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -143,7 +152,10 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the SIP transport's limiter is set once, before the first packet"
+    )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -195,12 +207,18 @@ pub struct SipSection {
 
     /// The address this node puts in its Contact and SDP. Unset, it is detected
     /// from the host's interfaces.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the transports, the UAC, the SIP handler and the local URI are made with it at startup"
+    )]
     pub local_ip: Option<String>,
 
     /// This node's own SIP URI, its From and Contact. Unset,
     /// `sip:ivr@<local_ip>`, with the port when it is not 5060.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the UAC, the SIP handler and the flow handler are made with it at startup"
+    )]
     pub local_uri: Option<String>,
 }
 
@@ -244,7 +262,10 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -370,7 +391,10 @@ pub struct MediaSection {
 
     /// The address put in SDP for this node's RTP, needed behind NAT or in a
     /// container. Unset, `sip.local_ip` or the detected address.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the SIP handler, the flow handler and the media manager are made with it at startup"
+    )]
     pub public_ip: Option<String>,
 }
 
@@ -445,24 +469,38 @@ pub struct FlowsSection {
 
     /// The language (BCP 47) flows speak in when a node names none. Default:
     /// `en-US`.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager's speech service is made with it at startup"
+    )]
     #[serde(default = "default_tts_language")]
     pub tts_language: String,
 
     /// The voice flows speak in when a node names none; unset, the provider's
     /// default.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager's speech service is made with it at startup"
+    )]
     pub tts_voice: Option<String>,
 
     /// The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset,
     /// `http://localhost:8093`.
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the media manager's speech service is made with it at startup",
+        format = "url"
+    )]
     #[serde(default)]
     pub tts_remote_url: Option<String>,
 
     /// Bearer token for the shared `fcp-tts-server` (one of its `[auth]
     /// tokens`).
-    #[setting(platform, live, secret)]
+    #[setting(
+        platform,
+        restart = "the media manager's speech service is made with it at startup",
+        secret
+    )]
     #[serde(default)]
     pub tts_remote_token: Option<String>,
 
@@ -521,18 +559,21 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }
@@ -598,6 +639,17 @@ pub fn load_config(config_path: Option<&Path>) -> Result<IvrConfig> {
 /// bind its authentication.
 pub fn validate_config(config: &IvrConfig) -> Result<()> {
     validate_http_config(&config.http)?;
+    validate_node_file(config)
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C7): [`validate_config`] without "`http.api_token` on a public bind",
+/// a token the node commonly pins (`FCP_IVR_API_TOKEN`) and the store
+/// never sees. The node holds itself to the whole rule with its pins at
+/// every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &IvrConfig) -> Result<()> {
     validate_sip_config(&config.sip)
 }
 

@@ -1,0 +1,54 @@
+# The compose stack's settings for fcp-conference, imported into the settings store
+# at the node's first start ([settings] import_file) and not read again:
+# change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7). Video in VP8 and H.264 on the
+# CPU; the GPU overlay's seed moves it to a device.
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5074"
+tcp_bind = "0.0.0.0:5074"
+# SIP over TLS, from the `certs` service's certificate for this service.
+tls_bind = "0.0.0.0:5075"
+tls_cert_path = "/var/lib/fcp/certs/fcp-conference.crt"
+tls_key_path = "/var/lib/fcp/certs/fcp-conference.key"
+# The call manager on this host names the record each leg belongs to
+# (docs/EDGE_SECURITY.md §2.3); its INVITEs come from the loopback.
+trusted_edges = ["127.0.0.1"]
+
+[cdr]
+spool_dir = "/var/lib/fcp/cdr-spool"
+sink = "stream"
+
+[http]
+bind_address = "0.0.0.0:8090"
+# A non-loopback bind needs auth_enabled and a token: FCP_CONFERENCE_AUTH_TOKEN, a pin.
+auth_enabled = true
+
+[media]
+rtp_port_start = 20000
+rtp_port_end = 20999
+
+[conference]
+sample_rate = 8000
+frame_size = 160
+auto_destroy_empty_rooms = true
+recordings_dir = "/var/fcp/conference/recordings"
+recording_format = "auto"
+announcements_dir = "/var/fcp/conference/announcements"
+jitter_buffer_ms = 40
+dtmf_enabled = true
+max_pin_attempts = 3
+pin_timeout_secs = 10
+cache_ttl_secs = 60
+# join_secret: FCP_CONFERENCE_JOIN_SECRET, a pin, shared with the admin that mints join tokens.
+
+[ai]
+enabled = false
+
+[events]
+# The events server publishes 8081 on the host; FCP_CONFERENCE_EVENTS_AUTH_TOKEN authenticates.
+server_url = "http://127.0.0.1:8081/ingest"

@@ -42,8 +42,9 @@ pub struct ConferenceState {
     pub event_bus: Arc<dyn EventPublisher>,
     pub default_tenant_id: TenantId,
     pub start_time: Instant,
-    pub auth_enabled: bool,
-    pub auth_token: Option<String>,
+    /// `[http] auth_enabled` and `auth_token`, read per request: live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C7).
+    pub auth: fcp_settings::client::Settings<(bool, Option<String>)>,
     pub rate_limit_rps: Option<u32>,
     pub event_subscriber: Arc<InMemoryEventBus>,
     /// Counter for events dropped by the circuit breaker (exposed via /metrics)
@@ -508,25 +509,38 @@ async fn require_cluster_secret(
     next.run(req).await
 }
 
+/// The bearer token on the protected routes, as the settings have it now:
+/// with `auth_enabled` and a token, the token; otherwise none.
+async fn require_auth(
+    auth: fcp_settings::client::Settings<(bool, Option<String>)>,
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> axum::response::Response {
+    let current = auth.get();
+    match &*current {
+        (true, Some(token)) => {
+            match validate_bearer_token(AuthConfig::new(token.clone()), req, next).await {
+                Ok(response) => response,
+                Err(e) => e.into_response(),
+            }
+        }
+        (true, None) => {
+            warn!("auth_enabled=true but no auth_token configured, running without auth");
+            next.run(req).await
+        }
+        _ => next.run(req).await,
+    }
+}
+
 /// Run the HTTP API server.
 pub async fn run_http_server(
     bind_addr: SocketAddr,
     state: Arc<ConferenceState>,
 ) -> anyhow::Result<()> {
-    let mut protected = if state.auth_enabled {
-        if let Some(ref token) = state.auth_token {
-            let auth_config = AuthConfig::new(token.clone());
-            info!("HTTP API authentication enabled");
-            protected_router().layer(middleware::from_fn(move |req, next| {
-                validate_bearer_token(auth_config.clone(), req, next)
-            }))
-        } else {
-            warn!("auth_enabled=true but no auth_token configured, running without auth");
-            protected_router()
-        }
-    } else {
-        protected_router()
-    };
+    let auth = state.auth.clone();
+    let mut protected = protected_router().layer(middleware::from_fn(move |req, next| {
+        require_auth(auth.clone(), req, next)
+    }));
 
     if let Some(rps) = state.rate_limit_rps {
         if rps > 0 {

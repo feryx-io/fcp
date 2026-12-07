@@ -91,9 +91,11 @@ it prints every step. It writes:
 | `SHA256SUMS` | every file's checksum; `sha256sum -c SHA256SUMS` verifies a copy |
 
 Not in it: `postgres-data` (that is the dump), `tts-cache` and
-`redis-data` (re-derivable, §1), `sbc-data`, `presence-data` and
-`registrar-data` (each node's last-known-good settings, delivered again
-by the admin; `docs/CONFIGURATION_IN_DATABASE.md` C6), `prometheus-data` and `grafana-data`
+`redis-data` (re-derivable, §1), `sbc-data`, `presence-data`,
+`registrar-data`, `conference-data`, `ivr-data`, `voicemail-settings`,
+`media-data` and `webrtc-gw-data` (each node's last-known-good settings,
+delivered again by the admin; `docs/CONFIGURATION_IN_DATABASE.md` C6, C7),
+`prometheus-data` and `grafana-data`
 (the monitoring stack's own). The script refuses to finish without
 `fcp-certs`: a dump without the key is secrets nobody can open.
 

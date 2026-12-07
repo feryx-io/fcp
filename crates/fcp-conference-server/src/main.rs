@@ -131,54 +131,52 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C7).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-conference-server.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = v.clone();
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<ConferenceServerConfig>(
+        "conference",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
+    if cli.check_config {
+        return fcp_settings::client::check_config::<ConferenceServerConfig>(
+            &options,
+            config::validate_config,
+        );
     }
-    if let Some(v) = &cli.auth_token {
-        config.http.auth_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.events_auth_token {
-        config.events.auth_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.join_secret {
-        config.conference.join_secret = Some(v.clone());
-    }
-    if let Some(v) = &cli.cluster_secret {
-        config.cluster.secret = Some(v.clone());
-    }
-    // The file and environment as given, before the database's sections:
-    // what the config watcher reconciles against when either changes.
-    let file_config = config.clone();
 
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.sip_bind {
-        config.sip.udp_bind = bind.clone();
-        config.sip.tcp_bind = bind.clone();
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-    if let Some(ref ip) = cli.public_ip {
-        if !ip.is_empty() {
-            config.sip.local_ip = Some(ip.clone());
-            config.media.public_ip = Some(ip.clone());
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
         }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
     }
+
+    let settings = fcp_settings::client::SettingsClient::<ConferenceServerConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`apply_live`); restart-only ones stay as they are
+    // here until the next start.
+    let mut config: ConferenceServerConfig = (*settings.current()).clone();
 
     // Auto-detect local IP if not explicitly configured and bind is 0.0.0.0
     if config.sip.local_ip.is_none() {
@@ -198,18 +196,6 @@ async fn run() -> Result<()> {
         }
     }
 
-    // 2b. Validate configuration
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-
-    // 3. Initialize tracing
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
-    init_tracing(&config);
     // On a cloud VM whose public address is NAT at the edge, services on
     // this host cannot reach one another by it (`fcp_sip::self_reach`);
     // the dispatcher then gives them the local address (`fcp_sip::sibling`).
@@ -240,23 +226,7 @@ async fn run() -> Result<()> {
     // 4. Initialize storage
     let storage_result = storage::initialize_storage(&config.storage).await?;
     let replica_health = storage_result.replica.clone();
-    let config_store = storage_result.config_store;
     let dyn_storage = storage_result.dyn_storage;
-
-    // 4b. Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, sip, storage, http, logging) stay TOML-only.
-    {
-        let cs = config_store.as_ref();
-        let svc = "conference";
-
-        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
-        config.events = fcp_core::load_section(cs, svc, "events", &config.events).await;
-        config.conference = fcp_core::load_section(cs, svc, "conference", &config.conference).await;
-        config.ai = fcp_core::load_section(cs, svc, "ai", &config.ai).await;
-        config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &config.b2bua).await;
-        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
 
     // 4c. Seed default conference prompts into the Prompt store.
     //     These are TTS-backed prompts that users can see and re-synthesize
@@ -844,18 +814,7 @@ async fn run() -> Result<()> {
     if config.conference.rtmp.enabled && !cfg!(feature = "rtmp") {
         warn!("[conference.rtmp] enabled is set, but this build cannot push RTMP (feature `rtmp`): webinars will not be pushed");
     }
-    let hls_bucket = match &config.conference.hls.s3 {
-        Some(s3) => {
-            let bucket = Arc::new(recording::hls_bucket::HlsBucket::new(
-                s3,
-                config.conference.hls.public_url.clone(),
-            )?);
-            info!(bucket = %bucket.location(), public_url = ?config.conference.hls.public_url, "Streams are copied to a bucket");
-            conference_handler.set_hls_bucket(Arc::clone(&bucket));
-            Some(bucket)
-        }
-        None => None,
-    };
+    conference_handler.set_hls_bucket(hls_bucket(&config.conference.hls)?);
 
     // Initialize TTS service if configured (supports local/Kokoro + cloud providers)
     let tts_service: Option<Arc<fcp_media::TtsService>> = if config.tts.enabled {
@@ -1048,7 +1007,9 @@ async fn run() -> Result<()> {
 
     // Generate default join/exit tone WAV files (short beeps, not TTS).
     // Join = ascending two-tone (440Hz → 580Hz), Exit = descending (580Hz → 440Hz).
-    {
+    // Kept, so a `[conference]` changed live without its own sounds gets
+    // them again (`docs/CONFIGURATION_IN_DATABASE.md` C7).
+    let default_tones: DefaultTones = {
         let tones_dir = std::path::Path::new(&config.tts.cache_dir);
         let _ = std::fs::create_dir_all(tones_dir);
         let sample_rate = config.conference.sample_rate;
@@ -1096,23 +1057,22 @@ async fn run() -> Result<()> {
         };
 
         let join_path = tones_dir.join("conf_join_tone.wav");
-        if conf_write.join_sound.is_none() {
-            // Ascending: 440Hz 100ms → 10ms silence → 580Hz 100ms
-            if generate_tone(&[(440.0, 0.1), (0.0, 0.01), (580.0, 0.1)], &join_path) {
-                conf_write.join_sound = Some(join_path.display().to_string());
-                info!(path = %join_path.display(), "Generated join tone");
-            }
+        let mut tones = DefaultTones::default();
+        // Ascending: 440Hz 100ms → 10ms silence → 580Hz 100ms
+        if generate_tone(&[(440.0, 0.1), (0.0, 0.01), (580.0, 0.1)], &join_path) {
+            tones.join = Some(join_path.display().to_string());
+            info!(path = %join_path.display(), "Generated join tone");
         }
 
         let exit_path = tones_dir.join("conf_exit_tone.wav");
-        if conf_write.exit_sound.is_none() {
-            // Descending: 580Hz 100ms → 10ms silence → 440Hz 150ms
-            if generate_tone(&[(580.0, 0.1), (0.0, 0.01), (440.0, 0.15)], &exit_path) {
-                conf_write.exit_sound = Some(exit_path.display().to_string());
-                info!(path = %exit_path.display(), "Generated exit tone");
-            }
+        // Descending: 580Hz 100ms → 10ms silence → 440Hz 150ms
+        if generate_tone(&[(580.0, 0.1), (0.0, 0.01), (440.0, 0.15)], &exit_path) {
+            tones.exit = Some(exit_path.display().to_string());
+            info!(path = %exit_path.display(), "Generated exit tone");
         }
-    }
+        tones.fill(&mut conf_write);
+        tones
+    };
 
     let conference_handler = Arc::new(conference_handler);
     // The handler's own Arc, for the tasks it spawns (see
@@ -1210,7 +1170,9 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon());
         if let Some(events) = &config.events.server_url {
             beacon = beacon.check(fcp_cluster::Check::health("events", events));
         }
@@ -1596,20 +1558,27 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
     fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
-    let mut exempt = fcp_sip::ingress::Exemptions::new()
-        .networks(
-            "[sip] trusted_sources",
-            fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
-                .context("[sip] trusted_sources")?,
-        )
-        .networks(
-            "[sip] trusted_edges",
-            fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_edges)?,
-        );
-    if let Some((cm, _)) = &_cluster_manager {
-        exempt = exempt.check("cluster members", cm.sip_peer_check());
-    }
-    exempt.install();
+    let exemptions: Exemptions = {
+        let members = _cluster_manager.as_ref().map(|(cm, _)| cm.sip_peer_check());
+        Arc::new(move |sip: &config::SipSection| {
+            let mut exempt = fcp_sip::ingress::Exemptions::new()
+                .networks(
+                    "[sip] trusted_sources",
+                    fcp_sip::emergency::TrustedEdges::parse(&sip.trusted_sources)
+                        .context("[sip] trusted_sources")?,
+                )
+                .networks(
+                    "[sip] trusted_edges",
+                    fcp_sip::emergency::TrustedEdges::parse(&sip.trusted_edges)?,
+                );
+            if let Some(check) = &members {
+                exempt = exempt.check("cluster members", Arc::clone(check));
+            }
+            exempt.install();
+            Ok(())
+        })
+    };
+    exemptions(&config.sip)?;
 
     let handler_dyn: Arc<dyn InboundMessageHandler> =
         Arc::clone(&handler) as Arc<dyn InboundMessageHandler>;
@@ -1790,8 +1759,8 @@ async fn run() -> Result<()> {
         event_bus: Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>,
         default_tenant_id: config.service.default_tenant_id,
         start_time: Instant::now(),
-        auth_enabled: config.http.auth_enabled,
-        auth_token: config.http.auth_token.clone(),
+        auth: settings
+            .section(|c: &ConferenceServerConfig| (c.http.auth_enabled, c.http.auth_token.clone())),
         rate_limit_rps: config.http.rate_limit_rps,
         event_subscriber: Arc::clone(&event_bus),
         events_dropped: Arc::clone(&events_dropped),
@@ -1824,7 +1793,11 @@ async fn run() -> Result<()> {
         let cleanup_interval_secs = config.conference.recording_cleanup_interval_secs;
         let cleanup_storage = Arc::clone(&dyn_storage);
         let cleanup_node = config.service.node_id.clone();
-        let cleanup_bucket = hls_bucket.clone();
+        // The bucket as it is at each sweep: `[conference.hls] s3` is live.
+        let cleanup_bucket: BucketNow = {
+            let handler = Arc::clone(&conference_handler);
+            Arc::new(move || handler.hls_bucket())
+        };
         // Anything this node was recording when it last stopped is
         // finished off before the sweep can call it expired.
         close_off_orphaned_recordings(&dyn_storage, &config.service.node_id).await;
@@ -1852,31 +1825,6 @@ async fn run() -> Result<()> {
             retention_days = ?default_retention_days,
             "Recording cleanup task started"
         );
-    }
-
-    // 23. Spawn config hot-reload watcher
-    {
-        let config_path = cli
-            .config
-            .clone()
-            .unwrap_or_else(|| std::path::PathBuf::from("fcp-conference-server.toml"));
-        let handler_ref = Arc::clone(&conference_handler);
-        let reload_interval = config.service.config_reload_interval_secs;
-        let store = Arc::clone(&config_store);
-        let join_secret = cli.join_secret.clone();
-        let file = file_config.clone();
-        tokio::spawn(supervise_task("config-watcher", async move {
-            run_config_watcher(
-                config_path,
-                file,
-                join_secret,
-                store,
-                handler_ref,
-                reload_interval,
-            )
-            .await;
-        }));
-        info!("Config hot-reload watcher started");
     }
 
     // 24a. Spawn session timer reaper (RFC 4028)
@@ -2035,29 +1983,34 @@ async fn run() -> Result<()> {
         );
     }
 
-    // 24c. Spawn event forwarding task (if configured)
-    if let Some(ref events_url) = config.events.server_url {
-        let events_url = events_url.clone();
-        let events_config = config.events.clone();
-        let events_node_id = config.service.node_id.clone();
-        let event_bus_clone = Arc::clone(&event_bus);
-        let dropped_counter = Arc::clone(&events_dropped);
-        tokio::spawn(supervise_task("event-forwarder", async move {
-            if let Err(e) = run_event_forwarder(
-                event_bus_clone,
-                &events_url,
-                &events_config,
-                events_node_id,
-                dropped_counter,
-            )
-            .await
-            {
-                tracing::error!(%e, "Event forwarder task failed");
-            }
-        }));
-        info!(
-            events_url = %config.events.server_url.as_deref().unwrap_or(""),
-            "Event forwarding enabled"
+    // 24c. Forward the node's events to the events server, started again
+    // when `[events]` changes (live).
+    {
+        let event_bus = Arc::clone(&event_bus);
+        let node_id = config.service.node_id.clone();
+        let dropped = Arc::clone(&events_dropped);
+        fcp_settings::client::respawn(
+            settings.section(|c: &ConferenceServerConfig| c.events.clone()),
+            move |events: &config::EventsSection| {
+                let url = events.server_url.clone()?;
+                info!(events_url = %url, "Event forwarding enabled");
+                let (event_bus, events, node_id, dropped) = (
+                    Arc::clone(&event_bus),
+                    events.clone(),
+                    node_id.clone(),
+                    Arc::clone(&dropped),
+                );
+                Some(tokio::spawn(supervise_task(
+                    "event-forwarder",
+                    async move {
+                        if let Err(e) =
+                            run_event_forwarder(event_bus, &url, &events, node_id, dropped).await
+                        {
+                            tracing::error!(%e, "Event forwarder task failed");
+                        }
+                    },
+                )))
+            },
         );
     }
 
@@ -2072,32 +2025,19 @@ async fn run() -> Result<()> {
         "fcp-conference ready — listening for SIP INVITE messages"
     );
 
-    // 24b2. Spawn config poll loop (checks DB every 10s for config changes)
-    {
-        let cs = Arc::clone(&config_store);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("conference", "_system").await {
-                    Ok(v) if v != last_version => {
-                        tracing::info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md C7): what the
+    // node holds is told when the admin changes it.
+    tokio::spawn(apply_live(
+        settings.subscribe(),
+        LiveParts {
+            admission: Arc::clone(&admission),
+            handler: Arc::clone(&handler),
+            conference: Arc::clone(&conference_handler),
+            drain: Arc::clone(&drain),
+            exemptions: Arc::clone(&exemptions),
+            tones: default_tones.clone(),
+        },
+    ));
 
     // 25. Wait for shutdown signal
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -2131,6 +2071,8 @@ async fn run() -> Result<()> {
         .map(|(key, _)| (key.tenant.to_string(), key.room))
         .collect();
 
+    // As the settings have it now: `service.shutdown_timeout_secs` is live.
+    let config = settings.current();
     let shutdown_timeout = Duration::from_secs(config.service.shutdown_timeout_secs);
     info!(
         timeout_secs = config.service.shutdown_timeout_secs,
@@ -2370,11 +2312,151 @@ fn auto_detect_local_ip() -> Option<String> {
     Some(addr.ip().to_string())
 }
 
-fn init_tracing(config: &ConferenceServerConfig) {
+/// Installs the sources exempt from the per-source SIP limit from
+/// `[sip] trusted_sources` and `trusted_edges`, with the cluster's members.
+type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
+
+/// The join and exit tones the node generated at startup: what a
+/// `[conference]` without its own sounds plays.
+#[derive(Clone, Default)]
+struct DefaultTones {
+    join: Option<String>,
+    exit: Option<String>,
+}
+
+impl DefaultTones {
+    fn fill(&self, conference: &mut config::ConferenceSection) {
+        if conference.join_sound.is_none() {
+            conference.join_sound = self.join.clone();
+        }
+        if conference.exit_sound.is_none() {
+            conference.exit_sound = self.exit.clone();
+        }
+    }
+}
+
+/// What the node holds that a live change is applied to.
+struct LiveParts {
+    admission: Arc<fcp_sbc_core::AdmissionController>,
+    handler: Arc<SipMessageHandler>,
+    conference: Arc<ConferenceCallHandler>,
+    drain: Arc<fcp_sip::drain::Drain>,
+    exemptions: Exemptions,
+    tones: DefaultTones,
+}
+
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// Take each live setting as the admin changes it: admission; the B2BUA's
+/// policy (read per call); `[conference]` and `[ai]` into the conference
+/// handler, read per room and per call (`reload_config`), the stream
+/// bucket made again; the trusted edges, believed by both handlers and
+/// exempt from the per-source limit with the trusted sources; the drain's
+/// wait. The HTTP token is read per request, the event forwarder is
+/// started again by its own handle and the shutdown timeout is read at
+/// shutdown. Restart-only settings never reach here changed: the client
+/// holds them as the node started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<ConferenceServerConfig>>,
+    parts: LiveParts,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        if !same(&was.admission, &now.admission) {
+            match parts.admission.update_config(now.admission.resolve()) {
+                Ok(()) => info!("Admission limits changed"),
+                Err(e) => warn!(error = %e, "[admission] not applied"),
+            }
+        }
+        if !same(&was.b2bua, &now.b2bua) {
+            parts.handler.set_b2bua_config(now.b2bua.clone());
+            info!("B2BUA settings changed");
+        }
+        if !same(&was.conference, &now.conference) || !same(&was.ai, &now.ai) {
+            let mut conference = now.conference.clone();
+            parts.tones.fill(&mut conference);
+            parts.conference.reload_config(conference, now.ai.clone());
+        }
+        if !same(&was.conference.hls, &now.conference.hls) {
+            match hls_bucket(&now.conference.hls) {
+                Ok(bucket) => parts.conference.set_hls_bucket(bucket),
+                Err(e) => warn!(error = %e, "[conference.hls] s3 not applied"),
+            }
+        }
+        if was.sip.trusted_edges != now.sip.trusted_edges {
+            match fcp_sip::emergency::TrustedEdges::parse(&now.sip.trusted_edges) {
+                Ok(edges) => {
+                    parts.conference.set_trusted_edges(edges.clone());
+                    parts.handler.set_trusted_edges(edges);
+                }
+                Err(e) => warn!(error = %e, "[sip] trusted_edges not applied"),
+            }
+        }
+        if was.sip.trusted_sources != now.sip.trusted_sources
+            || was.sip.trusted_edges != now.sip.trusted_edges
+        {
+            if let Err(e) = (parts.exemptions)(&now.sip) {
+                warn!(error = %e, "[sip] trusted_sources not applied");
+            }
+        }
+        parts.drain.set_wait_secs(now.service.drain_wait_secs);
+        was = now;
+    }
+}
+
+/// The command line's and environment's overrides (`FCP_CONFERENCE_*`):
+/// pins, which win over the store (`docs/CONFIGURATION_IN_DATABASE.md`
+/// §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("sip.udp_bind", given(&cli.sip_bind))
+        .set("sip.tcp_bind", given(&cli.sip_bind))
+        .set("sip.local_ip", given(&cli.public_ip))
+        .set("media.public_ip", given(&cli.public_ip))
+        .set("storage.database_url", given(&cli.database_url))
+        .set("http.auth_token", given(&cli.auth_token))
+        .set("events.auth_token", given(&cli.events_auth_token))
+        .set("conference.join_secret", given(&cli.join_secret))
+        .set("cluster.secret", given(&cli.cluster_secret))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.http_bind) {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
+}
+
+/// The bucket `[conference.hls] s3` names, when it names one: made at
+/// startup and again when the section changes (live).
+fn hls_bucket(hls: &config::HlsSection) -> Result<Option<Arc<recording::hls_bucket::HlsBucket>>> {
+    let Some(s3) = &hls.s3 else {
+        return Ok(None);
+    };
+    let bucket = Arc::new(recording::hls_bucket::HlsBucket::new(
+        s3,
+        hls.public_url.clone(),
+    )?);
+    info!(bucket = %bucket.location(), public_url = ?hls.public_url, "Streams are copied to a bucket");
+    Ok(Some(bucket))
+}
+
+/// The bucket streams are copied to, as it is now.
+type BucketNow = Arc<dyn Fn() -> Option<Arc<recording::hls_bucket::HlsBucket>> + Send + Sync>;
+
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
 }
@@ -2397,18 +2479,19 @@ async fn run_recording_cleanup(
     cleanup_interval_secs: u64,
     storage: Arc<fcp_core::storage::DynStorage>,
     node_id: String,
-    hls_bucket: Option<Arc<recording::hls_bucket::HlsBucket>>,
+    hls_bucket: BucketNow,
 ) {
     let normal_interval = Duration::from_secs(cleanup_interval_secs);
     let mut backoff = Duration::from_secs(60);
     let max_backoff = Duration::from_secs(3600);
 
     loop {
+        let bucket = hls_bucket();
         let registry_deleted = sweep_registered_recordings(
             &storage,
             &node_id,
             default_retention_days,
-            hls_bucket.as_deref(),
+            bucket.as_deref(),
         )
         .await;
         if registry_deleted > 0 {
@@ -2825,75 +2908,5 @@ async fn supervise_task(
                 tracing::error!(task = name, "Background task cancelled: {}", e);
             }
         }
-    }
-}
-
-/// Reload `[conference]` and `[ai]` when this node's file changes or
-/// the stored sections do, through the store as at startup: the values
-/// every conference node shares from the database, this node's own and
-/// its secrets from its file — the environment's join secret included
-/// (docs/CONFIGURATION_IN_DATABASE.md §1.2, item 6). A file reloaded raw
-/// would revert what an administrator stored and drop that secret.
-async fn run_config_watcher(
-    config_path: std::path::PathBuf,
-    mut file: config::ConferenceServerConfig,
-    join_secret: Option<String>,
-    store: Arc<dyn fcp_core::config_store::ConfigStore>,
-    handler: Arc<ConferenceCallHandler>,
-    poll_interval_secs: u64,
-) {
-    let mtime = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let mut last_mtime = mtime(&config_path);
-    let mut last_version = store
-        .get_latest_version("conference", "_system")
-        .await
-        .unwrap_or(0);
-
-    loop {
-        tokio::time::sleep(Duration::from_secs(poll_interval_secs.max(1))).await;
-
-        let current_mtime = mtime(&config_path);
-        let file_changed = current_mtime.is_some() && current_mtime != last_mtime;
-        let version = match store.get_latest_version("conference", "_system").await {
-            Ok(v) => v,
-            Err(e) => {
-                tracing::debug!(error = %e, "Config watcher: cannot read the stored version");
-                last_version
-            }
-        };
-        if !file_changed && version == last_version {
-            continue;
-        }
-        last_mtime = current_mtime;
-        last_version = version;
-
-        if file_changed {
-            info!(path = %config_path.display(), "Config file changed, reloading...");
-            match config::load_config(Some(&config_path)) {
-                Ok(mut new_file) => {
-                    if let Some(v) = &join_secret {
-                        new_file.conference.join_secret = Some(v.clone());
-                    }
-                    file = new_file;
-                }
-                Err(e) => {
-                    warn!(error = %e, "Config reload failed, keeping current config");
-                    continue;
-                }
-            }
-        } else {
-            info!(version, "Stored config changed, reloading...");
-        }
-
-        let mut next = file.clone();
-        next.conference =
-            fcp_core::load_section(store.as_ref(), "conference", "conference", &file.conference)
-                .await;
-        next.ai = fcp_core::load_section(store.as_ref(), "conference", "ai", &file.ai).await;
-        if let Err(e) = config::validate_config(&next) {
-            warn!(error = %e, "Config reload rejected: validation failed, keeping current config");
-            continue;
-        }
-        handler.reload_config(next.conference, next.ai);
     }
 }

@@ -59,6 +59,11 @@ pub struct MediaServerConfig {
     #[setting(section)]
     #[serde(default)]
     pub cluster: ClusterSection,
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 #[crate::section]
@@ -116,22 +121,22 @@ pub struct HttpSection {
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default)]
     pub enable_cors: bool,
 
     /// The origins a browser may call the API from, with `enable_cors`.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 }
@@ -197,7 +202,7 @@ pub struct MediaSection {
 
     /// Frames the mixer may buffer per input (1 to 4096). Default:
     /// forge-core's, 50.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default = "default_mixer_max_buffer_frames")]
     pub mixer_max_buffer_frames: usize,
 }
@@ -241,17 +246,29 @@ impl Default for MediaSection {
 #[serde(deny_unknown_fields)]
 pub struct RecordingSection {
     /// Where session recordings are written. It must be inside `root_jail`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "forge-api's server is built with it at startup",
+        format = "path"
+    )]
     #[serde(default = "default_recording_base_dir")]
     pub base_dir: PathBuf,
 
     /// The directory no recording or prompt path may leave.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "forge-api's server is built with it at startup",
+        format = "path"
+    )]
     #[serde(default = "default_recording_root_jail")]
     pub root_jail: PathBuf,
 
     /// Where pre-recorded prompts and announcements are read from.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "forge-api's server is built with it at startup",
+        format = "path"
+    )]
     #[serde(default = "default_prompts_dir")]
     pub prompts_dir: PathBuf,
 }
@@ -284,7 +301,7 @@ impl Default for RecordingSection {
 pub struct TlsSection {
     /// Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and
     /// `key`.
-    #[setting(service, restart = "the HTTPS listener is started, or not, at startup")]
+    #[setting(node, restart = "the HTTPS listener is started, or not, at startup")]
     #[serde(default)]
     pub enabled: bool,
 
@@ -318,13 +335,17 @@ pub struct AuthSection {
     /// Let the server start with no `tokens`, which leaves the API open to
     /// anyone: for local development only. Without it, a server with no
     /// token is refused at startup; with tokens set, it changes nothing.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default)]
     pub disable_auth: bool,
 
     /// Bearer tokens a caller must present. None by default: a server with auth
     /// on and no token is refused at startup (#367).
-    #[setting(service, live, secret)]
+    #[setting(
+        service,
+        restart = "forge-api's server is built with it at startup",
+        secret
+    )]
     #[serde(default)]
     pub tokens: Vec<String>,
 }
@@ -335,7 +356,7 @@ pub struct AuthSection {
 pub struct AiSection {
     /// The AI services' URLs an AI session may connect to; any other is
     /// refused. Default: forge-core's list.
-    #[setting(service, live)]
+    #[setting(service, restart = "forge-api's server is built with it at startup")]
     #[serde(default = "default_ai_allowed_endpoints")]
     pub allowed_endpoints: Vec<String>,
 }
@@ -403,7 +424,10 @@ pub struct StorageConfigSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -455,16 +479,19 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }
@@ -489,6 +516,27 @@ impl Default for ClusterSection {
 
 /// Validate configuration for logical consistency.
 pub fn validate_config(config: &MediaServerConfig) -> Result<()> {
+    validate_node_file(config)?;
+
+    // Auth consistency: not disabled and no tokens
+    if !config.auth.disable_auth && config.auth.tokens.is_empty() {
+        anyhow::bail!(
+            "auth.disable_auth is false but no auth.tokens are configured — \
+             either add tokens or set disable_auth = true"
+        );
+    }
+
+    Ok(())
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C7): [`validate_config`] without "`auth.tokens` unless auth is off",
+/// tokens the node commonly pins (`FCP_MEDIA_AUTH_TOKENS`) and the store
+/// never sees. The node holds itself to the whole rule with its pins at
+/// every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &MediaServerConfig) -> Result<()> {
     // RTP port range
     if config.media.rtp_port_start >= config.media.rtp_port_end {
         anyhow::bail!(
@@ -511,14 +559,6 @@ pub fn validate_config(config: &MediaServerConfig) -> Result<()> {
         anyhow::bail!(
             "tls.enabled is true but tls.bind is not set (HTTPS listens beside HTTP, not on {})",
             config.http.bind_address
-        );
-    }
-
-    // Auth consistency: not disabled and no tokens
-    if !config.auth.disable_auth && config.auth.tokens.is_empty() {
-        anyhow::bail!(
-            "auth.disable_auth is false but no auth.tokens are configured — \
-             either add tokens or set disable_auth = true"
         );
     }
 

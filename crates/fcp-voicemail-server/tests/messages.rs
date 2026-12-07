@@ -7,7 +7,6 @@
 //! Skipped without `FCP_TEST_DATABASE_URL`.
 
 use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, VoicemailStore};
-use fcp_core::ConfigStore;
 use fcp_testkit::smoke::{self, free_port, loopback};
 use fcp_testkit::{Phone, Seed, Service, TestDatabase};
 use std::net::SocketAddr;
@@ -214,71 +213,4 @@ format = "compact"
 "#,
         dir = smoke::toml_path(dir),
     )
-}
-
-/// The `[voicemail]` section's stored value, as the server left it.
-async fn stored(storage: &fcp_storage_postgres::PostgresStorage) -> serde_json::Value {
-    storage
-        .get_config("voicemail", "voicemail", "_system")
-        .await
-        .unwrap()
-        .expect("the section is stored")
-        .value
-}
-
-/// D8 found a greeting the TOML named never played: the section was stored
-/// on the first boot, before the file had the key, and every boot after
-/// read the stored row alone. A key the file changes later is read; an edit
-/// made through the API stands while the file leaves that key alone. Since
-/// C0 (docs/CONFIGURATION_IN_DATABASE.md) a node's own settings, its
-/// directories and the greeting's path among them, are never stored: each
-/// boot takes them from its file.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_key_added_to_the_toml_later_is_read_and_an_api_edit_stands() {
-    let Some(db) = TestDatabase::create().await else {
-        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
-        return;
-    };
-    let seed = Seed::new(db.url(), REALM).await;
-    let storage = seed.storage();
-    let dir = smoke::temp_dir();
-    let boot = |extra: &'static str| {
-        let (sip, http) = (free_port(), free_port());
-        let config = config(db.url(), dir.path(), sip, http, extra);
-        async move { Service::start("voicemail", BIN, &config, &loopback(http, "/health")).await }
-    };
-
-    // The first boot, with the defaults.
-    boot("").await.stop().await;
-    assert_eq!(stored(storage).await["max_messages_per_mailbox"], 100);
-
-    // The file changes a shared key and names a greeting: the next boot
-    // reads the key, and the greeting's path stays the node's own.
-    let file = r#"max_messages_per_mailbox = 50
-default_greeting_path = "/var/fcp/audio/default-greeting.wav""#;
-    boot(file).await.stop().await;
-    let value = stored(storage).await;
-    assert_eq!(
-        value["max_messages_per_mailbox"], 50,
-        "the file's new value is read: {value}"
-    );
-    for own in ["default_greeting_path", "recordings_dir", "greetings_dir"] {
-        assert!(value.get(own).is_none(), "{own} is not stored: {value}");
-    }
-
-    // An edit through the API stands across a boot with the same file.
-    let mut edited = value.clone();
-    edited["max_message_duration"] = serde_json::json!(60);
-    storage
-        .set_config("voicemail", "voicemail", "_system", edited, Some("api"))
-        .await
-        .unwrap();
-    boot(file).await.stop().await;
-    let value = stored(storage).await;
-    assert_eq!(
-        value["max_message_duration"], 60,
-        "the edit stands: {value}"
-    );
-    assert_eq!(value["max_messages_per_mailbox"], 50, "{value}");
-    db.drop_db().await;
 }

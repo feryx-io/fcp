@@ -1,0 +1,24 @@
+# fcp-media's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-media-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[http]
+bind_address = "0.0.0.0:8083"
+
+[media]
+rtp_port_start = 30000
+rtp_port_end = 31999
+
+[recording]
+base_dir = "/tmp/fcp/media/recordings"
+root_jail = "/tmp/fcp/media"
+prompts_dir = "/tmp/fcp/media/prompts"
+
+[auth]
+tokens = ["dev-token"]
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

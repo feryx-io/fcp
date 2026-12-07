@@ -9,33 +9,15 @@
 
 use std::sync::Arc;
 
-use fcp_settings::client::Settings;
 use serde::Serialize;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
 use crate::conference_placement::ClusterConferenceSelector;
 use crate::config::CallManagerConfig;
 
-/// A task started from one part of the settings, started again (the old one
-/// stopped) whenever that part changes. `start` returns `None` for "nothing
-/// to run with these values".
-pub fn respawn<S, F>(mut section: Settings<S>, start: F)
-where
-    S: Send + Sync + 'static,
-    F: Fn(&S) -> Option<JoinHandle<()>> + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut running = start(&section.get());
-        while section.changed().await.is_ok() {
-            if let Some(task) = running.take() {
-                task.abort();
-            }
-            running = start(&section.get());
-        }
-    });
-}
+/// A task started again when its part of the settings changes.
+pub use fcp_settings::client::respawn;
 
 /// What the node holds that a change is applied to.
 pub struct Parts {
