@@ -101,6 +101,24 @@ struct Cli {
         hide_env_values = true
     )]
     auth_tokens: Option<String>,
+
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_MEDIA_SETTINGS_ADMIN_URL"
+    )]
+    settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_MEDIA_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    settings_token: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -122,50 +140,52 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C7).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-media-server.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = Some(v.clone());
-    }
-    if let Some(v) = &cli.auth_tokens {
-        config.auth.tokens = split_tokens(v);
-    }
-
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-    if let Some(ref ip) = cli.public_ip {
-        if !ip.is_empty() {
-            config.media.public_ip = Some(ip.clone());
-        }
-    }
-
-    // 3. Validate configuration
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-
-    // 4. Initialize tracing
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<MediaServerConfig>(
+        "media",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
+        return fcp_settings::client::check_config::<MediaServerConfig>(
+            &options,
+            config::validate_config,
         );
-        return Ok(());
     }
-    init_tracing(&config);
+
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
+    }
+
+    let settings = fcp_settings::client::SettingsClient::<MediaServerConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on: forge-api's server is built from it
+    // once, so every setting but the drift the beacon reports waits for
+    // the next start (`docs/CONFIGURATION_IN_DATABASE.md` C7).
+    let config: MediaServerConfig = (*settings.current()).clone();
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -173,64 +193,31 @@ async fn run() -> Result<()> {
         "fcp-media starting"
     );
 
-    // 5. Initialize config store from PostgreSQL (if database_url is configured)
-    let database: Option<Arc<fcp_storage_postgres::PostgresStorage>> = if let Some(ref db_url) =
-        config.storage.database_url
-    {
-        match fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
-            connection_string: db_url.clone(),
-            read_replica_url: config.storage.read_replica_url.clone(),
-            max_replica_lag: Duration::from_secs(config.storage.max_replica_lag_secs),
-            max_connections: config.storage.max_connections,
-            connection_timeout: Duration::from_secs(30),
-            encryption: None,
-        })
-        .await
-        {
-            Ok(storage) => {
-                info!("PostgreSQL config store initialized");
-                Some(Arc::new(storage))
+    // 5. The database, for the beacon's check (`docs/SERVICES.md`).
+    let database: Option<Arc<fcp_storage_postgres::PostgresStorage>> =
+        if let Some(ref db_url) = config.storage.database_url {
+            match fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
+                connection_string: db_url.clone(),
+                read_replica_url: config.storage.read_replica_url.clone(),
+                max_replica_lag: Duration::from_secs(config.storage.max_replica_lag_secs),
+                max_connections: config.storage.max_connections,
+                connection_timeout: Duration::from_secs(30),
+                encryption: None,
+            })
+            .await
+            {
+                Ok(storage) => {
+                    info!("PostgreSQL connected");
+                    Some(Arc::new(storage))
+                }
+                Err(e) => {
+                    warn!(error = %e, "Failed to connect to PostgreSQL; the beacon reports it");
+                    None
+                }
             }
-            Err(e) => {
-                warn!(error = %e, "Failed to initialize PostgreSQL config store, using TOML only");
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let config_store: Option<Arc<dyn fcp_core::config_store::ConfigStore>> = database
-        .clone()
-        .map(|s| s as Arc<dyn fcp_core::config_store::ConfigStore>);
-
-    // 5b. Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, http, logging, tls, storage) stay TOML-only.
-    // So does `[auth]`: a stored copy could disable auth on a public bind,
-    // and it would put the bearer tokens in the database (#367).
-    if let Some(ref cs) = config_store {
-        let cs = cs.as_ref();
-        let svc = "media";
-
-        // Before v0.25.528 the section was stored, tokens and all, and
-        // never read back. Take it out.
-        match cs.delete_config(svc, "auth", "_system").await {
-            Ok(true) => info!(
-                service = svc,
-                "Removed the stored auth section; the tokens are read from the file only"
-            ),
-            Ok(false) => {}
-            Err(e) => warn!(service = svc, error = %e, "Could not remove the stored auth section"),
-        }
-
-        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
-        config.recording = fcp_core::load_section(cs, svc, "recording", &config.recording).await;
-        config.ai = fcp_core::load_section(cs, svc, "ai", &config.ai).await;
-        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-
-        // SECURITY: Re-validate config after DB overrides to catch any unsafe state
-        config::validate_config(&config)?;
-    }
+        } else {
+            None
+        };
 
     // 6. Convert to ApiServerConfig
     let api_config = config::to_api_server_config(&config);
@@ -321,6 +308,8 @@ async fn run() -> Result<()> {
         if let Some(database) = &database {
             beacon = beacon.check(fcp_cluster::Check::database(database.ping_check()));
         }
+        // The store's version each tick, and what this node applied.
+        beacon = beacon.settings(settings.beacon());
         beacon.start(fcp_storage_redis::RedisConfig {
             url: url.clone(),
             ..Default::default()
@@ -334,32 +323,6 @@ async fn run() -> Result<()> {
         auth = !config.auth.disable_auth,
         "fcp-media ready — listening for API requests"
     );
-
-    // 7b. Spawn config poll loop (checks DB every 10s for config changes)
-    if let Some(cs) = config_store {
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("media", "_system").await {
-                    Ok(v) if v != last_version => {
-                        tracing::info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
 
     // 8. Serve with graceful shutdown on SIGINT/SIGTERM
     let shutdown_timeout = Duration::from_secs(config.service.shutdown_timeout_secs);
@@ -404,13 +367,37 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
-fn init_tracing(config: &MediaServerConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
+}
+
+/// The command line's and environment's overrides (`FCP_MEDIA_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("media.public_ip", given(&cli.public_ip))
+        .set("storage.database_url", given(&cli.database_url))
+        .set(
+            "auth.tokens",
+            given(&cli.auth_tokens).map(|v| split_tokens(&v)),
+        )
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.http_bind) {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
 }
 
 /// A comma-separated list from the environment, as a token list.

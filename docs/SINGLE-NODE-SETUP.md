@@ -149,21 +149,30 @@ with every secret masked and exits 0 (the node would start), 1 (a rule
 refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
 
-**The call manager's, SBC's and presence server's settings are in the
-database** (`docs/CONFIGURATION_IN_DATABASE.md` C5, C6).
-`fcp-call-manager-local.toml`, `fcp-sbc-local.toml` and
-`fcp-presence-local.toml` hold each one's bootstrap and where the admin is
-(`[settings]`, whose `token` is the admin's `[settings] node_token` in
-`fcp-admin-local.toml`); at its first start each imports its
-`*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
-`fcp-sbc-local.settings.toml`, `fcp-presence-local.settings.toml`) into the
-settings store, and reads neither file's settings again. Start the admin
+**The call manager's, SBC's, presence server's, conference server's,
+IVR's, voicemail server's, media server's and WebRTC gateway's settings
+are in the database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C7).
+`fcp-call-manager-local.toml`, `fcp-sbc-local.toml`,
+`fcp-presence-local.toml`, `fcp-conference-local.toml`,
+`fcp-ivr-local.toml`, `fcp-voicemail-local.toml`, `fcp-media-local.toml`
+and `fcp-webrtc-gw-local.toml` hold each one's bootstrap and where the
+admin is (`[settings]`, whose `token` is the admin's `[settings]
+node_token` in `fcp-admin-local.toml`); at its first start each imports
+its `*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
+`fcp-sbc-local.settings.toml`, `fcp-presence-local.settings.toml`,
+`fcp-conference-local.settings.toml`, `fcp-ivr-local.settings.toml`,
+`fcp-voicemail-local.settings.toml`, `fcp-media-local.settings.toml`,
+`fcp-webrtc-gw-local.settings.toml`) into the settings store, and reads
+neither file's settings again. Start the admin
 first. Change their settings at **System › Configuration** in the admin UI:
 most apply within seconds, the rest are named as waiting for a restart. A
 key still set in a node's file after the import is drift, reported and not
 applied. Each keeps the settings it last applied beside its file
 (`<node id>.settings.json`) and starts on them while the admin is down. The
-SBC's trunks, LCR routes and header rules stay in its file. Their flags
+SBC's trunks, LCR routes and header rules stay in its file. The tokens in
+the table below are then set at System › Configuration, or pinned by their
+variables; the media server's take effect only at its next start (nothing
+in it is live). Their flags
 and `FCP_<BINARY>_*` variables are pins: they win over the store.
 
 **Secrets from the environment.** Every token and every database URL

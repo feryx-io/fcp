@@ -92,6 +92,11 @@ pub struct ConferenceServerConfig {
     #[setting(section)]
     #[serde(default)]
     pub admission: fcp_sbc_core::AdmissionSection,
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 impl ConferenceServerConfig {
@@ -136,44 +141,56 @@ pub struct TtsSection {
 
     /// Who speaks: `local` or `kokoro` (a Kokoro process on this node),
     /// `openai` or `google_cloud` (with `api_key`). Default: `local`.
-    #[setting(service, live)]
+    #[setting(service, restart = "the speech service is made with it at startup")]
     #[serde(default = "default_tts_provider")]
     pub provider: String,
 
     /// The API key of `openai` or `google_cloud`.
-    #[setting(service, live, secret)]
+    #[setting(
+        service,
+        restart = "the speech service is made with it at startup",
+        secret
+    )]
     #[serde(default)]
     pub api_key: Option<String>,
 
     /// The language (BCP 47) prompts are spoken in when a meeting names none.
     /// Default: `en-US`.
-    #[setting(service, live)]
+    #[setting(service, restart = "the speech service is made with it at startup")]
     #[serde(default = "default_tts_language")]
     pub language: String,
 
     /// The voice prompts are spoken in; unset, the provider's default.
-    #[setting(service, live)]
+    #[setting(service, restart = "the speech service is made with it at startup")]
     #[serde(default)]
     pub voice: Option<String>,
 
     /// The Python interpreter Kokoro runs under (e.g. `.venv/bin/python3`),
     /// with `provider = "local"`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the speech service is made with it at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub python_path: Option<String>,
 
     /// The local engine, with `provider = "local"`. Default: `kokoro`.
-    #[setting(service, live)]
+    #[setting(service, restart = "the speech service is made with it at startup")]
     #[serde(default = "default_tts_engine")]
     pub engine: String,
 
     /// Where synthesized prompts and tones are cached on this node.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the speech service is made with it at startup, and the generated tones are written there",
+        format = "path"
+    )]
     #[serde(default = "default_tts_cache_dir")]
     pub cache_dir: String,
 
     /// The most the cache may hold, in megabytes. Default: 100.
-    #[setting(node, live)]
+    #[setting(node, restart = "the speech service is made with it at startup")]
     #[serde(default = "default_tts_cache_max_size_mb")]
     pub cache_max_size_mb: usize,
 }
@@ -231,7 +248,10 @@ pub struct ServiceSection {
 
     /// The tenant a room and its meeting are in when nothing names one: the nil
     /// tenant unless set.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the SIP handler, the conference handler and the HTTP API are made with it at startup"
+    )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -250,8 +270,10 @@ pub struct ServiceSection {
     pub drain_wait_secs: u64,
 
     /// Seconds between looks at the file and the stored sections for a change,
-    /// which reloads `[conference]` and `[ai]` live. Default: 10.
-    #[setting(service, live)]
+    /// which reloaded `[conference]` and `[ai]` live before C7.
+    #[setting(
+        unused = "the node takes every change from the settings store as the admin makes it (C7); there is no file watcher"
+    )]
     #[serde(default = "default_config_reload_interval_secs")]
     pub config_reload_interval_secs: u64,
 }
@@ -300,7 +322,10 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the SIP transport's limiter is set once, before the first packet"
+    )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -413,12 +438,18 @@ pub struct SipSection {
     /// The address this node puts in its Contact and SDP, and advertises in
     /// cluster membership in place of an unspecified bind. Unset, it is
     /// detected from the host's interfaces.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the transports, the UAC, the SIP handler and the local URI are made with it at startup"
+    )]
     pub local_ip: Option<String>,
 
     /// This node's own SIP URI, its From and Contact. Unset,
     /// `sip:conference@<local_ip>`, with the port when it is not 5060.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the UAC, the SIP handler and the conference handler are made with it at startup"
+    )]
     pub local_uri: Option<String>,
 }
 
@@ -513,7 +544,10 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -576,12 +610,18 @@ pub struct HttpSection {
 
     /// Requests a second one source address may make of the protected routes;
     /// unset or 0, no limit.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the rate limiter is made with the HTTP routes at startup"
+    )]
     #[serde(default)]
     pub rate_limit_rps: Option<u32>,
 
     /// The largest request body, in kilobytes. Default: 64.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the body limit is made with the HTTP routes at startup"
+    )]
     #[serde(default = "default_max_body_size_kb")]
     pub max_body_size_kb: usize,
 
@@ -589,7 +629,11 @@ pub struct HttpSection {
     /// membership for cross-node conference control. Defaults to
     /// `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by
     /// `sip.local_ip`.
-    #[setting(node, live, format = "address")]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it",
+        format = "address"
+    )]
     #[serde(default)]
     pub advertised_address: Option<SocketAddr>,
 }
@@ -668,7 +712,10 @@ pub struct MediaSection {
 
     /// The address put in SDP for this node's RTP, needed behind NAT or in a
     /// container. Unset, `sip.local_ip` or the detected address.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the conference handler and the media addresses are made with it at startup"
+    )]
     pub public_ip: Option<String>,
 }
 
@@ -859,7 +906,11 @@ pub struct ConferenceSection {
 
     /// Where rooms are recorded, and streams written unless `hls.dir` says
     /// otherwise. Made at startup if missing.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the recording cleanup and the beacon's disk measure take it at startup",
+        format = "path"
+    )]
     #[serde(default = "default_recordings_dir")]
     pub recordings_dir: String,
 
@@ -893,7 +944,7 @@ pub struct ConferenceSection {
     /// Days a recording is kept when its tenant has no retention policy of its
     /// own; the tenant's policy wins. Unset or 0, kept for ever. Also how old a
     /// file no row knows must be before the sweep deletes it.
-    #[setting(service, live)]
+    #[setting(service, restart = "the recording cleanup task takes it at startup")]
     #[serde(default)]
     pub recording_retention_days: Option<u32>,
 
@@ -983,7 +1034,11 @@ pub struct ConferenceSection {
 
     /// Where announcement WAV files are kept: relative sound paths are found
     /// here. Made at startup if missing.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "it is made at startup and the beacon measures it",
+        format = "path"
+    )]
     #[serde(default = "default_announcements_dir")]
     pub announcements_dir: String,
 
@@ -1075,13 +1130,13 @@ pub struct ConferenceSection {
     pub meeting_cache_max_size: usize,
 
     /// Seconds between retention sweeps of recordings. Default: 3600.
-    #[setting(service, live)]
+    #[setting(service, restart = "the recording cleanup task takes it at startup")]
     #[serde(default = "default_recording_cleanup_interval_secs")]
     pub recording_cleanup_interval_secs: u64,
 
     /// Seconds between checks of recordings against `max_recording_size_mb`.
     /// Default: 30.
-    #[setting(service, live)]
+    #[setting(service, restart = "the recording size monitor takes it at startup")]
     #[serde(default = "default_recording_size_check_interval_secs")]
     pub recording_size_check_interval_secs: u64,
 
@@ -1460,18 +1515,21 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 
@@ -1479,7 +1537,7 @@ pub struct ClusterSection {
     /// conference registry, in seconds (default: 2). Trunks are also
     /// reconciled immediately on every local join and leave; this bounds
     /// how long a peer that started hosting a room waits to be trunked.
-    #[setting(service, live)]
+    #[setting(service, restart = "the inter-node trunk tasks take it at startup")]
     #[serde(default = "default_trunk_reconcile_interval")]
     pub trunk_reconcile_interval_secs: u64,
 
@@ -1488,7 +1546,7 @@ pub struct ClusterSection {
     /// — and is torn down so the reconciler dials it again. Trunks send a
     /// frame every 20 ms even when silent, so this measures liveness, not
     /// speech. Default: 30. `0` disables the check.
-    #[setting(service, live)]
+    #[setting(service, restart = "the inter-node trunk tasks take it at startup")]
     #[serde(default = "default_trunk_rtp_timeout")]
     pub trunk_rtp_timeout_secs: u64,
 
@@ -1496,7 +1554,7 @@ pub struct ClusterSection {
     /// keyed over the mutual-TLS signaling. Default: true. A dialing node
     /// that offers SRTP refuses an answer without it, so set the same value
     /// on every conference node.
-    #[setting(service, live)]
+    #[setting(service, restart = "the inter-node trunk tasks take it at startup")]
     #[serde(default = "default_trunk_srtp")]
     pub trunk_srtp: bool,
 
@@ -1507,7 +1565,7 @@ pub struct ClusterSection {
     /// or the nodes would decide on stale levels. 0 turns cross-node
     /// speaker agreement off: each node then picks from its own callers
     /// and a peer's tile never wins.
-    #[setting(service, live)]
+    #[setting(service, restart = "the cross-node speaker task takes it at startup")]
     #[serde(default = "default_speaker_interval")]
     pub speaker_interval_ms: u64,
 
@@ -1516,7 +1574,11 @@ pub struct ClusterSection {
     /// each other's `/internal` HTTP routes. The same value on every
     /// conference node. Without it a control request only reaches the
     /// node it was sent to.
-    #[setting(service, live, secret)]
+    #[setting(
+        service,
+        restart = "membership and the cluster's control are made with it at startup",
+        secret
+    )]
     #[serde(default)]
     pub secret: Option<String>,
     /// When this node drains, how long (seconds) the holder of a caller's
@@ -1524,7 +1586,10 @@ pub struct ClusterSection {
     /// the caller is given up on and hung up with the rest
     /// (`docs/DISTRIBUTED_CONFERENCING.md`, phase 5). Default: 15.
     /// Migration needs `secret`.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "membership and the cluster's control are made with it at startup"
+    )]
     #[serde(default = "default_migration_timeout")]
     pub migration_timeout_secs: u64,
 }
@@ -1576,6 +1641,18 @@ impl Default for ClusterSection {
 /// (`fcp-conference-server`'s `config::validate_config`), since those need
 /// the media stack.
 pub fn validate_config(config: &ConferenceServerConfig) -> Result<()> {
+    validate_node_file(config)?;
+    validate_http_tokens(&config.http)
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C7): [`validate_config`] without its two rules on `http.auth_token`, a
+/// token the node commonly pins (`FCP_CONFERENCE_AUTH_TOKEN`) and the store
+/// never sees. The node holds itself to the whole rule with its pins at
+/// every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &ConferenceServerConfig) -> Result<()> {
     // RTP port range
     if config.media.rtp_port_start >= config.media.rtp_port_end {
         anyhow::bail!(
@@ -1653,12 +1730,29 @@ pub fn validate_config(config: &ConferenceServerConfig) -> Result<()> {
         }
     }
 
-    validate_http_config(&config.http)?;
+    let http = &config.http;
+    if !http.bind_address.ip().is_loopback() && !http.auth_enabled {
+        anyhow::bail!(
+            "http.auth_enabled must be true when binding the conference HTTP API to a non-loopback address ({})",
+            http.bind_address
+        );
+    }
 
     Ok(())
 }
 
+/// Every rule on `[http]`: auth on a public bind, and its token.
+#[cfg(test)]
 fn validate_http_config(http: &HttpSection) -> Result<()> {
+    if !http.bind_address.ip().is_loopback() && !http.auth_enabled {
+        anyhow::bail!("http.auth_enabled must be true on a non-loopback bind");
+    }
+    validate_http_tokens(http)
+}
+
+/// The HTTP API's token rules: a token when auth is on, and one on a
+/// public bind.
+fn validate_http_tokens(http: &HttpSection) -> Result<()> {
     let public_bind = !http.bind_address.ip().is_loopback();
     let has_token = http
         .auth_token
@@ -1669,13 +1763,6 @@ fn validate_http_config(http: &HttpSection) -> Result<()> {
     if http.auth_enabled && !has_token {
         anyhow::bail!(
             "http.auth_enabled is true but no auth_token is configured — either set auth_token or disable auth"
-        );
-    }
-
-    if public_bind && !http.auth_enabled {
-        anyhow::bail!(
-            "http.auth_enabled must be true when binding the conference HTTP API to a non-loopback address ({})",
-            http.bind_address
         );
     }
 

@@ -1,54 +1,30 @@
-# fcp-webrtc-gw in the compose stack, on the host's network: HTTPS 8095
-# (its one listener, from the `certs` service's certificate), SIP 5077,
-# RTP 34000-35999. Tokens come from .env through
-# FCP_WEBRTC_GW_AUTH_TOKENS; the host's address through FCP_WEBRTC_GW_PUBLIC_IP.
+# fcp-webrtc-gw in the compose stack, on the host's network: its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C7). Everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-webrtc-gw.toml, the
+# stack's shipped settings, with this file. HTTPS 8095 (its one
+# listener), SIP 5077, RTP 34000-35999. Its tokens are
+# FCP_WEBRTC_GW_AUTH_TOKENS; the host's address FCP_WEBRTC_GW_PUBLIC_IP.
+# Secrets come from .env through the FCP_WEBRTC_GW_* environment overrides,
+# which are pins: they win over the store.
 
 [service]
 service_type = "webrtc-gateway"
 node_id = "webrtc-gw-docker-01"
 
-[http]
-bind_address = "0.0.0.0:8095"
-enable_cors = true
-allowed_origins = ["http://localhost:8080", "https://localhost:8444"]
-serve_join_page = true
-public_join = true
-
-[tls]
-enabled = true
-cert = "/var/lib/fcp/certs/fcp-webrtc-gw.crt"
-key = "/var/lib/fcp/certs/fcp-webrtc-gw.key"
-
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them.
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5077"
-
-[media]
-rtp_port_start = 34000
-rtp_port_end = 35999
-
-[webrtc]
-stun_servers = ["stun:stun.l.google.com:19302"]
-
-[conference]
-# The conference server on this host.
-server_uri = "sip:conference@127.0.0.1:5074"
-node_capacity = 100
-srtp = true
-
-[auth]
-# tokens: FCP_WEBRTC_GW_AUTH_TOKENS.
-tokens = ["set-by-FCP_WEBRTC_GW_AUTH_TOKENS"]
-
 [storage]
 redis_url = "redis://127.0.0.1:6379"
-
-[cluster]
-enabled = false
 
 [logging]
 level = "info"
 format = "json"
+
+[settings]
+# The admin this node takes its settings from; FCP_WEBRTC_GW_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/webrtc-gw-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-webrtc-gw.toml"

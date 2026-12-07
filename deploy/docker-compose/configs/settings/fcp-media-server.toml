@@ -1,0 +1,26 @@
+# The compose stack's settings for fcp-media, imported into the settings store
+# at the node's first start ([settings] import_file) and not read again:
+# change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[http]
+bind_address = "0.0.0.0:8085"
+
+[media]
+rtp_port_start = 30000
+rtp_port_end = 30999
+
+[recording]
+base_dir = "/var/lib/fcp/media/recordings"
+root_jail = "/var/lib/fcp/media"
+prompts_dir = "/var/lib/fcp/media/prompts"
+
+[tls]
+# HTTPS on 8185 beside HTTP on 8085, from the `certs` service's certificate.
+enabled = true
+bind = "0.0.0.0:8185"
+cert = "/var/lib/fcp/certs/fcp-media.crt"
+key = "/var/lib/fcp/certs/fcp-media.key"
+
+# [auth] tokens: FCP_MEDIA_AUTH_TOKENS, a pin (required; the server
+# refuses to start without one).

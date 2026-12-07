@@ -1,42 +1,31 @@
-# fcp-ivr in the compose stack, on the host's network: SIP 5070, HTTP
-# 8086, RTP 22000-22999. Secrets come from .env through the FCP_IVR_*
-# environment overrides; the host's address through FCP_IVR_PUBLIC_IP.
+# fcp-ivr in the compose stack, on the host's network: its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C7). Everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-ivr.toml, the
+# stack's shipped settings, with this file. SIP 5070, HTTP 8086,
+# RTP 22000-22999; the host's address through FCP_IVR_PUBLIC_IP.
+# Secrets come from .env through the FCP_IVR_* environment overrides,
+# which are pins: they win over the store.
 
 [service]
 service_type = "ivr"
 node_id = "ivr-docker-01"
-
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them.
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5070"
-tcp_bind = "0.0.0.0:5070"
 
 [storage]
 # Overridden by FCP_IVR_DATABASE_URL.
 database_url = "postgresql://fcp:change-me@127.0.0.1:5432/fcp"
 redis_url = "redis://127.0.0.1:6379"
 
-[http]
-bind_address = "0.0.0.0:8086"
-# api_token: FCP_IVR_API_TOKEN, required on a non-loopback bind.
-
-[media]
-rtp_port_start = 22000
-rtp_port_end = 22999
-
-[events]
-# The events server publishes 8081 on the host; FCP_IVR_EVENTS_AUTH_TOKEN authenticates.
-server_url = "http://127.0.0.1:8081/ingest"
-
-[flows]
-# Speech from the TTS server; FCP_IVR_TTS_REMOTE_TOKEN authenticates.
-tts_provider = "remote"
-tts_remote_url = "http://127.0.0.1:8093"
-tts_language = "en-US"
-
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_IVR_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/ivr-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-ivr.toml"

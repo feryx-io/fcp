@@ -168,6 +168,26 @@ impl<S> Settings<S> {
     }
 }
 
+/// A task started from one part of the settings, started again (the old
+/// one stopped) whenever that part changes: an event forwarder whose
+/// address or token is live (`docs/CONFIGURATION_IN_DATABASE.md` C5, C7).
+/// `start` returns `None` for "nothing to run with these values".
+pub fn respawn<S, F>(mut section: Settings<S>, start: F)
+where
+    S: Send + Sync + 'static,
+    F: Fn(&S) -> Option<tokio::task::JoinHandle<()>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut running = start(&section.get());
+        while section.changed().await.is_ok() {
+            if let Some(task) = running.take() {
+                task.abort();
+            }
+            running = start(&section.get());
+        }
+    });
+}
+
 struct State {
     /// The configuration the process runs on, as JSON: restart keys as it
     /// started.
@@ -794,11 +814,26 @@ where
     let keys = Keys::for_kind(kind).map_err(anyhow::Error::msg)?;
     let composed = compose(&keys, None, &options.file, &options.pins);
     let config: T = check_stage(
-        serde_json::from_value(composed.config)
+        serde_json::from_value(composed.config.clone())
             .map_err(|e| anyhow!("the configuration does not read: {e}")),
         true,
     )?;
-    check_stage(validate(&config), true)?;
+    if options.file.import_text.is_some() {
+        // The file alone is the bootstrap of a node whose settings come
+        // with its import: held to the node-file check, which leaves the
+        // HTTP token to the import or the pins (C7: the media server and
+        // gateway need a token whatever their bind). The file with its
+        // import is held to the whole rule below.
+        let service = crate::service(kind).ok_or_else(|| anyhow!("{kind} is not a service"))?;
+        check_stage(
+            service
+                .check_node_file(composed.config)
+                .map_err(anyhow::Error::msg),
+            true,
+        )?;
+    } else {
+        check_stage(validate(&config), true)?;
+    }
     if options.file.import_text.is_some() {
         let merged = options.file.import_document().unwrap_or_default();
         let seeded_file = check_stage(

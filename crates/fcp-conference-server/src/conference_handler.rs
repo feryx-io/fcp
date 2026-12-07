@@ -443,7 +443,10 @@ pub struct ConferenceCallHandler {
     /// Webinars pushed over RTMP from this node (W7).
     pushes: DashMap<RoomKey, push::ActivePush>,
     /// The bucket streams are copied to (`[conference.hls.s3]`, W6.3c).
-    hls_bucket: Option<Arc<crate::recording::hls_bucket::HlsBucket>>,
+    /// Made again when `[conference.hls]` changes (live,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C7); a stream being written
+    /// keeps the bucket it started with.
+    hls_bucket: RwLock<Option<Arc<crate::recording::hls_bucket::HlsBucket>>>,
     /// When an attendee's join last paid for the audience's composite: the
     /// joins after it, until the budget is recomputed, do not pay again.
     audience_encode_held: DashMap<RoomKey, Instant>,
@@ -1017,7 +1020,7 @@ impl ConferenceCallHandler {
             audience_encode_held: DashMap::new(),
             streams: DashMap::new(),
             pushes: DashMap::new(),
-            hls_bucket: None,
+            hls_bucket: RwLock::new(None),
             node_id,
             room_registry: std::sync::RwLock::new(None),
             handler_latency: HandlerLatency::new(),
@@ -1083,13 +1086,13 @@ impl ConferenceCallHandler {
     }
 
     /// Copy streams to a bucket and send players there for its segments.
-    pub fn set_hls_bucket(&mut self, bucket: Arc<crate::recording::hls_bucket::HlsBucket>) {
-        self.hls_bucket = Some(bucket);
+    pub fn set_hls_bucket(&self, bucket: Option<Arc<crate::recording::hls_bucket::HlsBucket>>) {
+        *self.hls_bucket.write() = bucket;
     }
 
     /// The bucket streams are copied to, when there is one.
-    pub fn hls_bucket(&self) -> Option<&Arc<crate::recording::hls_bucket::HlsBucket>> {
-        self.hls_bucket.as_ref()
+    pub fn hls_bucket(&self) -> Option<Arc<crate::recording::hls_bucket::HlsBucket>> {
+        self.hls_bucket.read().clone()
     }
 
     /// Set the TTS service for synthesizing prompts from meeting text fields.

@@ -1415,4 +1415,85 @@ mod tests {
             assert!(dropped.is_empty(), "{seed}: {dropped:?}");
         }
     }
+
+    /// The conference server's, IVR's, voicemail server's, media server's
+    /// and WebRTC gateway's shipped seeds (C7) are imported whole as a
+    /// node's own file; the token their public HTTP binds need is left to
+    /// the node's pins, and refused as a change at the admin.
+    #[test]
+    fn the_shipped_c7_seeds_import_whole() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let compose = "deploy/docker-compose/configs/settings/";
+        for (kind, seed, needs_pin) in [
+            (
+                "conference",
+                format!("{compose}fcp-conference-server.toml"),
+                Some("auth_token"),
+            ),
+            (
+                "conference",
+                format!("{compose}fcp-conference-server.gpu.toml"),
+                Some("auth_token"),
+            ),
+            (
+                "conference",
+                "fcp-conference-local.settings.toml".to_string(),
+                None,
+            ),
+            ("ivr", format!("{compose}fcp-ivr.toml"), Some("api_token")),
+            ("ivr", "fcp-ivr-local.settings.toml".to_string(), None),
+            (
+                "voicemail",
+                format!("{compose}fcp-voicemail-server.toml"),
+                Some("api_token"),
+            ),
+            (
+                "voicemail",
+                "fcp-voicemail-local.settings.toml".to_string(),
+                None,
+            ),
+            (
+                "media",
+                format!("{compose}fcp-media-server.toml"),
+                // No token is refused with or without the seed: a change
+                // that leaves a problem as it was is not refused for it.
+                None,
+            ),
+            ("media", "fcp-media-local.settings.toml".to_string(), None),
+            (
+                "webrtc-gateway",
+                format!("{compose}fcp-webrtc-gw.toml"),
+                // No token is refused with or without the seed: a change
+                // that leaves a problem as it was is not refused for it.
+                None,
+            ),
+            (
+                "webrtc-gateway",
+                "fcp-webrtc-gw-local.settings.toml".to_string(),
+                None,
+            ),
+        ] {
+            let seed = seed.as_str();
+            let text = std::fs::read_to_string(root.join(seed)).expect(seed);
+            let doc = parse_document(&text).expect(seed);
+            let units = [Unit {
+                kind,
+                node: Some("node-1"),
+                doc: &doc,
+                source: seed.into(),
+                shared_row: false,
+            }];
+            let p = plan(&c, &units, &[]);
+            assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
+            assert!(!p.writes.is_empty(), "{seed}");
+            if let Some(token) = needs_pin {
+                let err = validate_import(&c, &[], p.writes.clone(), true, false).unwrap_err();
+                assert!(err.contains(token), "{seed}: {err}");
+            }
+            let (_, dropped) = validate_import(&c, &[], p.writes, true, true)
+                .unwrap_or_else(|e| panic!("{seed}: {e}"));
+            assert!(dropped.is_empty(), "{seed}: {dropped:?}");
+        }
+    }
 }

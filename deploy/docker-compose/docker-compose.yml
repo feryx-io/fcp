@@ -372,6 +372,11 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-conference-server.toml:/app/fcp-conference-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C7).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - conference-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
       - conference-recordings:/var/fcp/conference/recordings
       - conference-cdr-spool:/var/lib/fcp/cdr-spool
@@ -386,7 +391,11 @@ services:
       FCP_CONFERENCE_AUTH_TOKEN: ${FCP_CONFERENCE_AUTH_TOKEN}
       FCP_CONFERENCE_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_CONFERENCE_JOIN_SECRET: ${FCP_CONFERENCE_JOIN_SECRET}
+      FCP_CONFERENCE_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -414,6 +423,11 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-webrtc-gw.toml:/app/fcp-webrtc-gw.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C7).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - webrtc-gw-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
     environment:
       <<: [*otlp, *encryption]
@@ -421,7 +435,11 @@ services:
       FCP_WEBRTC_GW_LOG_FORMAT: pretty
       FCP_WEBRTC_GW_PUBLIC_IP: ${HOST_IP}
       FCP_WEBRTC_GW_AUTH_TOKENS: ${FCP_WEBRTC_GW_AUTH_TOKENS}
+      FCP_WEBRTC_GW_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       fcp-conference:
@@ -445,6 +463,11 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-media-server.toml:/app/fcp-media-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C7).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - media-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
       - media-recordings:/var/lib/fcp/media/recordings
       - media-prompts:/var/lib/fcp/media/prompts
@@ -454,7 +477,11 @@ services:
       FCP_MEDIA_LOG_FORMAT: pretty
       FCP_MEDIA_PUBLIC_IP: ${HOST_IP}
       FCP_MEDIA_AUTH_TOKENS: ${FCP_MEDIA_AUTH_TOKENS}
+      FCP_MEDIA_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
     healthcheck:
@@ -548,6 +575,11 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-ivr.toml:/app/fcp-ivr.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C7).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - ivr-data:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
       - prompts:/app/data/prompts:ro
     environment:
@@ -559,7 +591,11 @@ services:
       FCP_IVR_API_TOKEN: ${FCP_IVR_API_TOKEN}
       FCP_IVR_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
       FCP_IVR_TTS_REMOTE_TOKEN: ${FCP_TTS_AUTH_TOKENS}
+      FCP_IVR_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -584,6 +620,11 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-voicemail-server.toml:/app/fcp-voicemail-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C7).
+      - ./configs/settings:/app/settings:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - voicemail-settings:/app/data
       - fcp-certs:/var/lib/fcp/certs:ro
       - voicemail-data:/var/lib/fcp/voicemail
       - prompts:/app/data/prompts:ro
@@ -595,7 +636,11 @@ services:
       FCP_VOICEMAIL_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_VOICEMAIL_API_TOKEN: ${FCP_VOICEMAIL_API_TOKEN}
       FCP_VOICEMAIL_EVENTS_AUTH_TOKEN: ${FCP_EVENTS_AUTH_TOKEN}
+      FCP_VOICEMAIL_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -998,6 +1043,11 @@ volumes:
   sbc-data:
   presence-data:
   registrar-data:
+  conference-data:
+  ivr-data:
+  voicemail-settings:
+  media-data:
+  webrtc-gw-data:
   conference-recordings:
   conference-cdr-spool:
   media-recordings:

@@ -69,28 +69,33 @@ pub fn services() -> Vec<Service> {
         Service::checked::<conference::ConferenceServerConfig>(
             "conference",
             "fcp-conference-server",
-            false,
+            true,
             conference::validate_config,
-        ),
-        Service::checked::<ivr::IvrConfig>("ivr", "fcp-ivr", false, ivr::validate_config),
+        )
+        .with_node_file_check(conference::validate_node_file),
+        Service::checked::<ivr::IvrConfig>("ivr", "fcp-ivr", true, ivr::validate_config)
+            .with_node_file_check(ivr::validate_node_file),
         Service::checked::<voicemail::VoicemailServerConfig>(
             "voicemail",
             "fcp-voicemail-server",
-            false,
+            true,
             voicemail::validate_config,
-        ),
+        )
+        .with_node_file_check(voicemail::validate_node_file),
         Service::checked::<media_server::MediaServerConfig>(
             "media",
             "fcp-media-server",
-            false,
+            true,
             media_server::validate_config,
-        ),
+        )
+        .with_node_file_check(media_server::validate_node_file),
         Service::checked::<webrtc_gateway::GatewayConfig>(
             "webrtc-gateway",
             "fcp-webrtc-gateway",
-            false,
+            true,
             webrtc_gateway::validate_config,
-        ),
+        )
+        .with_node_file_check(webrtc_gateway::validate_node_file),
         Service::checked::<tts::TtsServerConfig>(
             "tts",
             "fcp-tts-server",

@@ -1,21 +1,12 @@
+# fcp-media on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap
+# alone. Its other settings are in the settings store, edited at
+# System › Configuration in the admin (docs/CONFIGURATION_IN_DATABASE.md C7);
+# at the first start it imports fcp-media-local.settings.toml with this
+# file.
+
 [service]
 service_type = "media"
 node_id = "media-local"
-
-[http]
-bind_address = "0.0.0.0:8083"
-
-[media]
-rtp_port_start = 30000
-rtp_port_end = 31999
-
-[recording]
-base_dir = "/tmp/fcp/media/recordings"
-root_jail = "/tmp/fcp/media"
-prompts_dir = "/tmp/fcp/media/prompts"
-
-[auth]
-tokens = ["dev-token"]
 
 [storage]
 redis_url = "redis://localhost:6379"
@@ -24,7 +15,9 @@ redis_url = "redis://localhost:6379"
 level = "info"
 format = "pretty"
 
-[cluster]
-enabled = true
-heartbeat_interval_secs = 5
-heartbeat_ttl_secs = 15
+[settings]
+# The admin (fcp-admin-local.toml) and its [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-media-local.settings.toml"

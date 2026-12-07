@@ -43,6 +43,7 @@ gateway_url = "http://192.168.1.225:8095"
 
 [settings]
 # What the nodes on the settings store fetch their settings with: the call
-# manager's, SBC's and presence server's [settings] token
-# (docs/CONFIGURATION_IN_DATABASE.md C5, C6).
+# manager's, SBC's, presence server's, conference server's, IVR's, voicemail
+# server's, media server's and WebRTC gateway's [settings] token
+# (docs/CONFIGURATION_IN_DATABASE.md C5–C7).
 node_token = "settings-local-secret"

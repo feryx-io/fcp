@@ -38,7 +38,10 @@ REPO_ROOT="$( cd "$( dirname "${BASH_SOURCE[0]}" )/../../.." && pwd )"
 HELPER_IMAGE="${FCP_BACKUP_HELPER_IMAGE:-alpine:3.20}"
 # The volumes a restore needs, and the ones it does not: postgres-data is
 # the dump, tts-cache and redis-data are re-derivable, prometheus-data and
-# grafana-data are the monitoring stack's own. link-data is the site
+# grafana-data are the monitoring stack's own, and sbc-data, presence-data,
+# registrar-data, conference-data, ivr-data, voicemail-settings, media-data
+# and webrtc-gw-data are nodes' last-known-good settings, which the admin
+# delivers again (docs/CONFIGURATION_IN_DATABASE.md C6, C7). link-data is the site
 # stack's link (its identity and cursors); the cloud stack has none.
 VOLUMES="fcp-certs call-manager-data admin-data voicemail-data conference-recordings conference-cdr-spool media-recordings media-prompts prompts link-data"
 

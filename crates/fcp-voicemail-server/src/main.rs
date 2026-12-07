@@ -52,45 +52,52 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C7).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-voicemail-server.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = v.clone();
-    }
-    if let Some(v) = &cli.api_token {
-        config.http.api_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.events_auth_token {
-        config.events.auth_token = Some(v.clone());
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<VoicemailServerConfig>(
+        "voicemail",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
+    if cli.check_config {
+        return fcp_settings::client::check_config::<VoicemailServerConfig>(
+            &options,
+            config::validate_config,
+        );
     }
 
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.sip_bind {
-        config.sip.udp_bind = bind.clone();
-        config.sip.tcp_bind = bind.clone();
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-    if let Some(ref ip) = cli.public_ip {
-        if !ip.is_empty() {
-            config.sip.local_ip = Some(ip.clone());
-            config.media.public_ip = Some(ip.clone());
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
         }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
     }
+
+    let settings = fcp_settings::client::SettingsClient::<VoicemailServerConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`apply_live`); restart-only ones stay as they are
+    // here until the next start.
+    let mut config: VoicemailServerConfig = (*settings.current()).clone();
 
     // Auto-detect local IP if not explicitly configured and bind is 0.0.0.0
     if config.sip.local_ip.is_none() {
@@ -110,16 +117,6 @@ async fn run() -> Result<()> {
         }
     }
 
-    // 3. Initialize tracing
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
-    init_tracing(&config);
     // On a cloud VM whose public address is NAT at the edge, services on
     // this host cannot reach one another by it (`fcp_sip::self_reach`);
     // the dispatcher then gives them the local address (`fcp_sip::sibling`).
@@ -150,23 +147,8 @@ async fn run() -> Result<()> {
     // 4. Initialize storage
     let storage_result = storage::initialize_storage(&config.storage).await?;
     let replica_health = storage_result.replica.clone();
-    let config_store = storage_result.config_store;
     let dyn_storage = storage_result.dyn_storage;
     let flow_store_db = storage_result.flow_store;
-
-    // 4b. Seed operational config sections into database (DB primary, TOML seed)
-    // Bootstrap sections (service, sip, storage, http, logging) stay TOML-only.
-    {
-        let cs = config_store.as_ref();
-        let svc = "voicemail";
-
-        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
-        config.events = fcp_core::load_section(cs, svc, "events", &config.events).await;
-        config.voicemail = fcp_core::load_section(cs, svc, "voicemail", &config.voicemail).await;
-        config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &config.b2bua).await;
-        config.cluster = fcp_core::load_section(cs, svc, "cluster", &config.cluster).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
 
     // 5. Create SIP components
     let dialog_manager = DialogManager::new();
@@ -494,29 +476,14 @@ async fn run() -> Result<()> {
         );
     }
 
-    // Register default mailbox route if configured
-    if let Some(ref default_mailbox_id) = config.voicemail.default_mailbox_id {
-        let flow_id = format!("vm-flow-{}", default_mailbox_id);
-        let flow_def = build_voicemail_flow(
-            &flow_id,
-            default_mailbox_id,
-            "default",
-            config.voicemail.max_message_duration,
-            config.voicemail.play_beep,
-        );
-
-        if flow_store.get_flow(&flow_id).await?.is_none() {
-            flow_store.insert_flow(flow_def).await?;
-        }
-        flow_handler
-            .add_route("_default".to_string(), flow_id)
-            .await;
-
-        info!(
-            default_mailbox_id = %default_mailbox_id,
-            "Default voicemail route registered"
-        );
-    }
+    // The mailbox a call no route matches reaches (live).
+    route_default_mailbox(
+        &flow_handler,
+        &flow_store,
+        config.voicemail.default_mailbox_id.as_deref(),
+        &config.voicemail,
+    )
+    .await?;
 
     // Every tenant's mailboxes, routed by every name a call for one may
     // arrive under (`register_mailbox_routes`). Only the default tenant's
@@ -571,23 +538,13 @@ async fn run() -> Result<()> {
         );
     }
 
-    // Register voicemail access extension if configured
-    if let Some(ref access_ext) = config.voicemail.access_extension {
-        let flow_id = "vm-access-flow";
-        let flow_def = build_voicemail_access_flow(flow_id);
-        flow_store
-            .hold_flow(flow_def)
-            .await
-            .context("Failed to build the voicemail access flow")?;
-        flow_handler
-            .add_route(access_ext.clone(), flow_id.to_string())
-            .await;
-        info!(
-            extension = %access_ext,
-            flow_id = %flow_id,
-            "Voicemail access route registered"
-        );
-    }
+    // The number that reaches the voicemail access menu (live).
+    route_access_extension(
+        &flow_handler,
+        &flow_store,
+        config.voicemail.access_extension.as_deref(),
+    )
+    .await?;
 
     info!(
         voicemail_routes = config.voicemail.routes.len(),
@@ -702,7 +659,9 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon());
         if let Some(events) = &config.events.server_url {
             beacon = beacon.check(fcp_cluster::Check::health("events", events));
         }
@@ -758,15 +717,22 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
     fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
-    let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
-        "[sip] trusted_sources",
-        fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
-            .context("[sip] trusted_sources")?,
-    );
-    if let Some(cm) = &_cluster_manager {
-        exempt = exempt.check("cluster members", cm.sip_peer_check());
-    }
-    exempt.install();
+    let exemptions: Exemptions = {
+        let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
+        Arc::new(move |sip: &config::SipSection| {
+            let mut exempt = fcp_sip::ingress::Exemptions::new().networks(
+                "[sip] trusted_sources",
+                fcp_sip::emergency::TrustedEdges::parse(&sip.trusted_sources)
+                    .context("[sip] trusted_sources")?,
+            );
+            if let Some(check) = &members {
+                exempt = exempt.check("cluster members", Arc::clone(check));
+            }
+            exempt.install();
+            Ok(())
+        })
+    };
+    exemptions(&config.sip)?;
 
     let handler_dyn: Arc<dyn InboundMessageHandler> =
         Arc::clone(&handler) as Arc<dyn InboundMessageHandler>;
@@ -813,7 +779,7 @@ async fn run() -> Result<()> {
         flow_handler: Arc::clone(&flow_handler),
         dyn_storage: Arc::clone(&dyn_storage),
         start_time: Instant::now(),
-        api_token: config.http.api_token.clone(),
+        api_token: settings.section(|c: &VoicemailServerConfig| c.http.api_token.clone()),
         drain: Arc::clone(&drain),
     });
     let http_bind = config.http.bind_address;
@@ -823,57 +789,82 @@ async fn run() -> Result<()> {
         }
     });
 
-    // 23. Spawn event forwarding task (if configured)
-    if let Some(ref events_url) = config.events.server_url {
-        let events_url = events_url.clone();
-        let events_auth_token = config.events.auth_token.clone();
-        let events_node_id = config.service.node_id.clone();
-        let event_bus_clone = Arc::clone(&event_bus);
-        tokio::spawn(async move {
-            if let Err(e) = run_event_forwarder(
-                event_bus_clone,
-                &events_url,
-                events_auth_token,
-                events_node_id,
-            )
-            .await
-            {
-                tracing::error!(%e, "Event forwarder task failed");
-            }
-        });
-        info!(events_url = %config.events.server_url.as_deref().unwrap_or(""), "Event forwarding enabled");
-    }
-
-    // 23b. Spawn event subscriber (receives mailbox lifecycle events from admin API)
-    if let Some(ref events_url) = config.events.server_url {
-        let ws_url = events_url
-            .trim_end_matches("/ingest")
-            .trim_end_matches('/')
-            .replace("http://", "ws://")
-            .replace("https://", "wss://");
-        let tenant_id = config.service.default_tenant_id.to_string();
-        let ws_url = events_ws_url(&ws_url, &tenant_id);
-        let sub_auth_token = config.events.auth_token.clone();
-
-        let sub_flow_store = Arc::clone(&flow_store);
-        let sub_flow_handler = Arc::clone(&flow_handler);
-        let sub_storage = Arc::clone(&dyn_storage);
-        let sub_max_duration = config.voicemail.max_message_duration;
-        let sub_play_beep = config.voicemail.play_beep;
-        tokio::spawn(async move {
-            run_events_subscriber(
-                &ws_url,
-                sub_auth_token,
-                sub_flow_store,
-                sub_flow_handler,
-                sub_storage,
-                config.service.default_tenant_id,
-                sub_max_duration,
-                sub_play_beep,
-            )
-            .await;
-        });
-        info!("Events subscriber started (listening for mailbox lifecycle events)");
+    // 23. Forward the node's events to the events server, and take the
+    // admin's mailbox events from it: both started again when its address
+    // or token changes (live).
+    {
+        let event_bus = Arc::clone(&event_bus);
+        let node_id = config.service.node_id.clone();
+        let tenant = config.service.default_tenant_id;
+        let (max_duration, play_beep) = (
+            config.voicemail.max_message_duration,
+            config.voicemail.play_beep,
+        );
+        let (flow_store, flow_handler, storage) = (
+            Arc::clone(&flow_store),
+            Arc::clone(&flow_handler),
+            Arc::clone(&dyn_storage),
+        );
+        fcp_settings::client::respawn(
+            settings.section(|c: &VoicemailServerConfig| c.events.clone()),
+            move |events: &config::EventsSection| {
+                let url = events.server_url.clone()?;
+                info!(events_url = %url, "Event forwarding enabled");
+                let token = events.auth_token.clone();
+                let forwarder = {
+                    let (event_bus, url, token, node_id) = (
+                        Arc::clone(&event_bus),
+                        url.clone(),
+                        token.clone(),
+                        node_id.clone(),
+                    );
+                    tokio::spawn(async move {
+                        if let Err(e) = run_event_forwarder(event_bus, &url, token, node_id).await {
+                            tracing::error!(%e, "Event forwarder task failed");
+                        }
+                    })
+                };
+                // The mailbox lifecycle events the admin publishes.
+                let ws_url = url
+                    .trim_end_matches("/ingest")
+                    .trim_end_matches('/')
+                    .replace("http://", "ws://")
+                    .replace("https://", "wss://");
+                let ws_url = events_ws_url(&ws_url, &tenant.to_string());
+                let (flow_store, flow_handler, storage) = (
+                    Arc::clone(&flow_store),
+                    Arc::clone(&flow_handler),
+                    Arc::clone(&storage),
+                );
+                let subscriber = tokio::spawn(async move {
+                    run_events_subscriber(
+                        &ws_url,
+                        token,
+                        flow_store,
+                        flow_handler,
+                        storage,
+                        tenant,
+                        max_duration,
+                        play_beep,
+                    )
+                    .await;
+                });
+                info!("Events subscriber started (listening for mailbox lifecycle events)");
+                // One handle for both: aborting it stops each.
+                Some(tokio::spawn(async move {
+                    struct Both(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>);
+                    impl Drop for Both {
+                        fn drop(&mut self) {
+                            self.0.abort();
+                            self.1.abort();
+                        }
+                    }
+                    let both = Both(forwarder, subscriber);
+                    std::future::pending::<()>().await;
+                    drop(both);
+                }))
+            },
+        );
     }
 
     // 24. Log startup summary
@@ -889,32 +880,19 @@ async fn run() -> Result<()> {
         "fcp-voicemail ready — listening for SIP INVITE messages"
     );
 
-    // 24b. Spawn config poll loop (checks DB every 10s for config changes)
-    {
-        let cs = Arc::clone(&config_store);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("voicemail", "_system").await {
-                    Ok(v) if v != last_version => {
-                        info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
+    // Live settings (docs/CONFIGURATION_IN_DATABASE.md C7): what the
+    // node holds is told when the admin changes it.
+    tokio::spawn(apply_live(
+        settings.subscribe(),
+        LiveParts {
+            admission: Arc::clone(&admission),
+            handler: Arc::clone(&handler),
+            flow_handler: Arc::clone(&flow_handler),
+            flow_store: Arc::clone(&flow_store),
+            drain: Arc::clone(&drain),
+            exemptions: Arc::clone(&exemptions),
+        },
+    ));
 
     // 25. Wait for shutdown signal
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -936,7 +914,7 @@ async fn run() -> Result<()> {
     // `drain_wait_secs` to finish, then hang up what is left — saving each
     // message spoken so far. With `drain_wait_secs = 0` — the default —
     // this is what it always was.
-    if config.service.drain_wait_secs > 0 || drain.is_draining() {
+    if drain.wait_secs() > 0 || drain.is_draining() {
         fcp_sip::drain::drain_for_shutdown(&drain).await;
     } else {
         drain.start().await;
@@ -959,6 +937,169 @@ async fn run() -> Result<()> {
     listener.stop().await?;
     info!("Shutdown complete");
     Ok(())
+}
+
+/// Installs the sources exempt from the per-source SIP limit from
+/// `[sip] trusted_sources`, with the cluster's members.
+type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
+
+/// What the node holds that a live change is applied to.
+struct LiveParts {
+    admission: Arc<fcp_sbc_core::AdmissionController>,
+    handler: Arc<SipMessageHandler>,
+    flow_handler: Arc<FlowCallHandler>,
+    flow_store: Arc<dyn fcp_flow::FlowStore>,
+    drain: Arc<fcp_sip::drain::Drain>,
+    exemptions: Exemptions,
+}
+
+fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// Take each live setting as the admin changes it: admission, the B2BUA's
+/// policy (read per call), the default mailbox and the access number, the
+/// exempt sources and the drain's wait. The HTTP token is read per request
+/// and the event tasks are started again by their own handle.
+/// Restart-only settings never reach here changed: the client holds them
+/// as the node started.
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<VoicemailServerConfig>>,
+    parts: LiveParts,
+) {
+    let mut was = settings.borrow_and_update().clone();
+    while settings.changed().await.is_ok() {
+        let now = settings.borrow_and_update().clone();
+        if !same(&was.admission, &now.admission) {
+            match parts.admission.update_config(now.admission.resolve()) {
+                Ok(()) => info!("Admission limits changed"),
+                Err(e) => warn!(error = %e, "[admission] not applied"),
+            }
+        }
+        if !same(&was.b2bua, &now.b2bua) {
+            parts.handler.set_b2bua_config(now.b2bua.clone());
+            info!("B2BUA settings changed");
+        }
+        if was.voicemail.default_mailbox_id != now.voicemail.default_mailbox_id {
+            parts.flow_handler.remove_route("_default").await;
+            if let Err(e) = route_default_mailbox(
+                &parts.flow_handler,
+                &parts.flow_store,
+                now.voicemail.default_mailbox_id.as_deref(),
+                &now.voicemail,
+            )
+            .await
+            {
+                warn!(error = %e, "[voicemail] default_mailbox_id not applied");
+            }
+        }
+        if was.voicemail.access_extension != now.voicemail.access_extension {
+            if let Some(old) = &was.voicemail.access_extension {
+                parts.flow_handler.remove_route(old).await;
+            }
+            if let Err(e) = route_access_extension(
+                &parts.flow_handler,
+                &parts.flow_store,
+                now.voicemail.access_extension.as_deref(),
+            )
+            .await
+            {
+                warn!(error = %e, "[voicemail] access_extension not applied");
+            }
+        }
+        if was.sip.trusted_sources != now.sip.trusted_sources {
+            if let Err(e) = (parts.exemptions)(&now.sip) {
+                warn!(error = %e, "[sip] trusted_sources not applied");
+            }
+        }
+        parts.drain.set_wait_secs(now.service.drain_wait_secs);
+        was = now;
+    }
+}
+
+/// Route `_default` (a call no route matches) to `mailbox`'s flow, made
+/// with the node's message length and beep.
+async fn route_default_mailbox(
+    flow_handler: &FlowCallHandler,
+    flow_store: &Arc<dyn fcp_flow::FlowStore>,
+    mailbox: Option<&str>,
+    voicemail: &config::VoicemailSection,
+) -> Result<()> {
+    let Some(default_mailbox_id) = mailbox else {
+        return Ok(());
+    };
+    let flow_id = format!("vm-flow-{}", default_mailbox_id);
+    let flow_def = build_voicemail_flow(
+        &flow_id,
+        default_mailbox_id,
+        "default",
+        voicemail.max_message_duration,
+        voicemail.play_beep,
+    );
+    if flow_store.get_flow(&flow_id).await?.is_none() {
+        flow_store.insert_flow(flow_def).await?;
+    }
+    flow_handler
+        .add_route("_default".to_string(), flow_id)
+        .await;
+    info!(
+        default_mailbox_id = %default_mailbox_id,
+        "Default voicemail route registered"
+    );
+    Ok(())
+}
+
+/// Route `extension` to the voicemail access menu.
+async fn route_access_extension(
+    flow_handler: &FlowCallHandler,
+    flow_store: &Arc<dyn fcp_flow::FlowStore>,
+    extension: Option<&str>,
+) -> Result<()> {
+    let Some(access_ext) = extension else {
+        return Ok(());
+    };
+    let flow_id = "vm-access-flow";
+    let flow_def = build_voicemail_access_flow(flow_id);
+    flow_store
+        .hold_flow(flow_def)
+        .await
+        .context("Failed to build the voicemail access flow")?;
+    flow_handler
+        .add_route(access_ext.to_string(), flow_id.to_string())
+        .await;
+    info!(
+        extension = %access_ext,
+        flow_id = %flow_id,
+        "Voicemail access route registered"
+    );
+    Ok(())
+}
+
+/// The command line's and environment's overrides (`FCP_VOICEMAIL_*`):
+/// pins, which win over the store (`docs/CONFIGURATION_IN_DATABASE.md`
+/// §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("sip.udp_bind", given(&cli.sip_bind))
+        .set("sip.tcp_bind", given(&cli.sip_bind))
+        .set("sip.local_ip", given(&cli.public_ip))
+        .set("media.public_ip", given(&cli.public_ip))
+        .set("storage.database_url", given(&cli.database_url))
+        .set("http.api_token", given(&cli.api_token))
+        .set("events.auth_token", given(&cli.events_auth_token))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.http_bind) {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
 }
 
 /// Build a programmatic voicemail flow: Answer → Voicemail → Hangup
@@ -1260,11 +1401,10 @@ fn auto_detect_local_ip() -> Option<String> {
 }
 
 /// Initialize tracing subscriber based on configuration.
-fn init_tracing(config: &VoicemailServerConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
 }

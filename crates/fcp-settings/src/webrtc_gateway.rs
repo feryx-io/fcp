@@ -86,6 +86,11 @@ pub struct GatewayConfig {
     #[setting(section)]
     #[serde(default)]
     pub e911: E911Section,
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C7).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// Emergency numbers dialled from a browser (`docs/WEBRTC.md`,
@@ -223,22 +228,28 @@ pub struct HttpSection {
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the HTTP routes and their CORS layer are made at startup"
+    )]
     #[serde(default)]
     pub enable_cors: bool,
 
     /// The origins a browser may call the API from, with `enable_cors`.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the HTTP routes and their CORS layer are made at startup"
+    )]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, live)]
+    #[setting(service, restart = "the rate limiter is made at startup")]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, live)]
+    #[setting(service, restart = "the rate limiter is made at startup")]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 
@@ -269,7 +280,11 @@ pub struct HttpSection {
     /// often `0.0.0.0`. A gateway that sets nothing takes no handovers,
     /// and its own browsers are told to come back where they are — which
     /// is right behind a load balancer and wrong without one.
-    #[setting(node, live, format = "url")]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it",
+        format = "url"
+    )]
     #[serde(default)]
     pub public_url: Option<String>,
 }
@@ -318,7 +333,7 @@ pub struct MediaSection {
 
     /// The address put in SDP for this node's RTP, needed behind NAT or in a
     /// container. Unset, `sip.local_ip` or the detected address.
-    #[setting(node, live)]
+    #[setting(node, restart = "the session manager is made with it at startup")]
     pub public_ip: Option<String>,
 }
 
@@ -351,7 +366,10 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the SIP transport's limiter is set once, before the first packet"
+    )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -369,19 +387,22 @@ pub struct SipSection {
 
     /// This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and
     /// Contact.
-    #[setting(node, live)]
+    #[setting(node, restart = "the session manager is made with it at startup")]
     pub local_uri: Option<String>,
 
     /// The address this node puts in its Contact and SDP, behind NAT. Unset, it
     /// is detected.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the transports, the UAC and the session manager are made with it at startup"
+    )]
     pub local_ip: Option<String>,
 
     /// The call manager calls go through (`host:port`). A bare destination
     /// (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and
     /// an emergency call always is; without it the gateway refuses
     /// emergency calls.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     pub outbound_proxy: Option<String>,
 }
 
@@ -409,7 +430,7 @@ pub struct WebRtcSection {
     /// STUN servers (`stun:host:port`) the gateway's own ICE agent asks
     /// for a server-reflexive candidate — what a browser on the far side
     /// of a NAT reaches when the gateway has no public interface.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_stun_servers")]
     pub stun_servers: Vec<String>,
 
@@ -430,19 +451,19 @@ pub struct WebRtcSection {
     /// before the offer is built, so server-reflexive candidates ride in the
     /// offer rather than being trickled: the browser never fetches the
     /// gateway's candidates after the offer. Default: 1500.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_gather_timeout_ms")]
     pub gather_timeout_ms: u64,
 
     /// Seconds a browser has to complete ICE and DTLS after the offer before
     /// the session is failed. Default: 30.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_ice_timeout_secs")]
     pub ice_timeout_secs: u64,
 
     /// Seconds a connected browser may send nothing (no RTP, no RTCP) before
     /// its session is ended as gone. Default: 30.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_inactivity_timeout_secs")]
     pub inactivity_timeout_secs: u64,
 }
@@ -453,14 +474,18 @@ pub struct WebRtcSection {
 #[serde(deny_unknown_fields)]
 pub struct BrowserIceServerSection {
     /// `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     pub urls: Vec<String>,
     /// The TURN server's username for browsers.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default)]
     pub username: Option<String>,
     /// The TURN server's credential for browsers.
-    #[setting(service, live, secret)]
+    #[setting(
+        service,
+        restart = "the session manager is made with it at startup",
+        secret
+    )]
     #[serde(default)]
     pub credential: Option<String>,
 }
@@ -471,13 +496,17 @@ pub struct BrowserIceServerSection {
 #[serde(deny_unknown_fields)]
 pub struct TurnServerSection {
     /// `turn:host:port` (UDP).
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     pub uri: String,
     /// The username of the TURN server's long-term credential.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     pub username: String,
     /// The password of the TURN server's long-term credential.
-    #[setting(service, live, secret)]
+    #[setting(
+        service,
+        restart = "the session manager is made with it at startup",
+        secret
+    )]
     pub password: String,
 }
 
@@ -519,14 +548,20 @@ pub struct ConferenceSection {
     /// is off or finds no node: a host, `host:port`, or a `sip:` URI whose
     /// host part is used. Without it, and without a cluster, room joins
     /// fail with a clear error.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the conference placement is made with it at startup"
+    )]
     #[serde(default)]
     pub server_uri: Option<String>,
 
     /// Participants a conference node is assumed to take before placement
     /// prefers another. Set it to the call managers' `[b2bua]
     /// conference_node_capacity`, so both place alike. Default: 100.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the conference placement is made with it at startup"
+    )]
     #[serde(default = "default_node_capacity")]
     pub node_capacity: usize,
 
@@ -534,20 +569,23 @@ pub struct ConferenceSection {
     /// registry keys them. Lets placement send a join to the node already
     /// hosting the room; without it placement goes by load and region
     /// alone.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the conference placement and the session records are made with it at startup"
+    )]
     #[serde(default)]
     pub tenant_id: Option<String>,
 
     /// Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server
     /// with `enable_srtp` answers with its key; one without ignores the
     /// offer and the leg runs plain RTP.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_true")]
     pub srtp: bool,
 
     /// Seconds to wait for the conference server's final answer to a join's
     /// INVITE before giving up. Default: 30.
-    #[setting(service, live)]
+    #[setting(service, restart = "the session manager is made with it at startup")]
     #[serde(default = "default_invite_timeout_secs")]
     pub invite_timeout_secs: u64,
 }
@@ -582,7 +620,7 @@ impl Default for ConferenceSection {
 pub struct TlsSection {
     /// Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs
     /// `cert` and `key`.
-    #[setting(service, restart = "HTTPS or HTTP is chosen at startup")]
+    #[setting(node, restart = "HTTPS or HTTP is chosen at startup")]
     #[serde(default)]
     pub enabled: bool,
 
@@ -694,16 +732,19 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }
@@ -728,6 +769,24 @@ impl Default for ClusterSection {
 
 /// Validate configuration for logical consistency.
 pub fn validate_config(config: &GatewayConfig) -> Result<()> {
+    validate_node_file(config)?;
+    if !config.auth.disable_auth && config.auth.tokens.is_empty() {
+        anyhow::bail!(
+            "auth.disable_auth is false but no auth.tokens are configured — \
+             either add tokens or set disable_auth = true"
+        );
+    }
+    Ok(())
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C7): [`validate_config`] without "`auth.tokens` unless auth is off",
+/// tokens the node commonly pins (`FCP_WEBRTC_GW_AUTH_TOKENS`) and the
+/// store never sees. The node holds itself to the whole rule with its pins
+/// at every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &GatewayConfig) -> Result<()> {
     if config.media.rtp_port_start >= config.media.rtp_port_end {
         anyhow::bail!(
             "media.rtp_port_start ({}) must be less than rtp_port_end ({})",
@@ -763,13 +822,6 @@ pub fn validate_config(config: &GatewayConfig) -> Result<()> {
         if turn.uri.is_empty() {
             anyhow::bail!("webrtc.turn_servers entries need a uri");
         }
-    }
-
-    if !config.auth.disable_auth && config.auth.tokens.is_empty() {
-        anyhow::bail!(
-            "auth.disable_auth is false but no auth.tokens are configured — \
-             either add tokens or set disable_auth = true"
-        );
     }
 
     // Validate SIP bind address

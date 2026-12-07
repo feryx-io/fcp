@@ -17,6 +17,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use fcp_settings::client::Settings;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -29,12 +30,14 @@ pub struct ApiState {
     pub sessions: Arc<SessionManager>,
     /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     pub drain: Arc<fcp_sip::drain::Drain>,
-    /// Operator tokens.
-    pub operator_tokens: Arc<Vec<String>>,
+    /// Operator tokens (`[auth] tokens`). Each of these four is read per
+    /// request, so a change at the admin is taken at once
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C7).
+    pub operator_tokens: Settings<Vec<String>>,
     /// Proxies whose `X-Forwarded-For` is believed (`[http] trusted_proxies`).
-    pub trusted_proxies: Arc<Vec<std::net::IpAddr>>,
-    pub public_join: bool,
-    pub serve_join_page: bool,
+    pub trusted_proxies: Settings<Vec<std::net::IpAddr>>,
+    pub public_join: Settings<bool>,
+    pub serve_join_page: Settings<bool>,
 }
 
 /// `POST /v1/calls` body.
@@ -163,6 +166,7 @@ pub async fn gateway_auth(State(state): State<ApiState>, req: Request, next: Nex
     if let Some(token) = &bearer {
         if state
             .operator_tokens
+            .get()
             .iter()
             .any(|t| fcp_core::secret::constant_time_eq(t.as_bytes(), token.as_bytes()))
         {
@@ -175,7 +179,7 @@ pub async fn gateway_auth(State(state): State<ApiState>, req: Request, next: Nex
         }
         return unauthorized("invalid token for this route");
     }
-    if state.public_join && is_join(&path, &method) {
+    if *state.public_join.get() && is_join(&path, &method) {
         return next.run(req).await;
     }
     unauthorized("authorization required")
@@ -183,7 +187,7 @@ pub async fn gateway_auth(State(state): State<ApiState>, req: Request, next: Nex
 
 /// `GET /join` — the built-in join page.
 async fn join_page(State(state): State<ApiState>) -> Response {
-    if state.serve_join_page {
+    if *state.serve_join_page.get() {
         Html(JOIN_PAGE).into_response()
     } else {
         (
@@ -404,7 +408,7 @@ fn client_address(
     peer: std::net::IpAddr,
     headers: &axum::http::HeaderMap,
 ) -> std::net::IpAddr {
-    if !state.trusted_proxies.contains(&peer) {
+    if !state.trusted_proxies.get().contains(&peer) {
         return peer;
     }
     headers

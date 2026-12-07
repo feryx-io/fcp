@@ -1,0 +1,41 @@
+# The compose stack's settings for fcp-webrtc-gw, imported into the settings store
+# at the node's first start ([settings] import_file) and not read again:
+# change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[http]
+bind_address = "0.0.0.0:8095"
+enable_cors = true
+allowed_origins = ["http://localhost:8080", "https://localhost:8444"]
+serve_join_page = true
+public_join = true
+
+[tls]
+enabled = true
+cert = "/var/lib/fcp/certs/fcp-webrtc-gw.crt"
+key = "/var/lib/fcp/certs/fcp-webrtc-gw.key"
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5077"
+
+[media]
+rtp_port_start = 34000
+rtp_port_end = 35999
+
+[webrtc]
+stun_servers = ["stun:stun.l.google.com:19302"]
+
+[conference]
+# The conference server on this host.
+server_uri = "sip:conference@127.0.0.1:5074"
+node_capacity = 100
+srtp = true
+
+# [auth] tokens: FCP_WEBRTC_GW_AUTH_TOKENS, a pin.
+
+[cluster]
+enabled = false

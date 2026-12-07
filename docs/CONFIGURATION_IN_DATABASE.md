@@ -1243,6 +1243,122 @@ none, the flags over `[settings]`) and `client::check_config`
 **C7 — The conference, IVR, voicemail and media servers, and the WebRTC
 gateway.**
 
+**As built (C7, v0.25.761).** `fcp-conference`, `fcp-ivr`,
+`fcp-voicemail`, `fcp-media` and `fcp-webrtc-gateway` run the C3a
+`SettingsClient` as the call manager, SBC and presence server do
+(`reads_store` in the catalog): `fcp_settings::client::prepare` and
+`check_config`, the first-start import with `[settings] import_file`, the
+last-known-good file while the admin is away, pins, drift and pending
+restarts on the beacon (`.settings(settings.beacon())`), drain and
+restart. Each gained a `[settings]` section, `--settings-admin-url` and
+`--settings-token` (`FCP_CONFERENCE_SETTINGS_*`, `FCP_IVR_SETTINGS_*`,
+`FCP_VOICEMAIL_SETTINGS_*`, `FCP_MEDIA_SETTINGS_*`,
+`FCP_WEBRTC_GW_SETTINGS_*`), and a node-file check that leaves its HTTP
+token to the node's pins (`validate_node_file` in each catalog module): the
+conference server's two `http.auth_token` rules (it keeps "a public bind
+needs `auth_enabled`"), the IVR's and voicemail server's `http.api_token`
+on a public bind, the media server's and gateway's `auth.tokens`. `--check-config`
+holds a file that names an `import_file` to that node-file check alone and
+the file with its import to the whole rule: a media server's bootstrap has
+no token of its own, and was refused before (`client::check_config`, which
+every node on the store shares).
+- **`config_settings` retired for them.** No `load_section`, no ten-second
+  poll; the conference server's file watcher (`run_config_watcher`, which
+  re-read the file and the stored `[conference]` and `[ai]`) is gone, so
+  `service.config_reload_interval_secs` is marked unused. The media
+  server's removal of an `auth` row an earlier release stored went with it
+  (its `tests/config_store.rs` replaced by `tests/settings.rs`), as did
+  `voicemail-server/tests/messages.rs`'s test of the stored
+  `[voicemail]` row.
+- **Pins.** Each binary's `FCP_*` variables and flags: logging, the SIP
+  binds, `sip.local_ip` and `media.public_ip` from `--public-ip`,
+  `storage.database_url`, the HTTP token (`http.api_token`,
+  `http.auth_token` or `auth.tokens`, split on commas), `events.auth_token`,
+  the IVR's `flows.tts_remote_token`, the conference server's
+  `conference.join_secret` and `cluster.secret`, `http.bind_address`, and
+  the settings flags. An empty variable pins nothing.
+- **Live.** A shared `fcp_settings::client::respawn` (moved from the call
+  manager's `live.rs`, which re-exports it) restarts a task when its part
+  of the settings changes: the event forwarders (the voicemail server's
+  forwarder and its mailbox-event subscriber as a pair). Then each
+  binary's `apply_live`:
+  - the IVR: admission (`update_config`), the B2BUA's policy
+    (`set_b2bua_config`, shared with the call manager, where it is live),
+    `flows.default_flow_id` (the `_default` route replaced), the exempt
+    sources, the drain wait; `http.api_token` read per request;
+  - the voicemail server: the same, with `voicemail.default_mailbox_id`
+    and `access_extension` (the old route removed, the new one added);
+  - the conference server: admission, the B2BUA's policy, `[conference]`
+    and `[ai]` into the handler (`reload_config`, with the join and exit
+    tones it generated at startup filled in again where the new section
+    names none), the stream bucket made again from `[conference.hls]`
+    (`set_hls_bucket` takes `&self`; a stream being written keeps the
+    bucket it started with, and the recording sweep asks for the bucket
+    each pass), `sip.trusted_edges` into both handlers, the exempt sources,
+    the drain wait; `http.auth_enabled` and `auth_token` read per request
+    (`ConferenceState.auth`), `service.shutdown_timeout_secs` read at
+    shutdown;
+  - the gateway: admission, the exempt sources, the drain wait; the
+    operator tokens (the gateway's middleware and forge-api's, the latter
+    given an `AuthConfig` per request), `http.trusted_proxies`,
+    `public_join` and `serve_join_page` read per request (`ApiState`
+    settings handles);
+  - the media server: nothing. forge-api's `ApiServer` is built once from
+    its config, with no setters, so every key it takes is restart.
+- **Re-marked restart.** The conference server, 31 (128 live and 34
+  restart before, 96 and 65 after): `service.default_tenant_id`;
+  `sip.local_ip`, `local_uri`, `max_messages_per_source`;
+  `storage.max_replica_lag_secs`; `media.public_ip`;
+  `http.rate_limit_rps`, `max_body_size_kb` (the router's layers) and
+  `advertised_address` (membership); the seven `tts.*` (the speech
+  service, and the tones written to its cache); `conference.recordings_dir`,
+  `announcements_dir`, `recording_cleanup_interval_secs`,
+  `recording_retention_days`, `recording_size_check_interval_secs` (the
+  startup tasks and the beacon's disks); `cluster.secret`,
+  `migration_timeout_secs`, `speaker_interval_ms`, the three `trunk_*`,
+  `region` and both heartbeats. The IVR, 13 (51/12 to 38/25):
+  `service.default_tenant_id`, the three `sip.*`, the replica lag,
+  `media.public_ip`, `flows.tts_language`, `tts_voice`, `tts_remote_url`,
+  `tts_remote_token` (the media manager's speech service is made at
+  startup) and the three `cluster.*`. The voicemail server, 15 (54/12 to
+  39/27): the same base, with `voicemail.recordings_dir`,
+  `greetings_dir`, `max_message_duration`, `max_messages_per_mailbox`,
+  `play_beep` and `default_greeting_path` (the flow engine's voicemail
+  nodes are made with them). The media server, every live key, 15 (15/12
+  to 0/27). The gateway, 28 (42/14 to 14/42): the HTTP layers (CORS,
+  origins, rate limits, `public_url`), `media.public_ip`, the SIP
+  addresses and `outbound_proxy`, `[webrtc]` and its STUN, TURN and browser
+  ICE servers, `[conference]` (the session manager and placement are made
+  once) and `cluster.*`. `tls.enabled` on the media server and gateway
+  moved from service to node scope: it goes with the node's certificate,
+  and held at the kind's layer the shipped seed's import was refused
+  (enabled without a certificate the store could see).
+- **Shipped files.** The compose files for the five are their bootstrap and
+  `[settings]`; the rest is `configs/settings/fcp-conference-server.toml`
+  (and `.gpu.toml` for the GPU overlay, with `video_device`; on a stack
+  that already ran without the GPU the key is set for the node at the
+  admin, the import being once), `fcp-ivr.toml`,
+  `fcp-voicemail-server.toml`, `fcp-media-server.toml` and
+  `fcp-webrtc-gw.toml`. Each has its settings token from
+  `FCP_SETTINGS_NODE_TOKEN`, waits for a healthy admin, and keeps its
+  last-known-good file at `/app/data` in a volume of its own
+  (`conference-data`, `ivr-data`, `voicemail-settings` — `voicemail-data`
+  is its mailboxes — `media-data`, `webrtc-gw-data`; re-derivable, so not
+  in the backup). The single-node files are reduced the same way, with
+  `fcp-{conference,ivr,voicemail,media,webrtc-gw}-local.settings.toml`.
+  Content stays out of the store: the IVR's and voicemail server's trunks
+  and the gateway's `[e911]` are as C1 marked them. The site compose
+  project runs none of the five.
+- **Proved** by a `tests/settings.rs` in each of the five crates, against a
+  real admin, Postgres and Redis: the first start's import; the IVR's API
+  token and default flow, the voicemail server's API token and access
+  extension, the conference server's HTTP token, the gateway's operator
+  tokens and join page changed live; `sip.tcp_bind` (the gateway's
+  `sip.udp_bind`; the media server's `auth.tokens`) pending on the beacon;
+  a start on last-known-good with the admin down, the restart key taken
+  then; the token's `FCP_*` pin winning. `import.rs`'s
+  `the_shipped_c7_seeds_import_whole` checks the eleven new seeds.
+
 **C8 — The admin, API gateway, events, jobs, backup, TTS and link.** The
 duplicates collapse (§2.10).
 

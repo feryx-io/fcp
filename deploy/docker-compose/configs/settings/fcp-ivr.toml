@@ -1,0 +1,30 @@
+# The compose stack's settings for fcp-ivr, imported into the settings store
+# at the node's first start ([settings] import_file) and not read again:
+# change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C7).
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5070"
+tcp_bind = "0.0.0.0:5070"
+
+[http]
+bind_address = "0.0.0.0:8086"
+# api_token: FCP_IVR_API_TOKEN, a pin, required on a non-loopback bind.
+
+[media]
+rtp_port_start = 22000
+rtp_port_end = 22999
+
+[events]
+# The events server publishes 8081 on the host; FCP_IVR_EVENTS_AUTH_TOKEN authenticates.
+server_url = "http://127.0.0.1:8081/ingest"
+
+[flows]
+# Speech from the TTS server; FCP_IVR_TTS_REMOTE_TOKEN authenticates.
+tts_provider = "remote"
+tts_remote_url = "http://127.0.0.1:8093"
+tts_language = "en-US"

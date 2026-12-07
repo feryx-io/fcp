@@ -1,61 +1,32 @@
 # fcp-conference on a node with an NVIDIA GPU (docs/GPU.md), for the
-# docker-compose.gpu.yml overlay: the base configuration plus the device.
+# docker-compose.gpu.yml overlay: its bootstrap alone
+# (docs/CONFIGURATION_IN_DATABASE.md C7), as the base file's. At this
+# node's first start it imports ./settings/fcp-conference-server.gpu.toml,
+# the base seed plus `[conference] video_device`. The import happens once:
+# on a stack that already ran without the GPU, set `conference.video_device`
+# for this node at System › Configuration instead, then restart it.
+# Secrets come from .env through the FCP_CONFERENCE_* environment
+# overrides, which are pins: they win over the store.
 
 [service]
 service_type = "conference"
 node_id = "conference-docker-01"
-
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them.
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5074"
-tcp_bind = "0.0.0.0:5074"
-# The call manager on this host names the record each leg belongs to
-# (docs/EDGE_SECURITY.md §2.3); its INVITEs come from the loopback.
-trusted_edges = ["127.0.0.1"]
 
 [storage]
 # Overridden by FCP_CONFERENCE_DATABASE_URL.
 database_url = "postgresql://fcp:change-me@127.0.0.1:5432/fcp"
 redis_url = "redis://127.0.0.1:6379"
 
-[cdr]
-spool_dir = "/var/lib/fcp/cdr-spool"
-sink = "stream"
-
-[http]
-bind_address = "0.0.0.0:8090"
-# A non-loopback bind needs auth_enabled and a token: FCP_CONFERENCE_AUTH_TOKEN.
-auth_enabled = true
-
-[media]
-rtp_port_start = 20000
-rtp_port_end = 20999
-
-[conference]
-video_device = "cuda:0"
-sample_rate = 8000
-frame_size = 160
-auto_destroy_empty_rooms = true
-recordings_dir = "/var/fcp/conference/recordings"
-recording_format = "auto"
-announcements_dir = "/var/fcp/conference/announcements"
-jitter_buffer_ms = 40
-dtmf_enabled = true
-max_pin_attempts = 3
-pin_timeout_secs = 10
-cache_ttl_secs = 60
-# join_secret: FCP_CONFERENCE_JOIN_SECRET, shared with the admin that mints join tokens.
-
-[ai]
-enabled = false
-
-[events]
-# The events server publishes 8081 on the host; FCP_CONFERENCE_EVENTS_AUTH_TOKEN authenticates.
-server_url = "http://127.0.0.1:8081/ingest"
-
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_CONFERENCE_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/conference-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-conference-server.gpu.toml"
