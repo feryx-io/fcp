@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, error, warn};
 
 use crate::config::{CacheConfig, RedisConfig};
+use fcp_settings::client::Settings;
 
 /// Cache state
 #[derive(Clone)]
@@ -20,8 +21,9 @@ pub struct CacheState {
     /// Redis connection manager
     client: Option<redis::Client>,
 
-    /// Configuration
-    config: CacheConfig,
+    /// Configuration, read per request (live,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C8).
+    config: Settings<CacheConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,20 +87,18 @@ fn build_cached_response(entry: CachedResponse) -> Response {
 
 impl CacheState {
     /// Create a new cache state
-    pub fn new(redis_config: &RedisConfig, cache_config: CacheConfig) -> Self {
-        let client = if cache_config.enabled {
-            match redis::Client::open(redis_config.url.as_str()) {
-                Ok(client) => {
-                    debug!("Redis client created successfully");
-                    Some(client)
-                }
-                Err(e) => {
-                    warn!(error = %e, "Failed to create Redis client, caching disabled");
-                    None
-                }
+    pub fn new(redis_config: &RedisConfig, cache_config: Settings<CacheConfig>) -> Self {
+        // Opened whether caching is on or not: it connects only when used,
+        // and caching may be turned on while the gateway runs.
+        let client = match redis::Client::open(redis_config.url.as_str()) {
+            Ok(client) => {
+                debug!("Redis client created successfully");
+                Some(client)
             }
-        } else {
-            None
+            Err(e) => {
+                warn!(error = %e, "Failed to create Redis client, caching disabled");
+                None
+            }
         };
 
         Self {
@@ -139,7 +139,7 @@ impl CacheState {
             None => return,
         };
 
-        let ttl_secs = self.config.default_ttl.as_secs();
+        let ttl_secs = self.config.get().default_ttl.as_secs();
         let serialized = match serde_json::to_vec(&value) {
             Ok(serialized) => serialized,
             Err(e) => {
@@ -206,7 +206,8 @@ pub async fn cache_middleware(
     next: Next,
 ) -> Result<Response, StatusCode> {
     // Skip caching if disabled, or if get_only mode and request is not GET
-    if !cache.config.enabled || (cache.config.get_only && req.method() != "GET") {
+    let config = cache.config.get();
+    if !config.enabled || (config.get_only && req.method() != "GET") {
         return Ok(next.run(req).await);
     }
 

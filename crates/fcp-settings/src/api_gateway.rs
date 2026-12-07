@@ -52,6 +52,12 @@ pub struct GatewayConfig {
     #[setting(section)]
     #[serde(default)]
     pub logging: LoggingConfig,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// Service configuration
@@ -104,7 +110,10 @@ pub struct GatewaySettings {
     pub request_timeout: Duration,
 
     /// Compress responses a client accepts compressed.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the compression layer is built into the router at startup"
+    )]
     #[serde(default = "default_true")]
     pub compression_enabled: bool,
 }
@@ -182,6 +191,7 @@ impl BackendKind {
 pub struct BackendService {
     /// The backend's base URL, which requests under its prefix are sent to.
     #[setting(platform, live, format = "url")]
+    #[serde(default = "default_backend_url")]
     pub url: String,
 
     /// Health check path. Unset, the kind's own: `/api/v1/health` for the
@@ -228,10 +238,17 @@ impl BackendService {
     }
 }
 
+/// A backend's URL unset: the admin's on this machine, per field
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.10) so a `[backends.admin]`
+/// table written without it reads as one left out.
+fn default_backend_url() -> String {
+    "http://localhost:8080".to_string()
+}
+
 impl Default for BackendService {
     fn default() -> Self {
         Self {
-            url: "http://localhost:8080".to_string(),
+            url: default_backend_url(),
             health_check_path: None,
             health_check_interval: default_health_check_interval_secs(),
             connection_timeout: default_connection_timeout_secs(),
@@ -364,17 +381,26 @@ impl Default for CacheConfig {
 #[serde(deny_unknown_fields)]
 pub struct CorsConfig {
     /// Answer browsers' cross-origin requests (CORS).
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the CORS layer is built into the router at startup"
+    )]
     #[serde(default = "default_true")]
     pub enabled: bool,
 
     /// Answer every origin's preflight; `allowed_origins` is then ignored.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the CORS layer is built into the router at startup"
+    )]
     #[serde(default = "default_true")]
     pub allow_all_origins: bool,
 
     /// The origins browsers may call from, when `allow_all_origins` is off.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the CORS layer is built into the router at startup"
+    )]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 

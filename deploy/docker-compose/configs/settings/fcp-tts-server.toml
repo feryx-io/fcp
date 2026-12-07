@@ -1,0 +1,14 @@
+# The compose stack's settings for fcp-tts, imported into the settings
+# store at the node's first start ([settings] import_file) and not read
+# again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8).
+
+[http]
+bind_address = "0.0.0.0:8093"
+# tokens: FCP_TTS_AUTH_TOKENS, a pin (required).
+
+[tts]
+default_provider = "piper"
+cache_dir = "/var/lib/fcp/tts_cache"
+cache_max_size_mb = 1000
+default_language = "en-US"

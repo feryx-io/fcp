@@ -8,6 +8,7 @@
 //! the probe rather than by whoever asks next.
 
 use crate::config::{BackendKind, BackendService, GatewayConfig};
+use fcp_settings::client::Settings;
 use serde_json::{json, Value};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,49 +18,48 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 struct Probe {
     result: Value,
     at: Instant,
+    /// The backend probed: a probe of a backend since changed is not
+    /// reported as the new one's.
+    url: String,
 }
 
 type Slot = Arc<RwLock<Option<Probe>>>;
 
-/// The last probe of every configured backend. Cheap to clone; every
-/// clone reads the same probes.
+/// The last probe of every backend. Cheap to clone; every clone reads the
+/// same probes.
 #[derive(Debug, Clone, Default)]
 pub struct BackendHealth {
     admin: Slot,
-    events: Option<Slot>,
-    jobs: Option<Slot>,
+    events: Slot,
+    jobs: Slot,
+}
+
+/// The backend of `kind` the configuration names now, if any.
+fn backend(config: &GatewayConfig, kind: BackendKind) -> Option<&BackendService> {
+    match kind {
+        BackendKind::Admin => Some(&config.backends.admin),
+        BackendKind::Events => config.backends.events.as_ref(),
+        BackendKind::Jobs => config.backends.jobs.as_ref(),
+    }
 }
 
 impl BackendHealth {
-    /// Slots for the backends `config` names, each empty until its first
-    /// probe lands.
-    pub fn new(config: &GatewayConfig) -> Self {
-        Self {
-            admin: Slot::default(),
-            events: config.backends.events.as_ref().map(|_| Slot::default()),
-            jobs: config.backends.jobs.as_ref().map(|_| Slot::default()),
-        }
+    /// Slots for the backends, each empty until its first probe lands.
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Start one probe loop per backend: an immediate probe, then one
-    /// every `health_check_interval`.
-    pub fn spawn_probes(&self, client: reqwest::Client, config: Arc<GatewayConfig>) {
-        spawn_probe(
-            client.clone(),
-            config.backends.admin.clone(),
-            BackendKind::Admin,
-            Arc::clone(&self.admin),
-        );
-        if let (Some(backend), Some(slot)) = (&config.backends.events, &self.events) {
-            spawn_probe(
-                client.clone(),
-                backend.clone(),
-                BackendKind::Events,
-                Arc::clone(slot),
-            );
-        }
-        if let (Some(backend), Some(slot)) = (&config.backends.jobs, &self.jobs) {
-            spawn_probe(client, backend.clone(), BackendKind::Jobs, Arc::clone(slot));
+    /// Start one probe loop per kind of backend: an immediate probe, then
+    /// one every `health_check_interval`, each of the backend the
+    /// settings name at the time (live, `docs/CONFIGURATION_IN_DATABASE.md`
+    /// C8); a kind none is named for is not probed.
+    pub fn spawn_probes(&self, client: reqwest::Client, config: Settings<GatewayConfig>) {
+        for (kind, slot) in [
+            (BackendKind::Admin, &self.admin),
+            (BackendKind::Events, &self.events),
+            (BackendKind::Jobs, &self.jobs),
+        ] {
+            spawn_probe(client.clone(), config.clone(), kind, Arc::clone(slot));
         }
     }
 
@@ -67,15 +67,13 @@ impl BackendHealth {
     /// backend's last probe was healthy, `degraded` otherwise (a backend
     /// not yet probed counts as not healthy).
     pub fn report(&self, config: &GatewayConfig) -> Value {
-        let admin = report_slot(&self.admin, &config.backends.admin);
-        let events = match (&self.events, &config.backends.events) {
-            (Some(slot), Some(backend)) => report_slot(slot, backend),
-            _ => Value::Null,
+        let report = |kind, slot: &Slot| match backend(config, kind) {
+            Some(b) => report_slot(slot, b),
+            None => Value::Null,
         };
-        let jobs = match (&self.jobs, &config.backends.jobs) {
-            (Some(slot), Some(backend)) => report_slot(slot, backend),
-            _ => Value::Null,
-        };
+        let admin = report(BackendKind::Admin, &self.admin);
+        let events = report(BackendKind::Events, &self.events);
+        let jobs = report(BackendKind::Jobs, &self.jobs);
         let healthy = |v: &Value| v.is_null() || v["status"] == "healthy";
         let status = if healthy(&admin) && healthy(&events) && healthy(&jobs) {
             "operational"
@@ -96,7 +94,12 @@ impl BackendHealth {
 }
 
 fn report_slot(slot: &Slot, backend: &BackendService) -> Value {
-    match slot.read().ok().and_then(|p| p.clone()) {
+    match slot
+        .read()
+        .ok()
+        .and_then(|p| p.clone())
+        .filter(|p| p.url == backend.url)
+    {
         Some(probe) => {
             let mut v = probe.result;
             v["checked_secs_ago"] = json!(probe.at.elapsed().as_secs());
@@ -110,18 +113,39 @@ fn report_slot(slot: &Slot, backend: &BackendService) -> Value {
     }
 }
 
-fn spawn_probe(client: reqwest::Client, backend: BackendService, kind: BackendKind, slot: Slot) {
+fn spawn_probe(
+    client: reqwest::Client,
+    mut config: Settings<GatewayConfig>,
+    kind: BackendKind,
+    slot: Slot,
+) {
     tokio::spawn(async move {
-        let interval = backend.health_check_interval.max(Duration::from_secs(1));
         loop {
-            let result = probe(&client, &backend, kind).await;
-            if let Ok(mut s) = slot.write() {
-                *s = Some(Probe {
-                    result,
-                    at: Instant::now(),
-                });
+            let now = config.get();
+            let interval = match backend(&now, kind) {
+                Some(backend) => {
+                    let result = probe(&client, backend, kind).await;
+                    if let Ok(mut s) = slot.write() {
+                        *s = Some(Probe {
+                            result,
+                            at: Instant::now(),
+                            url: backend.url.clone(),
+                        });
+                    }
+                    backend.health_check_interval.max(Duration::from_secs(1))
+                }
+                None => {
+                    if let Ok(mut s) = slot.write() {
+                        *s = None;
+                    }
+                    Duration::from_secs(3600)
+                }
+            };
+            // The next probe, or at once when the settings change.
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {}
+                r = config.changed() => if r.is_err() { return },
             }
-            tokio::time::sleep(interval).await;
         }
     });
 }
@@ -185,7 +209,7 @@ mod tests {
     #[test]
     fn a_backend_not_yet_probed_makes_the_gateway_degraded() {
         let config = GatewayConfig::default();
-        let health = BackendHealth::new(&config);
+        let health = BackendHealth::new();
         let report = health.report(&config);
         assert_eq!(report["status"], "degraded");
         assert_eq!(report["backends"]["admin"]["status"], "unknown");
@@ -195,10 +219,11 @@ mod tests {
     #[test]
     fn every_healthy_probe_makes_the_gateway_operational() {
         let config = GatewayConfig::default();
-        let health = BackendHealth::new(&config);
+        let health = BackendHealth::new();
         *health.admin.write().unwrap() = Some(Probe {
             result: json!({"status": "healthy"}),
             at: Instant::now(),
+            url: config.backends.admin.url.clone(),
         });
         let report = health.report(&config);
         assert_eq!(report["status"], "operational");

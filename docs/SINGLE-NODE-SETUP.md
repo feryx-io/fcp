@@ -150,26 +150,32 @@ refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
 
 **The call manager's, SBC's, presence server's, conference server's,
-IVR's, voicemail server's, media server's and WebRTC gateway's settings
-are in the database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C7).
+IVR's, voicemail server's, media server's, WebRTC gateway's, API
+gateway's, events server's, jobs' and TTS server's settings are in the
+database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C8).
 `fcp-call-manager-local.toml`, `fcp-sbc-local.toml`,
 `fcp-presence-local.toml`, `fcp-conference-local.toml`,
-`fcp-ivr-local.toml`, `fcp-voicemail-local.toml`, `fcp-media-local.toml`
-and `fcp-webrtc-gw-local.toml` hold each one's bootstrap and where the
+`fcp-ivr-local.toml`, `fcp-voicemail-local.toml`, `fcp-media-local.toml`,
+`fcp-webrtc-gw-local.toml`, `fcp-api-gateway-local.toml`,
+`fcp-events-server-local.toml`, `fcp-jobs-local.toml` and
+`fcp-tts-local.toml` hold each one's bootstrap and where the
 admin is (`[settings]`, whose `token` is the admin's `[settings]
 node_token` in `fcp-admin-local.toml`); at its first start each imports
 its `*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
 `fcp-sbc-local.settings.toml`, `fcp-presence-local.settings.toml`,
 `fcp-conference-local.settings.toml`, `fcp-ivr-local.settings.toml`,
 `fcp-voicemail-local.settings.toml`, `fcp-media-local.settings.toml`,
-`fcp-webrtc-gw-local.settings.toml`) into the settings store, and reads
+`fcp-webrtc-gw-local.settings.toml`, `fcp-api-gateway-local.settings.toml`,
+`fcp-events-server-local.settings.toml`, `fcp-jobs-local.settings.toml`,
+`fcp-tts-local.settings.toml`) into the settings store, and reads
 neither file's settings again. Start the admin
 first. Change their settings at **System › Configuration** in the admin UI:
 most apply within seconds, the rest are named as waiting for a restart. A
 key still set in a node's file after the import is drift, reported and not
 applied. Each keeps the settings it last applied beside its file
 (`<node id>.settings.json`) and starts on them while the admin is down. The
-SBC's trunks, LCR routes and header rules stay in its file. The tokens in
+SBC's trunks, LCR routes and header rules, and the TTS server's speech
+providers, stay in their files. The tokens in
 the table below are then set at System › Configuration, or pinned by their
 variables; the media server's take effect only at its next start (nothing
 in it is live). Their flags

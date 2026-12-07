@@ -1,0 +1,21 @@
+# fcp-tts's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-tts-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8).
+
+[http]
+bind_address = "0.0.0.0:8093"
+
+[auth]
+tokens = ["tts-local-secret"]
+
+[tts]
+default_provider = "kokoro"
+cache_dir = "/tmp/fcp/tts_cache"
+cache_max_size_mb = 1000
+default_language = "en-US"
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

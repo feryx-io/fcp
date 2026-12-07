@@ -43,39 +43,56 @@ async fn run() -> Result<()> {
     // 1. CLI
     let cli = cli::Cli::parse();
 
-    // 2. Config
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    // Without `--config` there is no file: the defaults, and the store.
+    let (config_path, file_text) = match cli.config.as_deref() {
+        Some(path) => fcp_core::config::check_stage(
+            fcp_settings::read_file(Some(std::path::Path::new(path)), "fcp-tts.toml"),
+            cli.check_config,
+        )?,
+        None => (None, None),
+    };
+    let pins = pins(&cli);
+    let (file_config, options) = fcp_settings::client::prepare::<TtsServerConfig>(
+        "tts",
+        config_path,
+        file_text.as_deref(),
         cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.auth_tokens {
-        config.auth.tokens = split_tokens(v);
-    }
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = Some(v.clone());
-    }
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref fmt) = cli.log_format {
-        config.logging.format = fmt.clone();
-    }
-    if let Some(ref bind) = cli.bind {
-        config.http.bind_address = bind.clone();
-    }
-    fcp_core::config::check_stage(config::validate_runtime_config(&config), cli.check_config)?;
-
-    // 3. Tracing
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
+        return fcp_settings::client::check_config::<TtsServerConfig>(
+            &options,
+            config::validate_runtime_config,
         );
-        return Ok(());
     }
-    init_tracing(&config);
+
+    // 3. Tracing. Logging is bootstrap: the file's and the pins', before
+    // settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
+    }
+    let settings = fcp_settings::client::SettingsClient::<TtsServerConfig>::start(
+        options,
+        config::validate_runtime_config,
+    )
+    .await?;
+    // What this process starts on. The tokens are read per request through
+    // `settings`; restart-only settings stay as they are here until the
+    // next start.
+    let config: TtsServerConfig = (*settings.current()).clone();
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -194,8 +211,8 @@ async fn run() -> Result<()> {
         usage,
     });
 
-    // 5. Axum router
-    let auth_tokens = config.auth.tokens.clone();
+    // 5. Axum router. `[auth]` is read per request (live).
+    let auth = settings.section(|c: &TtsServerConfig| c.auth.clone());
     let app = Router::new()
         // Unprotected
         .route("/health", get(routes::health))
@@ -212,8 +229,8 @@ async fn run() -> Result<()> {
         )
         .route("/v1/transcribe/stream", get(transcribe::transcribe_stream))
         .layer(middleware::from_fn(move |req, next| {
-            let tokens = auth_tokens.clone();
-            require_api_token(tokens, req, next)
+            let auth = auth.get();
+            require_api_token(auth, req, next)
         }))
         .layer(CorsLayer::permissive())
         .with_state(app_state);
@@ -234,6 +251,8 @@ async fn run() -> Result<()> {
             .member(config.cluster.enabled)
             .http(&config.http.bind_address),
     )
+    // The store's version each tick, and what this node applied.
+    .settings(settings.beacon())
     // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
     .disks([("tts.cache_dir", config.tts.cache_dir.display().to_string())])
     .start(fcp_storage_redis::RedisConfig {
@@ -276,13 +295,15 @@ async fn run() -> Result<()> {
 // Auth middleware
 // ---------------------------------------------------------------------------
 
-async fn require_api_token(tokens: Vec<String>, req: Request, next: Next) -> Response {
+async fn require_api_token(auth: Arc<config::AuthSection>, req: Request, next: Next) -> Response {
     // Skip auth for /health
     if req.uri().path() == "/health" {
         return next.run(req).await;
     }
 
-    // No tokens configured = auth explicitly disabled
+    // No tokens configured = auth explicitly disabled (the startup checks
+    // allow it only with `allow_unauthenticated`).
+    let tokens = &auth.tokens;
     if tokens.is_empty() {
         return next.run(req).await;
     }
@@ -454,11 +475,10 @@ async fn start_cluster(config: &TtsServerConfig) {
 // Tracing
 // ---------------------------------------------------------------------------
 
-fn init_tracing(config: &TtsServerConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, true)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, true) {
         eprintln!("logging: {e:#}");
     }
 }
@@ -492,6 +512,25 @@ async fn shutdown_signal() {
 }
 
 /// A comma-separated list from the environment, as a token list.
+/// The command line's and environment's overrides (`FCP_TTS_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &cli::Cli) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("http.bind_address", given(&cli.bind))
+        .set(
+            "auth.tokens",
+            given(&cli.auth_tokens).map(|v| split_tokens(&v)),
+        )
+        .set("storage.database_url", given(&cli.database_url))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    pins
+}
+
 fn split_tokens(v: &str) -> Vec<String> {
     v.split(',')
         .map(|s| s.trim().to_string())

@@ -8,6 +8,7 @@ use axum::{
     response::Response,
 };
 use dashmap::DashMap;
+use fcp_settings::client::Settings;
 use governor::{
     clock::DefaultClock,
     state::{InMemoryState, NotKeyed},
@@ -15,7 +16,7 @@ use governor::{
 };
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 use crate::config::RateLimitConfig;
@@ -32,23 +33,37 @@ pub struct RateLimiterState {
     /// Per-IP rate limiters
     per_ip: Arc<DashMap<IpAddr, ClientRateLimiter>>,
 
-    /// Configuration
-    pub config: RateLimitConfig,
+    /// Configuration, read per request (live,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C8).
+    pub config: Settings<RateLimitConfig>,
+
+    /// The configuration the buckets were made with: when it changes they
+    /// are made again, and every client's count starts over.
+    made_with: Arc<Mutex<Option<Arc<RateLimitConfig>>>>,
 }
 
 impl RateLimiterState {
     /// Create a new per-client rate limiter.
-    pub fn new(config: RateLimitConfig) -> Self {
+    pub fn new(config: Settings<RateLimitConfig>) -> Self {
         Self {
             per_ip: Arc::new(DashMap::new()),
             config,
+            made_with: Arc::default(),
         }
     }
 
     /// Check if a request from the given IP is allowed.
     pub fn check_ip(&self, ip: IpAddr) -> bool {
-        if !self.config.enabled {
+        let config = self.config.get();
+        if !config.enabled {
             return true;
+        }
+        {
+            let mut made = self.made_with.lock().unwrap_or_else(|e| e.into_inner());
+            if !made.as_ref().is_some_and(|m| Arc::ptr_eq(m, &config)) {
+                self.per_ip.clear();
+                *made = Some(Arc::clone(&config));
+            }
         }
 
         let limiter = self
@@ -56,9 +71,9 @@ impl RateLimiterState {
             .entry(ip)
             .or_insert_with(|| {
                 let quota = Quota::per_minute(
-                    NonZeroU32::new(self.config.default_requests_per_minute).unwrap(),
+                    NonZeroU32::new(config.default_requests_per_minute.max(1)).unwrap(),
                 )
-                .allow_burst(NonZeroU32::new(self.config.burst_size).unwrap());
+                .allow_burst(NonZeroU32::new(config.burst_size.max(1)).unwrap());
                 Arc::new(RateLimiter::direct(quota))
             })
             .clone();

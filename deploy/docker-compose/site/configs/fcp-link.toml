@@ -1,6 +1,11 @@
-# fcp-link at a site (docs/SITE_SETUP.md): the link to the cloud. The
-# cloud's addresses and the enrollment token come from .env through the
-# FCP_LINK_* environment overrides; the site's database password too.
+# fcp-link at a site (docs/SITE_SETUP.md): the link to the cloud. Its
+# bootstrap alone (docs/CONFIGURATION_IN_DATABASE.md C8): everything else
+# is in the site's settings store, edited at System › Configuration in the
+# site's admin; at this node's first start it imports
+# ./settings/fcp-link.toml, the site stack's shipped settings, with this
+# file. The cloud's addresses and the enrollment token come from .env
+# through the FCP_LINK_* environment overrides, the site's database
+# password too; they are pins and win over the store.
 
 [service]
 node_id = "site-link-01"
@@ -22,29 +27,18 @@ cloud_ca = "/var/lib/fcp/cloud/ca.crt"
 # The site's Redis: its nodes and registrations for the heartbeat, its
 # event stream for forwarding.
 redis_url = "redis://redis:6379"
-# What the link may send up or remove at the cloud's request: the call
-# manager's recordings and voicemail, its data volume mounted read-only.
-file_roots = ["/var/lib/fcp/call-manager"]
-# The firmware the tenant's targets name, fetched from the cloud and kept
-# where the site's admin serves it (docs/PROVISIONING.md §11).
-firmware_dir = "/var/lib/fcp/firmware"
-# The call manager's pushes, sent up for the cloud to send (docs/PUSH.md
-# §2.4): FCP_LINK_PUSH_TOKEN, the call manager's [push.relay] token.
-# Unset, the link relays none.
-
-[voicemail_email]
-# The site's voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7),
-# sent here through the relay the cloud gives the site, with the cloud out
-# of reach too. The call manager names its messages under /app/data, which
-# this link reads read-only where call-manager-data is mounted.
-files_from = "/app/data"
-files_at = "/var/lib/fcp/call-manager"
-# Where people reach the site's admin, for the email's link and logo:
-# public_url = "https://pbx.site.example"
-
-[health]
-bind_address = "0.0.0.0:8096"
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The site's admin, which this link takes its settings from;
+# FCP_LINK_SETTINGS_TOKEN is the admin's [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away; in a
+# volume of its own (link-settings), apart from link-data.
+cache_file = "/var/lib/fcp/link-settings/site-link-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-link.toml"

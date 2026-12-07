@@ -1,0 +1,37 @@
+# fcp-api-gateway's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-api-gateway-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8).
+
+[gateway]
+bind_address = "0.0.0.0:8000"
+request_timeout = 30
+compression_enabled = true
+
+[backends.admin]
+url = "http://localhost:8080"
+health_check_path = "/api/v1/health"   # the default for the admin backend
+health_check_interval = 10
+connection_timeout = 5
+
+[backends.events]
+url = "http://localhost:8081"
+health_check_path = "/health"
+health_check_interval = 10
+connection_timeout = 5
+
+[backends.jobs]
+url = "http://localhost:8082"
+health_check_path = "/health"
+health_check_interval = 10
+connection_timeout = 5
+
+[rate_limit]
+enabled = false
+
+[cache]
+enabled = false
+
+[cors]
+enabled = true
+allow_all_origins = true

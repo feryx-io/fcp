@@ -217,29 +217,34 @@ right token.
 ## Change it
 
 **The call manager's, SBC's, presence server's, registrar's, conference
-server's, IVR's, voicemail server's, media server's and WebRTC gateway's
-settings are in the database** (`docs/CONFIGURATION_IN_DATABASE.md`
-C5–C7). Their
+server's, IVR's, voicemail server's, media server's, WebRTC gateway's, API
+gateway's, events server's, jobs', backup's and TTS server's settings are
+in the database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C8). Their
 files under `configs/` hold only their bootstrap — node id, database,
 Redis, logging and where the admin is (the SBC's also its trunk to the call
-manager); the rest, `configs/settings/<service>.toml`, is imported into the
+manager, the TTS server's its speech providers, the events server's the
+voicemail email's `public_url` from `HOST_IP`); the rest, `configs/settings/<service>.toml`, is imported into the
 settings store at each one's first start and not read again. Change their
 settings at **System › Configuration** in the admin: most apply within
 seconds, and the page names the ones that wait for a restart (and restarts
 the node for you). Each keeps the settings it last applied in its own
 volume (`call-manager-data`, `sbc-data`, `presence-data`,
 `registrar-data`, `conference-data`, `ivr-data`, `voicemail-settings`,
-`media-data`, `webrtc-gw-data`) and starts on them while the admin is
-down; they wait for a healthy admin at `up`. Their `FCP_CALL_MANAGER_*`,
+`media-data`, `webrtc-gw-data`, `gateway-data`, `events-data`,
+`jobs-data`, `tts-data`; fcp-backup in `backup-data`) and starts on them
+while the admin is down; they wait for a healthy admin at `up` (the admin
+no longer waits for the events server). Their `FCP_CALL_MANAGER_*`,
 `FCP_SBC_*`, `FCP_PRESENCE_*`, `FCP_REGISTRAR_*`, `FCP_CONFERENCE_*`,
-`FCP_IVR_*`, `FCP_VOICEMAIL_*`, `FCP_MEDIA_*` and `FCP_WEBRTC_GW_*`
-variables in `.env` are pins: they win over the store.
+`FCP_IVR_*`, `FCP_VOICEMAIL_*`, `FCP_MEDIA_*`, `FCP_WEBRTC_GW_*`,
+`FCP_GATEWAY_*`, `FCP_EVENTS_*`, `FCP_JOBS_*`, `FCP_BACKUP_*` and
+`FCP_TTS_*` variables in `.env` are pins: they win over the store.
 `FCP_SETTINGS_NODE_TOKEN` is what they fetch their settings with. The GPU
 overlay's conference seed (`configs/settings/fcp-conference-server.gpu.toml`)
 adds `[conference] video_device`; it is imported only at a first start, so
 on a stack that ran without it set that key for the node at System ›
-Configuration. The other services (admin, events, API gateway, TTS, jobs,
-backup) still read their files.
+Configuration. The admin alone still reads its file. The site project's
+link and fcp-backup take theirs from the site's admin the same way
+(`site/configs/settings/`, the link's in its own `link-settings` volume).
 
 Every configuration under `configs/` is checked by its binary's smoke
 test with this `.env` (`--check-config` must accept it), the compose

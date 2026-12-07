@@ -1,60 +1,34 @@
-# fcp-events-server in the compose stack. FCP_EVENTS_AUTH_TOKEN, from
-# .env, is what every producer posts with and every client connects with.
+# fcp-events-server in the compose stack: its bootstrap alone
+# (docs/CONFIGURATION_IN_DATABASE.md C8). Everything else is in the settings
+# store, edited at System › Configuration in the admin; at this node's first
+# start it imports ./settings/fcp-events-server.toml, the stack's shipped
+# settings, with this file. FCP_EVENTS_AUTH_TOKEN, from .env, is what every
+# producer posts with and every client connects with; it and the other
+# FCP_EVENTS_* environment overrides are pins: they win over the store.
 
 [service]
 service_type = "events"
 node_id = "events-docker-01"
 
-[websocket]
-bind_address = "0.0.0.0:8081"
-heartbeat_interval = 30
-client_timeout = 60
-batch_size = 10
-batch_timeout = 100
-
-# Redis: what the voicemail, IVR and conference servers post to /ingest is
-# written to the stream and published, so the call manager hears it too —
-# a message left lights the phone's lamp (docs/DEEP_TESTING.md D8).
 [event_bus]
-bus_type = "redis"
 redis_url = "redis://redis:6379"
 
-[limits]
-max_connections = 1000
-max_connections_per_tenant = 50
-
-[webhook]
-# Deliver every tenant's events to the webhooks it manages on the admin API
-# (/api/v1/webhooks). The database URL comes from
-# FCP_EVENTS_WEBHOOK_DATABASE_URL; only public HTTPS targets are reached.
-enabled = true
-
-# On-site notification of emergency calls (docs/E911.md): a tenant's and a
-# site's contacts are told. A call contact is rung by the call manager,
-# which speaks the notice and, for a contact who may listen in, offers to
-# join them to the call. Its token is FCP_EVENTS_NOTIFY_CALL_TOKEN, the
-# call manager's FCP_CALL_MANAGER_API_TOKEN. Email goes out through the
-# relay set on the admin's System › Email (a tenant's own, else the
-# platform's); [notifications.smtp] here is used only where none is set.
-# SMS needs [notifications.sms] with a provider's account.
-[notifications]
-enabled = true
-
-[notifications.call]
-call_manager_url = "http://host.docker.internal:8084"
-ring_timeout_secs = 30
-repeat = 2
-
-# Voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.6): a message left
-# in a mailbox that asks for email goes to its owner through the same relay,
-# with the transcription and the audio when the mailbox asks. The audio is
-# fetched from the admin, which knows this server by FCP_EVENTS_AUTH_TOKEN;
-# the email links to the user's voicemail page at public_url. HOST_IP is
-# resolved from the environment when this file loads.
+# The email links to the user's voicemail page here. HOST_IP is resolved
+# from the environment when this file loads, so the key stays this node's
+# own (a value naming ${NAME} is never imported).
 [voicemail_email]
-admin_url = "http://fcp-admin:8080"
 public_url = "https://${HOST_IP}:8444"
 
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_EVENTS_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/events-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-events-server.toml"

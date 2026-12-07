@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 /// Top-level configuration for fcp-tts.
 #[crate::section]
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TtsServerConfig {
     /// What this node calls itself in cluster membership.
@@ -42,6 +42,12 @@ pub struct TtsServerConfig {
     #[setting(section)]
     #[serde(default)]
     pub storage: StorageSection,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// Where tenants' speech settings are read.
@@ -151,30 +157,43 @@ pub struct AuthSection {
 pub struct TtsSection {
     /// The provider (by `name` in `providers`) a request naming none is spoken
     /// with, when the tenant has chosen none of its own.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the providers are made at startup and the default checked among them"
+    )]
     #[serde(default = "default_provider_name")]
     pub default_provider: String,
 
     /// Where synthesized audio is cached on this node, shared by every
     /// provider.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "every provider's cache is opened at startup, and the beacon measures it",
+        format = "path"
+    )]
     #[serde(default = "default_cache_dir")]
     pub cache_dir: PathBuf,
 
     /// The most each provider's cache may hold, in megabytes. A tenant's own
     /// account caches under `accounts/<id>` with a tenth of it, at least 50.
-    #[setting(node, live)]
+    #[setting(node, restart = "every provider's cache is opened at startup with it")]
     #[serde(default = "default_cache_max_size_mb")]
     pub cache_max_size_mb: usize,
 
     /// The language (BCP 47, e.g. `en-US`) a request naming none is spoken in.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the providers are made at startup with it, and the server keeps it"
+    )]
     #[serde(default = "default_language")]
     pub default_language: String,
 
     /// The voice a request naming none is spoken in; unset, the provider's own
     /// default.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the providers are made at startup with it, and the server keeps it"
+    )]
     #[serde(default)]
     pub default_voice: Option<String>,
 
@@ -295,12 +314,12 @@ pub struct SttSection {
     /// The recognizer (a key of `providers`) a request naming none is sent to,
     /// when the tenant has chosen none of its own. Needed when there are
     /// several; with one, that one.
-    #[setting(service, live)]
+    #[setting(service, restart = "the recognizers are made at startup")]
     #[serde(default)]
     pub default_provider: Option<String>,
 
     /// The language (BCP 47) a request naming none is heard in.
-    #[setting(service, live)]
+    #[setting(service, restart = "the recognizers are made at startup with it")]
     #[serde(default = "default_language")]
     pub language: String,
 
@@ -372,7 +391,10 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
     /// The Redis membership heartbeats into, and the service beacon
@@ -381,12 +403,12 @@ pub struct ClusterSection {
     #[serde(default = "default_redis_url")]
     pub redis_url: String,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }
@@ -436,6 +458,7 @@ pub fn load_config(path: Option<&str>) -> anyhow::Result<TtsServerConfig> {
             logging: LoggingSection::default(),
             cluster: ClusterSection::default(),
             storage: StorageSection::default(),
+            settings: Default::default(),
         }),
     }
 }
@@ -446,7 +469,17 @@ pub fn validate_runtime_config(config: &TtsServerConfig) -> anyhow::Result<()> {
             "Authentication is required by default. Configure [auth].tokens or set [auth].allow_unauthenticated = true explicitly"
         );
     }
+    validate_node_file(config)
+}
 
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C8): [`validate_runtime_config`] without "`[auth] tokens` are needed",
+/// tokens the node commonly pins (`FCP_TTS_AUTH_TOKENS`) and the store
+/// never sees. The node holds itself to the whole rule with its pins at
+/// every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &TtsServerConfig) -> anyhow::Result<()> {
     if config.tts.providers.is_empty() && config.stt.providers.is_empty() {
         anyhow::bail!(
             "At least one provider must be configured, under [tts].providers or [stt.providers]"
@@ -471,6 +504,7 @@ mod tests {
 
     fn test_config() -> TtsServerConfig {
         TtsServerConfig {
+            settings: Default::default(),
             service: ServiceSection::default(),
             http: HttpSection::default(),
             auth: AuthSection::default(),

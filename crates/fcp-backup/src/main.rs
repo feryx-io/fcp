@@ -57,6 +57,22 @@ struct Cli {
         hide_env_values = true
     )]
     api_token: Option<String>,
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_BACKUP_SETTINGS_ADMIN_URL"
+    )]
+    settings_admin_url: Option<String>,
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_BACKUP_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    settings_token: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -69,26 +85,44 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run() -> Result<()> {
     let cli = Cli::parse();
-    let mut config =
-        fcp_core::config::check_stage(config::load_config(&cli.config), cli.check_config)?;
-    if let Some(v) = cli.database_url {
-        config.storage.database_url = v;
-    }
-    if let Some(v) = cli.events_auth_token {
-        config.events.auth_token = Some(v);
-    }
-    if let Some(v) = cli.api_token {
-        config.http.token = Some(v);
-    }
-    fcp_core::config::check_stage(config::validate(&config), cli.check_config)?;
+    // The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(Some(std::path::Path::new(&cli.config)), "fcp-backup.toml"),
+        cli.check_config,
+    )?;
+    let (file_config, options) = fcp_settings::client::prepare::<config::BackupConfig>(
+        "backup",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins(&cli),
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
+        return fcp_settings::client::check_config::<config::BackupConfig>(
+            &options,
+            config::validate,
         );
-        return Ok(());
     }
-    fcp_cluster::logging::init(&config.logging.level, &config.logging.format, true)?;
+    // Logging is bootstrap: the file's, before settings arrive.
+    fcp_cluster::logging::init(
+        &file_config.logging.level,
+        &file_config.logging.format,
+        true,
+    )?;
+    let settings = fcp_settings::client::SettingsClient::<config::BackupConfig>::start(
+        options,
+        config::validate,
+    )
+    .await?;
+    // What this process starts on. What a run uses is read per run
+    // through `settings`; restart-only settings stay as they are here
+    // until the next start.
+    let config: config::BackupConfig = (*settings.current()).clone();
     info!(version = env!("CARGO_PKG_VERSION"), node = %config.service.node_id, "fcp-backup starting");
 
     let storage = Arc::new(
@@ -112,6 +146,8 @@ async fn run() -> Result<()> {
             "backup.work_dir",
             config.backup.work_dir.display().to_string(),
         )])
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon())
         .start(fcp_storage_redis::RedisConfig {
             url,
             ..Default::default()
@@ -119,7 +155,7 @@ async fn run() -> Result<()> {
     });
 
     let ctx = Arc::new(runner::Ctx {
-        config: config.clone(),
+        settings: settings.section(|c: &config::BackupConfig| c.clone()),
         store: storage.clone() as Arc<dyn BackupStore>,
     });
 
@@ -129,23 +165,19 @@ async fn run() -> Result<()> {
         .context("SIGTERM")?;
     let mut interrupt = std::pin::pin!(tokio::signal::ctrl_c());
 
-    // /health and /ready, and the admin's API when there is a token.
+    // /health and /ready, and the admin's API, open while there is a token
+    // (`[http] token`, read per request).
     let bind = config.http.bind_address.clone();
-    let mut app = axum::Router::new()
+    let app = axum::Router::new()
         .route("/health", axum::routing::get(|| async { "ok" }))
-        .route("/ready", axum::routing::get(|| async { "ok" }));
-    match config.http.token.clone().filter(|t| !t.is_empty()) {
-        Some(token) => {
-            app = app.merge(api::router(api::ApiState {
-                ctx: Arc::clone(&ctx),
-                token,
-                downloads: Default::default(),
-                restore: Default::default(),
-            }));
-        }
-        None => {
-            info!("fcp-backup: no [http] token, so the admin cannot list or download snapshots")
-        }
+        .route("/ready", axum::routing::get(|| async { "ok" }))
+        .merge(api::router(api::ApiState {
+            ctx: Arc::clone(&ctx),
+            downloads: Default::default(),
+            restore: Default::default(),
+        }));
+    if config.http.token.as_deref().is_none_or(str::is_empty) {
+        info!("fcp-backup: no [http] token, so the admin cannot list or download snapshots");
     }
     tokio::spawn(async move {
         match tokio::net::TcpListener::bind(&bind).await {
@@ -155,14 +187,22 @@ async fn run() -> Result<()> {
             Err(e) => error!(bind = %bind, error = %e, "fcp-backup could not bind its HTTP port"),
         }
     });
-    let events = Events::new(&config);
-    let mut tick = tokio::time::interval(Duration::from_secs(config.backup.poll_secs));
+    let mut first = true;
     loop {
+        // `[backup] poll_secs`, read each time round (live).
+        let wait = if first {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(ctx.config().backup.poll_secs.max(1))
+        };
+        first = false;
         tokio::select! {
-            _ = tick.tick() => {}
+            _ = tokio::time::sleep(wait) => {}
             _ = &mut interrupt => break,
             _ = term.recv() => break,
         }
+        // `[events]`, as it is now (live).
+        let events = Events::new(&ctx.config());
         if let Err(e) = schedule(&ctx, &events).await {
             warn!(error = %e, "Backups: the schedule could not be read");
         }
@@ -183,6 +223,20 @@ async fn run() -> Result<()> {
     }
     info!("fcp-backup stopped");
     Ok(())
+}
+
+/// The command line's and environment's overrides (`FCP_BACKUP_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("storage.database_url", given(&cli.database_url))
+        .set("events.auth_token", given(&cli.events_auth_token))
+        .set("http.token", given(&cli.api_token))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    pins
 }
 
 fn requested(dest: uuid::Uuid, kind: BackupRunKind, now: SystemTime) -> BackupRun {

@@ -1,26 +1,18 @@
-# fcp-tts in the compose stack, on the bridge network:
-# HTTP 8093. Tokens come from .env through FCP_TTS_AUTH_TOKENS; the call
-# manager and IVR reach it at 127.0.0.1:8093 on the host.
+# fcp-tts in the compose stack, on the bridge network: HTTP 8093; the call
+# manager and IVR reach it at 127.0.0.1:8093 on the host. Its bootstrap and
+# its speech providers alone (docs/CONFIGURATION_IN_DATABASE.md C8): the
+# rest is in the settings store, edited at System › Configuration in the
+# admin; at this node's first start it imports ./settings/fcp-tts-server.toml,
+# the stack's shipped settings, with this file. Tokens come from .env
+# through FCP_TTS_AUTH_TOKENS, a pin: it wins over the store.
 
 [service]
 service_type = "tts"
 node_id = "tts-docker-01"
 
-[http]
-bind_address = "0.0.0.0:8093"
-
-[auth]
-# tokens: FCP_TTS_AUTH_TOKENS (required).
-tokens = ["set-by-FCP_TTS_AUTH_TOKENS"]
-
-[tts]
-# Piper, in both images (docs/SPEECH.md). Another engine is a provider
-# below and default_provider names it.
-default_provider = "piper"
-cache_dir = "/var/lib/fcp/tts_cache"
-cache_max_size_mb = 1000
-default_language = "en-US"
-
+# The platform's speech providers stay in this file until they move to the
+# database (§2.9). Piper, in both images (docs/SPEECH.md). Another engine
+# is a provider below and the store's tts.default_provider names it.
 [[tts.providers]]
 name = "piper"
 type = "piper"
@@ -51,3 +43,13 @@ redis_url = "redis://redis:6379"
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# The admin this node takes its settings from; FCP_TTS_SETTINGS_TOKEN is
+# the admin's [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/tts-docker-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-tts-server.toml"

@@ -1496,4 +1496,62 @@ mod tests {
             assert!(dropped.is_empty(), "{seed}: {dropped:?}");
         }
     }
+
+    /// The API gateway's, jobs', backup's, TTS server's, events server's and
+    /// link's shipped seeds (C8) are imported whole as a node's own file; a
+    /// token a public bind needs is left to the node's pins, and refused as
+    /// a change at the admin.
+    #[test]
+    fn the_shipped_c8_seeds_import_whole() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let compose = "deploy/docker-compose/configs/settings/";
+        let site = "deploy/docker-compose/site/configs/settings/";
+        for (kind, seed, needs_pin) in [
+            (
+                "api-gateway",
+                format!("{compose}fcp-api-gateway.toml"),
+                None,
+            ),
+            (
+                "api-gateway",
+                "fcp-api-gateway-local.settings.toml".to_string(),
+                None,
+            ),
+            ("jobs", format!("{compose}fcp-jobs.toml"), None),
+            ("jobs", "fcp-jobs-local.settings.toml".to_string(), None),
+            ("backup", format!("{compose}fcp-backup.toml"), None),
+            ("backup", format!("{site}fcp-backup.toml"), None),
+            ("tts", format!("{compose}fcp-tts-server.toml"), None),
+            ("tts", "fcp-tts-local.settings.toml".to_string(), None),
+            ("events", format!("{compose}fcp-events-server.toml"), None),
+            (
+                "events",
+                "fcp-events-server-local.settings.toml".to_string(),
+                None,
+            ),
+            ("link", format!("{site}fcp-link.toml"), None::<&str>),
+        ] {
+            let seed = seed.as_str();
+            let text = std::fs::read_to_string(root.join(seed)).expect(seed);
+            let doc = parse_document(&text).expect(seed);
+            let units = [Unit {
+                kind,
+                node: Some("node-1"),
+                doc: &doc,
+                source: seed.into(),
+                shared_row: false,
+            }];
+            let p = plan(&c, &units, &[]);
+            assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
+            assert!(!p.writes.is_empty(), "{seed}");
+            if let Some(token) = needs_pin {
+                let err = validate_import(&c, &[], p.writes.clone(), true, false).unwrap_err();
+                assert!(err.contains(token), "{seed}: {err}");
+            }
+            let (_, dropped) = validate_import(&c, &[], p.writes, true, true)
+                .unwrap_or_else(|e| panic!("{seed}: {e}"));
+            assert!(dropped.is_empty(), "{seed}: {dropped:?}");
+        }
+    }
 }

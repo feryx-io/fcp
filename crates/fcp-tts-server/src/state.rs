@@ -364,6 +364,7 @@ mod tests {
 
     fn build_config() -> TtsServerConfig {
         TtsServerConfig {
+            settings: Default::default(),
             service: crate::config::ServiceSection::default(),
             http: crate::config::HttpSection::default(),
             auth: crate::config::AuthSection {

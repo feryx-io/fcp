@@ -40,8 +40,8 @@ const A_WHILE: Duration = Duration::from_secs(20);
 /// stores it — so the record is in the dump, and so nothing is left on
 /// the stream for another test's processor to find.
 const STACK: [&str; 5] = [
-    "fcp-events-server",
     "fcp-admin",
+    "fcp-events-server",
     "fcp-call-manager",
     "fcp-conference",
     "fcp-jobs",
@@ -78,6 +78,39 @@ async fn start(stack: &ComposeStack, name: &str, dir: &Path, db: &str, redis: &s
     let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let bin = bins::path(svc.binary, svc.package);
     Service::start_with(name, bin, &config, &svc.health_url, &env_refs).await
+}
+
+/// A node's file with the settings it imports at its first start merged
+/// under it (`[settings] import_file`; the file wins where both set a key):
+/// what the node would run on.
+fn with_its_seed(config: &str) -> String {
+    let mut file: toml::Table = toml::from_str(config).expect("the node's file");
+    let Some(seed_path) = file
+        .get("settings")
+        .and_then(|s| s.get("import_file"))
+        .and_then(|p| p.as_str())
+        .map(PathBuf::from)
+    else {
+        return config.to_string();
+    };
+    let mut seed: toml::Table = toml::from_str(
+        &std::fs::read_to_string(&seed_path)
+            .unwrap_or_else(|e| panic!("{}: {e}", seed_path.display())),
+    )
+    .expect("the node's seed");
+    fn merge(base: &mut toml::Table, over: toml::Table) {
+        for (k, v) in over {
+            match (base.get_mut(&k), v) {
+                (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge(b, o),
+                (_, v) => {
+                    base.insert(k, v);
+                }
+            }
+        }
+    }
+    file.remove("settings");
+    merge(&mut seed, file);
+    toml::to_string(&seed).expect("toml")
 }
 
 async fn stop_all(services: Vec<Service>) {
@@ -380,7 +413,7 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     for name in DATABASE_SERVICES {
         let svc = stack.service(name);
         let mut smoke = Smoke::new(bins::path(svc.binary, svc.package))
-            .config_toml(stack.config_for(name, wrong.path(), &redis))
+            .config_toml(with_its_seed(&stack.config_for(name, wrong.path(), &redis)))
             .health_url(svc.health_url.clone())
             .startup_timeout(Duration::from_secs(60));
         for (k, v) in stack.env_for(name, db.url(), wrong.path()) {
@@ -389,7 +422,9 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
         // Each service starts alone here, with no admin to fetch settings
         // from and no last-known-good file in the wrong-key directory: a
         // node on the store would refuse for that before it reached the
-        // key. On its file alone it gets as far as the key ring.
+        // key. On its file alone, with the settings it would have imported
+        // (what opens the database: the events server's webhooks, jobs'
+        // CDR processor), it gets as far as the key ring.
         smoke = smoke.env("FCP_SETTINGS", "bootstrap-only");
         let report = smoke.run().await;
         assert!(

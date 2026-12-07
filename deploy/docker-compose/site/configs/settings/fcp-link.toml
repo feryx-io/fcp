@@ -1,0 +1,28 @@
+# The site stack's settings for fcp-link, imported into the site's settings
+# store at the node's first start ([settings] import_file) and not read
+# again: change them at System › Configuration in the site's admin
+# (docs/CONFIGURATION_IN_DATABASE.md C8).
+
+[site]
+# What the link may send up or remove at the cloud's request: the call
+# manager's recordings and voicemail, its data volume mounted read-only.
+file_roots = ["/var/lib/fcp/call-manager"]
+# The firmware the tenant's targets name, fetched from the cloud and kept
+# where the site's admin serves it (docs/PROVISIONING.md §11).
+firmware_dir = "/var/lib/fcp/firmware"
+# The call manager's pushes, sent up for the cloud to send (docs/PUSH.md
+# §2.4): FCP_LINK_PUSH_TOKEN, the call manager's [push.relay] token.
+# Unset, the link relays none.
+
+[voicemail_email]
+# The site's voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md §2.7),
+# sent here through the relay the cloud gives the site, with the cloud out
+# of reach too. The call manager names its messages under /app/data, which
+# this link reads read-only where call-manager-data is mounted.
+files_from = "/app/data"
+files_at = "/var/lib/fcp/call-manager"
+# Where people reach the site's admin, for the email's link and logo:
+# public_url = "https://pbx.site.example"
+
+[health]
+bind_address = "0.0.0.0:8096"

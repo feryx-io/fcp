@@ -20,18 +20,23 @@ use tower_http::trace::TraceLayer;
 use tracing::{error, info};
 
 use crate::cli::Cli;
-use crate::config::{load_config, JobsConfig};
+use crate::config::JobsConfig;
 use crate::queue::JobQueue;
 use crate::worker::WorkerPool;
+
+/// A role made again when its settings change (live,
+/// `docs/CONFIGURATION_IN_DATABASE.md` C8): whether it runs is decided at
+/// startup, what it runs with is not.
+type Role<R> = Arc<tokio::sync::RwLock<Option<Arc<R>>>>;
 
 /// Application state shared across handlers
 #[derive(Clone)]
 struct AppState {
-    config: JobsConfig,
+    config: fcp_settings::client::Settings<JobsConfig>,
     queue: Arc<JobQueue>,
     worker_pool: Arc<WorkerPool>,
-    cdr: Option<Arc<cdr::CdrRole>>,
-    cdr_archive: Option<Arc<archive::CdrArchiveRole>>,
+    cdr: Role<cdr::CdrRole>,
+    cdr_archive: Role<archive::CdrArchiveRole>,
 }
 
 fn main() -> Result<()> {
@@ -46,39 +51,46 @@ async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
 
-    // Load configuration
-    let config_path = cli.config.as_deref();
-    let mut config = fcp_core::config::check_stage(load_config(config_path), cli.check_config)?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.cdr.database_url = v.clone();
-        config.cdr_archive.database_url = v.clone();
-    }
-
-    // Apply CLI overrides
-    if let Some(log_level) = cli.log_level {
-        config.logging.level = log_level;
-    }
-    if let Some(log_format) = cli.log_format {
-        config.logging.format = log_format;
-    }
-    if let Some(workers) = cli.workers {
-        config.workers.count = workers;
-    }
-    if let Some(redis_url) = cli.redis_url {
-        config.redis.url = redis_url;
-    }
-
-    // Initialize logging
+    // The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-jobs.toml"),
+        cli.check_config,
+    )?;
+    let pins = pins(&cli);
+    let (file_config, options) = fcp_settings::client::prepare::<JobsConfig>(
+        "jobs",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
+        return fcp_settings::client::check_config::<JobsConfig>(&options, no_checks);
     }
-    init_logging(&config.logging.level, &config.logging.format)?;
+
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_logging(&logging.level, &logging.format)?;
+    }
+
+    let settings =
+        fcp_settings::client::SettingsClient::<JobsConfig>::start(options, no_checks).await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings`; restart-only ones stay as they are here until
+    // the next start.
+    let config: JobsConfig = (*settings.current()).clone();
 
     info!(
         service = "fcp-jobs",
@@ -93,7 +105,11 @@ async fn run() -> Result<()> {
         .context("Failed to create job queue")?;
 
     // Create worker pool
-    let worker_pool = WorkerPool::new(queue.clone(), config.workers.clone(), config.retry.clone());
+    let worker_pool = WorkerPool::new(
+        queue.clone(),
+        settings.section(|c: &JobsConfig| c.workers.clone()),
+        settings.section(|c: &JobsConfig| c.retry.clone()),
+    );
 
     // Start workers
     let worker_handles = worker_pool.start().await;
@@ -122,12 +138,33 @@ async fn run() -> Result<()> {
 
     // Create application state
     let state = AppState {
-        config: config.clone(),
+        config: settings.section(|c: &JobsConfig| c.clone()),
         queue: Arc::new(queue),
         worker_pool: Arc::new(worker_pool),
-        cdr: cdr_role.clone(),
-        cdr_archive: archive_role.clone(),
+        cdr: Arc::new(tokio::sync::RwLock::new(cdr_role.clone())),
+        cdr_archive: Arc::new(tokio::sync::RwLock::new(archive_role.clone())),
     };
+    // A running role is made again with its section when that changes.
+    if cdr_role.is_some() {
+        remake_on_change(
+            settings.section(|c: &JobsConfig| c.cdr.clone()),
+            settings.clone(),
+            Arc::clone(&state.cdr),
+            "CDR processor",
+            |config| Box::pin(async move { cdr::CdrRole::start(&config).await }),
+            |role| Box::pin(async move { role.stop().await }),
+        );
+    }
+    if archive_role.is_some() {
+        remake_on_change(
+            settings.section(|c: &JobsConfig| c.cdr_archive.clone()),
+            settings.clone(),
+            Arc::clone(&state.cdr_archive),
+            "CDR archive",
+            |config| Box::pin(async move { archive::CdrArchiveRole::start(&config).await }),
+            |role| Box::pin(async move { role.stop() }),
+        );
+    }
 
     // Start health check server if enabled
     let server_handle = if config.health.enabled {
@@ -187,6 +224,8 @@ async fn run() -> Result<()> {
     if let Some(role) = &cdr_role {
         beacon = beacon.check(fcp_cluster::Check::database(role.database.ping_check()));
     }
+    // The store's version each tick, and what this node applied.
+    beacon = beacon.settings(settings.beacon());
     let beacon = beacon.start(fcp_storage_redis::RedisConfig {
         url: config.redis.url.clone(),
         ..Default::default()
@@ -202,7 +241,7 @@ async fn run() -> Result<()> {
     // Shutdown worker pool
     state
         .worker_pool
-        .shutdown(config.workers.shutdown_timeout)
+        .shutdown(settings.current().workers.shutdown_timeout)
         .await;
 
     // Wait for workers to finish
@@ -212,10 +251,10 @@ async fn run() -> Result<()> {
 
     // Finish the CDR batch in hand; what is unacknowledged stays in the
     // stream for the next consumer.
-    if let Some(role) = &cdr_role {
+    if let Some(role) = state.cdr.read().await.clone() {
         role.stop().await;
     }
-    if let Some(role) = &archive_role {
+    if let Some(role) = state.cdr_archive.read().await.clone() {
         role.stop();
     }
 
@@ -228,6 +267,65 @@ async fn run() -> Result<()> {
 
     info!("FCP Jobs service shutdown complete");
     Ok(())
+}
+
+type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Make `role` again whenever `section` changes: the old one stopped (its
+/// batch in hand finished), a new one started from the whole configuration
+/// of the moment. A new one that cannot start leaves none running, said,
+/// and is tried again at the next change.
+fn remake_on_change<S, R>(
+    mut section: fcp_settings::client::Settings<S>,
+    settings: fcp_settings::client::SettingsClient<JobsConfig>,
+    role: Role<R>,
+    name: &'static str,
+    start: fn(JobsConfig) -> Boxed<'static, Result<R>>,
+    stop: fn(Arc<R>) -> Boxed<'static, ()>,
+) where
+    S: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    tokio::spawn(async move {
+        while section.changed().await.is_ok() {
+            let config = (*settings.current()).clone();
+            let old = role.write().await.take();
+            if let Some(old) = old {
+                stop(old).await;
+            }
+            match start(config).await {
+                Ok(new) => {
+                    info!(role = name, "Settings changed: the role was made again");
+                    *role.write().await = Some(Arc::new(new));
+                }
+                Err(e) => {
+                    error!(role = name, error = %format!("{e:#}"), "Settings changed: the role could not be made again")
+                }
+            }
+        }
+    });
+}
+
+/// fcp-jobs has no startup checks of its own beyond reading.
+fn no_checks(_: &JobsConfig) -> Result<()> {
+    Ok(())
+}
+
+/// The command line's and environment's overrides (`FCP_JOBS_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> fcp_settings::delivery::Pins {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("workers.count", cli.workers)
+        .set("redis.url", given(&cli.redis_url))
+        .set("cdr.database_url", given(&cli.database_url))
+        .set("cdr_archive.database_url", given(&cli.database_url))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    pins
 }
 
 /// Initialize tracing/logging
@@ -258,13 +356,14 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
         }
     };
 
+    let config = state.config.get();
     let status = serde_json::json!({
         "status": "operational",
         "service": "fcp-jobs",
         "version": env!("CARGO_PKG_VERSION"),
-        "node_id": state.config.service.node_id,
+        "node_id": config.service.node_id,
         "workers": {
-            "total": state.config.workers.count,
+            "total": config.workers.count,
             "active": state.worker_pool.active_workers(),
         },
         "queue": {
@@ -278,18 +377,18 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
             "completed": stats.completed,
             "failed": stats.failed,
         },
-        "cdr": match &state.cdr {
+        "cdr": match state.cdr.read().await.clone() {
             Some(role) => role.status().await,
             None => serde_json::Value::Null,
         },
-        "cdr_archive": match &state.cdr_archive {
+        "cdr_archive": match state.cdr_archive.read().await.clone() {
             Some(role) => role.status().await,
             None => serde_json::Value::Null,
         },
         "config": {
-            "max_retries": state.config.retry.max_retries,
-            "job_timeout_secs": state.config.workers.job_timeout.as_secs(),
-            "poll_interval_secs": state.config.workers.poll_interval.as_secs(),
+            "max_retries": config.retry.max_retries,
+            "job_timeout_secs": config.workers.job_timeout.as_secs(),
+            "poll_interval_secs": config.workers.poll_interval.as_secs(),
         }
     });
 
@@ -299,12 +398,13 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
 /// Prometheus text: the CDR processor's and the archive's counters, for
 /// the roles that run here.
 async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
-    let mut body = match &state.cdr {
-        Some(role) => role.metrics(&state.config.service.node_id).await,
+    let node = state.config.get().service.node_id.clone();
+    let mut body = match state.cdr.read().await.clone() {
+        Some(role) => role.metrics(&node).await,
         None => String::new(),
     };
-    if let Some(role) = &state.cdr_archive {
-        body.push_str(&role.metrics(&state.config.service.node_id).await);
+    if let Some(role) = state.cdr_archive.read().await.clone() {
+        body.push_str(&role.metrics(&node).await);
     }
     (
         StatusCode::OK,

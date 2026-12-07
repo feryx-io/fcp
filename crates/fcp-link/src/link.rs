@@ -107,7 +107,11 @@ struct Inner {
 }
 
 pub struct Link {
+    /// What the link started on: what it runs is started once with it.
     config: LinkFileConfig,
+    /// `[site] push_token`, read per push: live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8).
+    push_token: fcp_settings::client::Settings<Option<String>>,
     state_dir: PathBuf,
     inner: Mutex<Inner>,
     reader: Option<fcp_cluster::ClusterReader>,
@@ -146,7 +150,10 @@ fn secs(t: SystemTime) -> u64 {
 }
 
 impl Link {
-    pub async fn new(config: LinkFileConfig) -> Result<Self> {
+    pub async fn new(
+        config: LinkFileConfig,
+        push_token: fcp_settings::client::Settings<Option<String>>,
+    ) -> Result<Self> {
         let state_dir = PathBuf::from(&config.link.state_dir);
         std::fs::create_dir_all(&state_dir)
             .with_context(|| format!("creating the state directory {}", state_dir.display()))?;
@@ -211,6 +218,7 @@ impl Link {
         );
         Ok(Self {
             config,
+            push_token,
             state_dir,
             inner: Mutex::new(Inner {
                 enrollment,
@@ -941,8 +949,13 @@ impl Link {
     }
 
     /// What the site's call managers must carry to `/push`.
-    pub fn push_token(&self) -> Option<&str> {
-        self.config.site.push_token.as_deref().map(str::trim)
+    pub fn push_token(&self) -> Option<String> {
+        self.push_token
+            .get()
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
     }
 
     /// A site's push, sent up to the cloud (`POST /link/v1/push`): the

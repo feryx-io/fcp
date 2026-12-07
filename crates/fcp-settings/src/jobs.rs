@@ -52,6 +52,12 @@ pub struct JobsConfig {
     #[setting(section)]
     #[serde(default)]
     pub cdr_archive: CdrArchiveConfig,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 /// Service configuration

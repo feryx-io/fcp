@@ -13,10 +13,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | service | binary | settings | read from |
 |---|---|---|---|
 | [registrar](#registrar) | `fcp-registrar` | 46 | the store |
-| [api-gateway](#api-gateway) | `fcp-api-gateway` | 32 | its file, at startup |
-| [jobs](#jobs) | `fcp-jobs` | 50 | its file, at startup |
-| [backup](#backup) | `fcp-backup` | 26 | its file, at startup |
-| [link](#link) | `fcp-link` | 30 | its file, at startup |
+| [api-gateway](#api-gateway) | `fcp-api-gateway` | 36 | the store |
+| [jobs](#jobs) | `fcp-jobs` | 54 | the store |
+| [backup](#backup) | `fcp-backup` | 30 | the store |
+| [link](#link) | `fcp-link` | 34 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
 | [call-manager](#call-manager) | `fcp-call-manager` | 237 | the store |
 | [conference](#conference) | `fcp-conference-server` | 192 | the store |
@@ -24,10 +24,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
 | [media](#media) | `fcp-media-server` | 40 | the store |
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
-| [tts](#tts) | `fcp-tts-server` | 22 | its file, at startup |
+| [tts](#tts) | `fcp-tts-server` | 26 | the store |
 | [presence](#presence) | `fcp-presence-server` | 56 | the store |
 | [admin](#admin) | `fcp-admin` | 117 | its file, at startup |
-| [events](#events) | `fcp-events-server` | 67 | its file, at startup |
+| [events](#events) | `fcp-events-server` | 71 | the store |
 
 ## registrar
 
@@ -125,8 +125,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## api-gateway
 
-`fcp-api-gateway` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[backends.admin]`
 
@@ -135,7 +133,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `backends.admin.connection_timeout` | integer | `5` | service | live | How long connecting to the backend may take, in seconds. |
 | `backends.admin.health_check_interval` | integer | `10` | service | live | How often the gateway probes this backend in the background; the last probe is what `GET /gateway/status` reports (seconds). |
 | `backends.admin.health_check_path` | string or none |  | platform | live | Health check path. Unset, the kind's own: `/api/v1/health` for the admin backend, `/health` for the events server and jobs. |
-| `backends.admin.url` | string (url) |  | platform | live | The backend's base URL, which requests under its prefix are sent to. |
+| `backends.admin.url` | string (url) | `http://localhost:8080` | platform | live | The backend's base URL, which requests under its prefix are sent to. |
 
 ### `[backends.events]`
 
@@ -144,7 +142,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `backends.events.connection_timeout` | integer | `5` | service | live | How long connecting to the backend may take, in seconds. |
 | `backends.events.health_check_interval` | integer | `10` | service | live | How often the gateway probes this backend in the background; the last probe is what `GET /gateway/status` reports (seconds). |
 | `backends.events.health_check_path` | string or none |  | platform | live | Health check path. Unset, the kind's own: `/api/v1/health` for the admin backend, `/health` for the events server and jobs. |
-| `backends.events.url` | string (url) |  | platform | live | The backend's base URL, which requests under its prefix are sent to. |
+| `backends.events.url` | string (url) | `http://localhost:8080` | platform | live | The backend's base URL, which requests under its prefix are sent to. |
 
 ### `[backends.jobs]`
 
@@ -153,7 +151,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `backends.jobs.connection_timeout` | integer | `5` | service | live | How long connecting to the backend may take, in seconds. |
 | `backends.jobs.health_check_interval` | integer | `10` | service | live | How often the gateway probes this backend in the background; the last probe is what `GET /gateway/status` reports (seconds). |
 | `backends.jobs.health_check_path` | string or none |  | platform | live | Health check path. Unset, the kind's own: `/api/v1/health` for the admin backend, `/health` for the events server and jobs. |
-| `backends.jobs.url` | string (url) |  | platform | live | The backend's base URL, which requests under its prefix are sent to. |
+| `backends.jobs.url` | string (url) | `http://localhost:8080` | platform | live | The backend's base URL, which requests under its prefix are sent to. |
 
 ### `[cache]`
 
@@ -167,17 +165,17 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cors.allow_all_origins` | boolean | `true` | platform | live | Answer every origin's preflight; `allowed_origins` is then ignored. |
+| `cors.allow_all_origins` | boolean | `true` | platform | restart: the CORS layer is built into the router at startup | Answer every origin's preflight; `allowed_origins` is then ignored. |
 | `cors.allow_credentials` | boolean | `false` |  | never read: the CORS layer never allows credentials | Allow credentials |
-| `cors.allowed_origins` | list of string | `[]` | platform | live | The origins browsers may call from, when `allow_all_origins` is off. |
-| `cors.enabled` | boolean | `true` | platform | live | Answer browsers' cross-origin requests (CORS). |
+| `cors.allowed_origins` | list of string | `[]` | platform | restart: the CORS layer is built into the router at startup | The origins browsers may call from, when `allow_all_origins` is off. |
+| `cors.enabled` | boolean | `true` | platform | restart: the CORS layer is built into the router at startup | Answer browsers' cross-origin requests (CORS). |
 
 ### `[gateway]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `gateway.bind_address` | string (address) | `0.0.0.0:8000` | node | restart: the socket is bound at startup | Where the gateway listens: its public address. |
-| `gateway.compression_enabled` | boolean | `true` | service | live | Compress responses a client accepts compressed. |
+| `gateway.compression_enabled` | boolean | `true` | service | restart: the compression layer is built into the router at startup | Compress responses a client accepts compressed. |
 | `gateway.request_timeout` | integer | `30` | service | live | How long a request to a backend may take, in seconds. |
 
 ### `[logging]`
@@ -210,9 +208,16 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.node_id` | string | `gateway-<random UUID>` |  | bootstrap | This node's id: its row on the Services page. |
 | `service.service_type` | string | `gateway` |  | never read: the binary is always the gateway | Service type (always "gateway") |
 
-## jobs
+### `[settings]`
 
-`fcp-jobs` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
+## jobs
 
 
 ### `[cdr]`
@@ -306,6 +311,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.node_id` | string | `jobs-<random UUID>` |  | bootstrap | This node's id: its row on the Services page. |
 | `service.service_type` | string | `jobs` |  | never read: the binary is always jobs | Service type (always "jobs") |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[workers]`
 
 | key | type | default | scope | applied | description |
@@ -316,8 +330,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `workers.shutdown_timeout` | integer | `30` | service | live | How long running jobs are given to finish at shutdown, in seconds. |
 
 ## backup
-
-`fcp-backup` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[backup]`
@@ -380,6 +392,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `service.node_id` | string | `backup-1` |  | bootstrap | This node's id: its row on the Services page. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -387,8 +408,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's database: what is backed up, and where the destinations and runs are kept. `FCP_BACKUP_DATABASE_URL` wins. |
 
 ## link
-
-`fcp-link` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
 
 
 ### `[health]`
@@ -405,9 +424,9 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `link.cloud_url` | string (url) | `""` |  | bootstrap | The cloud's enrollment listener, reached over TLS to enroll. |
 | `link.enrollment_token` | string or none | secret |  | bootstrap | The one-time token, in the file or as `${NAME}` from the environment; needed only until the state directory holds a certificate. |
 | `link.enrollment_token_file` | string or none (path) |  |  | bootstrap | A file holding the one-time token, in place of `enrollment_token`. |
-| `link.heartbeat_interval_secs` | integer | `30` | service | live | Seconds between heartbeats until the cloud says otherwise. |
+| `link.heartbeat_interval_secs` | integer | `30` | service | restart: the heartbeat's first interval is set at startup; the cloud's then rules | Seconds between heartbeats until the cloud says otherwise. |
 | `link.link_url` | string (url) | `""` |  | bootstrap | The cloud's link listener, reached under mutual TLS once enrolled: heartbeats, the change feed and records shipped up. |
-| `link.request_timeout_secs` | integer | `10` | service | live | Seconds a request to the cloud may take. |
+| `link.request_timeout_secs` | integer | `10` | service | restart: the clients to the cloud are made at startup with it | Seconds a request to the cloud may take. |
 | `link.state_dir` | string (path) | `/var/lib/fcp/link` |  | bootstrap | Where enrollment's key, certificate and secret are kept, and the sync cursor. |
 
 ### `[logging]`
@@ -423,33 +442,42 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `service.node_id` | string | `link-01` |  | bootstrap | This link's id: its row on the Services page. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[site]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `site.database_url` | string or none (url) | secret |  | bootstrap | The site's Postgres; without it the link carries no configuration. |
-| `site.feed_wait_secs` | integer | `25` | service | live | Seconds the change feed is held open by the cloud before answering empty; the link asks again at once. |
-| `site.file_roots` | list of string | `[]` | node | live | The directories holding the site's recordings and voicemail — what the link may send up, or remove, at the cloud's request. A path outside them is refused. Empty: no file leaves or goes. |
-| `site.firmware_dir` | string or none (path) |  | node | live | Where the firmware images the tenant's targets name are kept, fetched from the cloud: the site admin's `[api.firmware] directory` (`docs/PROVISIONING.md` §11). Unset, the site's phones get no firmware. |
-| `site.forward_events` | boolean | `true` | service | live | Forward the site's events (from its Redis stream) to the cloud, so the tenant's webhooks fire there. |
-| `site.forward_logs` | boolean | `true` | service | live | Carry the site's services' warnings and errors to the cloud, so the platform sees a site's trouble on its Logs page (`docs/LOG_VIEWER.md` §5). Needs `redis_url`. |
-| `site.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a site service's beacon is believed without a new one. |
+| `site.feed_wait_secs` | integer | `25` | service | restart: the sync is started at startup with it | Seconds the change feed is held open by the cloud before answering empty; the link asks again at once. |
+| `site.file_roots` | list of string | `[]` | node | restart: the cloud's requests are taken by a task started with them | The directories holding the site's recordings and voicemail — what the link may send up, or remove, at the cloud's request. A path outside them is refused. Empty: no file leaves or goes. |
+| `site.firmware_dir` | string or none (path) |  | node | restart: the firmware cache is started at startup, and the beacon measures it | Where the firmware images the tenant's targets name are kept, fetched from the cloud: the site admin's `[api.firmware] directory` (`docs/PROVISIONING.md` §11). Unset, the site's phones get no firmware. |
+| `site.forward_events` | boolean | `true` | service | restart: the event forwarder is started, or not, at startup | Forward the site's events (from its Redis stream) to the cloud, so the tenant's webhooks fire there. |
+| `site.forward_logs` | boolean | `true` | service | restart: the log forwarder is started, or not, at startup | Carry the site's services' warnings and errors to the cloud, so the platform sees a site's trouble on its Logs page (`docs/LOG_VIEWER.md` §5). Needs `redis_url`. |
+| `site.heartbeat_ttl_secs` | integer | `15` | service | restart: the site's cluster reader is made at startup with it | Seconds a site service's beacon is believed without a new one. |
 | `site.max_connections` | integer | `4` | node | restart: the pool is sized when it is made | Connections to the site's Postgres the link may hold. |
 | `site.push_token` | string or none | secret | service | live | What the site's call managers carry to the link's `/push` (their `[push.relay] token`), whose pushes the link sends up for the cloud to send (`docs/PUSH.md` §2.4). Unset, the link relays none. |
 | `site.redis_url` | string or none (url) | secret |  | bootstrap | The site's Redis: its services' beacons and event stream. |
-| `site.ship_batch` | integer | `200` | service | live | Records per batch sent up. |
-| `site.ship_interval_secs` | integer | `5` | service | live | How often the site's records are looked at for shipping, when nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3). |
+| `site.ship_batch` | integer | `200` | service | restart: the shipper is started at startup with it | Records per batch sent up. |
+| `site.ship_interval_secs` | integer | `5` | service | restart: the shipper is started at startup with it | How often the site's records are looked at for shipping, when nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3). |
 
 ### `[voicemail_email]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `voicemail_email.enabled` | boolean | `true` | service | restart: the mailer is started at startup | Send the site's voicemail email from this link. |
-| `voicemail_email.files_at` | string or none (path) |  | node | live | ...and where this link reads it. Both unset, a message's path is read as it is. |
-| `voicemail_email.files_from` | string or none (path) |  | node | live | The directory the call managers write messages under, as they name it (their `/app/data`)... |
-| `voicemail_email.interval_secs` | integer | `2` | service | live | How often due emails are sent. |
-| `voicemail_email.public_url` | string or none (url) |  | platform | live | Where people reach the site's admin, for the email's link and logo. |
-| `voicemail_email.transcription_wait_secs` | integer | `60` | service | live | How long an email waits for the message's transcription. |
+| `voicemail_email.files_at` | string or none (path) |  | node | restart: the mailer is made at startup with it | ...and where this link reads it. Both unset, a message's path is read as it is. |
+| `voicemail_email.files_from` | string or none (path) |  | node | restart: the mailer is made at startup with it | The directory the call managers write messages under, as they name it (their `/app/data`)... |
+| `voicemail_email.interval_secs` | integer | `2` | service | restart: the mailer is made at startup with it | How often due emails are sent. |
+| `voicemail_email.public_url` | string or none (url) |  | platform | restart: the mailer is made at startup with it | Where people reach the site's admin, for the email's link and logo. |
+| `voicemail_email.transcription_wait_secs` | integer | `60` | service | restart: the mailer is made at startup with it | How long an email waits for the message's transcription. |
 
 ## sbc
 
@@ -654,7 +682,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.rate_limit.per_ip.auth_attempts` | table |  |  | never read: failed authentication is limited by `security.max_auth_failures_per_source` | Failed authentication retries from one source address. |
+| `core.rate_limit.per_ip.auth_attempts` | table | (see the description) |  | never read: failed authentication is limited by `security.max_auth_failures_per_source` | Failed authentication retries from one source address. |
 
 ### `[core.rate_limit.per_ip.invite]`
 
@@ -2223,8 +2251,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## tts
 
-`fcp-tts-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[auth]`
 
@@ -2238,10 +2264,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership through `redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.redis_url` | string (url) | secret |  | bootstrap | The Redis membership heartbeats into, and the service beacon (`docs/SERVICES.md`) whether or not this node is a member. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
@@ -2263,6 +2289,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `service.node_id` | string | `tts-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `tts` |  | bootstrap | The kind of service this node is in cluster membership, `tts`: leave it unset. |
 
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -2273,19 +2308,19 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `stt.default_provider` | string or none |  | service | live | The recognizer (a key of `providers`) a request naming none is sent to, when the tenant has chosen none of its own. Needed when there are several; with one, that one. |
-| `stt.language` | string | `en-US` | service | live | The language (BCP 47) a request naming none is heard in. |
+| `stt.default_provider` | string or none |  | service | restart: the recognizers are made at startup | The recognizer (a key of `providers`) a request naming none is sent to, when the tenant has chosen none of its own. Needed when there are several; with one, that one. |
+| `stt.language` | string | `en-US` | service | restart: the recognizers are made at startup with it | The language (BCP 47) a request naming none is heard in. |
 | `stt.providers` | records | `{}` |  | content: platform rows of `speech_accounts`, keys sealed (§2.9, C9) | The platform's recognizers, by name: `[stt.providers.<name>]` with a `type` (`deepgram`, `openai`, `local`, `remote`) and that type's keys. |
 
 ### `[tts]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `tts.cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | live | Where synthesized audio is cached on this node, shared by every provider. |
-| `tts.cache_max_size_mb` | integer | `1000` | node | live | The most each provider's cache may hold, in megabytes. A tenant's own account caches under `accounts/<id>` with a tenth of it, at least 50. |
-| `tts.default_language` | string | `en-US` | service | live | The language (BCP 47, e.g. `en-US`) a request naming none is spoken in. |
-| `tts.default_provider` | string | `piper` | service | live | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
-| `tts.default_voice` | string or none |  | service | live | The voice a request naming none is spoken in; unset, the provider's own default. |
+| `tts.cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | restart: every provider's cache is opened at startup, and the beacon measures it | Where synthesized audio is cached on this node, shared by every provider. |
+| `tts.cache_max_size_mb` | integer | `1000` | node | restart: every provider's cache is opened at startup with it | The most each provider's cache may hold, in megabytes. A tenant's own account caches under `accounts/<id>` with a tenth of it, at least 50. |
+| `tts.default_language` | string | `en-US` | service | restart: the providers are made at startup with it, and the server keeps it | The language (BCP 47, e.g. `en-US`) a request naming none is spoken in. |
+| `tts.default_provider` | string | `piper` | service | restart: the providers are made at startup and the default checked among them | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
+| `tts.default_voice` | string or none |  | service | restart: the providers are made at startup with it, and the server keeps it | The voice a request naming none is spoken in; unset, the provider's own default. |
 | `tts.providers` | records | `[]` |  | content: platform rows of `speech_accounts`, keys sealed (§2.9, C9) | The platform's speech providers, each `[[tts.providers]]` with a `name`, a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`, `elevenlabs`, `azure`, `aws_polly`) and that type's keys. |
 
 ## presence
@@ -2721,8 +2756,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 ## events
 
-`fcp-events-server` still reads its file at startup, so until it moves to the store every change below takes a restart, whatever its mark says. The marks are what it will do once it has moved.
-
 
 ### `[auth]`
 
@@ -2737,10 +2770,10 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.enabled` | boolean | `false` | service | restart: membership is joined at startup | Join cluster membership, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart: membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart: membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The Redis membership heartbeats into and the service beacon is written to. Unset, `event_bus.redis_url`; with neither, the node is not listed. |
-| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.region` | string or none |  | node | restart: membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[event_bus]`
 
@@ -2748,7 +2781,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `event_bus.buffer_size` | integer | `1000` |  | never read: the in-memory bus is made without a size | Buffer size for event streams. |
 | `event_bus.bus_type` | string | `in-memory` | service | restart: the event bus is built at startup | `in-memory` (the default: only what this server is posted) or `redis`: the cluster's event stream, read under `consumer_group`, with `/ingest` written to it. |
-| `event_bus.claim_idle_secs` | integer | `60` | service | live | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
+| `event_bus.claim_idle_secs` | integer | `60` | service | restart: the stream consumer is started at startup with it | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
 | `event_bus.consumer_group` | string | `fcp-events-server` | service | restart: the event stream is opened at startup | The consumer group the events servers read the stream in: each event is taken by one server of the group. Default: `fcp-events-server`. |
 | `event_bus.consumer_name` | string or none |  | node | restart: the event stream is opened at startup | This server's consumer within the group, unique per instance; the node id when unset. It names one instance, so it is read from the file only and never stored with the section: a value stored once would be every server's sharing the database, and a default made at each start rewrote the section at each start (#341). A node's own key (`fcp_core::config_store::is_node_key`). |
 
@@ -2785,48 +2818,48 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before the second attempt; it doubles from there. Default: 30. |
+| `notifications.base_retry_delay_secs` | integer | `30` | platform | restart: the notifier is made at startup with it | Seconds before the second attempt; it doubles from there. Default: 30. |
 
 ### `[notifications.call]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.call.auth_token` | string or none | secret | platform | live | That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain; `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins. |
-| `notifications.call.call_manager_url` | string (url) |  | platform | live | A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to ring each contact's extension and speak the notice. |
-| `notifications.call.from` | string or none |  | platform | live | Who the call comes from, a SIP URI; unset, the call manager's own. |
-| `notifications.call.repeat` | integer | `2` | platform | live | Times the notice is spoken once the call is answered. Default: 2. |
-| `notifications.call.ring_timeout_secs` | integer | `30` | platform | live | Seconds a contact's phone rings. Default: 30. |
+| `notifications.call.auth_token` | string or none | secret | platform | restart: the notifier's channels are made at startup | That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain; `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins. |
+| `notifications.call.call_manager_url` | string (url) |  | platform | restart: the notifier's channels are made at startup | A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to ring each contact's extension and speak the notice. |
+| `notifications.call.from` | string or none |  | platform | restart: the notifier's channels are made at startup | Who the call comes from, a SIP URI; unset, the call manager's own. |
+| `notifications.call.repeat` | integer | `2` | platform | restart: the notifier's channels are made at startup | Times the notice is spoken once the call is answered. Default: 2. |
+| `notifications.call.ring_timeout_secs` | integer | `30` | platform | restart: the notifier's channels are made at startup | Seconds a contact's phone rings. Default: 30. |
 
 ### `[notifications]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `notifications.enabled` | boolean | `true` | service | restart: the notifier is started, or not, at startup | Deliver emergency notifications from this server. On by default; it runs only with a channel (`smtp`, `sms`, `call`, or webhooks on) and the database. |
-| `notifications.give_up_after_secs` | integer | `1800` | platform | live | Seconds after the call was placed past which nothing is retried: a notice an hour late tells nobody anything useful. Default: 1800. |
-| `notifications.max_attempts` | integer | `5` | platform | live | Attempts per contact, the first included. Default: 5. |
-| `notifications.max_retry_delay_secs` | integer | `300` | platform | live | The longest a delay grows to, in seconds. Default: 300. |
-| `notifications.retry_interval_secs` | integer | `20` | service | live | Seconds between looks for due retries. Default: 20. |
+| `notifications.give_up_after_secs` | integer | `1800` | platform | restart: the notifier is made at startup with it | Seconds after the call was placed past which nothing is retried: a notice an hour late tells nobody anything useful. Default: 1800. |
+| `notifications.max_attempts` | integer | `5` | platform | restart: the notifier is made at startup with it | Attempts per contact, the first included. Default: 5. |
+| `notifications.max_retry_delay_secs` | integer | `300` | platform | restart: the notifier is made at startup with it | The longest a delay grows to, in seconds. Default: 300. |
+| `notifications.retry_interval_secs` | integer | `20` | service | restart: the notifier's retries are started at startup with it | Seconds between looks for due retries. Default: 20. |
 
 ### `[notifications.sms]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.sms.from` | string or none |  | platform | live | The number texts come from, when the provider wants one. |
-| `notifications.sms.timeout_secs` | integer | `10` | platform | live | Seconds a post may take. Default: 10. |
-| `notifications.sms.token` | string or none | secret | platform | live | The provider's bearer token, sealed (`enc:v1:…`) or plain. |
-| `notifications.sms.url` | string (url) |  | platform | live | Where the text is posted. |
+| `notifications.sms.from` | string or none |  | platform | restart: the notifier's channels are made at startup | The number texts come from, when the provider wants one. |
+| `notifications.sms.timeout_secs` | integer | `10` | platform | restart: the notifier's channels are made at startup | Seconds a post may take. Default: 10. |
+| `notifications.sms.token` | string or none | secret | platform | restart: the notifier's channels are made at startup | The provider's bearer token, sealed (`enc:v1:…`) or plain. |
+| `notifications.sms.url` | string (url) |  | platform | restart: the notifier's channels are made at startup | Where the text is posted. |
 
 ### `[notifications.smtp]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.smtp.encryption` | string | `starttls` | platform | live | `starttls` (the default), `tls`, or `none`. |
-| `notifications.smtp.from` | string |  | platform | live | The address notices come from. |
-| `notifications.smtp.host` | string |  | platform | live | The mail relay's host name. |
-| `notifications.smtp.password` | string or none | secret | platform | live | The relay's password. May be sealed with encryption at rest (`enc:v1:…`). |
-| `notifications.smtp.port` | integer | `587` | platform | live | Its port. Default: 587. |
-| `notifications.smtp.timeout_secs` | integer | `20` | platform | live | Seconds a send may take. Default: 20. |
-| `notifications.smtp.username` | string or none |  | platform | live | The relay's user name; unset, mail is sent without signing in. |
+| `notifications.smtp.encryption` | string | `starttls` | platform | restart: the notifier's channels are made at startup | `starttls` (the default), `tls`, or `none`. |
+| `notifications.smtp.from` | string |  | platform | restart: the notifier's channels are made at startup | The address notices come from. |
+| `notifications.smtp.host` | string |  | platform | restart: the notifier's channels are made at startup | The mail relay's host name. |
+| `notifications.smtp.password` | string or none | secret | platform | restart: the notifier's channels are made at startup | The relay's password. May be sealed with encryption at rest (`enc:v1:…`). |
+| `notifications.smtp.port` | integer | `587` | platform | restart: the notifier's channels are made at startup | Its port. Default: 587. |
+| `notifications.smtp.timeout_secs` | integer | `20` | platform | restart: the notifier's channels are made at startup | Seconds a send may take. Default: 20. |
+| `notifications.smtp.username` | string or none |  | platform | restart: the notifier's channels are made at startup | The relay's user name; unset, mail is sent without signing in. |
 
 ### `[service]`
 
@@ -2834,6 +2867,15 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 |---|---|---|---|---|---|
 | `service.node_id` | string | `events-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its consumer on the event stream unless `event_bus.consumer_name` says another. |
 | `service.service_type` | string | `events` |  | bootstrap | The kind of service this node is in cluster membership, `events`: leave it unset. |
+
+### `[settings]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `settings.admin_url` | string or none (url) |  |  | bootstrap | The admin this node fetches its settings from (`http://admin:8080`). Unset, the node runs on its file alone and the store is not read. |
+| `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
+| `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
+| `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
 ### `[upstream]`
 
@@ -2845,25 +2887,25 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `voicemail_email.admin_url` | string or none (url) |  | platform | live | The admin, whose internal route serves a message's audio to this server's `[auth] token`. Unset, the audio is read from the path the message names, which needs the voicemail volume mounted here. |
+| `voicemail_email.admin_url` | string or none |  | platform | restart: the voicemail mailer is made at startup with it | The admin, whose internal route serves a message's audio to this server's `[auth] token`. Unset, the audio is read from the path the message names, which needs the voicemail volume mounted here. |
 | `voicemail_email.enabled` | boolean | `true` | service | restart: the voicemail mailer is started, or not, at startup | Email voicemail from this server to the mailboxes that ask for it. On by default; it runs only where this server opens its database (`webhook.database_url`, with webhooks or notifications on). |
-| `voicemail_email.interval_secs` | integer | `2` | service | live | Seconds between looks for the emails that are due. Default: 2. |
-| `voicemail_email.public_url` | string or none (url) |  | platform | live | Where people reach the admin (`https://pbx.example.com`): the email links to the user's voicemail page and shows the tenant's logo from it. The same address as the admin's `[api.sso] public_url` and `[api.provisioning] public_url`, each read by its own binary; unset, the email has no links. |
-| `voicemail_email.transcription_wait_secs` | integer | `60` | platform | live | Seconds an email waits for its message's transcription before it goes without one. Default: 60. |
+| `voicemail_email.interval_secs` | integer | `2` | service | restart: the voicemail mailer is started at startup with it | Seconds between looks for the emails that are due. Default: 2. |
+| `voicemail_email.public_url` | string or none |  | platform | restart: the voicemail mailer is made at startup with it | Where people reach the admin (`https://pbx.example.com`): the email links to the user's voicemail page and shows the tenant's logo from it. The same address as the admin's `[api.sso] public_url` and `[api.provisioning] public_url`, each read by its own binary; unset, the email has no links. |
+| `voicemail_email.transcription_wait_secs` | integer | `60` | platform | restart: the voicemail mailer is made at startup with it | Seconds an email waits for its message's transcription before it goes without one. Default: 60. |
 
 ### `[webhook]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webhook.allow_private_targets` | boolean | `false` | platform | live | Deliver to loopback, private and link-local addresses too: for a lab, never a deployment tenants use. Off by default. The admin's `[webhooks] allow_private_targets` decides the same for the URLs a tenant may save, its tests and replays; set both alike. |
-| `webhook.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before a failed delivery's first retry, doubled each time. Default: 30. |
+| `webhook.allow_private_targets` | boolean | `false` | platform | restart: the webhook dispatcher is made at startup with it | Deliver to loopback, private and link-local addresses too: for a lab, never a deployment tenants use. Off by default. The admin's `[webhooks] allow_private_targets` decides the same for the URLs a tenant may save, its tests and replays; set both alike. |
+| `webhook.base_retry_delay_secs` | integer | `30` | platform | restart: the webhook dispatcher is made at startup with it | Seconds before a failed delivery's first retry, doubled each time. Default: 30. |
 | `webhook.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL, opened when webhooks or notifications are on: the webhooks, notification contacts, mail relays and voicemail are read there; `FCP_EVENTS_WEBHOOK_DATABASE_URL` wins. |
 | `webhook.enabled` | boolean | `false` | service | restart: the webhook dispatcher is started, or not, at startup | Deliver tenants' webhooks from this server. Off by default. On, `database_url` must open, or the server refuses to start. |
-| `webhook.max_concurrent` | integer | `50` | service | live | Deliveries this node makes at once. Default: 50. |
-| `webhook.max_retries` | integer | `5` | platform | live | Times a failed delivery is tried again. Default: 5. |
-| `webhook.max_retry_delay_secs` | integer | `3600` | platform | live | The longest wait between retries, in seconds. Default: 3600. |
-| `webhook.request_timeout_secs` | integer | `10` | platform | live | Seconds a delivery may take. Default: 10. The admin's `[webhooks] request_timeout_secs` is the same for its test deliveries and replays. |
-| `webhook.retry_interval_secs` | integer | `60` | service | live | Seconds between looks for due retries. Default: 60. |
+| `webhook.max_concurrent` | integer | `50` | service | restart: the webhook dispatcher is made at startup with it | Deliveries this node makes at once. Default: 50. |
+| `webhook.max_retries` | integer | `5` | platform | restart: the webhook dispatcher is made at startup with it | Times a failed delivery is tried again. Default: 5. |
+| `webhook.max_retry_delay_secs` | integer | `3600` | platform | restart: the webhook dispatcher is made at startup with it | The longest wait between retries, in seconds. Default: 3600. |
+| `webhook.request_timeout_secs` | integer | `10` | platform | restart: the webhook dispatcher is made at startup with it | Seconds a delivery may take. Default: 10. The admin's `[webhooks] request_timeout_secs` is the same for its test deliveries and replays. |
+| `webhook.retry_interval_secs` | integer | `60` | service | restart: the webhook dispatcher is made at startup with it | Seconds between looks for due retries. Default: 60. |
 
 ### `[websocket]`
 
@@ -2872,6 +2914,6 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | `websocket.batch_size` | integer | `10` | service | live | Events sent to a client in one message at most. Default: 10. |
 | `websocket.batch_timeout` | integer | `100` | service | live | Milliseconds a batch waits to fill before it is sent. Default: 100. |
 | `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | restart: the socket is bound at startup | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
-| `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
-| `websocket.heartbeat_interval` | integer | `30` | service | live | Seconds between pings to each WebSocket client. Default: 30. |
+| `websocket.client_timeout` | integer | `60` | service | restart: the connection manager is made at startup with it | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
+| `websocket.heartbeat_interval` | integer | `30` | service | restart: the connection manager is made at startup with it | Seconds between pings to each WebSocket client. Default: 30. |
 | `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |

@@ -4,43 +4,17 @@
 # go up the link, so the cloud sees a site whose backups stopped. The
 # database URL comes from FCP_BACKUP_DATABASE_URL, the API token from
 # FCP_BACKUP_API_TOKEN.
+# Its bootstrap alone (docs/CONFIGURATION_IN_DATABASE.md C8): everything
+# else is in the site's settings store, edited at System › Configuration in
+# the site's admin; at this node's first start it imports
+# ./settings/fcp-backup.toml with this file.
 
 [service]
 node_id = "site-backup"
 
-[http]
-bind_address = "0.0.0.0:8096"
-
 [storage]
+# Overridden by FCP_BACKUP_DATABASE_URL.
 database_url = "postgresql://fcp:change-me@postgres:5432/fcp"
-
-[backup]
-restic = "/usr/local/bin/restic"
-rclone = "/usr/local/bin/rclone"
-pg_dump = "/usr/lib/postgresql/16/bin/pg_dump"
-work_dir = "/var/lib/fcp-backup"
-poll_secs = 30
-# Left out of the certs volume's snapshot unless a destination asks for the
-# key.
-key_ring = "/var/lib/fcp/certs/master.key"
-
-# The site's stateful volumes, by their compose names (the firmware is
-# fetched again from the cloud, so it is not among them).
-[backup.paths]
-fcp-certs = "/var/lib/fcp/certs"
-admin-data = "/data/admin"
-call-manager-data = "/data/call-manager"
-link-data = "/data/link"
-prompts = "/data/prompts"
-
-[backup.service_paths]
-"/app/data/recordings" = "/data/call-manager/recordings"
-"/app/data/prompts" = "/data/prompts"
-
-[restore]
-pg_restore = "/usr/lib/postgresql/16/bin/pg_restore"
-drain_secs = 60
-keep_running = ["postgres", "redis", "fcp-backup", "certs"]
 
 [cluster]
 redis_url = "redis://redis:6379"
@@ -48,3 +22,11 @@ redis_url = "redis://redis:6379"
 [logging]
 level = "info"
 format = "compact"
+
+[settings]
+# The site's admin; FCP_BACKUP_SETTINGS_TOKEN is its [settings] node_token.
+admin_url = "http://fcp-admin:8080"
+# The settings last applied, to start on while the admin is away; in its
+# own work volume.
+cache_file = "/var/lib/fcp-backup/site-backup.settings.json"
+import_file = "settings/fcp-backup.toml"

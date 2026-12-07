@@ -4,6 +4,7 @@ use crate::config::{RetryConfig, WorkerConfig};
 use crate::job::{Job, JobResult, JobType};
 use crate::queue::JobQueue;
 use anyhow::Result;
+use fcp_settings::client::Settings;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,15 +14,21 @@ use tracing::{debug, error, info, warn};
 /// Worker pool for processing jobs
 pub struct WorkerPool {
     queue: Arc<JobQueue>,
-    config: WorkerConfig,
-    retry_config: RetryConfig,
+    /// Read per job: the poll interval and job timeout are live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8); the count is not.
+    config: Settings<WorkerConfig>,
+    retry_config: Settings<RetryConfig>,
     active_workers: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
 }
 
 impl WorkerPool {
     /// Create a new worker pool
-    pub fn new(queue: JobQueue, config: WorkerConfig, retry_config: RetryConfig) -> Self {
+    pub fn new(
+        queue: JobQueue,
+        config: Settings<WorkerConfig>,
+        retry_config: Settings<RetryConfig>,
+    ) -> Self {
         Self {
             queue: Arc::new(queue),
             config,
@@ -33,11 +40,12 @@ impl WorkerPool {
 
     /// Start the worker pool
     pub async fn start(&self) -> Vec<tokio::task::JoinHandle<()>> {
-        info!(worker_count = self.config.count, "Starting worker pool");
+        let count = self.config.get().count;
+        info!(worker_count = count, "Starting worker pool");
 
         let mut handles = Vec::new();
 
-        for worker_id in 0..self.config.count {
+        for worker_id in 0..count {
             let queue = self.queue.clone();
             let config = self.config.clone();
             let retry_config = self.retry_config.clone();
@@ -92,8 +100,8 @@ impl WorkerPool {
 struct Worker {
     id: usize,
     queue: Arc<JobQueue>,
-    config: WorkerConfig,
-    retry_config: RetryConfig,
+    config: Settings<WorkerConfig>,
+    retry_config: Settings<RetryConfig>,
     active_workers: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
 }
@@ -123,7 +131,8 @@ impl Worker {
                     );
 
                     // Process job with timeout
-                    let result = timeout(self.config.job_timeout, self.process_job(&job)).await;
+                    let job_timeout = self.config.get().job_timeout;
+                    let result = timeout(job_timeout, self.process_job(&job)).await;
 
                     match result {
                         Ok(Ok(job_result)) => {
@@ -143,12 +152,12 @@ impl Worker {
                             error!(
                                 worker_id = self.id,
                                 job_id = %job.id,
-                                timeout_secs = self.config.job_timeout.as_secs(),
+                                timeout_secs = job_timeout.as_secs(),
                                 "Job processing timeout"
                             );
                             job.mark_failed(format!(
                                 "Timeout after {} seconds",
-                                self.config.job_timeout.as_secs()
+                                job_timeout.as_secs()
                             ));
                             let _ = self.queue.fail_job(&job).await;
                         }
@@ -159,7 +168,7 @@ impl Worker {
                 Ok(None) => {
                     // No jobs available, sleep before polling again
                     debug!(worker_id = self.id, "No jobs available, sleeping");
-                    tokio::time::sleep(self.config.poll_interval).await;
+                    tokio::time::sleep(self.config.get().poll_interval).await;
                 }
                 Err(e) => {
                     error!(
@@ -223,13 +232,11 @@ impl Worker {
 
     /// Calculate retry delay with exponential backoff
     fn calculate_retry_delay(&self, retry_count: u32) -> Duration {
-        let delay = self.retry_config.initial_delay.as_secs_f64()
-            * self
-                .retry_config
-                .backoff_multiplier
-                .powi(retry_count as i32);
+        let retry = self.retry_config.get();
+        let delay =
+            retry.initial_delay.as_secs_f64() * retry.backoff_multiplier.powi(retry_count as i32);
 
-        Duration::from_secs_f64(delay.min(self.retry_config.max_delay.as_secs_f64()))
+        Duration::from_secs_f64(delay.min(retry.max_delay.as_secs_f64()))
     }
 
     /// Process recording job by validating the recording file and returning metadata.

@@ -36,6 +36,8 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
 url = "2"
 
 [dev-dependencies]
+# The settings test reads the beacon (C8).
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
 url = "2"
 fcp-testkit = { path = "../fcp-testkit" }

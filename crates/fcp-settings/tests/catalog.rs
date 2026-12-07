@@ -169,3 +169,33 @@ fn docs_settings_md_is_the_catalog() {
          `FCP_WRITE_SETTINGS=1 cargo test -p fcp-settings --test catalog`"
     );
 }
+
+/// A key set alone in its table — what an import leaves when every other
+/// key there is the code's default, or a change at the admin writes — is
+/// read: no field of a section depends on the section's own `Default` for
+/// its value (`docs/CONFIGURATION_IN_DATABASE.md` §2.10, C8).
+#[test]
+fn a_key_alone_in_its_table_is_read() {
+    let mut missing = Vec::new();
+    for service in services() {
+        let Some(defaults) = service.defaults() else {
+            continue;
+        };
+        for setting in service.settings().unwrap_or_default() {
+            let Some(value) = fcp_settings::delivery::get_at(&defaults, &setting.key) else {
+                continue;
+            };
+            if value.is_null() || !setting.key.contains('.') {
+                continue;
+            }
+            let mut doc = serde_json::Value::Object(Default::default());
+            fcp_settings::delivery::set_at(&mut doc, &setting.key, value.clone());
+            if let Err(e) = service.check_node_file(doc) {
+                if e.contains("missing field") {
+                    missing.push(format!("{} {}: {e}", service.kind, setting.key));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}

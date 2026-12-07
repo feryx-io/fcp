@@ -1,5 +1,5 @@
 //! The compose stack, brought up as the compose file wires it and used
-//! (`docs/SHIP_AND_OPERATE.md` phase 4): the events server, the admin,
+//! (`docs/SHIP_AND_OPERATE.md` phase 4): the admin, the events server,
 //! the gateway, the call manager and the conference server start from
 //! `deploy/docker-compose/docker-compose.yml`'s own configurations,
 //! environment and tokens (`fcp_testkit::compose`), against the test's

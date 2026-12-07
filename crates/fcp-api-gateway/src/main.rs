@@ -20,7 +20,6 @@ use axum::{
 };
 use clap::Parser;
 use serde_json::json;
-use std::sync::Arc;
 use tokio::signal;
 use tower_http::{
     compression::CompressionLayer,
@@ -37,13 +36,12 @@ mod proxy;
 mod rate_limit;
 
 use cli::Cli;
-use config::load_config;
 
 /// Initialize tracing/logging for fcp-api-gateway.
-fn init_tracing(config: &config::GatewayConfig) -> Result<()> {
+fn init_tracing(logging: &config::LoggingConfig) -> Result<()> {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    fcp_cluster::logging::init(&config.logging.level, &config.logging.format, true)
+    fcp_cluster::logging::init(&logging.level, &logging.format, true)
 }
 
 /// Health check handler
@@ -58,7 +56,30 @@ async fn health_check() -> impl IntoResponse {
 /// Gateway status: the last background probe of every backend
 /// (`crate::health`), never a probe made on request.
 async fn gateway_status(State(proxy_state): State<proxy::ProxyState>) -> impl IntoResponse {
-    Json(proxy_state.health.report(&proxy_state.config))
+    Json(proxy_state.health.report(&proxy_state.config.get()))
+}
+
+/// The gateway has no startup checks of its own beyond reading.
+fn no_checks(_: &config::GatewayConfig) -> Result<()> {
+    Ok(())
+}
+
+/// The command line's and environment's overrides (`FCP_GATEWAY_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("redis.url", given(&cli.redis_url))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.bind_addr) {
+        let addr: std::net::SocketAddr = bind.parse().context("Invalid bind address format")?;
+        pins.set("gateway.bind_address", Some(addr));
+    }
+    Ok(pins)
 }
 
 fn main() -> Result<()> {
@@ -73,33 +94,39 @@ async fn run() -> Result<()> {
     // Parse command-line arguments
     let cli = Cli::parse();
 
-    // Load configuration
-    let mut config =
-        fcp_core::config::check_stage(load_config(cli.config.as_deref()), cli.check_config)?;
-
-    // Apply CLI overrides
-    if let Some(log_level) = cli.log_level {
-        config.logging.level = log_level;
-    }
-    if let Some(log_format) = cli.log_format {
-        config.logging.format = log_format;
-    }
-    if let Some(bind_addr) = cli.bind_addr {
-        config.gateway.bind_address = bind_addr.parse().context("Invalid bind address format")?;
-    }
-    if let Some(redis_url) = cli.redis_url {
-        config.redis.url = redis_url;
-    }
-
-    // Initialize tracing/logging
+    // The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C8).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-api-gateway.toml"),
+        cli.check_config,
+    )?;
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (file_config, options) = fcp_settings::client::prepare::<config::GatewayConfig>(
+        "api-gateway",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
+        return fcp_settings::client::check_config::<config::GatewayConfig>(&options, no_checks);
     }
-    init_tracing(&config).context("Failed to initialize tracing")?;
+
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = cli.log_level.as_ref().filter(|l| !l.trim().is_empty()) {
+            logging.level = level.clone();
+        }
+        if let Some(format) = cli.log_format.as_ref().filter(|f| !f.trim().is_empty()) {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging).context("Failed to initialize tracing")?;
+    }
 
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -107,14 +134,27 @@ async fn run() -> Result<()> {
         "Starting FCP API Gateway"
     );
 
+    let settings =
+        fcp_settings::client::SettingsClient::<config::GatewayConfig>::start(options, no_checks)
+            .await?;
+    // What this process starts on. Live settings are read per request
+    // through `settings`; restart-only ones stay as they are here until
+    // the next start.
+    let config: config::GatewayConfig = (*settings.current()).clone();
+
     // Create shared state
-    let config = Arc::new(config);
-    let proxy_state = proxy::ProxyState::new(Arc::clone(&config));
+    let whole = settings.section(|c: &config::GatewayConfig| c.clone());
+    let proxy_state = proxy::ProxyState::new(whole.clone());
     proxy_state
         .health
-        .spawn_probes(proxy_state.client.clone(), Arc::clone(&config));
-    let cache_state = cache::CacheState::new(&config.redis, config.cache.clone());
-    let rate_limiter_state = rate_limit::RateLimiterState::new(config.rate_limit.clone());
+        .spawn_probes(proxy_state.client.clone(), whole);
+    let cache_state = cache::CacheState::new(
+        &config.redis,
+        settings.section(|c: &config::GatewayConfig| c.cache.clone()),
+    );
+    let rate_limiter_state = rate_limit::RateLimiterState::new(
+        settings.section(|c: &config::GatewayConfig| c.rate_limit.clone()),
+    );
 
     // Configure CORS
     let allowed_methods = [
@@ -202,6 +242,8 @@ async fn run() -> Result<()> {
     let beacon = fcp_cluster::ServiceBeacon::new(
         fcp_cluster::ServiceIdentity::new(&config.service.node_id, "api_gateway").http(bind_addr),
     )
+    // The store's version each tick, and what this node applied.
+    .settings(settings.beacon())
     .start(fcp_storage_redis::RedisConfig {
         url: config.redis.url.clone(),
         ..Default::default()
