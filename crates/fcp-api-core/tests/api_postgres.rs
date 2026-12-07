@@ -16873,7 +16873,7 @@ async fn an_app_install_is_a_device_with_sip_credentials_of_its_own() {
     assert_eq!(password.len(), 24, "{device}");
     // The realm the registrars challenge in, which the hash is made in.
     let realm = device["realm"].as_str().unwrap().to_string();
-    assert_eq!(realm, app.state.realm, "{device}");
+    assert_eq!(realm, app.state.realm(), "{device}");
     let stored = app
         .storage
         .get_device(&device_id.parse().unwrap())

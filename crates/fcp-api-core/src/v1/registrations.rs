@@ -57,7 +57,7 @@ async fn tenant_visible_aors(
         visible.insert(format!(
             "{}@{}",
             user.username.to_ascii_lowercase(),
-            state.realm.to_ascii_lowercase()
+            state.realm().to_ascii_lowercase()
         ));
     }
 

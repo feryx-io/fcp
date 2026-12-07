@@ -597,13 +597,18 @@ async fn run() -> Result<()> {
         pstn: config.pstn.clone(),
     };
     // The realm digest hashes are computed in, the registrars' (`[sip]
-    // realm`, else the call managers' from the operational configuration);
+    // realm`, else the call managers' from the settings store or the old
+    // operational configuration);
     // on a change, the stored hashes made again in it. A site's users carry
     // the cloud's hashes, so a site's admin leaves them be.
-    let (realm, realm_source) =
-        fcp_api_core::sip_realm::resolve(config.sip.realm.as_deref(), Some(config_store.as_ref()))
-            .await;
+    let (realm, realm_source) = fcp_api_core::sip_realm::resolve(
+        config.sip.realm.as_deref(),
+        Some(config_store.as_ref()),
+        storage.settings_store().map(|s| s.as_ref()),
+    )
+    .await;
     info!(realm = %realm, source = ?realm_source, "SIP realm");
+    let realm_config_store = Arc::clone(&config_store);
     if config.api.managed_by.is_none() {
         if let Err(e) =
             fcp_api_core::sip_realm::adopt(&storage, config_store.as_ref(), &realm).await
@@ -858,6 +863,18 @@ async fn run() -> Result<()> {
         None => api_state,
     }
     .with_captures_config(&config.api.captures);
+
+    // Without `[sip] realm`, the realm follows the call managers' as it
+    // changes in the settings store (`sip_realm::follow`).
+    if realm_source != fcp_api_core::sip_realm::RealmSource::Configured {
+        fcp_api_core::sip_realm::follow(
+            api_state.clone(),
+            Arc::clone(&storage),
+            Arc::clone(&realm_config_store),
+            storage.settings_store().cloned(),
+            config.api.managed_by.is_none(),
+        );
+    }
 
     // Set security policy from config
     let api_state = api_state.with_security_policy(fcp_api_core::SecurityPolicy {

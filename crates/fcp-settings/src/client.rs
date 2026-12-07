@@ -483,7 +483,7 @@ impl Probe<'_> {
     /// Import this node's file, once per node; the admin says when it was
     /// before.
     async fn import(&self) -> Result<ImportAnswer, FetchError> {
-        let Some(text) = &self.options.file.text else {
+        let Some(text) = &self.options.file.import_document() else {
             // No file: nothing to import, and nothing to drift.
             return Ok(ImportAnswer::default());
         };

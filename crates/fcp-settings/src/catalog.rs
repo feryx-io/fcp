@@ -90,6 +90,10 @@ pub struct Service {
     pub reads_store: bool,
     schema: fn() -> Schema,
     check: Check,
+    /// The check for a node's own file imported at its first start, when
+    /// it differs from `check` (C5): a rule a node meets with its pins,
+    /// which the store never sees, left to the node.
+    node_file_check: Option<Check>,
     defaults: Defaults,
 }
 
@@ -125,6 +129,7 @@ impl Service {
                     .map(|_| ())
                     .map_err(|e| e.to_string())
             }),
+            node_file_check: None,
         }
     }
 
@@ -145,11 +150,35 @@ impl Service {
         }
     }
 
+    /// The check a node's own file is held to when the node imports it
+    /// (`validate` on the deserialized configuration) instead of the
+    /// startup checks: for a rule the node meets with pins the store
+    /// never sees, which the node itself checks at every start.
+    pub fn with_node_file_check<T: DeserializeOwned + 'static>(
+        mut self,
+        validate: fn(&T) -> anyhow::Result<()>,
+    ) -> Self {
+        self.node_file_check = Some(Arc::new(move |v| {
+            let config = serde_json::from_value::<T>(v).map_err(|e| e.to_string())?;
+            validate(&config).map_err(|e| format!("{e:#}"))
+        }));
+        self
+    }
+
     /// Deserialize a whole configuration, as JSON, into the service's
     /// struct and run its checks; the service's own message when it
     /// refuses.
     pub fn check(&self, config: Value) -> Result<(), String> {
         (self.check)(config)
+    }
+
+    /// [`Service::check`] for a node's own file imported at its first
+    /// start ([`Service::with_node_file_check`]).
+    pub fn check_node_file(&self, config: Value) -> Result<(), String> {
+        match &self.node_file_check {
+            Some(check) => check(config),
+            None => (self.check)(config),
+        }
     }
 
     /// The whole configuration as the code's defaults make it: an empty

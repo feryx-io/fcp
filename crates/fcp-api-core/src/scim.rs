@@ -548,7 +548,7 @@ async fn create_user(
 
     let role = d.fcp.as_ref().and_then(|f| f.role).unwrap_or_default();
     let mut user = crate::v1::users::user_without_password(
-        &state.realm,
+        &state.realm(),
         tenant,
         &d.username,
         d.display_name.clone(),

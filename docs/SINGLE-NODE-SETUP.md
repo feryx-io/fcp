@@ -111,17 +111,21 @@ defaults to true, so on plain HTTP set it false.
 **One SIP realm.** A user's or device's SIP password is kept as a
 digest hash, `MD5(name:realm:password)`, which opens only in the realm it
 was made in. The admin makes it in `[sip] realm`; unset, in the call
-managers' `[registrar] realm` (read from the operational configuration
-they keep in the database), else `fcp.local`. Every call manager and
-registrar must challenge in the same realm (`/api/v1/status` shows the
-admin's as `sip_realm`, and the admin warns at startup when its `[sip]
-realm` differs from the call managers'). When the realm changes, the
-admin makes every hash whose SIP password is kept (for provisioning)
-again at its next start and logs the ones it cannot — a hash made from a
+managers' realm — the platform's `registrar.realm` in the settings store,
+which a call manager's first start imports from its file and which is
+changed at System › Configuration — else `fcp.local`. Without `[sip]
+realm` the admin follows that setting while it runs (it looks every five
+seconds), so a change reaches the call managers and the admin without a
+restart. Every call manager and registrar must challenge in the same realm
+(`/api/v1/status` shows the admin's as `sip_realm`, and the admin warns at
+startup when its `[sip] realm` differs from the call managers'). When the
+realm changes, the admin makes every hash whose SIP password is kept (for
+provisioning) again and logs the ones it cannot — a hash made from a
 password that is not kept, such as a login password — whose SIP passwords
-must be set again. Setting `[sip] realm` explicitly avoids an admin that
-starts before any call manager falling back to `fcp.local` until its next
-restart.
+must be set again. A call manager run on its file alone (no `[settings]
+admin_url`) puts nothing in the store, so the admin cannot learn its realm:
+such a deployment sets `[sip] realm` on the admin to the call managers'
+`[registrar] realm`.
 
 **What phones are told** (`[api.provisioning]`): `sip_server` (the
 address they register to; unset, the SIP realm, which is seldom an
@@ -144,6 +148,16 @@ environment, runs the rules above, prints the effective configuration
 with every secret masked and exits 0 (the node would start), 1 (a rule
 refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
+
+**The call manager's settings are in the database**
+(`docs/CONFIGURATION_IN_DATABASE.md` C5). `fcp-call-manager-local.toml`
+holds its bootstrap and where the admin is (`[settings]`, whose `token` is
+the admin's `[settings] node_token` in `fcp-admin-local.toml`); at its first
+start it imports `fcp-call-manager-local.settings.toml` into the settings
+store, and reads neither again. Start the admin first. Change the call
+manager's settings at **System › Configuration** in the admin UI: most
+apply within seconds, the rest are named as waiting for a restart. A key
+still set in its file after the import is drift, reported and not applied.
 
 **Secrets from the environment.** Every token and every database URL
 has an environment variable in the binary's `FCP_<BINARY>_*` style
@@ -317,7 +331,9 @@ Every local file already says this; here is the map.
 
 Postgres and Redis first, then the events server (everything posts to
 it, and it reads tenants' webhooks from Postgres: `docs/WEBHOOKS.md`),
-then the rest in any order. From the repository root:
+then the admin, healthy before the call manager starts (the call manager
+takes its settings from it, and the first time refuses to start without
+it), then the rest in any order. From the repository root:
 
 ```bash
 target/release/fcp-events-server --config fcp-events-server-local.toml &

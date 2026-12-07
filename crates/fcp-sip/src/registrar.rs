@@ -751,7 +751,7 @@ pub struct FcpRegistrar {
 
     /// Custom authenticator that uses pre-computed HA1 hashes.
     /// Always created if credential store is available; auth_enabled controls whether it's used.
-    authenticator: Option<Ha1Authenticator<CredentialStoreAdapter>>,
+    authenticator: std::sync::RwLock<Option<Arc<Ha1Authenticator<CredentialStoreAdapter>>>>,
 
     /// Whether authentication is currently enabled (toggleable at runtime).
     auth_enabled: AtomicBool,
@@ -763,7 +763,7 @@ pub struct FcpRegistrar {
 
     /// Whether a digest must be signed for the Request-URI
     /// (`[registrar] digest_uri_check`, #307).
-    digest_uri_check: bool,
+    digest_uri_check: AtomicBool,
 
     /// Credential store for looking up user preferences
     credential_store: Option<Arc<dyn CredentialStore>>,
@@ -789,8 +789,9 @@ pub struct FcpRegistrar {
     /// Event publisher for emitting registration events
     event_publisher: Option<Arc<dyn EventPublisher>>,
 
-    /// Realm for extracting tenant context (used in events)
-    realm: String,
+    /// Realm for extracting tenant context (used in events); live
+    /// (`set_realm`).
+    realm: std::sync::RwLock<String>,
 
     /// Tenant store used to resolve REGISTER requests to tenant scope.
     tenant_store: Option<Arc<dyn TenantStore>>,
@@ -800,17 +801,17 @@ pub struct FcpRegistrar {
 
     /// Domain aliases - list of domains that should be treated as equivalent.
     /// When looking up registrations, all aliased domains are checked.
-    domain_aliases: Vec<String>,
+    domain_aliases: std::sync::RwLock<Vec<String>>,
 
     /// Where the admin is, told to every phone a REGISTER succeeds for in
     /// `X-FCP-Provisioning-Url` (`docs/SOFTPHONE.md` §2.5): how the softphone
     /// finds its branding and settings without being told.
-    provisioning_url: Option<String>,
+    provisioning_url: std::sync::RwLock<Option<String>>,
 
     /// `[push]`: which apps this node can wake, and how long their bindings
     /// live (`docs/PUSH.md` §2.1). Without it a push address is refused
     /// with 555.
-    push: Option<Arc<fcp_core::push::PushConfig>>,
+    push: std::sync::RwLock<Option<Arc<fcp_core::push::PushConfig>>>,
 
     /// This node, named on the bindings whose flows it holds.
     node_id: Option<String>,
@@ -851,12 +852,12 @@ impl FcpRegistrar {
         let location_store = LocationStoreAdapter::new(registration_store);
         let realm_str = realm.unwrap_or_else(|| "fcp.local".to_string());
 
-        let mut registrar = Self {
+        let registrar = Self {
             location_store,
-            authenticator: None,
+            authenticator: std::sync::RwLock::new(None),
             auth_enabled: AtomicBool::new(auth_enabled),
             auth_invites: AtomicBool::new(false),
-            digest_uri_check: true,
+            digest_uri_check: AtomicBool::new(true),
             credential_store,
             identity: None,
             device_registrations: None,
@@ -864,12 +865,12 @@ impl FcpRegistrar {
             min_expires: 60,
             max_expires: 86400,
             event_publisher: None,
-            realm: realm_str,
+            realm: std::sync::RwLock::new(realm_str),
             tenant_store: None,
             default_tenant_id: None,
-            domain_aliases: Vec::new(),
-            provisioning_url: None,
-            push: None,
+            domain_aliases: std::sync::RwLock::new(Vec::new()),
+            provisioning_url: std::sync::RwLock::new(None),
+            push: std::sync::RwLock::new(None),
             node_id: None,
             node_label: None,
         };
@@ -881,9 +882,17 @@ impl FcpRegistrar {
     ///
     /// All domains in the list are treated as equivalent. When looking up
     /// registrations for alice@domain1, we also check alice@domain2, etc.
-    pub fn with_domain_aliases(mut self, aliases: Vec<String>) -> Self {
-        self.domain_aliases = aliases;
+    pub fn with_domain_aliases(self, aliases: Vec<String>) -> Self {
+        self.set_domain_aliases(aliases);
         self
+    }
+
+    /// Change the domain aliases, for the lookups that follow.
+    pub fn set_domain_aliases(&self, aliases: Vec<String>) {
+        *self
+            .domain_aliases
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = aliases;
     }
 
     /// Keep registration lookups for `ttl`
@@ -962,15 +971,41 @@ impl FcpRegistrar {
     /// Set the explicit default tenant used when SIP addressing carries no tenant domain.
     /// Tell phones where the admin is in each REGISTER's 200 OK
     /// (`X-FCP-Provisioning-Url`).
-    pub fn with_provisioning_url(mut self, url: Option<String>) -> Self {
-        self.provisioning_url = url.filter(|u| !u.trim().is_empty());
+    pub fn with_provisioning_url(self, url: Option<String>) -> Self {
+        self.set_provisioning_url(url);
         self
     }
 
+    /// Change what phones are told of the admin, for the REGISTERs that
+    /// follow.
+    pub fn set_provisioning_url(&self, url: Option<String>) {
+        *self
+            .provisioning_url
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = url.filter(|u| !u.trim().is_empty());
+    }
+
     /// Wake apps with these keys (`[push]`, `docs/PUSH.md` §2.1).
-    pub fn with_push(mut self, push: fcp_core::push::PushConfig) -> Self {
-        self.push = Some(Arc::new(push));
+    pub fn with_push(self, push: fcp_core::push::PushConfig) -> Self {
+        self.set_push(Some(push));
         self
+    }
+
+    /// Change which apps this node can wake, and how long their bindings
+    /// live, for the REGISTERs that follow; `None` refuses push addresses.
+    pub fn set_push(&self, push: Option<fcp_core::push::PushConfig>) {
+        *self.push.write().unwrap_or_else(|e| e.into_inner()) = push.map(Arc::new);
+    }
+
+    fn push_config(&self) -> Option<Arc<fcp_core::push::PushConfig>> {
+        self.push.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn authenticator(&self) -> Option<Arc<Ha1Authenticator<CredentialStoreAdapter>>> {
+        self.authenticator
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// This node's id, recorded on the bindings whose flows it holds.
@@ -1015,15 +1050,46 @@ impl FcpRegistrar {
         registrar
     }
 
-    fn refresh_authenticator(&mut self) {
-        self.authenticator = self.credential_store.as_ref().map(|cred_store| {
-            let cred_adapter =
-                CredentialStoreAdapter::new(Arc::clone(cred_store), self.realm.clone())
-                    .with_tenant_context(self.tenant_store.clone(), self.default_tenant_id)
-                    .with_identity(self.identity.clone());
-            Ha1Authenticator::new(self.realm.clone(), cred_adapter)
-                .with_uri_check(self.digest_uri_check)
+    fn refresh_authenticator(&self) {
+        let realm = self.realm();
+        let authenticator = self.credential_store.as_ref().map(|cred_store| {
+            let cred_adapter = CredentialStoreAdapter::new(Arc::clone(cred_store), realm.clone())
+                .with_tenant_context(self.tenant_store.clone(), self.default_tenant_id)
+                .with_identity(self.identity.clone());
+            Arc::new(
+                Ha1Authenticator::new(realm.clone(), cred_adapter)
+                    .with_uri_check(self.digest_uri_check.load(Ordering::Relaxed)),
+            )
         });
+        *self
+            .authenticator
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = authenticator;
+    }
+
+    /// Challenge in `realm` from now on, and check digests against it
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C5). Nonces issued in the old
+    /// realm are no longer recognised: a phone mid-challenge is challenged
+    /// again.
+    pub fn set_realm(&self, realm: impl Into<String>) {
+        let realm = realm.into();
+        if *self.realm.read().unwrap_or_else(|e| e.into_inner()) == realm {
+            return;
+        }
+        *self.realm.write().unwrap_or_else(|e| e.into_inner()) = realm;
+        self.refresh_authenticator();
+    }
+
+    /// Change whether a digest must be signed for the Request-URI.
+    pub fn set_digest_uri_check(&self, check: bool) {
+        if self.digest_uri_check.swap(check, Ordering::Relaxed) != check {
+            self.refresh_authenticator();
+        }
+    }
+
+    /// Change whether an INVITE must carry a digest.
+    pub fn set_auth_invites(&self, required: bool) {
+        self.auth_invites.store(required, Ordering::Relaxed);
     }
 
     /// Enable authentication at runtime.
@@ -1053,8 +1119,8 @@ impl FcpRegistrar {
     /// Whether a digest must be signed for the Request-URI it arrives on
     /// (`[registrar] digest_uri_check`, on by default, #307). Off, a
     /// mismatch is logged and accepted.
-    pub fn with_digest_uri_check(mut self, check: bool) -> Self {
-        self.digest_uri_check = check;
+    pub fn with_digest_uri_check(self, check: bool) -> Self {
+        self.digest_uri_check.store(check, Ordering::Relaxed);
         self.refresh_authenticator();
         self
     }
@@ -1065,7 +1131,7 @@ impl FcpRegistrar {
     /// credential store to check a digest against — a node that cannot
     /// authenticate anyone must not refuse everyone.
     pub fn invite_auth_required(&self) -> bool {
-        self.auth_invites.load(Ordering::Relaxed) && self.authenticator.is_some()
+        self.auth_invites.load(Ordering::Relaxed) && self.authenticator().is_some()
     }
 
     /// A 401 challenge for an INVITE, carrying a nonce this node issued.
@@ -1074,8 +1140,7 @@ impl FcpRegistrar {
     /// so the phone retries without prompting anyone (RFC 7616 §3.5).
     pub fn invite_challenge(&self, request: &Request, stale: bool) -> Result<Response> {
         let authenticator = self
-            .authenticator
-            .as_ref()
+            .authenticator()
             .ok_or_else(|| anyhow::anyhow!("no credential store to challenge against"))?;
         if stale {
             authenticator.challenge_stale(request)
@@ -1102,7 +1167,7 @@ impl FcpRegistrar {
         if !self.invite_auth_required() {
             return InviteAuth::NotRequired;
         }
-        let Some(authenticator) = self.authenticator.as_ref() else {
+        let Some(authenticator) = self.authenticator() else {
             return InviteAuth::NotRequired;
         };
 
@@ -1151,7 +1216,7 @@ impl FcpRegistrar {
         if !self.invite_auth_required() {
             return InviteAuth::NotRequired;
         }
-        let Some(authenticator) = self.authenticator.as_ref() else {
+        let Some(authenticator) = self.authenticator() else {
             return InviteAuth::NotRequired;
         };
         match authenticator
@@ -1183,7 +1248,7 @@ impl FcpRegistrar {
         remembered: &crate::auth::RememberedHa1,
         source: Option<std::net::IpAddr>,
     ) -> Option<String> {
-        let authenticator = self.authenticator.as_ref()?;
+        let authenticator = self.authenticator()?;
         match authenticator
             .authenticate_remembered(request, remembered, source)
             .await
@@ -1252,8 +1317,8 @@ impl FcpRegistrar {
 
     /// Get the realm for this registrar.
     #[allow(dead_code)]
-    pub fn realm(&self) -> &str {
-        &self.realm
+    pub fn realm(&self) -> String {
+        self.realm.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Handle a REGISTER request.
@@ -1315,7 +1380,7 @@ impl FcpRegistrar {
 
         // Handle authentication if enabled (toggled at runtime via AtomicBool)
         if self.auth_enabled.load(Ordering::Relaxed) {
-            if let Some(ref authenticator) = self.authenticator {
+            if let Some(authenticator) = self.authenticator() {
                 debug!("Handling REGISTER with authentication");
 
                 // Check if request has Authorization header
@@ -1648,7 +1713,7 @@ impl FcpRegistrar {
                     );
                 }
                 crate::push_address::PushRequest::Address(address) => {
-                    match self.push.as_deref().map(|p| p.check(&address)) {
+                    match self.push_config().as_deref().map(|p| p.check(&address)) {
                         Some(Ok(())) => Some(address),
                         _ => {
                             info!(
@@ -1664,7 +1729,7 @@ impl FcpRegistrar {
             };
             // A push binding outlives its connection: its app re-registers
             // when it runs and is woken when a call needs it.
-            let expires = match (&push, &self.push) {
+            let expires = match (&push, &self.push_config()) {
                 (Some(_), Some(config)) => self.expires_up_to(request, config.max_expires()),
                 _ => expires,
             };
@@ -1770,7 +1835,7 @@ impl FcpRegistrar {
         let mut response =
             self.create_error_response(request, 555, "Push Notification Service Not Supported");
         let providers = self
-            .push
+            .push_config()
             .as_deref()
             .map(|p| p.providers())
             .unwrap_or_default();
@@ -2080,7 +2145,12 @@ impl FcpRegistrar {
             }
         }
 
-        if let Some(url) = &self.provisioning_url {
+        let provisioning_url = self
+            .provisioning_url
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(url) = &provisioning_url {
             let _ = headers.push(
                 SmolStr::new("X-FCP-Provisioning-Url"),
                 SmolStr::new(url.as_str()),
@@ -2303,18 +2373,22 @@ impl FcpRegistrar {
             .await?;
 
         // If domain aliases are configured, check for registrations at aliased domains
-        if !self.domain_aliases.is_empty() {
+        let domain_aliases = self
+            .domain_aliases
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if !domain_aliases.is_empty() {
             if let Some((user, domain)) = Self::split_aor(&normalized) {
                 // Check if the domain is in our alias list
                 let domain_lower = domain.to_lowercase();
-                let is_aliased_domain = self
-                    .domain_aliases
+                let is_aliased_domain = domain_aliases
                     .iter()
                     .any(|a| a.to_lowercase() == domain_lower);
 
                 if is_aliased_domain {
                     // Look up all aliased domains
-                    for alias in &self.domain_aliases {
+                    for alias in &domain_aliases {
                         if alias.to_lowercase() != domain_lower {
                             let aliased_aor = format!("sip:{}@{}", user, alias);
                             if let Ok(mut rows) = self

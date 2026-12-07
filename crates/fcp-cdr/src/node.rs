@@ -51,24 +51,24 @@ pub struct NodeConfig {
 
     /// Milliseconds between syncs of the open spool segment to disk. Default:
     /// 100.
-    #[setting(service, live)]
+    #[setting(service, restart = "the spool and its shipper are started with it")]
     #[serde(default = "default_fsync_interval_ms")]
     pub fsync_interval_ms: u64,
 
     /// Bytes a spool segment holds before a new one is started. Default: 16
     /// MiB.
-    #[setting(service, live)]
+    #[setting(service, restart = "the spool and its shipper are started with it")]
     #[serde(default = "default_segment_bytes")]
     pub segment_bytes: u64,
 
     /// Records shipped per batch. Default: 200.
-    #[setting(service, live)]
+    #[setting(service, restart = "the spool and its shipper are started with it")]
     #[serde(default = "default_ship_batch")]
     pub ship_batch: usize,
 
     /// Days the spool keeps records nothing could store before removing them,
     /// since they may name people an erasure has to reach. Default: 30.
-    #[setting(service, live)]
+    #[setting(service, restart = "the spool and its shipper are started with it")]
     #[serde(default = "default_dead_letter_days")]
     pub dead_letter_days: u32,
 }

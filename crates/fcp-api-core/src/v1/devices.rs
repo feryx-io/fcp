@@ -849,7 +849,7 @@ pub async fn create_device(
     if req.sip_username.is_some() || req.sip_password.is_some() {
         apply_sip_credentials(
             storage,
-            &state.realm,
+            &state.realm(),
             &mut device,
             Some(req.sip_username),
             req.sip_password,
@@ -997,7 +997,7 @@ pub async fn update_device(
     if req.sip_username.is_some() || req.sip_password.is_some() {
         apply_sip_credentials(
             storage,
-            &state.realm,
+            &state.realm(),
             &mut device,
             req.sip_username,
             req.sip_password,

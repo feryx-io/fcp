@@ -1,58 +1,14 @@
-# fcp-call-manager at a site (docs/SITE_SETUP.md), on the host's network.
-# Secrets come from .env through the FCP_CALL_MANAGER_* environment
-# overrides; the host's address through FCP_CALL_MANAGER_PUBLIC_IP.
+# fcp-call-manager in the site stack, on the host's network: its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C5). Everything else is in the
+# settings store, edited at System › Configuration in the admin; at this
+# node's first start it imports ./settings/fcp-call-manager.toml, the
+# stack's shipped settings, with this file. Secrets come from .env through
+# the FCP_CALL_MANAGER_* environment overrides, which are pins: they win
+# over the store.
 
 [service]
 service_type = "call-manager"
 node_id = "site-cm-01"
-
-[sip]
-# Siblings on this host reach each other over loopback; they carry many
-# parties' traffic, so the per-source message limit
-# (max_messages_per_source, default 200 a second) does not apply to them,
-# nor does blocking a source that keeps failing authentication
-# (max_auth_failures_per_source, default 20 a minute, docs/EDGE_SECURITY.md §2.8).
-trusted_sources = ["127.0.0.0/8"]
-udp_bind = "0.0.0.0:5090"
-tcp_bind = "0.0.0.0:5090"
-# SIPS and WSS for the site's phones, from the certificate the site's
-# `certs` service made; phones trust the site's CA beside it.
-sips_bind = "0.0.0.0:5091"
-wss_bind = "0.0.0.0:5092"
-tls_cert_path = "/var/lib/fcp/certs/fcp-call-manager.crt"
-tls_key_path = "/var/lib/fcp/certs/fcp-call-manager.key"
-# The CA that signs the cloud's SBC, trusted beside the system's roots
-# when the link trunk registers to it over TLS (docs/HYBRID_CONTROL_PLANE.md
-# §3.6): ./cloud-ca.crt, copied from the cloud.
-tls_ca_path = "/var/lib/fcp/cloud/ca.crt"
-
-[security]
-max_invite_cps_per_source = 20
-
-[registrar]
-auth_enabled = true     # Required on a public SIP bind; users come down the link
-# An INVITE proves who placed it with the same digest as REGISTER
-# (docs/EDGE_SECURITY.md §2.1); trunks and `[e911] trusted_edges` are
-# admitted by source.
-auth_invites = true
-realm = "fcp.local"
-domain_aliases = ["fcp.local"]
-
-[calls]
-enable_sdp = true
-
-[admission]
-max_concurrent_calls = 100
-
-[media]
-rtp_port_start = 12000
-rtp_port_end = 12999
-# Everything this node writes to disk lives under /app/data, the
-# call-manager-data volume, which the link reads the site's recordings
-# and voicemail from when the cloud asks for them.
-recording_dir = "/app/data/recordings"
-prompts_dir = "/app/data/prompts"
-tts_cache_dir = "/app/data/tts-cache"
 
 [storage]
 # Overridden by FCP_CALL_MANAGER_DATABASE_URL; the site's Postgres and
@@ -60,52 +16,16 @@ tts_cache_dir = "/app/data/tts-cache"
 database_url = "postgresql://fcp:change-me@127.0.0.1:15432/fcp"
 redis_url = "redis://127.0.0.1:16379"
 
-[cluster]
-# The site's cluster of one: the link reads its nodes from the site's
-# Redis and carries them on the heartbeat, so the cloud's Sites page
-# lists this node with its release.
-enabled = true
-
-[cdr]
-spool_dir = "/app/data/cdr-spool"
-# No `sink = "stream"`: the site runs no job worker. Records are written
-# to the site's database and the link ships them up
-# (docs/HYBRID_CONTROL_PLANE.md §3.7).
-
-[trunk_routing]
-# The link trunk arrives down the link; pick it up soon after.
-refresh_secs = 5
-
-[http]
-bind_address = "0.0.0.0:18084"
-# api_token: FCP_CALL_MANAGER_API_TOKEN, required on a non-loopback bind.
-
-[events]
-# The site's events go to its Redis stream, from which the link forwards
-# them to the cloud, where the tenant's webhooks fire.
-use_redis = true
-
-# Phone apps that sleep are woken by push through the cloud, which holds
-# the app publisher's keys (docs/PUSH.md §2.4, docs/SITE_SETUP.md §3): the
-# apps listed as in the cloud's [push], without keys, and each push sent
-# to the link. Set FCP_PUSH_RELAY_TOKEN here and FCP_LINK_PUSH_TOKEN on
-# the link to the same value.
-# [push.relay]
-# url = "http://127.0.0.1:18096/push"
-# token = "${FCP_PUSH_RELAY_TOKEN}"
-#
-# [[push.apns]]
-# team_id = "ABCDE12345"
-# topics = ["com.thevoiceguy.anvil.voip"]
-#
-# [[push.fcm]]
-# project_id = "anvil-12345"
-
 [logging]
 level = "info"
 format = "pretty"
 
-# Call queues: a queue made on the admin API is answered here, read again
-# from the database every [queue] store_sync_secs (30).
-[queue]
-enabled = true
+[settings]
+# The admin this node takes its settings from; FCP_CALL_MANAGER_SETTINGS_TOKEN
+# is the admin's [settings] node_token.
+admin_url = "http://127.0.0.1:18080"
+# The settings last applied, to start on while the admin is away.
+cache_file = "/app/data/site-cm-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container).
+import_file = "settings/fcp-call-manager.toml"

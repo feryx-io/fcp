@@ -37,6 +37,7 @@ mod cli;
 mod conference_placement;
 mod config;
 mod health;
+mod live;
 mod parking;
 mod queue_audio;
 mod queue_handler;
@@ -100,68 +101,138 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration
-    let mut config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C5).
+    let (config_path, file_text) =
+        fcp_core::config::check_stage(config::read_file(cli.config.as_deref()), cli.check_config)?;
+    let file_config: CallManagerConfig = fcp_core::config::check_stage(
+        match &file_text {
+            Some(text) => fcp_settings::parse_file("call-manager", text).with_context(|| {
+                format!(
+                    "Failed to parse config file: {}",
+                    config_path
+                        .as_deref()
+                        .unwrap_or(std::path::Path::new(""))
+                        .display()
+                )
+            }),
+            None => Ok(CallManagerConfig::default()),
+        },
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        config.storage.database_url = v.clone();
-    }
-    if let Some(v) = &cli.api_token {
-        config.http.api_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.events_auth_token {
-        config.events.auth_token = Some(v.clone());
-    }
-    if let Some(v) = &cli.tts_remote_token {
-        config.media.tts_remote_token = Some(v.clone());
-    }
-
-    // Apply CLI overrides
-    if let Some(ref level) = cli.log_level {
-        config.logging.level = level.clone();
-    }
-    if let Some(ref format) = cli.log_format {
-        config.logging.format = format.clone();
-    }
-    if let Some(ref bind) = cli.sip_bind {
-        config.sip.udp_bind = bind.clone();
-        config.sip.tcp_bind = bind.clone();
-    }
-    if let Some(ref bind) = cli.http_bind {
-        config.http.bind_address = bind
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
-    }
-    // Only apply public_ip override if it's non-empty
-    // (clap treats empty env vars as Some("") instead of None)
-    if let Some(ref ip) = cli.public_ip {
-        if !ip.is_empty() {
-            config.sip.local_ip = Some(ip.clone());
-            config.media.public_ip = Some(ip.clone());
+    let mut node_file = fcp_core::config::check_stage(
+        match &file_text {
+            Some(text) => fcp_settings::delivery::NodeFile::read(text),
+            None => Ok(fcp_settings::delivery::NodeFile::none()),
         }
+        .and_then(|file| {
+            // The settings a deployment ships, imported with the file
+            // (`[settings] import_file`).
+            file.with_import_file(
+                file_config.settings.import_file.as_deref(),
+                config_path.as_deref(),
+            )
+        }),
+        cli.check_config,
+    )?;
+    // A node with no `[service] node_id` is given one at random: the same
+    // one for its file and its settings.
+    if fcp_settings::delivery::get_at(&node_file.value, "service.node_id").is_none() {
+        fcp_settings::delivery::set_at(
+            &mut node_file.value,
+            "service.node_id",
+            serde_json::Value::String(file_config.service.node_id.clone()),
+        );
     }
-    // Apply TLS/SIPS CLI overrides
-    if let Some(ref sips_bind) = cli.sips_bind {
-        config.sip.sips_bind = sips_bind.clone();
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let mut section = file_config.settings.clone();
+    if let Some(v) = &cli.settings_admin_url {
+        section.admin_url = Some(v.clone());
     }
-    if let Some(ref ws_bind) = cli.ws_bind {
-        config.sip.ws_bind = Some(ws_bind.clone());
+    if let Some(v) = &cli.settings_token {
+        section.token = Some(v.clone());
     }
-    if let Some(ref wss_bind) = cli.wss_bind {
-        config.sip.wss_bind = Some(wss_bind.clone());
-    }
-    if let Some(ref tls_cert) = cli.tls_cert {
-        config.sip.tls_cert_path = Some(tls_cert.display().to_string());
-    }
-    if let Some(ref tls_key) = cli.tls_key {
-        config.sip.tls_key_path = Some(tls_key.display().to_string());
+    let options = fcp_settings::client::Options {
+        kind: "call-manager",
+        node: file_config.service.node_id.clone(),
+        section,
+        config_path: config_path.clone(),
+        file: node_file,
+        pins,
+    };
+
+    // 3. Check the configuration: what the file and the pins make, with what
+    // the file sets that the store holds (bootstrap, pins, drift).
+    if cli.check_config {
+        let keys =
+            fcp_settings::delivery::Keys::for_kind("call-manager").map_err(anyhow::Error::msg)?;
+        let composed = fcp_settings::delivery::compose(&keys, None, &options.file, &options.pins);
+        let config: CallManagerConfig = fcp_core::config::check_stage(
+            serde_json::from_value(composed.config)
+                .map_err(|e| anyhow::anyhow!("the configuration does not read: {e}")),
+            true,
+        )?;
+        fcp_core::config::check_stage(config::validate_config(&config), true)?;
+        // The import file, as the first start will import it with the file,
+        // under the same pins.
+        if options.file.import_text.is_some() {
+            let merged = options.file.import_document().unwrap_or_default();
+            let seeded_file = fcp_core::config::check_stage(
+                fcp_settings::parse_file("call-manager", &merged)
+                    .and_then(|_: CallManagerConfig| {
+                        fcp_settings::delivery::NodeFile::read(&merged)
+                    })
+                    .context("[settings] import_file with the file"),
+                true,
+            )?;
+            let seeded = fcp_settings::delivery::compose(&keys, None, &seeded_file, &options.pins);
+            let seeded: CallManagerConfig = fcp_core::config::check_stage(
+                serde_json::from_value(seeded.config).map_err(|e| {
+                    anyhow::anyhow!("[settings] import_file with the file does not read: {e}")
+                }),
+                true,
+            )?;
+            fcp_core::config::check_stage(config::validate_config(&seeded), true)?;
+        }
+        println!(
+            "{}",
+            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
+        );
+        let service = fcp_settings::service("call-manager").expect("in the catalog");
+        let report =
+            fcp_settings::delivery::file_report(&service, &keys, &options.file, &options.pins);
+        let imported = match fcp_settings::client::mode(&options.section) {
+            fcp_settings::client::Mode::Delivered => {
+                fcp_settings::client::read_cache(&fcp_settings::client::cache_path(&options))
+                    .map(|d| d.imported)
+            }
+            _ => Some(false),
+        };
+        print!("{}", report.render(imported));
+        return Ok(());
     }
 
-    fcp_core::config::check_stage(config::validate_config(&config), cli.check_config)?;
+    // Logging is bootstrap: the file's and the pins', before settings arrive.
+    {
+        let mut logging = file_config.logging.clone();
+        if let Some(level) = &cli.log_level {
+            logging.level = level.clone();
+        }
+        if let Some(format) = &cli.log_format {
+            logging.format = format.clone();
+        }
+        init_tracing(&logging);
+    }
+
+    let settings = fcp_settings::client::SettingsClient::<CallManagerConfig>::start(
+        options,
+        config::validate_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach the components that
+    // read them through `settings` (`live::apply`); restart-only ones stay
+    // as they are here until the next start.
+    let mut config: CallManagerConfig = (*settings.current()).clone();
 
     // Auto-detect local IP if not explicitly configured and bind is 0.0.0.0
     // This prevents using unroutable addresses (0.0.0.0, 127.0.0.1) in SIP
@@ -183,15 +254,6 @@ async fn run() -> Result<()> {
         }
     }
 
-    // 3. Initialize tracing
-    if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&config).map_err(anyhow::Error::msg)?
-        );
-        return Ok(());
-    }
-    init_tracing(&config);
     // On a cloud VM whose public address is NAT at the edge, services on
     // this host cannot reach one another by it (`fcp_sip::self_reach`);
     // the dispatcher then gives them the local address (`fcp_sip::sibling`).
@@ -223,7 +285,6 @@ async fn run() -> Result<()> {
     let storage_result = storage::initialize_storage(&config.storage).await?;
     let replica_health = storage_result.replica.clone();
     let primary_health = Arc::clone(&storage_result.primary);
-    let config_store = storage_result.config_store;
     let pg_flow_store = storage_result.flow_store;
     // The flows this node builds for one call (`*98`, hoteling's login)
     // are held here, in front of the tenants' flows, and let go when the
@@ -282,6 +343,11 @@ async fn run() -> Result<()> {
 
     // 4c. Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
+    // The placement's limits are live (`docs/CONFIGURATION_IN_DATABASE.md`
+    // C5): kept here to be told of a change.
+    #[allow(unused_mut)]
+    let mut conference_placement: Option<Arc<conference_placement::ClusterConferenceSelector>> =
+        None;
     let _cluster_manager = if config.cluster.enabled {
         if let Some(ref redis) = redis_storage {
             let member = fcp_cluster::ClusterMember {
@@ -336,7 +402,7 @@ async fn run() -> Result<()> {
                 config.service.node_id.clone(),
                 config.cluster.call_ttl_secs,
             );
-            let conference_selector: Arc<dyn fcp_sip::ConferenceNodeSelector> = Arc::new(
+            let placement = Arc::new(
                 conference_placement::ClusterConferenceSelector::new(
                     fcp_cluster::ConferenceRegistry::new(
                         redis.clone(),
@@ -348,6 +414,8 @@ async fn run() -> Result<()> {
                 )
                 .with_stage_share_percent(config.b2bua.conference_webinar_stage_share),
             );
+            conference_placement = Some(Arc::clone(&placement));
+            let conference_selector: Arc<dyn fcp_sip::ConferenceNodeSelector> = placement;
             info!(
                 capacity = config.b2bua.conference_node_capacity,
                 region = cm.region().unwrap_or("-"),
@@ -375,27 +443,6 @@ async fn run() -> Result<()> {
 
     #[cfg(not(feature = "storage-redis"))]
     let cluster_parking: Option<Arc<dyn fcp_core::ClusterParkingStore>> = None;
-
-    // 4e. The sections every call manager shares, from the database,
-    // brought up to date with this node's file; each node keeps its own
-    // settings and secrets from its file (`fcp_core::load_section`,
-    // docs/CONFIGURATION_IN_DATABASE.md). Bootstrap sections (service,
-    // sip, storage, http, logging, cluster) stay in the file.
-    {
-        let cs = config_store.as_ref();
-        let svc = "call-manager";
-        config.registrar = fcp_core::load_section(cs, svc, "registrar", &config.registrar).await;
-        config.calls = fcp_core::load_section(cs, svc, "calls", &config.calls).await;
-        config.media = fcp_core::load_section(cs, svc, "media", &config.media).await;
-        config.routing = fcp_core::load_section(cs, svc, "routing", &config.routing).await;
-        config.events = fcp_core::load_section(cs, svc, "events", &config.events).await;
-        config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &config.b2bua).await;
-        config.pbx = fcp_core::load_section(cs, svc, "pbx", &config.pbx).await;
-        config.queue = fcp_core::load_section(cs, svc, "queue", &config.queue).await;
-        config.presence = fcp_core::load_section(cs, svc, "presence", &config.presence).await;
-
-        info!("Operational config loading complete (DB primary, TOML seed)");
-    }
 
     // 5. Create SIP components
     let dialog_manager = DialogManager::new();
@@ -540,12 +587,11 @@ async fn run() -> Result<()> {
     #[cfg(feature = "storage-redis")]
     {
         let admission = Arc::clone(&admission);
-        let every = config.cluster.lease_settle();
+        let cluster = settings.section(|c: &CallManagerConfig| c.cluster.clone());
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(every);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tick.tick().await;
+                // The tick as it is now (`cluster.lease_settle_secs` is live).
+                tokio::time::sleep(cluster.get().lease_settle()).await;
                 admission.settle_leases().await;
             }
         });
@@ -591,12 +637,10 @@ async fn run() -> Result<()> {
     #[cfg(feature = "storage-redis")]
     {
         let trunk_calls = Arc::clone(&trunk_calls);
-        let every = config.cluster.lease_settle();
+        let cluster = settings.section(|c: &CallManagerConfig| c.cluster.clone());
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(every);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tick.tick().await;
+                tokio::time::sleep(cluster.get().lease_settle()).await;
                 trunk_calls.settle_leases().await;
             }
         });
@@ -947,13 +991,18 @@ async fn run() -> Result<()> {
     // bounds them: bindings also expire on their own, so the count comes
     // from the store rather than from an atomic
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §5).
-    if config.admission().max_concurrent_registrations != 0 {
+    // The limit is live (`docs/CONFIGURATION_IN_DATABASE.md` C5), so the
+    // task always runs and counts only while there is a limit.
+    {
         let admission = Arc::clone(&admission);
         let store = Arc::clone(&dyn_storage);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(15));
             loop {
                 interval.tick().await;
+                if admission.config_snapshot().max_concurrent_registrations == 0 {
+                    continue;
+                }
                 match fcp_core::RegistrationStore::registration_count(&*store).await {
                     Ok(count) => admission.set_registration_count(count as u64),
                     Err(e) => {
@@ -975,12 +1024,13 @@ async fn run() -> Result<()> {
         let cm = Arc::clone(cm);
         let call_mgr = Arc::clone(&call_manager);
         let admission = Arc::clone(&admission);
-        let limits = config.admission();
-        let publishes_capacity = limits.caps_capacity();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
             loop {
                 interval.tick().await;
+                // The limits as they are now: they are live.
+                let limits = admission.config_snapshot();
+                let publishes_capacity = limits.caps_capacity();
                 counter.store(
                     call_mgr.active_call_count(),
                     std::sync::atomic::Ordering::Relaxed,
@@ -1088,13 +1138,11 @@ async fn run() -> Result<()> {
 
     // Start queue stats publisher (for wallboard WebSocket consumers)
     if let Some(ref qm) = queue_manager {
-        if config.queue.stats_publish_interval_secs > 0 {
-            qm.start_stats_publisher(config.queue.stats_publish_interval_secs, default_tenant_id);
-            info!(
-                interval_secs = config.queue.stats_publish_interval_secs,
-                "Queue stats publisher started"
-            );
-        }
+        qm.start_stats_publisher(default_tenant_id);
+        info!(
+            interval_secs = config.queue.stats_publish_interval_secs,
+            "Queue stats publisher started"
+        );
     }
 
     let queue_call_handler: Option<Arc<queue_handler::QueueCallHandler>> = if let Some(ref qm) =
@@ -1180,15 +1228,24 @@ async fn run() -> Result<()> {
     // without a signal (`docs/DEEP_TESTING.md` D8).
     if let Some(qm) = queue_manager.clone() {
         let qh = queue_call_handler.clone();
-        let base = config.queue.clone();
+        let mut queue_settings = settings.section(|c: &CallManagerConfig| c.queue.clone());
+        let queue_file = config_path.clone();
         let storage = Arc::clone(&dyn_storage);
         tokio::spawn(async move {
-            let every = Duration::from_secs(base.store_sync_secs.max(1));
-            let mut tick = tokio::time::interval(every);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            tick.tick().await;
             loop {
-                tick.tick().await;
+                // The queue settings as they are now, with the file's
+                // queues (`docs/CONFIGURATION_IN_DATABASE.md` C5): the
+                // queue manager takes its globals from them, at once when
+                // they change.
+                let every = Duration::from_secs(queue_settings.get().store_sync_secs.max(1));
+                tokio::select! {
+                    _ = tokio::time::sleep(every) => {}
+                    _ = queue_settings.changed() => {}
+                }
+                let base = queue_runtime_config::with_file_queues(
+                    &queue_settings.get(),
+                    queue_file.as_deref(),
+                );
                 if let Err(e) = queue_runtime_config::sync_from_store(
                     &qm,
                     qh.as_deref(),
@@ -1376,7 +1433,7 @@ async fn run() -> Result<()> {
     spawn_hoteling(
         Arc::clone(&hoteling),
         Arc::clone(&event_bus),
-        Duration::from_secs(config.pbx.hoteling_sweep_secs.max(1)),
+        settings.section(|c: &CallManagerConfig| c.pbx.hoteling_sweep_secs),
     );
 
     // Wire shared TTS service to FlowEngine for Gather Say prompts and Say node pre-synthesis
@@ -1475,54 +1532,8 @@ async fn run() -> Result<()> {
     // The header manipulation rules a trunk may name
     // (`docs/TENANT_TRUNKS.md` §6). The rules are this node's; which of
     // them run on a call is the trunk's to say.
-    let header_rules: Option<Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>> = if config
-        .header_manipulation
-        .enabled
-    {
-        match fcp_sbc_core::HeaderManipulationEngine::new(
-            &config.header_manipulation,
-            &config.trunks,
-        ) {
-            Ok(engine) => {
-                info!(
-                    rules = config.header_manipulation.rules.len(),
-                    "Header manipulation rules loaded"
-                );
-                Some(Arc::new(engine) as Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>)
-            }
-            Err(e) => {
-                warn!(error = %e, "Header manipulation rules could not be compiled; none will run");
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    // What signs the calls a trunk asks to have signed (RFC 8224). The key
-    // and certificate are this node's; the trunk says which calls and at
-    // what attestation (`docs/TENANT_TRUNKS.md` §6).
-    let call_signer: Option<Arc<dyn fcp_sip::trunk_egress::TrunkCallSigner>> = if config
-        .stir_shaken
-        .enabled
-    {
-        match fcp_sbc_core::stir_shaken::StirSigner::new(&config.stir_shaken) {
-            Ok(Some(signer)) => {
-                info!("STIR/SHAKEN signing key loaded");
-                Some(Arc::new(signer) as Arc<dyn fcp_sip::trunk_egress::TrunkCallSigner>)
-            }
-            Ok(None) => {
-                info!("STIR/SHAKEN enabled with no signing key; calls go out unsigned");
-                None
-            }
-            Err(e) => {
-                warn!(error = %e, "STIR/SHAKEN signing key could not be loaded; calls go out unsigned");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let header_rules = build_header_rules(&config);
+    let call_signer = build_call_signer(&config);
 
     // The publisher's keys, for waking phone apps (docs/PUSH.md §2.3).
     let push_sender = match &config.push {
@@ -1530,6 +1541,12 @@ async fn run() -> Result<()> {
         None => None,
     };
 
+    // What reaches this node's SIP port (`docs/EDGE_SECURITY.md` §2.4),
+    // kept to be told of a change (C5).
+    let edge_guard = Arc::new(fcp_sip::edge::EdgeGuard::new(
+        config.security.clone(),
+        fcp_sip::emergency::TrustedEdges::parse(&config.e911.trusted_edges)?,
+    ));
     let mut handler = SipMessageHandler::new(
         Arc::clone(&transaction_manager_ref),
         Arc::clone(&dialog_manager_ref),
@@ -1588,10 +1605,7 @@ async fn run() -> Result<()> {
         let primary = Arc::clone(&primary_health);
         Arc::new(move || primary.is_writable())
     })
-    .with_edge_guard(std::sync::Arc::new(fcp_sip::edge::EdgeGuard::new(
-        config.security.clone(),
-        fcp_sip::emergency::TrustedEdges::parse(&config.e911.trusted_edges)?,
-    )))
+    .with_edge_guard(Arc::clone(&edge_guard))
     .with_client_address_vouching(config.e911.vouch_client_address)
     .with_header_rules(header_rules.clone())
     .with_inbound_trunks(Some(
@@ -1803,7 +1817,10 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied
+        // (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
+        .settings(settings.beacon());
         if let Some(events) = &config.events.server_url {
             beacon = beacon.check(fcp_cluster::Check::health("events", events));
         }
@@ -1889,26 +1906,61 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
     fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
-    let mut exempt = fcp_sip::ingress::Exemptions::new()
-        .networks(
-            "[sip] trusted_sources",
-            fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
-                .context("[sip] trusted_sources")?,
-        )
-        .networks(
-            "[e911] trusted_edges",
-            fcp_sip::emergency::TrustedEdges::parse(&config.e911.trusted_edges)?,
-        )
-        .trunks(Arc::clone(&trunk_set) as Arc<dyn fcp_sip::trunk_ingress::InboundTrunks>);
-    if let Some((cm, _, _)) = &_cluster_manager {
-        exempt = exempt.check("cluster members", cm.sip_peer_check());
-    }
-    exempt.install();
+    // Checked here so a bad list stops the start; installed again by the
+    // live settings when either list changes (C5).
+    fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_sources)
+        .context("[sip] trusted_sources")?;
+    let exemptions: Box<dyn Fn(&CallManagerConfig) + Send + Sync> = {
+        let trunks = Arc::clone(&trunk_set);
+        #[cfg(feature = "storage-redis")]
+        let peers = _cluster_manager
+            .as_ref()
+            .map(|(cm, _, _)| cm.sip_peer_check());
+        #[cfg(not(feature = "storage-redis"))]
+        let peers: Option<fcp_sip::ingress::SourceCheck> = None;
+        Box::new(move |c: &CallManagerConfig| {
+            let mut exempt = fcp_sip::ingress::Exemptions::new();
+            match fcp_sip::emergency::TrustedEdges::parse(&c.sip.trusted_sources) {
+                Ok(edges) => exempt = exempt.networks("[sip] trusted_sources", edges),
+                Err(e) => warn!(error = %e, "[sip] trusted_sources not applied"),
+            }
+            match fcp_sip::emergency::TrustedEdges::parse(&c.e911.trusted_edges) {
+                Ok(edges) => exempt = exempt.networks("[e911] trusted_edges", edges),
+                Err(e) => warn!(error = %e, "[e911] trusted_edges not applied"),
+            }
+            exempt = exempt
+                .trunks(Arc::clone(&trunks) as Arc<dyn fcp_sip::trunk_ingress::InboundTrunks>);
+            if let Some(peers) = &peers {
+                exempt = exempt.check("cluster members", Arc::clone(peers));
+            }
+            exempt.install();
+        })
+    };
+    exemptions(&config);
     // A source that keeps failing authentication is blocked
     // (`docs/EDGE_SECURITY.md` §2.8).
     fcp_sip::auth_block::install(
         config.sip.max_auth_failures_per_source,
         config.sip.auth_block_secs,
+    );
+
+    // Every live setting applied as it changes
+    // (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    live::spawn(
+        settings.subscribe(),
+        live::Parts {
+            admission: Arc::clone(&admission),
+            registrar: registrar.as_ref().map(Arc::clone),
+            handler: Arc::clone(&handler),
+            presence: presence_manager.clone(),
+            presence_sip: concrete_presence_handler.as_ref().map(Arc::clone),
+            pbx: pbx_handler.clone(),
+            placement: conference_placement.clone(),
+            edge_guard: Arc::clone(&edge_guard),
+            drain: Arc::clone(&drain),
+            storage: Arc::clone(&dyn_storage),
+            exemptions,
+        },
     );
 
     let handler_dyn: Arc<dyn InboundMessageHandler> =
@@ -1955,7 +2007,7 @@ async fn run() -> Result<()> {
         storage: Arc::clone(&dyn_storage),
         replica: replica_health.clone(),
         primary: Arc::clone(&primary_health),
-        realm: config.registrar.realm.clone(),
+        realm: settings.section(|c: &CallManagerConfig| c.registrar.realm.clone()),
         default_tenant_id,
         media_manager: Arc::clone(&media_manager),
         queue_manager: queue_manager.clone(),
@@ -1963,8 +2015,9 @@ async fn run() -> Result<()> {
         presence_manager: presence_manager.clone(),
         event_bus: Arc::clone(&event_bus),
         start_time: Instant::now(),
-        config_path: cli.config.clone(),
-        api_token: config.http.api_token.clone(),
+        config_path: config_path.clone(),
+        queue_settings: settings.section(|c: &CallManagerConfig| c.queue.clone()),
+        api_token: settings.section(|c: &CallManagerConfig| c.http.api_token.clone()),
         pbx_handler: pbx_handler.clone(),
         cluster_parking: cluster_parking.clone(),
         call_recorder: Arc::clone(&call_recorder),
@@ -2060,29 +2113,35 @@ async fn run() -> Result<()> {
     // 21. Spawn event forwarding task (if configured AND Redis is not active)
     // When Redis event bus is enabled, events flow via Pub/Sub + Streams.
     // HTTP forwarding is disabled to prevent duplicate event delivery.
+    //
+    // The events server and its token are live
+    // (`docs/CONFIGURATION_IN_DATABASE.md` C5): the forwarder is started
+    // again when either changes.
     let skip_http_forwarding = config.events.use_redis;
-    if let Some(ref events_url) = config.events.server_url {
-        if skip_http_forwarding {
+    if skip_http_forwarding {
+        if config.events.server_url.is_some() {
             info!("HTTP event forwarding disabled (Redis event bus is active)");
-        } else {
-            let events_url = events_url.clone();
-            let events_auth_token = config.events.auth_token.clone();
-            let events_node_id = config.service.node_id.clone();
-            let event_bus_clone = Arc::clone(&event_bus);
-            tokio::spawn(async move {
-                if let Err(e) = run_event_forwarder(
-                    event_bus_clone,
-                    &events_url,
-                    events_auth_token,
-                    events_node_id,
-                )
-                .await
-                {
-                    tracing::error!(%e, "Event forwarder task failed");
-                }
-            });
-            info!(events_url = %config.events.server_url.as_deref().unwrap_or(""), "Event forwarding enabled");
         }
+    } else {
+        let events_node_id = config.service.node_id.clone();
+        let forwarder_bus = Arc::clone(&event_bus);
+        live::respawn(
+            settings.section(|c: &CallManagerConfig| {
+                (c.events.server_url.clone(), c.events.auth_token.clone())
+            }),
+            move |(url, token)| {
+                let events_url = url.clone()?;
+                let token = token.clone();
+                let node_id = events_node_id.clone();
+                let bus = Arc::clone(&forwarder_bus);
+                info!(events_url = %events_url, "Event forwarding enabled");
+                Some(tokio::spawn(async move {
+                    if let Err(e) = run_event_forwarder(bus, &events_url, token, node_id).await {
+                        tracing::error!(%e, "Event forwarder task failed");
+                    }
+                }))
+            },
+        );
     }
 
     // 21b. Spawn webhook dispatcher tasks (one per configured webhook)
@@ -2103,19 +2162,27 @@ async fn run() -> Result<()> {
     }
 
     // 21c. Spawn dedicated queue webhook dispatcher (if configured in queue section)
-    if let Some(ref url) = config.queue.webhook_url {
-        let wh = config::WebhookConfig {
-            url: url.clone(),
-            event_types: vec!["queue".to_string()],
-            secret: None,
-        };
-        let bus = Arc::clone(&event_bus);
-        tokio::spawn(async move {
-            if let Err(e) = run_webhook_dispatcher(bus, wh).await {
-                tracing::error!(%e, "Queue webhook dispatcher failed");
-            }
-        });
-        info!(url = %url, "Queue webhook dispatcher started");
+    // (live: started again when `queue.webhook_url` changes).
+    {
+        let queue_bus = Arc::clone(&event_bus);
+        live::respawn(
+            settings.section(|c: &CallManagerConfig| c.queue.webhook_url.clone()),
+            move |url| {
+                let url = url.clone()?;
+                let wh = config::WebhookConfig {
+                    url: url.clone(),
+                    event_types: vec!["queue".to_string()],
+                    secret: None,
+                };
+                let bus = Arc::clone(&queue_bus);
+                info!(url = %url, "Queue webhook dispatcher started");
+                Some(tokio::spawn(async move {
+                    if let Err(e) = run_webhook_dispatcher(bus, wh).await {
+                        tracing::error!(%e, "Queue webhook dispatcher failed");
+                    }
+                }))
+            },
+        );
     }
 
     // 21d. Spawn presence event listener (if presence is enabled)
@@ -2140,13 +2207,22 @@ async fn run() -> Result<()> {
         let concrete_ph_cleanup = concrete_presence_handler.as_ref().map(Arc::clone);
         let mut cleanup_shutdown_rx = pm.shutdown_receiver();
         tokio::spawn(async move {
-            let interval_dur = pm_cleanup.cleanup_interval();
+            let mut interval_dur = pm_cleanup.cleanup_interval();
             let mut interval = tokio::time::interval(interval_dur);
             // Shorter interval for retry queue processing (10s)
             let mut retry_interval = tokio::time::interval(std::time::Duration::from_secs(10));
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
+                        // `presence.cleanup_interval_secs` is live.
+                        let now_every = pm_cleanup.cleanup_interval();
+                        if now_every != interval_dur {
+                            interval_dur = now_every;
+                            interval = tokio::time::interval_at(
+                                tokio::time::Instant::now() + interval_dur,
+                                interval_dur,
+                            );
+                        }
                         let removed = pm_cleanup.cleanup_expired_watchers();
                         if !removed.is_empty() {
                             info!(count = removed.len(), "Cleaned up expired presence watchers");
@@ -2256,98 +2332,6 @@ async fn run() -> Result<()> {
         "fcp-call-manager ready — listening for SIP messages"
     );
 
-    // 20b. Spawn config poll loop (checks DB every 10s for config changes)
-    {
-        let cs = Arc::clone(&config_store);
-        let registrar_clone = registrar.clone();
-        let handler_for_poll = Arc::clone(&handler);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("call-manager", "_system").await {
-                    Ok(v) if v != last_version => {
-                        info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-
-                        // Re-read registrar config from DB and apply runtime changes
-                        if let Some(ref reg) = registrar_clone {
-                            match cs.get_config("call-manager", "registrar", "_system").await {
-                                Ok(Some(entry)) => {
-                                    if let Ok(reg_cfg) =
-                                        serde_json::from_value::<config::RegistrarSection>(
-                                            entry.value,
-                                        )
-                                    {
-                                        let current = reg.is_auth_enabled();
-                                        if reg_cfg.auth_enabled != current {
-                                            if reg_cfg.auth_enabled {
-                                                reg.enable_auth();
-                                            } else {
-                                                reg.disable_auth();
-                                            }
-                                        }
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    tracing::debug!(
-                                        error = %e,
-                                        "config poll: failed to read registrar config"
-                                    );
-                                }
-                            }
-                        }
-
-                        // Re-read B2BUA config and update voicemail_server_uri at runtime
-                        match cs.get_config("call-manager", "b2bua", "_system").await {
-                            Ok(Some(entry)) => {
-                                if let Ok(b2bua_cfg) = serde_json::from_value::<
-                                    fcp_b2bua_core::B2buaConfig,
-                                >(entry.value)
-                                {
-                                    if let Ok(mut guard) =
-                                        handler_for_poll.voicemail_server_uri_override().write()
-                                    {
-                                        *guard = b2bua_cfg.voicemail_server_uri;
-                                        tracing::debug!(
-                                            "config poll: updated voicemail_server_uri override"
-                                        );
-                                    }
-                                    if let Ok(mut guard) =
-                                        handler_for_poll.conference_server_uri_override().write()
-                                    {
-                                        *guard = b2bua_cfg.conference_server_uri;
-                                        tracing::debug!(
-                                            "config poll: updated conference_server_uri override"
-                                        );
-                                    }
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(e) => {
-                                tracing::debug!(
-                                    error = %e,
-                                    "config poll: failed to read b2bua config"
-                                );
-                            }
-                        }
-                    }
-                    Ok(_) => {} // no change
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
-
     // 21. Wait for shutdown signal (with SIGHUP for config reload)
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("Failed to register SIGTERM handler");
@@ -2366,31 +2350,30 @@ async fn run() -> Result<()> {
                 break;
             }
             _ = sighup.recv() => {
+                // The queues the file declares read again, under the queue
+                // settings the store has now (C5).
                 info!("Received SIGHUP, reloading queue configuration...");
-                match config::load_config(cli.config.as_deref()) {
-                    Ok(new_config) => {
-                        if let Some(ref qm) = queue_manager {
-                            match queue_runtime_config::sync_from_store(
-                                qm,
-                                queue_call_handler.as_deref(),
-                                &new_config.queue,
-                                &dyn_storage,
-                                default_tenant_id,
-                            )
-                            .await
-                            {
-                                Ok(_) => info!("Queue configuration reloaded successfully"),
-                                Err(e) => {
-                                    warn!(error = %e, "Failed to reload the queue configuration")
-                                }
-                            }
-                        } else {
-                            warn!("SIGHUP: the queue system is off ([queue] enabled = false)");
+                let queue = queue_runtime_config::with_file_queues(
+                    &settings.current().queue,
+                    config_path.as_deref(),
+                );
+                if let Some(ref qm) = queue_manager {
+                    match queue_runtime_config::sync_from_store(
+                        qm,
+                        queue_call_handler.as_deref(),
+                        &queue,
+                        &dyn_storage,
+                        default_tenant_id,
+                    )
+                    .await
+                    {
+                        Ok(_) => info!("Queue configuration reloaded successfully"),
+                        Err(e) => {
+                            warn!(error = %e, "Failed to reload the queue configuration")
                         }
                     }
-                    Err(e) => {
-                        warn!(error = %e, "Failed to reload configuration");
-                    }
+                } else {
+                    warn!("SIGHUP: the queue system is off ([queue] enabled = false)");
                 }
             }
         }
@@ -2403,7 +2386,7 @@ async fn run() -> Result<()> {
     // carrying, and end what is left with a BYE that says why. With
     // `drain_wait_secs = 0` — the default — this is what it always was:
     // the node stops where it stands.
-    if config.service.drain_wait_secs > 0 || drain.is_draining() {
+    if drain.wait_secs() > 0 || drain.is_draining() {
         // Starting again takes over a drain that `POST /drain` began: its
         // background wait gives up, and the wait here is the one that ends
         // the calls. A second signal says the operator will not wait, and
@@ -2471,7 +2454,6 @@ async fn run() -> Result<()> {
     Ok(())
 }
 
-/// Create the FcpRegistrar from configuration and storage.
 /// `[push]` made ready to send: a key or service account sealed with
 /// encryption at rest (`enc:v1:…`) opened, a `*_file` read.
 async fn build_push_sender(
@@ -2516,6 +2498,66 @@ async fn build_push_sender(
     Ok(Arc::new(sender))
 }
 
+/// The header manipulation rules a trunk may name
+/// (`docs/TENANT_TRUNKS.md` §6). The rules are this node's; which of them
+/// run on a call is the trunk's to say. Made again when
+/// `header_manipulation.enabled` changes (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+pub(crate) fn build_header_rules(
+    config: &CallManagerConfig,
+) -> Option<Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>> {
+    if config.header_manipulation.enabled {
+        match fcp_sbc_core::HeaderManipulationEngine::new(
+            &config.header_manipulation,
+            &config.trunks,
+        ) {
+            Ok(engine) => {
+                info!(
+                    rules = config.header_manipulation.rules.len(),
+                    "Header manipulation rules loaded"
+                );
+                Some(Arc::new(engine) as Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>)
+            }
+            Err(e) => {
+                warn!(error = %e, "Header manipulation rules could not be compiled; none will run");
+                None
+            }
+        }
+    } else {
+        None
+    }
+}
+
+/// What signs the calls a trunk asks to have signed (RFC 8224). The key and
+/// certificate are this node's; the trunk says which calls and at what
+/// attestation (`docs/TENANT_TRUNKS.md` §6). Made again when `[stir_shaken]`
+/// changes.
+pub(crate) fn build_call_signer(
+    config: &CallManagerConfig,
+) -> Option<Arc<dyn fcp_sip::trunk_egress::TrunkCallSigner>> {
+    // What signs the calls a trunk asks to have signed (RFC 8224). The key
+    // and certificate are this node's; the trunk says which calls and at
+    // what attestation (`docs/TENANT_TRUNKS.md` §6).
+    if config.stir_shaken.enabled {
+        match fcp_sbc_core::stir_shaken::StirSigner::new(&config.stir_shaken) {
+            Ok(Some(signer)) => {
+                info!("STIR/SHAKEN signing key loaded");
+                Some(Arc::new(signer) as Arc<dyn fcp_sip::trunk_egress::TrunkCallSigner>)
+            }
+            Ok(None) => {
+                info!("STIR/SHAKEN enabled with no signing key; calls go out unsigned");
+                None
+            }
+            Err(e) => {
+                warn!(error = %e, "STIR/SHAKEN signing key could not be loaded; calls go out unsigned");
+                None
+            }
+        }
+    } else {
+        None
+    }
+}
+
+/// Create the FcpRegistrar from configuration and storage.
 fn create_registrar(
     config: &CallManagerConfig,
     storage: &Arc<fcp_core::DynStorage>,
@@ -2949,13 +2991,50 @@ fn auto_detect_local_ip() -> Option<String> {
 }
 
 /// Initialize tracing subscriber based on configuration.
-fn init_tracing(config: &CallManagerConfig) {
+fn init_tracing(logging: &config::LoggingSection) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).
-    if let Err(e) = fcp_cluster::logging::init(&config.logging.level, &config.logging.format, false)
-    {
+    if let Err(e) = fcp_cluster::logging::init(&logging.level, &logging.format, false) {
         eprintln!("logging: {e:#}");
     }
+}
+
+/// The command line's and environment's overrides (`FCP_CALL_MANAGER_*`):
+/// pins, which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3).
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("logging.level", given(&cli.log_level))
+        .set("logging.format", given(&cli.log_format))
+        .set("sip.udp_bind", given(&cli.sip_bind))
+        .set("sip.tcp_bind", given(&cli.sip_bind))
+        .set("sip.local_ip", given(&cli.public_ip))
+        .set("media.public_ip", given(&cli.public_ip))
+        .set("sip.sips_bind", given(&cli.sips_bind))
+        .set("sip.ws_bind", given(&cli.ws_bind))
+        .set("sip.wss_bind", given(&cli.wss_bind))
+        .set(
+            "sip.tls_cert_path",
+            cli.tls_cert.as_ref().map(|p| p.display().to_string()),
+        )
+        .set(
+            "sip.tls_key_path",
+            cli.tls_key.as_ref().map(|p| p.display().to_string()),
+        )
+        .set("storage.database_url", given(&cli.database_url))
+        .set("http.api_token", given(&cli.api_token))
+        .set("events.auth_token", given(&cli.events_auth_token))
+        .set("media.tts_remote_token", given(&cli.tts_remote_token))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    if let Some(bind) = given(&cli.http_bind) {
+        let addr: std::net::SocketAddr = bind
+            .parse()
+            .map_err(|e| anyhow::anyhow!("Invalid HTTP bind address '{}': {}", bind, e))?;
+        pins.set("http.bind_address", Some(addr));
+    }
+    Ok(pins)
 }
 
 /// Run a webhook dispatcher task for a single webhook endpoint.
@@ -3623,14 +3702,13 @@ fn spawn_mwi_subscription_listener(
 fn spawn_hoteling(
     hoteling: Arc<fcp_sip::hoteling::Hoteling>,
     event_bus: Arc<InMemoryEventBus>,
-    every: Duration,
+    every: fcp_settings::client::Settings<u64>,
 ) {
     let sweeper = Arc::clone(&hoteling);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(every);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tick.tick().await;
+            // `pbx.hoteling_sweep_secs` as it is now: it is live.
+            tokio::time::sleep(Duration::from_secs((*every.get()).max(1))).await;
             let ended = sweeper.sweep().await;
             if ended > 0 {
                 info!(ended, "Hoteling sessions expired");

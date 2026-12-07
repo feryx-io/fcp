@@ -523,6 +523,25 @@ pub fn validate_change(
     before: &[Row],
     after: &[Row],
 ) -> Result<(), String> {
+    validate_change_as(catalog, touched, before, after, false)
+}
+
+/// [`validate_change`], for a node's own file imported at its first start
+/// when `node_file` ([`crate::catalog::Service::check_node_file`]).
+pub fn validate_change_as(
+    catalog: &Catalog,
+    touched: &BTreeSet<String>,
+    before: &[Row],
+    after: &[Row],
+    node_file: bool,
+) -> Result<(), String> {
+    let check = |service: &crate::catalog::Service, config| {
+        if node_file {
+            service.check_node_file(config)
+        } else {
+            service.check(config)
+        }
+    };
     for (service, keys) in &catalog.services {
         if !touched.contains(service.kind) {
             continue;
@@ -530,10 +549,10 @@ pub fn validate_change(
         for node in views(service, before.iter().chain(after.iter())) {
             let was = resolve(service, keys, before, node.as_deref());
             let now = resolve(service, keys, after, node.as_deref());
-            let Err(problem) = service.check(now.config) else {
+            let Err(problem) = check(service, now.config) else {
                 continue;
             };
-            if service.check(was.config).err().as_deref() == Some(problem.as_str()) {
+            if check(service, was.config).err().as_deref() == Some(problem.as_str()) {
                 continue;
             }
             let whom = match &node {

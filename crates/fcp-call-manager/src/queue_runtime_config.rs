@@ -142,6 +142,29 @@ pub async fn build_effective_queue_runtime(
     Ok((base_config.clone(), definitions))
 }
 
+/// The queue settings `settings` has (the store's, live), with the queues
+/// the configuration file declares read again: `[queue.queues.*]` is
+/// content kept in the file until it moves to its table
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.9), so a reload reads it there. A
+/// file that no longer reads leaves the queues as they were.
+pub fn with_file_queues(
+    settings: &QueueSystemConfig,
+    config_path: Option<&std::path::Path>,
+) -> QueueSystemConfig {
+    let mut queue = settings.clone();
+    match crate::config::read_file(config_path) {
+        Ok((_, Some(text))) => {
+            match fcp_core::config::parse_toml::<crate::config::CallManagerConfig>(&text) {
+                Ok(file) => queue.queues = file.queue.queues,
+                Err(e) => tracing::warn!(error = %e, "The file's queues not read again"),
+            }
+        }
+        Ok((_, None)) => queue.queues.clear(),
+        Err(e) => tracing::warn!(error = %e, "The file's queues not read again"),
+    }
+    queue
+}
+
 /// Bring the running queues up to date with the database: a queue made,
 /// changed or removed on the admin API is answered, changed or drained
 /// here, and each new one starts distributing. Run at an interval and on

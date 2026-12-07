@@ -82,7 +82,13 @@ async fn run() -> Result<()> {
         match &file_text {
             Some(text) => fcp_settings::delivery::NodeFile::read(text),
             None => Ok(fcp_settings::delivery::NodeFile::none()),
-        },
+        }
+        .and_then(|file| {
+            file.with_import_file(
+                file_config.settings.import_file.as_deref(),
+                config_path.as_deref(),
+            )
+        }),
         cli.check_config,
     )?;
     let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;

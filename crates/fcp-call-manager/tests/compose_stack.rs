@@ -111,10 +111,15 @@ async fn the_compose_stack_comes_up_and_carries_a_call() {
     let (code, listed) = get_json(&loopback(8080, "/api/v1/cluster/nodes"), &admin_token).await;
     assert_eq!(code, 200, "{listed}");
     assert_eq!(listed["available"], true, "{listed}");
-    let cm_node = listed["nodes"]
+    let Some(cm_node) = listed["nodes"]
         .as_array()
         .and_then(|nodes| nodes.iter().find(|n| n["node_id"] == NODE_ID_BY_REFERENCE))
-        .unwrap_or_else(|| panic!("the call manager is on the node list: {listed}"));
+        .cloned()
+    else {
+        local
+            .fail(&format!("the call manager is on the node list: {listed}"))
+            .await;
+    };
     assert_eq!(cm_node["version"], version, "{cm_node}");
     let (code, stats) = get_json(&loopback(8080, "/api/v1/cluster/stats"), &admin_token).await;
     assert_eq!(code, 200, "{stats}");

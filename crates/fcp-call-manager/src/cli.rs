@@ -163,4 +163,22 @@ pub struct Cli {
         hide_env_values = true
     )]
     pub tts_remote_token: Option<String>,
+
+    /// `[settings] admin_url`: the admin this node fetches its settings
+    /// from (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
+    #[arg(
+        long = "settings-admin-url",
+        value_name = "URL",
+        env = "FCP_CALL_MANAGER_SETTINGS_ADMIN_URL"
+    )]
+    pub settings_admin_url: Option<String>,
+
+    /// `[settings] token`: the admin's `[settings] node_token`.
+    #[arg(
+        long = "settings-token",
+        value_name = "TOKEN",
+        env = "FCP_CALL_MANAGER_SETTINGS_TOKEN",
+        hide_env_values = true
+    )]
+    pub settings_token: Option<String>,
 }

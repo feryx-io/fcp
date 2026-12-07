@@ -172,14 +172,19 @@ pub struct SipPresenceHandler {
     identity: Option<Arc<fcp_core::DynStorage>>,
     /// Whether a digest must be signed for the Request-URI (#307).
     digest_uri_check: bool,
-    /// Default subscription expiry in seconds
-    default_expires: u32,
-    /// Rate limiter for SUBSCRIBE requests (keyed by source IP and AOR)
-    subscribe_limiter: Arc<sip_ratelimit::RateLimiter>,
-    /// Rate limiter for PUBLISH requests (keyed by source IP and AOR)
-    publish_limiter: Arc<sip_ratelimit::RateLimiter>,
-    /// Optional digest authenticator for SUBSCRIBE/PUBLISH identity checks.
-    auth: Option<PresenceDigestAuth>,
+    /// Default subscription expiry in seconds; live (`reconfigure`,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C5), shared with the clones.
+    default_expires: Arc<std::sync::atomic::AtomicU32>,
+    /// Rate limiter for SUBSCRIBE requests (keyed by source IP and AOR);
+    /// made again when its rate changes.
+    subscribe_limiter: Arc<std::sync::RwLock<Arc<sip_ratelimit::RateLimiter>>>,
+    /// Rate limiter for PUBLISH requests (keyed by source IP and AOR).
+    publish_limiter: Arc<std::sync::RwLock<Arc<sip_ratelimit::RateLimiter>>>,
+    /// The rates the limiters were made with (SUBSCRIBE, PUBLISH).
+    limiter_rates: Arc<std::sync::Mutex<(u32, u32)>>,
+    /// Optional digest authenticator for SUBSCRIBE/PUBLISH identity checks;
+    /// live (`set_digest_auth`).
+    auth: Arc<std::sync::RwLock<Option<PresenceDigestAuth>>>,
     /// What this node accepts, when it keeps limits: a draining node grants
     /// short subscriptions so its watchers come back somewhere that is
     /// serving (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
@@ -192,6 +197,15 @@ pub struct SipPresenceHandler {
     /// laid on an address before its first watcher is told, and asked by
     /// hunt groups.
     people: Option<Arc<crate::person_presence::PeopleOnPhones>>,
+}
+
+/// A per-source limiter of `rate` a minute (`fallback` when `rate` is not
+/// one the limiter takes).
+fn rate_limiter(rate: u32, fallback: u32) -> Arc<sip_ratelimit::RateLimiter> {
+    Arc::new(sip_ratelimit::RateLimiter::new(
+        sip_ratelimit::RateLimitConfig::new(rate, 60)
+            .unwrap_or_else(|_| sip_ratelimit::RateLimitConfig::new(fallback, 60).unwrap()),
+    ))
 }
 
 /// One NOTIFY waiting for its watcher's queue.
@@ -228,14 +242,8 @@ impl SipPresenceHandler {
         default_expires: u32,
     ) -> Self {
         let config = presence.config();
-        let subscribe_limiter = Arc::new(sip_ratelimit::RateLimiter::new(
-            sip_ratelimit::RateLimitConfig::new(config.subscribe_rate_limit_per_ip, 60)
-                .unwrap_or_else(|_| sip_ratelimit::RateLimitConfig::new(20, 60).unwrap()),
-        ));
-        let publish_limiter = Arc::new(sip_ratelimit::RateLimiter::new(
-            sip_ratelimit::RateLimitConfig::new(config.publish_rate_limit_per_ip, 60)
-                .unwrap_or_else(|_| sip_ratelimit::RateLimitConfig::new(30, 60).unwrap()),
-        ));
+        let subscribe_limiter = rate_limiter(config.subscribe_rate_limit_per_ip, 20);
+        let publish_limiter = rate_limiter(config.publish_rate_limit_per_ip, 30);
         Self {
             presence,
             uac,
@@ -243,10 +251,14 @@ impl SipPresenceHandler {
             tenant_store: None,
             identity: None,
             digest_uri_check: true,
-            default_expires,
-            subscribe_limiter,
-            publish_limiter,
-            auth: None,
+            default_expires: Arc::new(std::sync::atomic::AtomicU32::new(default_expires)),
+            subscribe_limiter: Arc::new(std::sync::RwLock::new(subscribe_limiter)),
+            publish_limiter: Arc::new(std::sync::RwLock::new(publish_limiter)),
+            limiter_rates: Arc::new(std::sync::Mutex::new((
+                config.subscribe_rate_limit_per_ip,
+                config.publish_rate_limit_per_ip,
+            ))),
+            auth: Arc::new(std::sync::RwLock::new(None)),
             admission: None,
             deliveries: Arc::new(dashmap::DashMap::new()),
             people: None,
@@ -360,21 +372,79 @@ impl SipPresenceHandler {
     }
 
     pub fn with_digest_auth(
-        mut self,
+        self,
         credential_store: Arc<dyn CredentialStore>,
         realm: String,
     ) -> Self {
-        let adapter =
-            crate::registrar::CredentialStoreAdapter::new(credential_store, realm.clone())
+        let uri_check = self.digest_uri_check;
+        self.set_digest_auth(Some(credential_store), realm, uri_check);
+        self
+    }
+
+    /// Check SUBSCRIBE and PUBLISH against `credential_store` in `realm`, or
+    /// nobody's with `None`, from now on (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// C5: the registrar's realm, `auth_enabled` and `digest_uri_check`).
+    pub fn set_digest_auth(
+        &self,
+        credential_store: Option<Arc<dyn CredentialStore>>,
+        realm: String,
+        uri_check: bool,
+    ) {
+        let auth = credential_store.map(|store| {
+            let adapter = crate::registrar::CredentialStoreAdapter::new(store, realm.clone())
                 .with_tenant_context(self.tenant_store.clone(), Some(self.tenant_id))
                 .with_identity(self.identity.clone());
-        self.auth = Some(PresenceDigestAuth {
-            authenticator: Arc::new(
-                crate::auth::Ha1Authenticator::new(realm, adapter)
-                    .with_uri_check(self.digest_uri_check),
-            ),
+            PresenceDigestAuth {
+                authenticator: Arc::new(
+                    crate::auth::Ha1Authenticator::new(realm, adapter).with_uri_check(uri_check),
+                ),
+            }
         });
-        self
+        *self.auth.write().unwrap_or_else(|e| e.into_inner()) = auth;
+    }
+
+    /// Change the default subscription expiry and the per-source SUBSCRIBE
+    /// and PUBLISH rates, for the requests that follow. A limiter whose rate
+    /// changed starts its counts again.
+    pub fn reconfigure(&self, default_expires: u32, subscribe_rate: u32, publish_rate: u32) {
+        self.default_expires
+            .store(default_expires, std::sync::atomic::Ordering::Relaxed);
+        let mut rates = self.limiter_rates.lock().unwrap_or_else(|e| e.into_inner());
+        if rates.0 != subscribe_rate {
+            *self
+                .subscribe_limiter
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = rate_limiter(subscribe_rate, 20);
+        }
+        if rates.1 != publish_rate {
+            *self
+                .publish_limiter
+                .write()
+                .unwrap_or_else(|e| e.into_inner()) = rate_limiter(publish_rate, 30);
+        }
+        *rates = (subscribe_rate, publish_rate);
+    }
+
+    fn auth(&self) -> Option<PresenceDigestAuth> {
+        self.auth.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn subscribe_limiter(&self) -> Arc<sip_ratelimit::RateLimiter> {
+        Arc::clone(
+            &self
+                .subscribe_limiter
+                .read()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
+    }
+
+    fn publish_limiter(&self) -> Arc<sip_ratelimit::RateLimiter> {
+        Arc::clone(
+            &self
+                .publish_limiter
+                .read()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     fn clone_for_async(&self) -> Self {
@@ -385,10 +455,11 @@ impl SipPresenceHandler {
             tenant_store: self.tenant_store.clone(),
             identity: self.identity.clone(),
             digest_uri_check: self.digest_uri_check,
-            default_expires: self.default_expires,
+            default_expires: Arc::clone(&self.default_expires),
             subscribe_limiter: Arc::clone(&self.subscribe_limiter),
             publish_limiter: Arc::clone(&self.publish_limiter),
-            auth: self.auth.clone(),
+            limiter_rates: Arc::clone(&self.limiter_rates),
+            auth: Arc::clone(&self.auth),
             admission: self.admission.clone(),
             deliveries: Arc::clone(&self.deliveries),
             people: self.people.clone(),
@@ -488,7 +559,7 @@ impl SipPresenceHandler {
         expected_aor: &str,
         source: Option<std::net::IpAddr>,
     ) -> Result<bool> {
-        let Some(auth) = &self.auth else {
+        let Some(auth) = self.auth() else {
             return Ok(true);
         };
 
@@ -831,7 +902,10 @@ impl SipPresenceHandler {
         let contact_uri = Self::extract_contact_uri(request)
             .ok_or_else(|| anyhow::anyhow!("Missing Contact header in SUBSCRIBE"))?;
 
-        let raw_expires = Self::extract_expires(request).unwrap_or(self.default_expires);
+        let raw_expires = Self::extract_expires(request).unwrap_or(
+            self.default_expires
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         let expires = self.clamp_subscribe_expires(raw_expires);
 
         Ok(SubscribeContext {
@@ -1264,9 +1338,8 @@ impl PresenceHandler for SipPresenceHandler {
         // Rate limiting: check both per-IP and per-AOR
         let source_ip = Self::extract_source_ip(request);
         let aor_key = format!("aor:{}", ctx.presentity_aor);
-        if !self.subscribe_limiter.check_rate_limit(&source_ip)
-            || !self.subscribe_limiter.check_rate_limit(&aor_key)
-        {
+        let limiter = self.subscribe_limiter();
+        if !limiter.check_rate_limit(&source_ip) || !limiter.check_rate_limit(&aor_key) {
             warn!(
                 source = %source_ip,
                 presentity = %ctx.presentity_aor,
@@ -1352,9 +1425,8 @@ impl PresenceHandler for SipPresenceHandler {
         let source_ip = Self::extract_source_ip(request);
         let presentity_aor = Self::extract_presentity_aor(request).unwrap_or_default();
         let aor_key = format!("aor:{presentity_aor}");
-        if !self.publish_limiter.check_rate_limit(&source_ip)
-            || !self.publish_limiter.check_rate_limit(&aor_key)
-        {
+        let limiter = self.publish_limiter();
+        if !limiter.check_rate_limit(&source_ip) || !limiter.check_rate_limit(&aor_key) {
             warn!(
                 source = %source_ip,
                 presentity = %presentity_aor,

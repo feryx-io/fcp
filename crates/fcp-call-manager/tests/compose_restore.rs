@@ -10,7 +10,7 @@
 //! the backup: the dump, a tar per stateful directory, the manifest with
 //! the KEK id the key ring names, the checksums. Then everything goes —
 //! the database dropped, the directories deleted — and the backup is
-//! restored into a new database and a new directory. Without the key —
+//! restored into a new database and the emptied directory. Without the key —
 //! a fresh master key beside the restored certificates — every service
 //! that opens the database refuses to start, naming the KEK it wanted.
 //! With it, the stack comes up, the old user registers with the sealed
@@ -209,8 +209,14 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     let admin_token = stack.dotenv("FCP_ADMIN_AUTH_TOKEN");
 
     // ── The stack before: a user made sealed, a call carried ─────────
-    let dir = tempfile::tempdir().expect("tempdir");
-    let certs_dir = dir.path().join("var-lib-fcp").join("certs");
+    // The stack's root, at one path for the stack before and the stack
+    // restored, as a container's paths are the same on any host: the
+    // settings store keeps the paths it was given (the certificates'),
+    // and a restored database names them.
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = root.path().join("stack");
+    std::fs::create_dir_all(&dir).unwrap();
+    let certs_dir = dir.as_path().join("var-lib-fcp").join("certs");
     let ca = make_certs(&certs_dir);
     trust_ca(&ca.ca_path);
     let seed = Seed::new(db.url(), REALM).await;
@@ -218,7 +224,7 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
 
     let mut services = Vec::new();
     for name in STACK {
-        services.push(start(&stack, name, dir.path(), db.url(), &redis).await);
+        services.push(start(&stack, name, dir.as_path(), db.url(), &redis).await);
     }
 
     // Encryption at rest is on, and the key ring names this key.
@@ -279,8 +285,8 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     // A file where the call manager writes its recordings, standing in
     // for one: what a row would name, and what the tar must bring back.
     let recording = Path::new("app-data/recordings/call-restore-proof.wav");
-    std::fs::create_dir_all(dir.path().join(recording).parent().unwrap()).unwrap();
-    std::fs::write(dir.path().join(recording), b"RIFF....WAVE").unwrap();
+    std::fs::create_dir_all(dir.as_path().join(recording).parent().unwrap()).unwrap();
+    std::fs::write(dir.as_path().join(recording), b"RIFF....WAVE").unwrap();
 
     // ── The backup: backup.sh's commands against the directories ─────
     let backup = tempfile::tempdir().expect("backup dir");
@@ -297,7 +303,7 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     for (volume, subdir) in VOLUMES {
         run(Command::new("tar")
             .arg("-C")
-            .arg(dir.path().join(subdir))
+            .arg(dir.as_path().join(subdir))
             .arg("-czf")
             .arg(out.join(format!("{volume}.tar.gz")))
             .arg("."));
@@ -324,16 +330,17 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     // ── Everything goes ──────────────────────────────────────────────
     stop_all(services).await;
     db.drop_db().await;
-    drop(dir);
+    std::fs::remove_dir_all(&dir).unwrap();
 
     // ── The restore: restore.sh's commands into a new database and
     // directory, the checksums verified first ────────────────────────
     run(Command::new("sha256sum")
         .current_dir(out)
         .args(["-c", "--quiet", "SHA256SUMS"]));
-    let restored = tempfile::tempdir().expect("restored dir");
+    let restored = dir.clone();
+    std::fs::create_dir_all(&restored).unwrap();
     for (volume, subdir) in VOLUMES {
-        let target = restored.path().join(subdir);
+        let target = restored.as_path().join(subdir);
         std::fs::create_dir_all(&target).unwrap();
         run(Command::new("tar")
             .arg("-C")
@@ -341,14 +348,14 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
             .arg("-xzf")
             .arg(out.join(format!("{volume}.tar.gz"))));
     }
-    let restored_certs = restored.path().join("var-lib-fcp").join("certs");
+    let restored_certs = restored.as_path().join("var-lib-fcp").join("certs");
     assert_eq!(
         local_kek_id(&restored_certs.join("master.key")),
         kek_id,
         "the restored master key fingerprints to the manifest's KEK id"
     );
     assert!(
-        restored.path().join(recording).is_file(),
+        restored.as_path().join(recording).is_file(),
         "the recording is back at the path its row would name"
     );
     let db = TestDatabase::create().await.expect("a second database");
@@ -379,6 +386,11 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
         for (k, v) in stack.env_for(name, db.url(), wrong.path()) {
             smoke = smoke.env(k, v);
         }
+        // Each service starts alone here, with no admin to fetch settings
+        // from and no last-known-good file in the wrong-key directory: a
+        // node on the store would refuse for that before it reached the
+        // key. On its file alone it gets as far as the key ring.
+        smoke = smoke.env("FCP_SETTINGS", "bootstrap-only");
         let report = smoke.run().await;
         assert!(
             report.status.is_some_and(|s| !s.success()),
@@ -394,7 +406,7 @@ async fn a_backup_restores_into_a_fresh_stack_and_refuses_without_the_key() {
     // ── With the key: the stack is back ──────────────────────────────
     let mut services = Vec::new();
     for name in STACK {
-        services.push(start(&stack, name, restored.path(), db.url(), &redis).await);
+        services.push(start(&stack, name, restored.as_path(), db.url(), &redis).await);
     }
     let (code, encryption) = request(
         "GET",

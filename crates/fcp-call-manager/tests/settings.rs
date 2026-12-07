@@ -1,0 +1,555 @@
+//! The call manager on settings delivered by the admin
+//! (`docs/CONFIGURATION_IN_DATABASE.md` C5), against a real admin, Postgres
+//! and Redis, over real SIP:
+//! - at its first start it imports its own file through the admin, once,
+//!   and runs on what the store resolves to for it;
+//! - live keys changed in the admin are used within seconds, without a
+//!   restart: a feature code, a B2BUA timer (session timers and their
+//!   Min-SE), a presence global (the SUBSCRIBE rate) and the SIP realm a
+//!   challenge names;
+//! - a restart key changed is pending on its beacon, not applied;
+//! - with the admin down it restarts from its last-known-good file;
+//! - a pin from the environment wins over the store.
+//!
+//! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
+
+use fcp_testkit::cluster::private_redis_url;
+use fcp_testkit::media::allocate_rtp_range;
+use fcp_testkit::smoke::{self, free_port, loopback};
+use fcp_testkit::{Phone, Seed, Service, TestDatabase};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::time::Duration;
+
+const BIN: &str = env!("CARGO_BIN_EXE_fcp-call-manager");
+const ADMIN_TOKEN: &str = "cm-settings-admin-token";
+const NODE_TOKEN: &str = "cm-settings-node-token";
+const MASTER_KEY: &str = "RvpwzEWzwrqXsi3XPdwBUDdW3ziocOEPdK/ihDuXxGk=";
+const ENV: &[(&str, &str)] = &[
+    ("FCP_ENCRYPTION_PROVIDER", "local"),
+    ("FCP_MASTER_KEY", MASTER_KEY),
+];
+const NODE: &str = "cm-settings-1";
+const REALM: &str = "e2e.local";
+const SOON: Duration = Duration::from_secs(5);
+
+fn admin_config(http: u16, dir: &Path, db: &str, redis: &str) -> String {
+    format!(
+        r#"prompts_dir = "{dir}/prompts"
+
+[service]
+node_id = "cm-settings-admin"
+
+[api]
+bind_address = "127.0.0.1:{http}"
+auth_enabled = true
+auth_token = "{ADMIN_TOKEN}"
+
+[storage]
+database_url = "{db}"
+
+[cluster]
+redis_url = "{redis}"
+
+[settings]
+node_token = "{NODE_TOKEN}"
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+        dir = smoke::toml_path(dir),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn call_manager_config(
+    sip: u16,
+    http: u16,
+    db: &str,
+    redis: &str,
+    admin: u16,
+    dir: &Path,
+    cache: &Path,
+    rtp_start: u16,
+) -> String {
+    format!(
+        r#"[service]
+node_id = "{NODE}"
+
+[sip]
+udp_bind = "127.0.0.1:{sip}"
+tcp_bind = "127.0.0.1:{sip}"
+local_ip = "127.0.0.1"
+
+[registrar]
+auth_enabled = true
+realm = "{REALM}"
+
+[storage]
+database_url = "{db}"
+redis_url = "{redis}"
+
+[cdr]
+spool_dir = "{dir}/cdr-spool"
+
+[http]
+bind_address = "127.0.0.1:{http}"
+api_token = "file-token"
+
+[presence]
+enabled = true
+
+[b2bua.session_timer]
+enabled = true
+
+[media]
+rtp_port_start = {rtp_start}
+rtp_port_end = {rtp_end}
+prompts_dir = "{dir}/prompts"
+tts_cache_dir = "{dir}/tts-cache"
+recording_dir = "{dir}/recordings"
+
+[settings]
+admin_url = "http://127.0.0.1:{admin}"
+token = "{NODE_TOKEN}"
+cache_file = "{cache}"
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+        dir = smoke::toml_path(dir),
+        cache = smoke::toml_path(cache),
+        rtp_end = rtp_start + 40,
+    )
+}
+
+async fn admin_get(http: u16, path: &str) -> Value {
+    reqwest::Client::new()
+        .get(loopback(http, path))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .expect("the admin answers")
+        .json()
+        .await
+        .unwrap_or(Value::Null)
+}
+
+async fn save(http: u16, changes: Value) {
+    let res = reqwest::Client::new()
+        .put(loopback(http, "/api/v1/system/settings"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({ "changes": changes }))
+        .send()
+        .await
+        .expect("the admin answers");
+    let code = res.status().as_u16();
+    let body = res.text().await.unwrap_or_default();
+    assert_eq!(code, 200, "saving {changes}: {body}");
+}
+
+async fn platform(http: u16, key: &str, value: Value) {
+    save(
+        http,
+        json!([{"layer": "platform", "key": key, "value": value}]),
+    )
+    .await;
+}
+
+async fn service(http: u16, key: &str, value: Value) {
+    save(
+        http,
+        json!([{"layer": "service", "service": "call-manager", "key": key, "value": value}]),
+    )
+    .await;
+}
+
+async fn beacon(redis: &fcp_storage_redis::RedisStorage, node: &str) -> Value {
+    let mut conn = redis.connection();
+    let raw: Option<String> = redis::cmd("GET")
+        .arg(redis.key(&format!("service:{node}")))
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    raw.and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or(Value::Null)
+}
+
+async fn until_beacon(
+    redis: &fcp_storage_redis::RedisStorage,
+    what: &str,
+    check: impl Fn(&Value) -> bool,
+) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let b = beacon(redis, NODE).await;
+        if check(&b["settings"]) {
+            return b;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{what}: {b}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+fn lists(v: &Value, key: &str) -> Vec<String> {
+    v[key]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn node_setting<'a>(node: &'a Value, key: &str) -> &'a Value {
+    node["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == key)
+        .unwrap_or_else(|| panic!("{key}: {node}"))
+}
+
+async fn status_code(http: u16, token: &str) -> u16 {
+    let auth = format!("Bearer {token}");
+    smoke::http_request(
+        "GET",
+        &loopback(http, "/status"),
+        &[("Authorization", &auth)],
+        None,
+    )
+    .await
+    .map(|(code, _)| code)
+    .unwrap_or(0)
+}
+
+async fn until_status(http: u16, token: &str, code: u16, what: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let got = status_code(http, token).await;
+        if got == code {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{what}: /status with {token} answered {got}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Wait for `check` to hold, trying again every half second.
+async fn eventually<F, Fut>(what: &str, check: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match check().await {
+            Ok(()) => return,
+            Err(e) => assert!(tokio::time::Instant::now() < deadline, "{what}: {e}"),
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// A REGISTER without credentials over UDP: the realm its 401 names.
+async fn challenge_realm(sip: u16) -> Option<String> {
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let branch = format!("z9hG4bK{}", uuid::Uuid::new_v4().simple());
+    let call_id = uuid::Uuid::new_v4().simple().to_string();
+    let request = format!(
+        "REGISTER sip:127.0.0.1:{sip} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {local};branch={branch};rport\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:alice@127.0.0.1>;tag=a1\r\n\
+         To: <sip:alice@127.0.0.1>\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 REGISTER\r\n\
+         Contact: <sip:alice@{local}>\r\n\
+         Expires: 60\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    socket
+        .send_to(request.as_bytes(), ("127.0.0.1", sip))
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 4096];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while let Ok(Ok((n, _))) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await {
+        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+        if !text.starts_with("SIP/2.0 401") {
+            continue;
+        }
+        let at = text.find("realm=\"")? + 7;
+        let end = text[at..].find('"')?;
+        return Some(text[at..at + end].to_string());
+    }
+    None
+}
+
+/// Whether `user` is in do not disturb, as the store has it.
+async fn dnd(seed: &Seed, username: &str) -> bool {
+    let user = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        seed.storage(),
+        username,
+        &seed.tenant_id,
+    )
+    .await
+    .unwrap()
+    .expect("the user");
+    fcp_core::CallingStore::get_calling_settings(seed.storage(), &seed.tenant_id, &user.id)
+        .await
+        .unwrap()
+        .is_some_and(|s| s.dnd)
+}
+
+/// A call to `target` asking for a 1,000 s session: what it ends in.
+async fn short_session(phone: &Phone, target: &str) -> Option<u16> {
+    let call = phone
+        .call_with_headers(
+            target,
+            &[("Session-Expires", "1000"), ("Supported", "timer")],
+        )
+        .await
+        .unwrap();
+    let code = call.failed(SOON).await;
+    if code.is_none() {
+        let _ = call.hangup().await;
+    }
+    code
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_manager_runs_on_settings_the_admin_delivers() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    );
+    let health = loopback(http, "/health");
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    // The first start imported its file: its node keys at its own layer,
+    // the realm at the platform's, the token at the kind's.
+    let node = admin_get(
+        admin_http,
+        &format!("/api/v1/system/settings/nodes/{NODE}?service=call-manager"),
+    )
+    .await;
+    let udp = node_setting(&node, "sip.udp_bind");
+    assert_eq!(udp["value"], format!("127.0.0.1:{sip}"), "{node}");
+    assert_eq!(udp["source"]["layer"], "node", "{node}");
+    assert_eq!(node_setting(&node, "registrar.realm")["value"], REALM);
+    assert_eq!(
+        node_setting(&node, "registrar.realm")["source"]["layer"],
+        "platform"
+    );
+    assert_eq!(
+        node_setting(&node, "b2bua.session_timer.enabled")["value"],
+        true,
+        "{node}"
+    );
+    let b = until_beacon(&redis, "the beacon names its settings", |s| {
+        s["source"] == "admin" && s["imported"] == true
+    })
+    .await;
+    assert!(lists(&b["settings"], "pending_restart").is_empty(), "{b}");
+    assert!(cache.exists(), "the last-known-good file");
+    assert_eq!(status_code(http, "file-token").await, 200);
+
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let alice_phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    let bob_phone = Phone::new(&bob.username, &bob.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    bob_phone.auto_answer(true);
+
+    // A feature code: do not disturb moved from *78 to *55.
+    platform(admin_http, "pbx.feature_codes.dnd_on", json!("*55")).await;
+    eventually("*55 sets do not disturb", || async {
+        let call = alice_phone.call("*55").await.map_err(|e| e.to_string())?;
+        let _ = call.answered(SOON).await;
+        let _ = call.ended(Duration::from_secs(10)).await;
+        if dnd(&seed, &alice.username).await {
+            Ok(())
+        } else {
+            Err("Alice is not in do not disturb".into())
+        }
+    })
+    .await;
+
+    // A B2BUA timer: a session shorter than Min-SE is refused 422 once
+    // Min-SE is raised above it.
+    assert_ne!(
+        short_session(&alice_phone, &bob.extension).await,
+        Some(422),
+        "1,000 s is above the default Min-SE"
+    );
+    service(admin_http, "b2bua.session_timer.min_se_secs", json!(1800)).await;
+    eventually("Min-SE raised to 1,800 s", || async {
+        match short_session(&alice_phone, &bob.extension).await {
+            Some(422) => Ok(()),
+            other => Err(format!("answered {other:?}")),
+        }
+    })
+    .await;
+
+    // A presence global: one SUBSCRIBE a minute from a source.
+    let target = format!("sip:bob@{REALM}");
+    for _ in 0..3 {
+        let sub = alice_phone
+            .subscribe(&target, "presence", 60, None)
+            .await
+            .unwrap();
+        assert_eq!(sub.code, 200, "the default rate takes three");
+    }
+    service(admin_http, "presence.subscribe_rate_limit_per_ip", json!(1)).await;
+    eventually("the SUBSCRIBE rate lowered", || async {
+        let mut codes = Vec::new();
+        for _ in 0..2 {
+            let sub = alice_phone
+                .subscribe(&target, "presence", 60, None)
+                .await
+                .map_err(|e| e.to_string())?;
+            codes.push(sub.code);
+        }
+        if codes.contains(&503) {
+            Ok(())
+        } else {
+            Err(format!("answered {codes:?}"))
+        }
+    })
+    .await;
+
+    // The operator token, a secret, and the realm a challenge names.
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": "call-manager", "key": "http.api_token", "value": "store-token"}]),
+    )
+    .await;
+    until_status(http, "store-token", 200, "the new token").await;
+    platform(admin_http, "registrar.realm", json!("store.example")).await;
+    eventually("the challenge in the new realm", || async {
+        match challenge_realm(sip).await {
+            Some(r) if r == "store.example" => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await;
+
+    // A restart key: pending on the beacon, not applied.
+    let tcp = free_port();
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": "call-manager", "target": NODE, "key": "sip.tcp_bind", "value": format!("127.0.0.1:{tcp}")}]),
+    )
+    .await;
+    let b = until_beacon(&redis, "the restart key pending", |s| {
+        lists(s, "pending_restart").contains(&"sip.tcp_bind".to_string())
+    })
+    .await;
+    let version = b["settings"]["version"].as_i64().unwrap();
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", tcp))
+            .await
+            .is_err(),
+        "a restart key is not applied live"
+    );
+    drop(alice_phone);
+    drop(bob_phone);
+    cm.stop().await;
+
+    // The admin goes: the call manager restarts on its last-known-good
+    // file, with the store's realm and token and the restart key taken.
+    admin.stop().await;
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    until_beacon(&redis, "on the last-known-good settings", |s| {
+        s["source"] == "last_known_good" && s["version"] == version
+    })
+    .await;
+    assert_eq!(status_code(http, "store-token").await, 200);
+    assert_eq!(challenge_realm(sip).await.as_deref(), Some("store.example"));
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", tcp))
+            .await
+            .is_ok(),
+        "the restart key taken at the start"
+    );
+    cm.stop().await;
+
+    // A pin from the environment wins over the store.
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let cm = Service::start_with(
+        "call-manager",
+        BIN,
+        &conf,
+        &health,
+        &[("FCP_CALL_MANAGER_API_TOKEN", "pinned-token")],
+    )
+    .await;
+    until_status(http, "pinned-token", 200, "the pinned token").await;
+    assert_eq!(status_code(http, "store-token").await, 401);
+    until_beacon(&redis, "the pin named", |s| {
+        s["source"] == "admin" && lists(s, "pins").contains(&"http.api_token".to_string())
+    })
+    .await;
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}

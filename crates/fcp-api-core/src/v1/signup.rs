@@ -120,7 +120,7 @@ pub async fn signup(
         .map_err(|e| ApiError::BadRequest(format!("Invalid password: {}", e)))?;
 
     // Compute SIP HA1 hash for digest authentication
-    let sip_ha1_hash = password::compute_ha1(&req.username, &state.realm, &req.password);
+    let sip_ha1_hash = password::compute_ha1(&req.username, &state.realm(), &req.password);
 
     // Create tenant
     let tenant_id = TenantId::new();

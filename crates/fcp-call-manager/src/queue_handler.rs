@@ -194,7 +194,6 @@ struct AnnounceConfig {
 
 pub struct QueueCallHandler {
     queue_manager: Arc<QueueManager>,
-    config: QueueSystemConfig,
     default_tenant_id: TenantId,
     sessions: Arc<DashMap<String, QueueSession>>,
     local_uri: String,
@@ -382,7 +381,6 @@ impl QueueCallHandler {
 
         let handler = Self {
             queue_manager,
-            config: config.clone(),
             default_tenant_id,
             sessions: Arc::new(DashMap::new()),
             local_uri,
@@ -434,7 +432,7 @@ impl QueueCallHandler {
     /// Spawn a distribution loop for a dynamically added queue.
     /// Called after reload_config() adds new queues.
     pub fn spawn_distribution_loop_for(&self, queue_name: QueueKey) {
-        let ring_timeout = self.config.max_ring_time_secs;
+        let ring_timeout = self.queue_manager.get_system_config().max_ring_time_secs;
         self.spawn_distribution_loop(queue_name, ring_timeout);
     }
 
@@ -828,22 +826,27 @@ impl QueueCallHandler {
         let event_bus = Arc::clone(&self.event_bus);
         let announce_config = self.build_announce_config(&queue_name);
         let prompt_cache = self.prompt_cache.clone();
-        let recording_dir = self
-            .config
-            .recording_dir
-            .clone()
-            .map(|dir| QueueRecordings {
-                dir,
-                store: self.storage.call_recording_store().cloned(),
-                storage: Arc::clone(&self.storage),
-                tts: self.tts.clone(),
-            });
+        // Where recordings go and how long an agent rings are the queue
+        // settings as they are at each tick (`docs/CONFIGURATION_IN_DATABASE.md`
+        // C5): the queue manager is given them as they change.
+        let recording_store = self.storage.call_recording_store().cloned();
+        let recording_storage = Arc::clone(&self.storage);
+        let recording_tts = self.tts.clone();
+        let _ = ring_timeout_secs;
         let campaign_call_id_map = Arc::clone(&self.campaign_call_id_map);
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(500));
             loop {
                 interval.tick().await;
+                let system = queue_manager.get_system_config();
+                let ring_timeout_secs = system.max_ring_time_secs;
+                let recording_dir = system.recording_dir.clone().map(|dir| QueueRecordings {
+                    dir,
+                    store: recording_store.clone(),
+                    storage: Arc::clone(&recording_storage),
+                    tts: recording_tts.clone(),
+                });
 
                 if !queue_manager.is_enabled() {
                     continue;

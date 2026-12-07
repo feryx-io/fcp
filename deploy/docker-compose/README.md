@@ -216,6 +216,17 @@ right token.
 
 ## Change it
 
+**The call manager's settings are in the database**
+(`docs/CONFIGURATION_IN_DATABASE.md` C5). `configs/fcp-call-manager.toml`
+holds only its bootstrap — node id, database, Redis, logging and where the
+admin is; the rest, `configs/settings/fcp-call-manager.toml`, is imported
+into the settings store at its first start and not read again. Change its
+settings at **System › Configuration** in the admin: most apply within
+seconds, and the page names the ones that wait for a restart (and restarts
+the node for you). The `FCP_CALL_MANAGER_*` variables in `.env` are pins:
+they win over the store. `FCP_SETTINGS_NODE_TOKEN` is what the call manager
+fetches its settings with. The other services still read their files.
+
 Every configuration under `configs/` is checked by its binary's smoke
 test with this `.env` (`--check-config` must accept it), the compose
 file is validated by CI's packaging job on every pull request (alone,

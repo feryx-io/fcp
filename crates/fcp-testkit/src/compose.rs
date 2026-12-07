@@ -234,24 +234,54 @@ impl ComposeStack {
         let text = std::fs::read_to_string(root.join(&svc.config))
             .unwrap_or_else(|e| panic!("{}: {e}", svc.config.display()));
         let d = dir.to_string_lossy().to_string();
-        text.replace("fcp-events-server:", "127.0.0.1:")
-            .replace("fcp-admin:", "127.0.0.1:")
-            .replace("fcp-jobs:", "127.0.0.1:")
-            .replace("host.docker.internal:", "127.0.0.1:")
-            .replace("@postgres:", "@127.0.0.1:")
-            // With the closing quote, so a test Redis on a port that
-            // starts with 6379 is not matched again by the second.
-            .replace("redis://redis:6379\"", &format!("{redis_url}\""))
-            .replace("redis://127.0.0.1:6379\"", &format!("{redis_url}\""))
-            .replace("/app/data", &format!("{d}/app-data"))
-            .replace(
-                "/app/routing.yaml",
-                &root
-                    .join("deploy/docker-compose/configs/routing.yaml")
-                    .to_string_lossy(),
-            )
-            .replace("/var/lib/fcp", &format!("{d}/var-lib-fcp"))
-            .replace("/var/fcp", &format!("{d}/var-fcp"))
+        // The containers' names and paths as the test runs them.
+        let localize = |text: &str| -> String {
+            text.replace("fcp-events-server:", "127.0.0.1:")
+                .replace("fcp-admin:", "127.0.0.1:")
+                .replace("fcp-jobs:", "127.0.0.1:")
+                .replace("host.docker.internal:", "127.0.0.1:")
+                .replace("@postgres:", "@127.0.0.1:")
+                // With the closing quote, so a test Redis on a port that
+                // starts with 6379 is not matched again by the second.
+                .replace("redis://redis:6379\"", &format!("{redis_url}\""))
+                .replace("redis://127.0.0.1:6379\"", &format!("{redis_url}\""))
+                .replace("/app/data", &format!("{d}/app-data"))
+                .replace(
+                    "/app/routing.yaml",
+                    &root
+                        .join("deploy/docker-compose/configs/routing.yaml")
+                        .to_string_lossy(),
+                )
+                .replace("/var/lib/fcp", &format!("{d}/var-lib-fcp"))
+                .replace("/var/fcp", &format!("{d}/var-fcp"))
+        };
+        let mut text = localize(&text);
+        // The settings a node imports at its first start, beside its
+        // configuration (`./configs/settings`, `/app/settings` in the
+        // container): localized the same way and written under `dir`,
+        // where the test's configuration names it.
+        let marker = "import_file = \"settings/";
+        if let Some(at) = text.find(marker) {
+            let rest = &text[at + marker.len()..];
+            let name = rest[..rest.find('"').unwrap_or(rest.len())].to_string();
+            let seed_path = root
+                .join(svc.config.parent().unwrap_or(Path::new("")))
+                .join("settings")
+                .join(&name);
+            let seed = std::fs::read_to_string(&seed_path)
+                .unwrap_or_else(|e| panic!("{}: {e}", seed_path.display()));
+            let settings_dir = dir.join("settings");
+            std::fs::create_dir_all(&settings_dir)
+                .unwrap_or_else(|e| panic!("{}: {e}", settings_dir.display()));
+            let local = settings_dir.join(&name);
+            std::fs::write(&local, localize(&seed))
+                .unwrap_or_else(|e| panic!("{}: {e}", local.display()));
+            text = text.replace(
+                &format!("{marker}{name}\""),
+                &format!("import_file = \"{}\"", local.to_string_lossy()),
+            );
+        }
+        text
     }
 
     /// The service's environment as the test runs it: every

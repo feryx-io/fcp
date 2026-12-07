@@ -38,7 +38,11 @@ pub struct QueueSystemConfig {
     /// Where the queues' audio prompts are (WAV, 8 kHz mono 16-bit).
     /// Unset, no position is announced, whatever a queue's
     /// `announce_position` says.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the queue announcements and music are loaded at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub queue_audio_dir: Option<String>,
 
