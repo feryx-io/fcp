@@ -201,7 +201,7 @@ pub async fn get_config(
         .sip_server
         .clone()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| state.realm.clone());
+        .unwrap_or_else(|| state.realm());
     let transport = config.transport().to_string();
     let domain = storage
         .get_tenant(&user.tenant_id)
@@ -281,7 +281,7 @@ pub async fn get_config(
             domain,
             outbound_proxy,
             transport: transport.clone(),
-            realm: state.realm.clone(),
+            realm: state.realm(),
             sip_username: device.sip_username.clone().unwrap_or_default(),
             register_expires: 3600,
         },
@@ -439,7 +439,7 @@ pub async fn rotate_password(
     Ok(Json(SoftphonePassword {
         sip_username: device.sip_username.clone().unwrap_or_default(),
         sip_password: password,
-        realm: state.realm.clone(),
+        realm: state.realm(),
     }))
 }
 

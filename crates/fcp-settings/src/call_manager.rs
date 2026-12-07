@@ -1312,17 +1312,17 @@ pub fn load_config(config_path: Option<&Path>) -> Result<CallManagerConfig> {
 
 pub fn validate_config(config: &CallManagerConfig) -> Result<()> {
     validate_http_config(&config.http)?;
-    validate_stored_config(config)
+    validate_node_file(config)
 }
 
-/// What the settings store holds for the call manager, checked before a
-/// change or an import is saved: [`validate_config`] without the HTTP
-/// token rule. The token on a public bind is a secret a node commonly
-/// pins (`FCP_CALL_MANAGER_API_TOKEN`), which the store never sees, so
-/// the rule is the node's, checked with its pins at every start and by
-/// `--check-config`. Held here, the compose stack's import, whose
-/// `[http] bind_address` is public, was refused whole.
-pub fn validate_stored_config(config: &CallManagerConfig) -> Result<()> {
+/// A call manager's own file as it imports it at its first start (C5):
+/// [`validate_config`] without the HTTP token rule. The token on a public
+/// bind is a secret a node commonly pins (`FCP_CALL_MANAGER_API_TOKEN`),
+/// which the store never sees, and the node holds itself to the rule with
+/// its pins at every start and in `--check-config`. Held to it, the
+/// compose stack's seed (a public `[http] bind_address`) was refused as a
+/// whole. A change made at the admin is still held to the whole rule.
+pub fn validate_node_file(config: &CallManagerConfig) -> Result<()> {
     validate_events_config(&config.events)?;
     validate_registrar_config(&config.sip, &config.registrar)?;
     fcp_sip::auth_block::validate(

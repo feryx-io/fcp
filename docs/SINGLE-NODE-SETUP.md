@@ -111,17 +111,21 @@ defaults to true, so on plain HTTP set it false.
 **One SIP realm.** A user's or device's SIP password is kept as a
 digest hash, `MD5(name:realm:password)`, which opens only in the realm it
 was made in. The admin makes it in `[sip] realm`; unset, in the call
-managers' `[registrar] realm` (read from the operational configuration
-they keep in the database), else `fcp.local`. Every call manager and
-registrar must challenge in the same realm (`/api/v1/status` shows the
-admin's as `sip_realm`, and the admin warns at startup when its `[sip]
-realm` differs from the call managers'). When the realm changes, the
-admin makes every hash whose SIP password is kept (for provisioning)
-again at its next start and logs the ones it cannot — a hash made from a
+managers' realm — the platform's `registrar.realm` in the settings store,
+which a call manager's first start imports from its file and which is
+changed at System › Configuration — else `fcp.local`. Without `[sip]
+realm` the admin follows that setting while it runs (it looks every five
+seconds), so a change reaches the call managers and the admin without a
+restart. Every call manager and registrar must challenge in the same realm
+(`/api/v1/status` shows the admin's as `sip_realm`, and the admin warns at
+startup when its `[sip] realm` differs from the call managers'). When the
+realm changes, the admin makes every hash whose SIP password is kept (for
+provisioning) again and logs the ones it cannot — a hash made from a
 password that is not kept, such as a login password — whose SIP passwords
-must be set again. Setting `[sip] realm` explicitly avoids an admin that
-starts before any call manager falling back to `fcp.local` until its next
-restart.
+must be set again. A call manager run on its file alone (no `[settings]
+admin_url`) puts nothing in the store, so the admin cannot learn its realm:
+such a deployment sets `[sip] realm` on the admin to the call managers'
+`[registrar] realm`.
 
 **What phones are told** (`[api.provisioning]`): `sip_server` (the
 address they register to; unset, the SIP realm, which is seldom an

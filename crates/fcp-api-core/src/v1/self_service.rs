@@ -284,7 +284,7 @@ pub async fn change_password(
         // Over the SIP name, which a rename keeps (`docs/USERS.md` §6).
         user.sip_ha1_hash = Some(password::compute_ha1(
             user.sip_name(),
-            &state.realm,
+            &state.realm(),
             &body.new_password,
         ));
         user.sip_provisioning_password = None;

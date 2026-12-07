@@ -669,7 +669,10 @@ and routing rules did:
   - the session signing keys become one sealed platform secret, read by the
     admin and events servers;
   - the public URL becomes one platform setting;
-  - the realm stays only in the database.
+  - the realm stays only in the database: the platform's
+    `registrar.realm`, which the admin follows without `[sip] realm`
+    (C5). A call manager on its file alone tells the admin nothing, so
+    there the admin's `[sip] realm` is set.
 - **Inter-service URLs** (the admin to call managers, conference, backup and
   TTS, and the events server to the call manager) become platform settings
   first. Discovering them from the service registry, which already carries
@@ -1101,14 +1104,28 @@ have their own).
   `FCP_CALL_MANAGER_SETTINGS_TOKEN`, and it waits for the admin to be
   healthy. The single-node files do the same with
   `fcp-call-manager-local.settings.toml` and the admin's `node_token`.
-- **The store's check leaves the HTTP token to the node.** Before a change
-  or an import is saved, the store checks the call manager's
-  configuration as the store holds it (`validate_stored_config`): the
-  node's own check without "`http.api_token` on a public bind", because
-  that token is usually a pin the store never sees. Held to it, the
-  compose seed's import (a public `[http] bind_address`) was refused as a
-  whole group. The node still refuses a public bind without a token at
-  every start and in `--check-config`, with its pins.
+- **The admin follows the realm** (v0.25.757). Without `[sip] realm`,
+  the admin's realm is the platform's `registrar.realm` in the settings
+  store, and `sip_realm::follow` looks at it every five seconds: a call
+  manager's first-start import and a change at System › Configuration
+  both reach it while it runs, the stored hashes made again in the new
+  realm (except at a site) before new ones are made in it — the call
+  managers take the realm live, so the admin cannot wait for its next
+  start. `ApiState::realm()` reads the current one. A call manager on its
+  file alone (no `[settings] admin_url`) writes nothing the admin reads,
+  neither the store nor, since C5, `config_settings`: such a deployment
+  sets `[sip] realm` on the admin (`docs/SINGLE-NODE-SETUP.md`). Proved by
+  `fcp-admin/tests/sip_realm.rs` on the new model: the import followed,
+  the realm changed through `/api/v1/system/settings` with no restart.
+- **A node's own file is imported on the node's terms** (v0.25.757).
+  A node's first-start import is checked by the service's node-file
+  check (`Service::with_node_file_check`; the call manager's is
+  `validate_node_file`): its startup checks without "`http.api_token` on a
+  public bind", because that token is usually a pin the store never sees
+  and the node holds itself to the rule with its pins at every start and
+  in `--check-config`. Held to the whole rule, the compose seed's import
+  (a public `[http] bind_address`) was refused as a whole group in
+  v0.25.756. A change made at the admin is still held to the whole rule.
 - **Proved** by `fcp-call-manager/tests/settings.rs` against a real admin,
   Postgres and Redis: the first start's import, a feature code moved, the
   B2BUA's Min-SE raised (a short session refused 422), the SUBSCRIBE rate

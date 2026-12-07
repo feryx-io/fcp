@@ -365,8 +365,14 @@ pub async fn run_import(
         }
     }));
     let before = rows_of(&existing);
-    let (writes, refused) = rules::validate_import(catalog, &before, writes, options.strict)
-        .map_err(|e| bad(format!("the import would be refused: {e}")))?;
+    let (writes, refused) = rules::validate_import(
+        catalog,
+        &before,
+        writes,
+        options.strict,
+        node_once.is_some(),
+    )
+    .map_err(|e| bad(format!("the import would be refused: {e}")))?;
     skipped.extend(refused);
 
     let known = store.known_nodes().await.map_err(internal)?;

@@ -361,7 +361,7 @@ async fn begin_app_session(
         name: device.name.clone(),
         sip_username: device.sip_username.clone().unwrap_or_default(),
         sip_password,
-        realm: state.realm.clone(),
+        realm: state.realm(),
     });
     Ok(issued)
 }
@@ -421,7 +421,7 @@ pub(crate) async fn set_sip_password(
     let username = device.sip_username.clone().unwrap_or_default();
     device.sip_ha1_hash = Some(fcp_core::storage::password::compute_ha1(
         &username,
-        &state.realm,
+        &state.realm(),
         &password,
     ));
     device.sip_provisioning_password = None;

@@ -62,8 +62,9 @@ pub fn services() -> Vec<Service> {
             "call-manager",
             "fcp-call-manager",
             true,
-            call_manager::validate_stored_config,
-        ),
+            call_manager::validate_config,
+        )
+        .with_node_file_check(call_manager::validate_node_file),
         Service::checked::<conference::ConferenceServerConfig>(
             "conference",
             "fcp-conference-server",

@@ -762,11 +762,14 @@ fn touched(catalog: &Catalog, writes: &[(SettingAddress, Option<Value>)]) -> BTr
 /// reason. Otherwise the writes are taken by group, the platform's then
 /// each kind's, and a group a service would refuse is left out with the
 /// reason; what is kept is returned.
+/// `node_file`: the import is a node's own file at its first start, held
+/// to [`crate::catalog::Service::check_node_file`].
 pub fn validate_import(
     catalog: &Catalog,
     before: &[Row],
     writes: Vec<Proposed>,
     strict: bool,
+    node_file: bool,
 ) -> Result<(Vec<Proposed>, Vec<Skipped>), String> {
     let pairs = |ws: &[Proposed]| -> Vec<(SettingAddress, Option<Value>)> {
         ws.iter()
@@ -775,7 +778,7 @@ pub fn validate_import(
     };
     let all = pairs(&writes);
     let after = apply_writes(before, &all);
-    match store::validate_change(catalog, &touched(catalog, &all), before, &after) {
+    match store::validate_change_as(catalog, &touched(catalog, &all), before, &after, node_file) {
         Ok(()) => return Ok((writes, Vec::new())),
         Err(e) if strict => return Err(e),
         Err(_) => {}
@@ -794,7 +797,7 @@ pub fn validate_import(
     for (_, group) in groups {
         let ws = pairs(&group);
         let after = apply_writes(&rows, &ws);
-        match store::validate_change(catalog, &touched(catalog, &ws), &rows, &after) {
+        match store::validate_change_as(catalog, &touched(catalog, &ws), &rows, &after, node_file) {
             Ok(()) => {
                 rows = after;
                 kept.extend(group);
@@ -1321,16 +1324,16 @@ mod tests {
                 lifeline: false,
             },
         ];
-        let err = validate_import(&c, &[], writes.clone(), true).unwrap_err();
+        let err = validate_import(&c, &[], writes.clone(), true, false).unwrap_err();
         assert!(err.contains("admin"), "{err}");
-        let (kept, dropped) = validate_import(&c, &[], writes, false).unwrap();
+        let (kept, dropped) = validate_import(&c, &[], writes, false, false).unwrap();
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert_eq!(dropped.len(), 2, "{dropped:?}");
     }
 
-    /// The call manager's shipped seeds (C5) are imported whole: none of
-    /// their keys is refused by the store's check, which leaves the HTTP
-    /// token on a public bind to the node's pins.
+    /// The call manager's shipped seeds (C5) are imported whole as a
+    /// node's own file, which leaves the HTTP token on a public bind to
+    /// the node's pins; a change made at the admin is still refused.
     #[test]
     fn the_shipped_call_manager_seeds_import_whole() {
         let c = catalog();
@@ -1352,8 +1355,14 @@ mod tests {
             let p = plan(&c, &units, &[]);
             assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
             assert!(!p.writes.is_empty(), "{seed}");
-            let (_, dropped) =
-                validate_import(&c, &[], p.writes, true).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            if seed.starts_with("deploy/docker-compose/configs") {
+                // Its public HTTP bind has no token in the store: refused
+                // as a change at the admin would be.
+                let err = validate_import(&c, &[], p.writes.clone(), true, false).unwrap_err();
+                assert!(err.contains("http.api_token"), "{err}");
+            }
+            let (_, dropped) = validate_import(&c, &[], p.writes, true, true)
+                .unwrap_or_else(|e| panic!("{seed}: {e}"));
             assert!(dropped.is_empty(), "{seed}: {dropped:?}");
         }
     }

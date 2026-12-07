@@ -100,7 +100,7 @@ async fn status_with_scope(
         uptime_seconds: state.start_time.elapsed().as_secs(),
         users_count,
         active_registrations_count,
-        sip_realm: state.realm.clone(),
+        sip_realm: state.realm(),
     }))
 }
 
@@ -162,7 +162,7 @@ async fn tenant_visible_aors(
         visible.insert(format!(
             "{}@{}",
             user.username.to_ascii_lowercase(),
-            state.realm.to_ascii_lowercase()
+            state.realm().to_ascii_lowercase()
         ));
     }
 

@@ -73,8 +73,10 @@ pub struct ApiState {
     /// kept this long when its policy sets no window (`None` keeps them).
     pub tenant_trace_days: Option<u32>,
 
-    /// SIP realm for authentication
-    pub realm: String,
+    /// The SIP realm digest hashes are made in. Shared, so the admin can
+    /// follow the call managers' realm when it changes in the settings
+    /// store (`fcp_api_core::sip_realm`); read it with [`ApiState::realm`].
+    pub realm: Arc<std::sync::RwLock<String>>,
 
     /// Default tenant ID (used when no tenant context is provided)
     pub default_tenant_id: fcp_core::TenantId,
@@ -255,6 +257,16 @@ impl SsoRuntime {
 }
 
 impl ApiState {
+    /// The SIP realm digest hashes are made in now.
+    pub fn realm(&self) -> String {
+        self.realm.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The realm changed (the admin has made the stored hashes its own).
+    pub fn set_realm(&self, realm: String) {
+        *self.realm.write().unwrap_or_else(|e| e.into_inner()) = realm;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         storage: Option<Arc<DynStorage>>,
@@ -283,7 +295,7 @@ impl ApiState {
             presence_manager,
             people_presence: None,
             tenant_trace_days: None,
-            realm,
+            realm: Arc::new(std::sync::RwLock::new(realm)),
             default_tenant_id,
             start_time: std::time::Instant::now(),
             events_server_url: None,

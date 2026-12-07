@@ -492,7 +492,7 @@ pub async fn create_user(
             })?;
             (
                 Some(digest_hash),
-                password::compute_ha1(&req.username, &state.realm, sip_password),
+                password::compute_ha1(&req.username, &state.realm(), sip_password),
                 Some(sip_password.clone()),
             )
         } else {
@@ -500,7 +500,7 @@ pub async fn create_user(
                 None,
                 password::compute_ha1(
                     &req.username,
-                    &state.realm,
+                    &state.realm(),
                     req.password.as_deref().unwrap_or_default(),
                 ),
                 None,
@@ -959,7 +959,7 @@ pub async fn update_password(
     if user.digest_password.is_none() {
         user.sip_ha1_hash = Some(password::compute_ha1(
             user.sip_name(),
-            &state.realm,
+            &state.realm(),
             &req.password,
         ));
         user.sip_provisioning_password = None;
@@ -1068,7 +1068,7 @@ pub async fn update_digest_password(
 
     // Compute SIP HA1 hash from digest password (NOT main password) - legacy compatibility
     // Over the SIP name, which a rename keeps (`docs/USERS.md` §6).
-    let sip_ha1_hash = password::compute_ha1(user.sip_name(), &state.realm, &req.digest_password);
+    let sip_ha1_hash = password::compute_ha1(user.sip_name(), &state.realm(), &req.digest_password);
 
     // Update digest password and HA1 hash. Optionally retain the plaintext SIP
     // password only for device auto-provisioning templates.

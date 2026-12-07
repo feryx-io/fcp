@@ -842,7 +842,7 @@ async fn resolve_user(
                 mapped_role.unwrap_or(UserRole::EndUser)
             };
             let mut user = crate::v1::users::user_without_password(
-                &state.realm,
+                &state.realm(),
                 provider.tenant_id,
                 &username,
                 display_name.clone(),

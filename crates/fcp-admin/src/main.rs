@@ -608,6 +608,7 @@ async fn run() -> Result<()> {
     )
     .await;
     info!(realm = %realm, source = ?realm_source, "SIP realm");
+    let realm_config_store = Arc::clone(&config_store);
     if config.api.managed_by.is_none() {
         if let Err(e) =
             fcp_api_core::sip_realm::adopt(&storage, config_store.as_ref(), &realm).await
@@ -862,6 +863,18 @@ async fn run() -> Result<()> {
         None => api_state,
     }
     .with_captures_config(&config.api.captures);
+
+    // Without `[sip] realm`, the realm follows the call managers' as it
+    // changes in the settings store (`sip_realm::follow`).
+    if realm_source != fcp_api_core::sip_realm::RealmSource::Configured {
+        fcp_api_core::sip_realm::follow(
+            api_state.clone(),
+            Arc::clone(&storage),
+            Arc::clone(&realm_config_store),
+            storage.settings_store().cloned(),
+            config.api.managed_by.is_none(),
+        );
+    }
 
     // Set security policy from config
     let api_state = api_state.with_security_policy(fcp_api_core::SecurityPolicy {

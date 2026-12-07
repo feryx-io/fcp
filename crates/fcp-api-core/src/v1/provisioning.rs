@@ -144,7 +144,7 @@ pub(crate) async fn device_context(
             .sip_server
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| state.realm.clone()),
+            .unwrap_or_else(|| state.realm()),
         sip_port: config.port(),
         sip_transport: config.transport().to_string(),
         ntp_server: config.ntp_server().to_string(),

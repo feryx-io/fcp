@@ -1757,7 +1757,7 @@ pub async fn change_expired_password(
     if user.digest_password.is_none() {
         user.sip_ha1_hash = Some(password::compute_ha1(
             user.sip_name(),
-            &state.realm,
+            &state.realm(),
             &req.new_password,
         ));
         user.sip_provisioning_password = None;
