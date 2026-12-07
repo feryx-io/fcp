@@ -50,6 +50,12 @@ pub struct CallManagerConfig {
     #[serde(default)]
     pub logging: LoggingSection,
 
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5): bootstrap.
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
+
     /// Call handling.
     #[setting(section)]
     #[serde(default)]
@@ -166,7 +172,7 @@ pub struct TrunkRoutingSection {
     /// Seconds between re-reads of the tenants' trunks when nothing has
     /// told the node they changed. `system.config_changed` from the API is
     /// the fast path; this is the backstop, for a node that missed it.
-    #[setting(service, live)]
+    #[setting(service, restart = "the trunk refresh task is started with it")]
     #[serde(default = "default_trunk_refresh_secs")]
     pub refresh_secs: u64,
 }
@@ -225,7 +231,7 @@ pub struct ServiceSection {
     /// The tenant a request names none of is taken to be in: a phone whose
     /// registration or call carries no tenant, and the node's own queues,
     /// PBX features and HTTP routes. The nil tenant when unset.
-    #[setting(platform, live)]
+    #[setting(platform, restart = "handed to every component at startup")]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -273,7 +279,7 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(service, restart = "the SIP transport takes its per-source limit once")]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -339,7 +345,11 @@ pub struct SipSection {
     /// opens — a trunk to a cloud SBC whose certificate is not from a
     /// public CA (`docs/HYBRID_CONTROL_PLANE.md` §3.6) — beside the
     /// system's roots.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the TLS client configuration is loaded into the transport at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub tls_ca_path: Option<String>,
 
@@ -358,12 +368,19 @@ pub struct SipSection {
     /// advertises to the cluster. Unset with `udp_bind` on every interface,
     /// it is detected from the host, and `[media] public_ip` takes it too
     /// when that is unset.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the transports, the UAC and the local URI are built at startup with it"
+    )]
     pub local_ip: Option<String>,
 
     /// This node's own SIP address, in the requests it sends. Unset, it is
     /// made from `local_ip` (or the bind address) and `udp_bind`'s port.
-    #[setting(node, live, format = "uri")]
+    #[setting(
+        node,
+        restart = "the local URI is built into the handler and the UAC at startup",
+        format = "uri"
+    )]
     pub local_uri: Option<String>,
 }
 
@@ -492,7 +509,10 @@ pub struct RegistrarSection {
     /// at the latest when no event does: a standalone `fcp-registrar`
     /// publishes none, so behind one this is how long a phone that has
     /// just registered can go unfound here.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the registration cache is made at startup with its TTL"
+    )]
     #[serde(default = "default_registration_cache_ttl")]
     pub cache_ttl_secs: u64,
 }
@@ -562,7 +582,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "the read replica is set up with it at startup")]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -728,7 +748,10 @@ pub struct CallsSection {
     /// Let the node build an audio SDP of its own for the answers it makes
     /// when the media engine has none to give. Off, it falls back to a bare
     /// SDP or none.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media profile is set on the handler at startup"
+    )]
     #[serde(default = "default_true")]
     pub enable_sdp: bool,
 
@@ -780,42 +803,67 @@ pub struct MediaSection {
     /// The address phones send media to, put in this node's SDP. Needed
     /// behind NAT or in Docker; unset, `[sip] local_ip` or the detected
     /// address.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+    )]
     pub public_ip: Option<String>,
 
     /// A local text-to-speech engine, e.g. `kokoro`, run by `tts_python`,
     /// used when `tts_remote_url` is unset. With neither, the node has no
     /// speech.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+    )]
     #[serde(default)]
     pub tts_engine: Option<String>,
 
     /// The voice speech is made in when a prompt names none, e.g.
     /// `af_heart` for Kokoro.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+    )]
     #[serde(default)]
     pub tts_voice: Option<String>,
 
     /// Where the speech the node has made is kept, to be played again
     /// without being made again.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default = "default_tts_cache_dir")]
     pub tts_cache_dir: String,
 
     /// The Python interpreter that runs the local engine, e.g.
     /// `.venv/bin/python3`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub tts_python: Option<String>,
 
     /// The shared `fcp-tts-server`. Set, speech is made there rather than
     /// by a local engine.
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "url"
+    )]
     #[serde(default)]
     pub tts_remote_url: Option<String>,
 
     /// Bearer token for `tts_remote_url`.
-    #[setting(platform, live, secret)]
+    #[setting(
+        platform,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        secret
+    )]
     #[serde(default)]
     pub tts_remote_token: Option<String>,
 
@@ -823,13 +871,20 @@ pub struct MediaSection {
     /// of its own, written by the admin into its `prompts_dir`, so the two
     /// are one directory. The built-in hold music is written here at
     /// startup.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default = "default_prompts_dir")]
     pub prompts_dir: String,
 
     /// Record every call this node anchors, through the tenant's consent
     /// step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1).
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+    )]
     #[serde(default)]
     pub enable_recording: bool,
 
@@ -838,20 +893,31 @@ pub struct MediaSection {
     /// default written to `prompts_dir` at startup. On, every call is
     /// anchored; off, holds are passed to the far phone
     /// (`docs/ENTERPRISE_CALLING.md` §3.3).
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+    )]
     #[serde(default = "default_true")]
     pub hold_music: bool,
 
     /// Where call recordings are written: under it, each tenant's calls by
     /// day.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 
     /// Where the voicemail server keeps its messages, when this node's
     /// `*98` plays and deletes them (`docs/DEEP_TESTING.md` D8): a message
     /// is read only from here or `recording_dir`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub voicemail_recordings_dir: Option<String>,
 
@@ -859,7 +925,11 @@ pub struct MediaSection {
     /// voicemail server: what a caller hears is played from here, and
     /// greetings recorded from `*98` and personalized greetings are
     /// written here (#343). Unset, `/var/fcp/voicemail/greetings`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        format = "path"
+    )]
     #[serde(default)]
     pub voicemail_greetings_dir: Option<String>,
 }
@@ -918,11 +988,15 @@ impl Default for MediaSection {
 pub struct RoutingSection {
     /// The node's own routing policies, a YAML file. Unset, no policy
     /// rules are applied from a file.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the routing service is made at startup",
+        format = "path"
+    )]
     pub rules_file: Option<String>,
 
     /// Read `rules_file` again when it changes on disk.
-    #[setting(service, live)]
+    #[setting(service, restart = "the routing service is made at startup")]
     #[serde(default)]
     pub hot_reload: bool,
 }
@@ -991,7 +1065,10 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
 
@@ -1028,36 +1105,54 @@ pub struct ClusterSection {
     /// counting — a user who takes one call at a time is busy for it
     /// (`docs/DEEP_TESTING.md` D5). Each is refreshed every quarter of it.
     /// Default: 60.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_lease_ttl_secs")]
     pub lease_ttl_secs: u64,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken
     /// to be gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 
     /// Seconds the cluster remembers which node holds a call, at most.
     /// Default: 7200 (two hours).
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_call_ttl")]
     pub call_ttl_secs: u64,
 
     /// Redis failures in a row after which the node stops asking Redis for
     /// `redis_circuit_breaker_cooldown_secs` (with `enabled`).
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_cb_threshold")]
     pub redis_circuit_breaker_threshold: u32,
 
     /// Seconds the node leaves Redis alone after too many failures before
     /// it tries once more.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "cluster membership and the registries are started with it"
+    )]
     #[serde(default = "default_cb_cooldown")]
     pub redis_circuit_breaker_cooldown_secs: u64,
 }
@@ -1150,7 +1245,32 @@ pub struct WebhookConfig {
     pub secret: Option<String>,
 }
 
-/// Load configuration from file or use defaults.
+/// The configuration file's path and text, as the binary reads it before
+/// its settings arrive (`docs/CONFIGURATION_IN_DATABASE.md` §2.5): the file
+/// named by `--config` or `FCP_CALL_MANAGER_CONFIG`, else
+/// `./fcp-call-manager.toml` when there is one, else none.
+pub fn read_file(
+    config_path: Option<&Path>,
+) -> Result<(Option<std::path::PathBuf>, Option<String>)> {
+    let path = match config_path {
+        Some(p) => Some(p.to_path_buf()),
+        None => {
+            let default_path = Path::new("fcp-call-manager.toml");
+            default_path.exists().then(|| default_path.to_path_buf())
+        }
+    };
+    let Some(path) = path else {
+        info!("No configuration file found, using defaults");
+        return Ok((None, None));
+    };
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read config file: {}", path.display()))?;
+    info!("Configuration read from {}", path.display());
+    Ok((Some(path), Some(text)))
+}
+
+/// Load configuration from file or use defaults: the file alone, without
+/// the store (tests, and what a file on its own makes).
 ///
 /// Priority:
 /// 1. File specified via --config or FCP_CALL_MANAGER_CONFIG
@@ -1192,6 +1312,17 @@ pub fn load_config(config_path: Option<&Path>) -> Result<CallManagerConfig> {
 
 pub fn validate_config(config: &CallManagerConfig) -> Result<()> {
     validate_http_config(&config.http)?;
+    validate_stored_config(config)
+}
+
+/// What the settings store holds for the call manager, checked before a
+/// change or an import is saved: [`validate_config`] without the HTTP
+/// token rule. The token on a public bind is a secret a node commonly
+/// pins (`FCP_CALL_MANAGER_API_TOKEN`), which the store never sees, so
+/// the rule is the node's, checked with its pins at every start and by
+/// `--check-config`. Held here, the compose stack's import, whose
+/// `[http] bind_address` is public, was refused whole.
+pub fn validate_stored_config(config: &CallManagerConfig) -> Result<()> {
     validate_events_config(&config.events)?;
     validate_registrar_config(&config.sip, &config.registrar)?;
     fcp_sip::auth_block::validate(

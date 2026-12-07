@@ -16,7 +16,9 @@ use tracing::debug;
 
 /// The calls parked on this node, by tenant and slot.
 pub struct ParkingManager {
-    config: ParkingConfig,
+    /// `[pbx.parking]`: the range and timeout live (`set_config`), whether
+    /// parking is on as it started.
+    config: std::sync::RwLock<ParkingConfig>,
     parked: DashMap<(TenantId, String), ParkedCall>,
 }
 
@@ -57,18 +59,19 @@ impl ParkingManager {
     /// Create a new parking manager from configuration.
     pub fn new(config: ParkingConfig) -> Self {
         Self {
-            config,
+            config: std::sync::RwLock::new(config),
             parked: DashMap::new(),
         }
     }
 
     /// The lot a tenant with none of its own parks in: this node's range.
     pub fn node_lot(&self, tenant_id: TenantId) -> ParkingLot {
+        let config = self.config();
         ParkingLot::node_default(
             tenant_id,
-            self.config.orbit_start,
-            self.config.orbit_end,
-            self.config.timeout_seconds,
+            config.orbit_start,
+            config.orbit_end,
+            config.timeout_seconds,
         )
     }
 
@@ -174,12 +177,25 @@ impl ParkingManager {
 
     /// Whether parking is enabled.
     pub fn is_enabled(&self) -> bool {
-        self.config.enabled
+        self.config().enabled
     }
 
-    /// Get the parking configuration.
-    pub fn config(&self) -> &ParkingConfig {
-        &self.config
+    /// The parking configuration as it is now.
+    pub fn config(&self) -> ParkingConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Change the node's range and timeout, for the calls parked from now
+    /// on (a call parked already keeps its slot and timeout). Whether
+    /// parking is on stays as the node started: the timeout sweep is
+    /// started with it.
+    pub fn set_config(&self, config: ParkingConfig) {
+        let mut have = self.config.write().unwrap_or_else(|e| e.into_inner());
+        let enabled = have.enabled;
+        *have = ParkingConfig { enabled, ..config };
     }
 }
 

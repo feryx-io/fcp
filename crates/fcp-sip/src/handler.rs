@@ -566,7 +566,7 @@ pub struct SipMessageHandler {
     /// Hoteling sessions, for `*88` and `*89` (§3.8).
     hoteling: Option<Arc<crate::hoteling::Hoteling>>,
     /// The publisher's keys, for waking phone apps (`docs/PUSH.md`).
-    push: Option<Arc<fcp_push::PushSender>>,
+    push: Arc<std::sync::RwLock<Option<Arc<fcp_push::PushSender>>>>,
     /// Calls waiting for the apps they woke (`docs/PUSH.md` §2.2).
     push_waits: Arc<crate::push::PushWaits>,
     /// Shared lines' appearances (§3.9).
@@ -588,7 +588,7 @@ pub struct SipMessageHandler {
     /// with that node and the flow.
     flow_relays: Arc<dashmap::DashMap<fcp_b2bua_core::CallId, FlowRelays>>,
     /// Edges whose caller headers are believed (`[e911] trusted_edges`).
-    trusted_edges: crate::emergency::TrustedEdges,
+    trusted_edges: Arc<std::sync::RwLock<Arc<crate::emergency::TrustedEdges>>>,
     /// What an emergency call reads, kept from each REGISTER, so one is
     /// placed while the store is away (#326).
     emergency_memory: Option<Arc<crate::emergency_memory::EmergencyMemory>>,
@@ -604,7 +604,7 @@ pub struct SipMessageHandler {
     store_writable: Option<StoreUp>,
     /// Whether this node tells the next hop where its caller is
     /// (`X-FCP-Client-Address`): an SBC in front of phones does.
-    vouch_client_address: bool,
+    vouch_client_address: Arc<std::sync::atomic::AtomicBool>,
 
     /// Media manager for RTP handling
     media_manager: Option<Arc<fcp_media::MediaManager>>,
@@ -644,8 +644,10 @@ pub struct SipMessageHandler {
     /// Settings
     settings: ServerSettings,
 
-    /// B2BUA policy configuration (topology hiding, media anchoring, forking, transfer)
-    b2bua_config: B2buaConfig,
+    /// B2BUA policy configuration (topology hiding, media anchoring,
+    /// forking, transfer): live, read per call (`set_b2bua_config`,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C5).
+    b2bua_config: Arc<std::sync::RwLock<Arc<B2buaConfig>>>,
 
     /// Runtime-reloadable voicemail server URI override.
     /// The config poll loop updates this when the DB config changes, so the
@@ -724,10 +726,10 @@ pub struct SipMessageHandler {
     b_leg_keys: Arc<dashmap::DashMap<fcp_b2bua_core::CallId, fcp_media::SrtpOffer>>,
     /// The header manipulation rules a trunk may name
     /// (`docs/TENANT_TRUNKS.md` §6); `None` on a node with none configured.
-    header_rules: Option<Arc<dyn crate::trunk_egress::TrunkHeaderRules>>,
+    header_rules: Arc<std::sync::RwLock<Option<Arc<dyn crate::trunk_egress::TrunkHeaderRules>>>>,
     /// What signs the calls a trunk asks to have signed (RFC 8224);
     /// `None` on a node with no signing key.
-    call_signer: Option<Arc<dyn crate::trunk_egress::TrunkCallSigner>>,
+    call_signer: Arc<std::sync::RwLock<Option<Arc<dyn crate::trunk_egress::TrunkCallSigner>>>>,
     /// The trunks this node takes carriers' calls on, which decide whose
     /// call each is (`docs/TENANT_TRUNKS.md` §7); `None` on a node that
     /// admits by its tenants' stored trunks as before.
@@ -1088,7 +1090,7 @@ impl SipMessageHandler {
             default_tenant_id: None,
             user_calls: None,
             hoteling: None,
-            push: None,
+            push: Arc::new(std::sync::RwLock::new(None)),
             push_waits: Arc::new(crate::push::PushWaits::default()),
             sca: None,
             mwi_subscriptions: None,
@@ -1102,7 +1104,7 @@ impl SipMessageHandler {
             edge_guard: None,
             store_up: None,
             store_writable: None,
-            vouch_client_address: false,
+            vouch_client_address: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             media_manager,
             media_config,
             call_recorder,
@@ -1121,7 +1123,7 @@ impl SipMessageHandler {
                 b2bua_config.conference_server_uri.clone(),
             )),
             settings,
-            b2bua_config,
+            b2bua_config: Arc::new(std::sync::RwLock::new(Arc::new(b2bua_config))),
             rate_limits: Arc::new(dashmap::DashMap::new()),
             flow_handler,
             conference_handler,
@@ -1141,13 +1143,13 @@ impl SipMessageHandler {
             trunk_fallbacks: Arc::new(dashmap::DashMap::new()),
             b_leg_srtp: Arc::new(dashmap::DashMap::new()),
             b_leg_keys: Arc::new(dashmap::DashMap::new()),
-            header_rules: None,
+            header_rules: Arc::new(std::sync::RwLock::new(None)),
             inbound_trunks: None,
             link_peers: Arc::new(crate::link_peers::LinkPeers::new()),
             tenant_rules: None,
             trunk_calls: None,
             admission: None,
-            call_signer: None,
+            call_signer: Arc::new(std::sync::RwLock::new(None)),
             conference_migrations: Arc::new(dashmap::DashMap::new()),
             ack_waits: Arc::new(crate::ack_wait::AckWaits::new()),
             redirect_tickets: Arc::new(crate::call_control::RedirectTickets::default()),
@@ -1198,7 +1200,7 @@ impl SipMessageHandler {
             let guard = self.conference_server_uri_override.read().unwrap();
             guard
                 .clone()
-                .or_else(|| self.b2bua_config.conference_server_uri.clone())
+                .or_else(|| self.b2bua().conference_server_uri.clone())
         }?;
         let host = configured
             .strip_prefix("sip:")
@@ -1251,11 +1253,24 @@ impl SipMessageHandler {
     /// The engine that runs the header manipulation rules a trunk names
     /// (`docs/TENANT_TRUNKS.md` §6).
     pub fn with_header_rules(
-        mut self,
+        self,
         rules: Option<Arc<dyn crate::trunk_egress::TrunkHeaderRules>>,
     ) -> Self {
-        self.header_rules = rules;
+        self.set_header_rules(rules);
         self
+    }
+
+    /// Change the header rules a trunk may name, for the calls that follow
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    pub fn set_header_rules(&self, rules: Option<Arc<dyn crate::trunk_egress::TrunkHeaderRules>>) {
+        *self.header_rules.write().unwrap_or_else(|e| e.into_inner()) = rules;
+    }
+
+    fn header_rules(&self) -> Option<Arc<dyn crate::trunk_egress::TrunkHeaderRules>> {
+        self.header_rules
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// The trunks this node takes carriers' calls on
@@ -1312,11 +1327,17 @@ impl SipMessageHandler {
     /// What signs the calls a trunk asks to have signed
     /// (`docs/TENANT_TRUNKS.md` §6).
     pub fn with_call_signer(
-        mut self,
+        self,
         signer: Option<Arc<dyn crate::trunk_egress::TrunkCallSigner>>,
     ) -> Self {
-        self.call_signer = signer;
+        self.set_call_signer(signer);
         self
+    }
+
+    /// Change what signs the calls a trunk asks to have signed, for the
+    /// calls that follow (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    pub fn set_call_signer(&self, signer: Option<Arc<dyn crate::trunk_egress::TrunkCallSigner>>) {
+        *self.call_signer.write().unwrap_or_else(|e| e.into_inner()) = signer;
     }
 
     /// The defences at this node's SIP port (`docs/EDGE_SECURITY.md` §2.4).
@@ -1429,17 +1450,36 @@ impl SipMessageHandler {
         }
     }
 
-    pub fn with_trusted_edges(mut self, edges: crate::emergency::TrustedEdges) -> Self {
-        self.trusted_edges = edges;
+    pub fn with_trusted_edges(self, edges: crate::emergency::TrustedEdges) -> Self {
+        self.set_trusted_edges(edges);
         self
+    }
+
+    /// Change the trusted edges, for the requests that follow
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    pub fn set_trusted_edges(&self, edges: crate::emergency::TrustedEdges) {
+        *self
+            .trusted_edges
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Arc::new(edges);
+    }
+
+    fn trusted_edges(&self) -> Arc<crate::emergency::TrustedEdges> {
+        Arc::clone(&self.trusted_edges.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Tell the next hop where each caller is (`X-FCP-Client-Address`),
     /// for a node that stands in front of phones (`docs/E911_BLOCK_2.md`
     /// §6.2). The next hop believes it only from its trusted edges.
-    pub fn with_client_address_vouching(mut self, vouch: bool) -> Self {
-        self.vouch_client_address = vouch;
+    pub fn with_client_address_vouching(self, vouch: bool) -> Self {
+        self.set_client_address_vouching(vouch);
         self
+    }
+
+    /// Change whether the next hop is told where each caller is.
+    pub fn set_client_address_vouching(&self, vouch: bool) {
+        self.vouch_client_address
+            .store(vouch, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Take supervisors onto calls, and hear them hang up (§3.11).
@@ -1502,9 +1542,19 @@ impl SipMessageHandler {
     }
 
     /// Wake phone apps with these keys (`[push]`, `docs/PUSH.md`).
-    pub fn with_push(mut self, push: Option<Arc<fcp_push::PushSender>>) -> Self {
-        self.push = push;
+    pub fn with_push(self, push: Option<Arc<fcp_push::PushSender>>) -> Self {
+        self.set_push(push);
         self
+    }
+
+    /// Change what wakes phone apps, for the calls that follow
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C5: `[push] payload`).
+    pub fn set_push(&self, push: Option<Arc<fcp_push::PushSender>>) {
+        *self.push.write().unwrap_or_else(|e| e.into_inner()) = push;
+    }
+
+    fn push_sender(&self) -> Option<Arc<fcp_push::PushSender>> {
+        self.push.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// How each of `contacts` is reached (`docs/PUSH.md` §2.2, §2.4):
@@ -1538,7 +1588,7 @@ impl SipMessageHandler {
             // or reached through another node.
             let elsewhere =
                 !flow_here && binding.flow_token().is_some() && self.node_sip_address.is_some();
-            if flow_here || (self.push.is_none() && !elsewhere) {
+            if flow_here || (self.push_sender().is_none() && !elsewhere) {
                 ring.push(binding);
                 continue;
             }
@@ -1554,7 +1604,8 @@ impl SipMessageHandler {
                 .iter()
                 .find(|r| crate::nat::reachable_contact(r) == binding.contact())
                 .cloned();
-            let wakeable = self.push.is_some() && row.as_ref().is_some_and(|r| r.push.is_some());
+            let wakeable =
+                self.push_sender().is_some() && row.as_ref().is_some_and(|r| r.push.is_some());
             // Its flow on another node this node can reach.
             let relay = match (&row, binding.flow_token(), &self.node_sip_address) {
                 (Some(row), Some(token), Some(address)) => row
@@ -1607,7 +1658,7 @@ impl SipMessageHandler {
     /// Push to the bindings a call is to push now: how many the providers
     /// took. One not taken will not come back.
     async fn push_waiting(&self, call_id: fcp_b2bua_core::CallId) -> usize {
-        let (Some(sender), Some(registrar)) = (&self.push, &self.registrar) else {
+        let (Some(sender), Some(registrar)) = (self.push_sender(), &self.registrar) else {
             return 0;
         };
         let Some((targets, message)) = self.push_waits.take_to_push(&call_id) else {
@@ -1617,7 +1668,7 @@ impl SipMessageHandler {
             return 0;
         }
         let rows: Vec<_> = targets.iter().map(|(_, row)| row.clone()).collect();
-        let results = crate::push::push_bindings(sender, registrar, &rows, &message, None).await;
+        let results = crate::push::push_bindings(&sender, registrar, &rows, &message, None).await;
         let sent = results.iter().filter(|r| r.outcome == "sent").count();
         let failed: Vec<usize> = results
             .iter()
@@ -1667,7 +1718,7 @@ impl SipMessageHandler {
         let Some((missing, cancel)) = self.push_waits.end(&call_id) else {
             return;
         };
-        let (Some(sender), Some(registrar)) = (self.push.clone(), self.registrar.clone()) else {
+        let (Some(sender), Some(registrar)) = (self.push_sender(), self.registrar.clone()) else {
             return;
         };
         if missing.is_empty() {
@@ -1686,7 +1737,7 @@ impl SipMessageHandler {
         &self,
         push: &fcp_core::push::RelayedPush,
     ) -> Option<Result<fcp_push::PushOutcome, String>> {
-        let sender = self.push.as_ref().filter(|s| !s.relays())?;
+        let sender = self.push_sender().filter(|s| !s.relays())?;
         let message = match serde_json::from_value::<fcp_push::PushMessage>(push.message.clone()) {
             Ok(m) => m,
             Err(e) => return Some(Err(format!("the message: {e}"))),
@@ -1701,11 +1752,11 @@ impl SipMessageHandler {
         device: &fcp_core::Device,
     ) -> Option<Vec<crate::push::PushResult>> {
         let (Some(push), Some(registrar), Some(storage)) =
-            (&self.push, &self.registrar, &self.storage)
+            (self.push_sender(), &self.registrar, &self.storage)
         else {
             return None;
         };
-        Some(crate::push::test_device(push, registrar, storage, device).await)
+        Some(crate::push::test_device(&push, registrar, storage, device).await)
     }
 
     /// Log users in and out of host phones (`*88`, `*89`).
@@ -1809,9 +1860,26 @@ impl SipMessageHandler {
         });
     }
 
-    /// Get a reference to the B2BUA policy configuration.
-    pub fn b2bua_config(&self) -> &B2buaConfig {
-        &self.b2bua_config
+    /// The B2BUA policy configuration as it is now.
+    pub fn b2bua_config(&self) -> Arc<B2buaConfig> {
+        self.b2bua()
+    }
+
+    fn b2bua(&self) -> Arc<B2buaConfig> {
+        Arc::clone(&self.b2bua_config.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Change the B2BUA policy for the calls that follow; a call already up
+    /// keeps what it was set up with where it copied it. The voicemail and
+    /// conference URIs are taken too.
+    pub fn set_b2bua_config(&self, config: B2buaConfig) {
+        if let Ok(mut uri) = self.voicemail_server_uri_override.write() {
+            uri.clone_from(&config.voicemail_server_uri);
+        }
+        if let Ok(mut uri) = self.conference_server_uri_override.write() {
+            uri.clone_from(&config.conference_server_uri);
+        }
+        *self.b2bua_config.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(config);
     }
 
     /// Get a reference to the runtime-reloadable voicemail server URI override.
@@ -2414,7 +2482,7 @@ impl SipMessageHandler {
         let Some(storage) = &self.storage else {
             return routes;
         };
-        let max_digits = usize::from(self.b2bua_config.max_extension_digits);
+        let max_digits = usize::from(self.b2bua().max_extension_digits);
         let Some(e164) =
             crate::class_of_service::classify_for_tenant(storage, tenant, dialed, max_digits)
                 .await
@@ -2749,7 +2817,7 @@ impl SipMessageHandler {
                 if trunks.is_cloud_edge() {
                     trunks.link_peer_for_site(site).is_some()
                 } else {
-                    self.b2bua_config.cloud_edge_uri.is_some()
+                    self.b2bua().cloud_edge_uri.is_some()
                 }
             }
             (None, None) => false,
@@ -2766,7 +2834,8 @@ impl SipMessageHandler {
         normalized_aor: &str,
         user: &str,
     ) -> Option<std::result::Result<Vec<sip_registrar::Binding>, String>> {
-        let edge = self.b2bua_config.cloud_edge_uri.as_deref()?;
+        let b2bua = self.b2bua();
+        let edge = b2bua.cloud_edge_uri.as_deref()?;
         let host = edge
             .strip_prefix("sip:")
             .or_else(|| edge.strip_prefix("sips:"))
@@ -2989,7 +3058,7 @@ impl SipMessageHandler {
         });
         let mut number_owner = None;
         if let Some(storage) = &self.storage {
-            let max_digits = self.b2bua_config.max_extension_digits;
+            let max_digits = self.b2bua().max_extension_digits;
             for user in request_user.iter().chain(to_user.iter()) {
                 let number = normalize_dialed_number(user, max_digits);
                 if !is_e164_number(&number) {
@@ -3618,11 +3687,11 @@ impl SipMessageHandler {
         handle.send_provisional(trying).await;
 
         // Validate incoming Session-Expires per RFC 4028 §7
-        if self.b2bua_config.session_timer.enabled {
+        if self.b2bua().session_timer.enabled {
             if let Err(reject) = sip_uas::UserAgentServer::validate_session_timer(
                 request,
                 Some(Duration::from_secs(
-                    self.b2bua_config.session_timer.min_se_secs as u64,
+                    self.b2bua().session_timer.min_se_secs as u64,
                 )),
             ) {
                 debug!("Rejecting INVITE with 422: Session-Expires below Min-SE");
@@ -3681,7 +3750,7 @@ impl SipMessageHandler {
             .and_then(|_| sip_parse::header(request.headers(), fcp_core::CALL_ID_HEADER))
             .and_then(|v| v.as_str().trim().parse::<fcp_core::CallId>().ok());
         let unclaimed = crate::claims::Claims::from(crate::claims::PeerTrust::of(
-            self.trusted_edges.contains(peer.ip()),
+            self.trusted_edges().contains(peer.ip()),
         ))
         .knowing_calls(&knows_call)
         .strip(request);
@@ -3699,7 +3768,7 @@ impl SipMessageHandler {
         // A real hostname that matches nothing still fails closed with 403.
         // A trusted edge placing a call for one of a tenant's users names
         // them; that is the call's tenant and caller.
-        let edge_caller = self.trusted_edges.caller(request, peer.ip());
+        let edge_caller = self.trusted_edges().caller(request, peer.ip());
         // A leg this node placed to itself, continuing one of its calls (a
         // transfer or a forward): the call's tenant's, and admitted without
         // a digest — the node checked the caller when it placed the leg.
@@ -3782,7 +3851,7 @@ impl SipMessageHandler {
         // The rules the trunk names run on what it brought in; the call
         // sees the request as they leave it (`docs/TENANT_TRUNKS.md` §7).
         let rewritten = inbound_trunk.as_ref().and_then(|trunk| {
-            crate::trunk_ingress::apply_ingress_rules(self.header_rules.as_ref(), trunk, request)
+            crate::trunk_ingress::apply_ingress_rules(self.header_rules().as_ref(), trunk, request)
         });
         let request = rewritten.as_ref().unwrap_or(request);
         let trunk_tenant = match &inbound {
@@ -3943,7 +4012,7 @@ impl SipMessageHandler {
         let is_trusted_edge = edge_caller.is_some()
             || own_leg_tenant.is_some()
             || crate::own_leg::proves(request)
-            || self.trusted_edges.contains(peer_ip);
+            || self.trusted_edges().contains(peer_ip);
         let invite_auth = match (&self.registrar, is_trusted_edge, &offline) {
             (Some(registrar), false, Some(memory)) => {
                 let memory = Arc::clone(memory);
@@ -4094,7 +4163,7 @@ impl SipMessageHandler {
                         username.as_deref(),
                         aor.as_deref(),
                         Some(
-                            self.trusted_edges
+                            self.trusted_edges()
                                 .client_address(request, peer.ip())
                                 .unwrap_or(peer.ip()),
                         ),
@@ -5084,7 +5153,7 @@ impl SipMessageHandler {
         }
 
         // Policy short-circuit: B2buaConfig media anchoring overrides
-        if self.b2bua_config.media_anchoring.force_anchor() {
+        if self.b2bua().media_anchoring.force_anchor() {
             info!(call_id = %call_id, "Media anchoring forced by B2BUA policy (Always mode)");
             // Mark call as media-anchored and create a media session
             if let (Some(media_manager), Some(_)) = (&self.media_manager, &self.media_config) {
@@ -5125,7 +5194,7 @@ impl SipMessageHandler {
             }
             return;
         }
-        if self.b2bua_config.media_anchoring.force_passthrough() {
+        if self.b2bua().media_anchoring.force_passthrough() {
             debug!(call_id = %call_id, "Media pass-through forced by B2BUA policy (Never mode)");
             if let Some(source) = auto_recording {
                 warn!(
@@ -5298,7 +5367,7 @@ impl SipMessageHandler {
         let Some(storage) = &self.storage else {
             return platform.then_some(CallRecordingSource::Platform);
         };
-        let max_digits = self.b2bua_config.max_extension_digits;
+        let max_digits = self.b2bua().max_extension_digits;
         let number_in_tenant =
             |number: fcp_core::PhoneNumber| (number.tenant_id == tenant).then_some(number);
         let by_e164 = |user: String| {
@@ -5635,7 +5704,7 @@ impl SipMessageHandler {
         }
 
         self.ensure_response_hygiene(request, &mut response);
-        inject_session_timer_headers(&self.b2bua_config, request, &mut response);
+        inject_session_timer_headers(&self.b2bua(), request, &mut response);
         Ok(response)
     }
 
@@ -5915,7 +5984,8 @@ impl SipMessageHandler {
     /// When active, rewrites or strips headers that reveal internal topology
     /// (Via, Record-Route, Contact, User-Agent) based on the `TopologyHidingConfig`.
     fn apply_topology_hiding(&self, response: &mut sip_core::Response) {
-        let config = &self.b2bua_config.topology_hiding;
+        let b2bua = self.b2bua();
+        let config = &b2bua.topology_hiding;
         if !config.is_active() {
             return;
         }
@@ -6009,7 +6079,7 @@ impl SipMessageHandler {
 
         // Normalize the dialed number (e.g., 15185556789 -> +15185556789)
         let normalized_aor =
-            normalize_dialed_number(destination_aor, self.b2bua_config.max_extension_digits);
+            normalize_dialed_number(destination_aor, self.b2bua().max_extension_digits);
 
         debug!(
             call_id = %call_id,
@@ -8208,7 +8278,11 @@ impl SipMessageHandler {
         // An edge in front of phones says where its caller is, so the next
         // hop can place a device that moves (§6.2). The caller's own
         // address is the A-leg's source.
-        let emergency_headers = match (self.vouch_client_address, peer_for_call) {
+        let emergency_headers = match (
+            self.vouch_client_address
+                .load(std::sync::atomic::Ordering::Relaxed),
+            peer_for_call,
+        ) {
             (true, Some(client)) => {
                 let mut headers = emergency_headers.unwrap_or_default();
                 let _ = headers.push(
@@ -8355,7 +8429,11 @@ impl SipMessageHandler {
                         let dest_tn = tn_of(Some(target.uri.as_str()));
                         target.egress.sign(
                             &route.trunk,
-                            self.call_signer.as_ref(),
+                            self.call_signer
+                                .read()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .clone()
+                                .as_ref(),
                             &orig_tn,
                             &dest_tn,
                         );
@@ -8373,7 +8451,7 @@ impl SipMessageHandler {
         }
 
         // Cap target list to configured max_parallel_legs
-        let max_legs = self.b2bua_config.forking.max_parallel_legs;
+        let max_legs = self.b2bua().forking.max_parallel_legs;
         if target_contacts.len() > max_legs {
             info!(
                 call_id = %call_id,
@@ -8650,7 +8728,7 @@ impl SipMessageHandler {
         let (send_uri, destination) = crate::trunk_egress::take_destination(&target_uri_clone);
         let flow_token_clone = target_contact.flow_token.clone();
         let egress = target_contact.egress.clone();
-        let header_rules = self.header_rules.clone();
+        let header_rules = self.header_rules();
         let flow_registry_clone = Arc::clone(&self.flow_registry);
         let sip_call_id_map_clone = Arc::clone(&self.sip_call_id_map);
         let call_manager_for_ids = Arc::clone(&self.call_manager);
@@ -9250,7 +9328,7 @@ impl SipMessageHandler {
             };
 
             // Inject RFC 4028 session timer headers into A-leg 200 OK
-            inject_session_timer_headers(&self.b2bua_config, &request, &mut a_leg_response);
+            inject_session_timer_headers(&self.b2bua(), &request, &mut a_leg_response);
             self.name_call_for_caller(&call_id, &mut a_leg_response);
             self.carry_room_views(&call_id, &b_leg_final, &mut a_leg_response);
 
@@ -9371,8 +9449,8 @@ impl SipMessageHandler {
             tokio::sync::mpsc::channel::<sip_core::Response>(10);
         let provisional_sent = Arc::new(tokio::sync::Mutex::new(false));
 
-        let early_media_policy = self.b2bua_config.forking.early_media_policy;
-        let dedup_provisionals = self.b2bua_config.forking.deduplicate_provisionals;
+        let early_media_policy = self.b2bua().forking.early_media_policy;
+        let dedup_provisionals = self.b2bua().forking.deduplicate_provisionals;
 
         for (i, (target, b_leg_handle, _flow_token)) in b_leg_calls.iter().enumerate() {
             spawn_provisional_listener(
@@ -9690,7 +9768,7 @@ impl SipMessageHandler {
             .call_manager
             .get_call(&call_id)
             .and_then(|c| c.no_answer_timeout);
-        let fork_timeout = per_call_timeout.unwrap_or(self.b2bua_config.forking.timeout);
+        let fork_timeout = per_call_timeout.unwrap_or(self.b2bua().forking.timeout);
         info!(
             call_id = %call_id,
             timeout_secs = fork_timeout.as_secs(),
@@ -10175,7 +10253,7 @@ impl SipMessageHandler {
             self.ensure_response_hygiene(&request, &mut ok_response);
 
             // Inject RFC 4028 session timer headers into forked 200 OK
-            inject_session_timer_headers(&self.b2bua_config, &request, &mut ok_response);
+            inject_session_timer_headers(&self.b2bua(), &request, &mut ok_response);
             self.name_call_for_caller(&call_id, &mut ok_response);
             self.carry_room_views(&call_id, &response, &mut ok_response);
 
@@ -10623,7 +10701,7 @@ impl SipMessageHandler {
                 self.ensure_response_hygiene(request, &mut response);
 
                 // Inject RFC 4028 session timer headers into single-leg 200 OK
-                inject_session_timer_headers(&self.b2bua_config, request, &mut response);
+                inject_session_timer_headers(&self.b2bua(), request, &mut response);
 
                 // Update call with A-leg dialog
                 let _ = self.call_manager.update_call(&call_id, |call| {
@@ -12479,9 +12557,9 @@ impl SipMessageHandler {
                 // The B2BUA carries the transfer out itself
                 // (`docs/ENTERPRISE_CALLING.md` §3.2), after the same policy checks
                 // a relayed REFER passes.
-                if self.b2bua_config.transfer.execute {
+                if self.b2bua().transfer.execute {
                     if !self
-                        .b2bua_config
+                        .b2bua()
                         .transfer
                         .is_allowed(fcp_b2bua_core::TransferType::Blind)
                         || !self.settings.allow_refer
@@ -12492,7 +12570,7 @@ impl SipMessageHandler {
                     if self.check_rate_limit(
                         "REFER",
                         src_dialog_id.as_ref().unwrap_or(target_dialog.id()),
-                        self.b2bua_config.transfer.rate_limit_per_dialog,
+                        self.b2bua().transfer.rate_limit_per_dialog,
                     ) {
                         warn!(call_id = %call.id, "REFER rate limited");
                         return Ok(self.create_simple_response(request, 429, "Too Many Requests"));
@@ -12513,7 +12591,7 @@ impl SipMessageHandler {
 
                 // B2BUA transfer policy check (primary gate)
                 if !self
-                    .b2bua_config
+                    .b2bua()
                     .transfer
                     .is_allowed(fcp_b2bua_core::TransferType::Blind)
                 {
@@ -12528,7 +12606,7 @@ impl SipMessageHandler {
                 if self.check_rate_limit(
                     "REFER",
                     src_dialog_id.as_ref().unwrap_or(target_dialog.id()),
-                    self.b2bua_config.transfer.rate_limit_per_dialog,
+                    self.b2bua().transfer.rate_limit_per_dialog,
                 ) {
                     warn!(call_id = %call.id, "REFER rate limited");
                     let mut resp = self.create_simple_response(request, 429, "Too Many Requests");
@@ -12796,7 +12874,7 @@ impl SipMessageHandler {
         // Where the caller is: what a trusted edge vouched for, else the
         // INVITE's own source (§6.2); and the location the device sent, if
         // any (§6.3, used only from a device the tenant trusts).
-        let client_address = self.trusted_edges.client_address(request, peer.ip());
+        let client_address = self.trusted_edges().client_address(request, peer.ip());
         let supplied = crate::emergency::supplied_location(request);
         // A site's call: named so by a trusted edge (at the call manager),
         // or up a site's link (at the cloud SBC).
@@ -13990,7 +14068,7 @@ impl SipMessageHandler {
         call: &fcp_b2bua_core::Call,
         migration: crate::conference_migration::MigrationRefer,
     ) -> sip_core::Response {
-        if !self.b2bua_config.conference_migration {
+        if !self.b2bua().conference_migration {
             info!(call_id = %call.id, "Conference migration is off; refusing the REFER");
             return self.create_simple_response(request, 603, "Decline");
         }
@@ -14022,7 +14100,7 @@ impl SipMessageHandler {
             media_manager: self.media_manager.clone(),
             sip_call_id_map: Arc::clone(&self.sip_call_id_map),
             in_flight: Arc::clone(&self.conference_migrations),
-            b2bua_config: self.b2bua_config.clone(),
+            b2bua_config: (*self.b2bua()).clone(),
             local_addr: self.local_addr.clone(),
             call_id: call.id,
             old_b_dialog,
@@ -14045,7 +14123,7 @@ impl SipMessageHandler {
     }
 
     fn start_session_timer(&self, dialog: &sip_dialog::Dialog) {
-        start_session_timer_for(&self.session_timer_manager, &self.b2bua_config, dialog);
+        start_session_timer_for(&self.session_timer_manager, &self.b2bua(), dialog);
     }
 
     fn create_transient_subscription(
@@ -14832,7 +14910,7 @@ impl SipMessageHandler {
             sip_call_id_map: Arc::clone(&self.sip_call_id_map),
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
-            b2bua_config: self.b2bua_config.clone(),
+            b2bua_config: (*self.b2bua()).clone(),
             local_addr: self.local_addr.clone(),
             call_id: call.id,
             referrer,
@@ -14992,7 +15070,7 @@ impl SipMessageHandler {
         // any extension. Every other call costs no further read here.
         if !by_location
             && dialed != "0"
-            && dialed.len() <= self.b2bua_config.max_extension_digits as usize
+            && dialed.len() <= self.b2bua().max_extension_digits as usize
         {
             return None;
         }
@@ -15015,8 +15093,7 @@ impl SipMessageHandler {
                 (target, "operator")
             }
             fcp_core::dial_plan::DialPlanStep::Outside { number } => {
-                let number =
-                    normalize_dialed_number(&number, self.b2bua_config.max_extension_digits);
+                let number = normalize_dialed_number(&number, self.b2bua().max_extension_digits);
                 info!(call_id = %call_id, number = %number, "An outside call past the location's prefix");
                 (fcp_core::CallTarget::Number(number), "outside_prefix")
             }
@@ -15120,7 +15197,7 @@ impl SipMessageHandler {
                 }
             };
         }
-        if dialed.len() > self.b2bua_config.max_extension_digits as usize {
+        if dialed.len() > self.b2bua().max_extension_digits as usize {
             return None;
         }
         match storage.get_extension_at(tenant, location, dialed).await {
@@ -16474,7 +16551,7 @@ impl SipMessageHandler {
             sip_call_id_map: Arc::clone(&self.sip_call_id_map),
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
-            b2bua_config: self.b2bua_config.clone(),
+            b2bua_config: (*self.b2bua()).clone(),
             local_addr: self.local_addr.clone(),
             call_id: parked_call_id,
             referrer: fcp_b2bua_core::LegSide::B,
@@ -16596,7 +16673,7 @@ impl SipMessageHandler {
                     .read()
                     .ok()
                     .and_then(|o| o.clone())
-                    .or_else(|| self.b2bua_config.voicemail_server_uri.clone())?;
+                    .or_else(|| self.b2bua().voicemail_server_uri.clone())?;
                 let vm_host = server
                     .trim_start_matches("sips:")
                     .trim_start_matches("sip:")
@@ -18335,7 +18412,7 @@ impl SipMessageHandler {
             tenant_id,
             &user,
             dialed,
-            self.b2bua_config.max_extension_digits as usize,
+            self.b2bua().max_extension_digits as usize,
         )
         .await
         {
@@ -18367,7 +18444,7 @@ impl SipMessageHandler {
             &call.tenant_id,
             &user,
             crate::class_of_service::uri_user(destination),
-            self.b2bua_config.max_extension_digits as usize,
+            self.b2bua().max_extension_digits as usize,
         )
         .await
         {
@@ -19071,7 +19148,7 @@ impl SipMessageHandler {
             sip_call_id_map: Arc::clone(&self.sip_call_id_map),
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
-            b2bua_config: self.b2bua_config.clone(),
+            b2bua_config: (*self.b2bua()).clone(),
             local_addr: self.local_addr.clone(),
             call_id: call.id,
             referrer: side,
@@ -19388,7 +19465,7 @@ impl SipMessageHandler {
                 let override_guard = self.voicemail_server_uri_override.read().unwrap();
                 let vm_uri_owned = override_guard
                 .clone()
-                .or_else(|| self.b2bua_config.voicemail_server_uri.clone())
+                .or_else(|| self.b2bua().voicemail_server_uri.clone())
                 .ok_or_else(|| {
                     anyhow::anyhow!("CFNA destination is 'voicemail' but voicemail_server_uri is not configured")
                 })?;
@@ -20290,7 +20367,7 @@ impl SipMessageHandler {
                 media_manager: self.media_manager.clone(),
                 sip_call_id_map: Arc::clone(&self.sip_call_id_map),
                 in_flight: Arc::clone(&self.conference_migrations),
-                b2bua_config: self.b2bua_config.clone(),
+                b2bua_config: (*self.b2bua()).clone(),
                 local_addr: self.local_addr.clone(),
                 call_id: call.id,
                 old_b_dialog,

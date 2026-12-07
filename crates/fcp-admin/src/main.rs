@@ -597,12 +597,16 @@ async fn run() -> Result<()> {
         pstn: config.pstn.clone(),
     };
     // The realm digest hashes are computed in, the registrars' (`[sip]
-    // realm`, else the call managers' from the operational configuration);
+    // realm`, else the call managers' from the settings store or the old
+    // operational configuration);
     // on a change, the stored hashes made again in it. A site's users carry
     // the cloud's hashes, so a site's admin leaves them be.
-    let (realm, realm_source) =
-        fcp_api_core::sip_realm::resolve(config.sip.realm.as_deref(), Some(config_store.as_ref()))
-            .await;
+    let (realm, realm_source) = fcp_api_core::sip_realm::resolve(
+        config.sip.realm.as_deref(),
+        Some(config_store.as_ref()),
+        storage.settings_store().map(|s| s.as_ref()),
+    )
+    .await;
     info!(realm = %realm, source = ?realm_source, "SIP realm");
     if config.api.managed_by.is_none() {
         if let Err(e) =

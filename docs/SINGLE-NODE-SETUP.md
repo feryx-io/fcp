@@ -145,6 +145,16 @@ with every secret masked and exits 0 (the node would start), 1 (a rule
 refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
 
+**The call manager's settings are in the database**
+(`docs/CONFIGURATION_IN_DATABASE.md` C5). `fcp-call-manager-local.toml`
+holds its bootstrap and where the admin is (`[settings]`, whose `token` is
+the admin's `[settings] node_token` in `fcp-admin-local.toml`); at its first
+start it imports `fcp-call-manager-local.settings.toml` into the settings
+store, and reads neither again. Start the admin first. Change the call
+manager's settings at **System › Configuration** in the admin UI: most
+apply within seconds, the rest are named as waiting for a restart. A key
+still set in its file after the import is drift, reported and not applied.
+
 **Secrets from the environment.** Every token and every database URL
 has an environment variable in the binary's `FCP_<BINARY>_*` style
 (`--help` lists them; the table above has the tokens). A value in the
@@ -317,7 +327,9 @@ Every local file already says this; here is the map.
 
 Postgres and Redis first, then the events server (everything posts to
 it, and it reads tenants' webhooks from Postgres: `docs/WEBHOOKS.md`),
-then the rest in any order. From the repository root:
+then the admin, healthy before the call manager starts (the call manager
+takes its settings from it, and the first time refuses to start without
+it), then the rest in any order. From the repository root:
 
 ```bash
 target/release/fcp-events-server --config fcp-events-server-local.toml &

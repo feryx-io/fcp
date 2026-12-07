@@ -1936,17 +1936,22 @@ impl QueueManager {
         }
     }
 
-    /// Spawn a periodic task that publishes queue stats snapshots to the event bus.
+    /// Spawn a periodic task that publishes queue stats snapshots to the
+    /// event bus, every `stats_publish_interval_secs` of the system config as
+    /// it is at each tick; none while it is 0.
     pub fn start_stats_publisher(
         self: &Arc<Self>,
-        interval_secs: u64,
         tenant_id: TenantId,
     ) -> tokio::task::JoinHandle<()> {
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
             loop {
-                interval.tick().await;
+                let every = this.config.read().stats_publish_interval_secs;
+                if every == 0 {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    continue;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(every)).await;
                 // Each tenant's queues as that tenant's, the TOML's tenant
                 // even with none.
                 let mut tenants = this

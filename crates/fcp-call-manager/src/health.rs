@@ -34,7 +34,8 @@ pub struct AppState {
     /// whose database is away is not ready, since it refuses new
     /// registrations and calls.
     pub primary: Arc<fcp_storage_postgres::primary_health::PrimaryHealth>,
-    pub realm: String,
+    /// `[registrar] realm`, live (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    pub realm: fcp_settings::client::Settings<String>,
     pub default_tenant_id: TenantId,
     pub media_manager: Arc<MediaManager>,
     pub queue_manager: Option<Arc<QueueManager>>,
@@ -42,8 +43,13 @@ pub struct AppState {
     pub presence_manager: Option<fcp_presence::PresenceManager>,
     pub event_bus: Arc<InMemoryEventBus>,
     pub start_time: Instant,
+    /// The configuration file, whose `[queue.queues.*]` (content, still
+    /// kept in the file until C9) a queue reload reads again.
     pub config_path: Option<std::path::PathBuf>,
-    pub api_token: Option<String>,
+    /// `[queue]`, live: what a queue reload builds from.
+    pub queue_settings: fcp_settings::client::Settings<fcp_queue::QueueSystemConfig>,
+    /// `[http] api_token`, live: the current value at each request.
+    pub api_token: fcp_settings::client::Settings<Option<String>>,
     /// PBX handler for parking operations (used by /internal/unpark).
     pub pbx_handler: Option<Arc<fcp_pbx::PbxHandler>>,
     /// Cluster parking store for cross-node park/pickup.
@@ -325,7 +331,8 @@ async fn require_api_token(
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(expected_token) = state.api_token.as_deref() else {
+    let expected = state.api_token.get();
+    let Some(expected_token) = expected.as_deref() else {
         return next.run(request).await;
     };
 
@@ -1014,7 +1021,7 @@ async fn service_visible_aors(state: &AppState) -> anyhow::Result<HashSet<String
         visible.insert(format!(
             "{}@{}",
             user.username.to_ascii_lowercase(),
-            state.realm.to_ascii_lowercase()
+            state.realm.get().to_ascii_lowercase()
         ));
     }
 
@@ -1446,25 +1453,23 @@ async fn undrain_queue_handler(
     }
 }
 
-/// Reload queue configuration from disk.
+/// Reload the queues: the file's and the database's, under the queue
+/// settings the store has now.
 async fn reload_queues_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let Some(ref qm) = state.queue_manager else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
 
-    let config_path = state.config_path.as_deref();
-    let new_config = match crate::config::load_config(config_path) {
-        Ok(c) => c,
-        Err(e) => {
-            return Json(serde_json::json!({
-                "error": format!("Failed to load config: {}", e),
-            }));
-        }
-    };
+    // The queue settings as the store has them now (C5), with the queues
+    // the file declares read again.
+    let queue_settings = crate::queue_runtime_config::with_file_queues(
+        &state.queue_settings.get(),
+        state.config_path.as_deref(),
+    );
 
     let (effective_queue_config, queue_definitions) =
         match crate::queue_runtime_config::build_effective_queue_runtime(
-            &new_config.queue,
+            &queue_settings,
             &state.storage,
             state.default_tenant_id,
         )
@@ -2142,7 +2147,7 @@ async fn wallboard_ws_handler(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     // Check auth if api_token is configured
-    if let Some(ref expected_token) = state.api_token {
+    if let Some(ref expected_token) = *state.api_token.get() {
         // Try Authorization header first, then query param
         let provided_token = headers
             .get("authorization")
@@ -2503,7 +2508,7 @@ fn verify_cluster_secret(
     headers: &HeaderMap,
 ) -> Result<(), axum::response::Response> {
     // If no api_token is configured, skip auth (single-node mode)
-    let secret = match &state.api_token {
+    let secret = match (*state.api_token.get()).clone() {
         Some(s) => s,
         None => return Ok(()),
     };

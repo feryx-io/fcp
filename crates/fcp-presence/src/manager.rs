@@ -122,6 +122,23 @@ impl PresenceManager {
         self.config.read().clone()
     }
 
+    /// Change the limits, expiries, timers and switches, for what follows
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C5). Whether presence is on and
+    /// federation stay as the manager was made: they are started with it.
+    pub fn update_config(&self, mut config: PresenceConfig) {
+        for warning in config.validate() {
+            warn!(warning = %warning, "Presence config validation");
+        }
+        let mut have = self.config.write();
+        let enabled = have.enabled;
+        let federation = have.federation.clone();
+        *have = PresenceConfig {
+            enabled,
+            federation,
+            ..config
+        };
+    }
+
     fn normalized_aor_key(aor: &str) -> String {
         aor.trim().to_ascii_lowercase()
     }

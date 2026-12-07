@@ -16,16 +16,18 @@ use fcp_cluster::{
 };
 use fcp_core::TenantId;
 use fcp_sip::ConferenceVideoNeed;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tracing::{debug, warn};
 
 pub struct ClusterConferenceSelector {
     registry: ConferenceRegistry,
     members: Arc<DashMap<String, ClusterMember>>,
-    capacity: usize,
+    /// `[b2bua] conference_node_capacity`, live (`set_limits`).
+    capacity: AtomicUsize,
     /// Percent of `capacity` a webinar's stage takes of its attendees
-    /// before they go to edges (`docs/WEBINARS.md` §2.7).
-    stage_share_percent: u8,
+    /// before they go to edges (`docs/WEBINARS.md` §2.7); live.
+    stage_share_percent: AtomicU8,
     /// This node's region: participants it places are joining from here.
     local_region: Option<String>,
     /// Every address a participant was placed on: a conference node's,
@@ -43,8 +45,8 @@ impl ClusterConferenceSelector {
         Self {
             registry,
             members,
-            capacity,
-            stage_share_percent: DEFAULT_STAGE_SHARE_PERCENT,
+            capacity: AtomicUsize::new(capacity),
+            stage_share_percent: AtomicU8::new(DEFAULT_STAGE_SHARE_PERCENT),
             local_region,
             placed_on: DashMap::new(),
         }
@@ -56,9 +58,18 @@ pub const DEFAULT_STAGE_SHARE_PERCENT: u8 = 50;
 
 impl ClusterConferenceSelector {
     /// Set the stage's share (`[b2bua] conference_webinar_stage_share`).
-    pub fn with_stage_share_percent(mut self, percent: u8) -> Self {
-        self.stage_share_percent = percent.min(100);
+    pub fn with_stage_share_percent(self, percent: u8) -> Self {
+        self.stage_share_percent
+            .store(percent.min(100), Ordering::Relaxed);
         self
+    }
+
+    /// Change the capacity and the stage's share for the placements that
+    /// follow (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+    pub fn set_limits(&self, capacity: usize, stage_share_percent: u8) {
+        self.capacity.store(capacity, Ordering::Relaxed);
+        self.stage_share_percent
+            .store(stage_share_percent.min(100), Ordering::Relaxed);
     }
 }
 
@@ -85,12 +96,14 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
         let hosts = &record.hosts;
         let members: Vec<ClusterMember> = self.members.iter().map(|e| e.value().clone()).collect();
         let need = video.map(|v| VideoNeed::of(v.codecs.clone()));
+        let capacity = self.capacity.load(Ordering::Relaxed);
+        let stage_share_percent = self.stage_share_percent.load(Ordering::Relaxed);
         let pick = if webinar {
             choose_webinar_node(
                 &record,
                 &members,
-                self.capacity,
-                self.stage_share_percent,
+                capacity,
+                stage_share_percent,
                 self.local_region.as_deref(),
                 need.as_ref(),
             )
@@ -98,7 +111,7 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
             choose_conference_node(
                 hosts,
                 &members,
-                self.capacity,
+                capacity,
                 self.local_region.as_deref(),
                 need.as_ref(),
             )
@@ -113,7 +126,7 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
             hosting = hosts.len(),
             webinar,
             stage = record.stage.as_deref().unwrap_or("-"),
-            capacity = self.capacity,
+            capacity,
             "Conference participant placed"
         );
         let host = pick.sip_address.to_string();

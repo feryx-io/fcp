@@ -57,3 +57,9 @@ exports_dir = "/app/data/exports"
 [logging]
 level = "info"
 format = "pretty"
+
+[settings]
+# node_token: FCP_ADMIN_SETTINGS_NODE_TOKEN, .env's FCP_SETTINGS_NODE_TOKEN: what
+# the nodes on the settings store fetch their settings with (the call
+# manager, docs/CONFIGURATION_IN_DATABASE.md C5). Edit settings at
+# System › Configuration.

@@ -43,6 +43,9 @@ use tracing::debug;
 /// call-handling tasks. Thread-safe and lock-free for hot-path operations.
 pub struct PbxHandler {
     config: PbxConfig,
+    /// The feature codes, live (`set_feature_codes`,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C5).
+    feature_codes: std::sync::RwLock<config::FeatureCodeConfig>,
     hunt_groups: HashMap<String, HuntGroup>,
     pickup_groups: PickupGroups,
     parking_manager: ParkingManager,
@@ -65,6 +68,7 @@ impl PbxHandler {
         let parking_manager = ParkingManager::new(config.parking.clone());
 
         Self {
+            feature_codes: std::sync::RwLock::new(config.feature_codes.clone()),
             config,
             hunt_groups,
             pickup_groups,
@@ -74,7 +78,16 @@ impl PbxHandler {
 
     /// Parse a dialed string to see if it matches a configured feature code.
     pub fn parse_feature_code(&self, dialed: &str) -> Option<FeatureCodeAction> {
-        feature_codes::parse(dialed, &self.config.feature_codes)
+        let codes = self.feature_codes.read().unwrap_or_else(|e| e.into_inner());
+        feature_codes::parse(dialed, &codes)
+    }
+
+    /// Change the feature codes, for the numbers dialed from now on.
+    pub fn set_feature_codes(&self, codes: config::FeatureCodeConfig) {
+        *self
+            .feature_codes
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = codes;
     }
 
     /// Resolve a hunt group for the given extension, dialed by a caller of

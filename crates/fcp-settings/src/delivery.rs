@@ -63,6 +63,15 @@ pub struct NodeSettingsSection {
     #[setting(bootstrap, format = "path")]
     #[serde(default)]
     pub cache_file: Option<String>,
+
+    /// A file of this service's settings imported with the node's own at
+    /// its first start: the settings a deployment ships (the compose
+    /// stack's), so the node's file holds only its bootstrap. Read for that
+    /// import alone, so nothing in it is drift; the node's own file wins
+    /// where both set a key. A relative path is beside the node's file.
+    #[setting(bootstrap, format = "path")]
+    #[serde(default)]
+    pub import_file: Option<String>,
 }
 
 /// The admin's answer to a node's fetch: what the store resolves to for
@@ -180,6 +189,9 @@ pub struct NodeFile {
     pub value: Value,
     /// The paths whose raw value names an environment variable.
     pub env_paths: BTreeSet<String>,
+    /// `[settings] import_file`'s text: imported with the file at the
+    /// node's first start, never applied from here.
+    pub import_text: Option<String>,
 }
 
 impl NodeFile {
@@ -189,6 +201,7 @@ impl NodeFile {
             text: None,
             value: Value::Object(Map::new()),
             env_paths: BTreeSet::new(),
+            import_text: None,
         }
     }
 
@@ -204,7 +217,46 @@ impl NodeFile {
             text: Some(text.to_string()),
             value: serde_json::to_value(expanded)?,
             env_paths,
+            import_text: None,
         })
+    }
+
+    /// With `[settings] import_file` (`path`, beside `config_path` when
+    /// relative) read for the node's first import.
+    pub fn with_import_file(
+        mut self,
+        path: Option<&str>,
+        config_path: Option<&std::path::Path>,
+    ) -> anyhow::Result<Self> {
+        let Some(path) = path.filter(|p| !p.trim().is_empty()) else {
+            return Ok(self);
+        };
+        let mut full = std::path::PathBuf::from(path);
+        if full.is_relative() {
+            if let Some(dir) = config_path.and_then(|p| p.parent()) {
+                full = dir.join(full);
+            }
+        }
+        let text = std::fs::read_to_string(&full)
+            .map_err(|e| anyhow::anyhow!("[settings] import_file {}: {e}", full.display()))?;
+        toml::from_str::<toml::Value>(&text)
+            .map_err(|e| anyhow::anyhow!("[settings] import_file {}: {e}", full.display()))?;
+        self.import_text = Some(text);
+        Ok(self)
+    }
+
+    /// What the node's first import sends: its file over the import file,
+    /// the file winning where both set a key. `None` with neither.
+    pub fn import_document(&self) -> Option<String> {
+        let Some(seed) = &self.import_text else {
+            return self.text.clone();
+        };
+        let mut merged: toml::Value = toml::from_str(seed).ok()?;
+        if let Some(text) = &self.text {
+            let own: toml::Value = toml::from_str(text).ok()?;
+            merge_toml(&mut merged, own);
+        }
+        toml::to_string(&merged).ok()
     }
 
     /// Whether the store key `key` is set in this file by a value naming
@@ -213,6 +265,23 @@ impl NodeFile {
         self.env_paths.iter().any(|p| {
             p == key || p.starts_with(&format!("{key}.")) || p.starts_with(&format!("{key}["))
         })
+    }
+}
+
+/// `over` laid on `base`, table by table; anything else replaced.
+fn merge_toml(base: &mut toml::Value, over: toml::Value) {
+    match (base, over) {
+        (toml::Value::Table(base), toml::Value::Table(over)) => {
+            for (k, v) in over {
+                match base.get_mut(&k) {
+                    Some(have) => merge_toml(have, v),
+                    None => {
+                        base.insert(k, v);
+                    }
+                }
+            }
+        }
+        (base, over) => *base = over,
     }
 }
 

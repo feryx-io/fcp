@@ -1,0 +1,234 @@
+//! The call manager's settings applied while it runs
+//! (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+//!
+//! The settings client hands over each change whole; restart keys in it are
+//! still as the process started (the client holds them back and reports
+//! them pending). What is read per call reads its `Settings<S>` handle where
+//! it is used; what a component holds is told here, part by part, when its
+//! part changed.
+
+use std::sync::Arc;
+
+use fcp_settings::client::Settings;
+use serde::Serialize;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tracing::{info, warn};
+
+use crate::conference_placement::ClusterConferenceSelector;
+use crate::config::CallManagerConfig;
+
+/// A task started from one part of the settings, started again (the old one
+/// stopped) whenever that part changes. `start` returns `None` for "nothing
+/// to run with these values".
+pub fn respawn<S, F>(mut section: Settings<S>, start: F)
+where
+    S: Send + Sync + 'static,
+    F: Fn(&S) -> Option<JoinHandle<()>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut running = start(&section.get());
+        while section.changed().await.is_ok() {
+            if let Some(task) = running.take() {
+                task.abort();
+            }
+            running = start(&section.get());
+        }
+    });
+}
+
+/// What the node holds that a change is applied to.
+pub struct Parts {
+    pub admission: Arc<fcp_sbc_core::AdmissionController>,
+    pub registrar: Option<Arc<fcp_sip::registrar::FcpRegistrar>>,
+    pub handler: Arc<fcp_sip::handler::SipMessageHandler>,
+    pub presence: Option<fcp_presence::PresenceManager>,
+    pub presence_sip: Option<Arc<fcp_sip::presence::SipPresenceHandler>>,
+    pub pbx: Option<Arc<fcp_pbx::PbxHandler>>,
+    pub placement: Option<Arc<ClusterConferenceSelector>>,
+    pub edge_guard: Arc<fcp_sip::edge::EdgeGuard>,
+    pub drain: Arc<fcp_sip::drain::Drain>,
+    pub storage: Arc<fcp_core::DynStorage>,
+    /// The per-source limit's exemptions installed again from the
+    /// settings (`[sip] trusted_sources`, `[e911] trusted_edges`).
+    pub exemptions: Box<dyn Fn(&CallManagerConfig) + Send + Sync>,
+}
+
+fn same<T: Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+}
+
+/// `[push]`'s live keys (its apps are content, from the file).
+fn push_keys(c: &CallManagerConfig) -> Option<(Option<u32>, String)> {
+    c.push
+        .as_ref()
+        .map(|p| (p.max_expires, format!("{:?}", p.payload)))
+}
+
+/// Apply each change to what holds it, until the client is gone.
+pub fn spawn(mut settings: watch::Receiver<Arc<CallManagerConfig>>, parts: Parts) {
+    tokio::spawn(async move {
+        let mut was = settings.borrow_and_update().clone();
+        while settings.changed().await.is_ok() {
+            let now = settings.borrow_and_update().clone();
+            apply(&parts, &was, &now).await;
+            was = now;
+        }
+    });
+}
+
+async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) {
+    // [admission] and the legacy [calls] max_concurrent_calls.
+    let admission = now.admission();
+    if !same(&was.admission(), &admission) {
+        match parts.admission.update_config(admission) {
+            Ok(()) => info!("Admission limits changed"),
+            Err(e) => warn!(error = %e, "[admission] not applied"),
+        }
+    }
+
+    // [b2bua]: read per call from the handler; the conference placement
+    // holds its two limits.
+    if !same(&was.b2bua, &now.b2bua) {
+        parts.handler.set_b2bua_config(now.b2bua.clone());
+        if let Some(placement) = &parts.placement {
+            placement.set_limits(
+                now.b2bua.conference_node_capacity,
+                now.b2bua.conference_webinar_stage_share,
+            );
+        }
+        info!("B2BUA settings changed");
+    }
+
+    // [registrar] and authentication.
+    if let Some(registrar) = &parts.registrar {
+        let r = &now.registrar;
+        if was.registrar.auth_enabled != r.auth_enabled {
+            if r.auth_enabled {
+                registrar.enable_auth();
+            } else {
+                registrar.disable_auth();
+            }
+            info!(auth = r.auth_enabled, "REGISTER authentication switched");
+        }
+        registrar.set_auth_invites(r.auth_invites);
+        registrar.set_digest_uri_check(r.digest_uri_check);
+        registrar.set_realm(r.realm.clone());
+        if was.registrar.domain_aliases != r.domain_aliases {
+            registrar.set_domain_aliases(r.domain_aliases.clone());
+        }
+        if was.registrar.provisioning_url != r.provisioning_url {
+            registrar.set_provisioning_url(r.provisioning_url.clone());
+        }
+        if push_keys(was) != push_keys(now) {
+            registrar.set_push(now.push.clone());
+        }
+    }
+    // The presence handler checks digests as the registrar does.
+    if let Some(presence_sip) = &parts.presence_sip {
+        let auth = |c: &CallManagerConfig| {
+            (
+                c.registrar.auth_enabled,
+                c.registrar.realm.clone(),
+                c.registrar.digest_uri_check,
+            )
+        };
+        if auth(was) != auth(now) {
+            presence_sip.set_digest_auth(
+                now.registrar
+                    .auth_enabled
+                    .then(|| Arc::clone(&parts.storage) as Arc<dyn fcp_core::CredentialStore>),
+                now.registrar.realm.clone(),
+                now.registrar.digest_uri_check,
+            );
+        }
+    }
+
+    // [push]: the sender made again (its payload), the registrar told above.
+    if push_keys(was) != push_keys(now) {
+        match &now.push {
+            Some(push) => match crate::build_push_sender(push, &parts.storage).await {
+                Ok(sender) => parts.handler.set_push(Some(sender)),
+                Err(e) => warn!(error = %e, "[push] not applied; the sender before stays"),
+            },
+            None => parts.handler.set_push(None),
+        }
+    }
+
+    // [pbx]: feature codes and the node's parking range and timeout.
+    if let Some(pbx) = &parts.pbx {
+        if !same(&was.pbx.feature_codes, &now.pbx.feature_codes) {
+            pbx.set_feature_codes(now.pbx.feature_codes.clone());
+            info!("Feature codes changed");
+        }
+        if !same(&was.pbx.parking, &now.pbx.parking) {
+            pbx.parking_manager().set_config(now.pbx.parking.clone());
+        }
+    }
+
+    // [presence]: the manager's limits and timers, the handler's expiry and
+    // rates.
+    if !same(&was.presence, &now.presence) {
+        if let Some(presence) = &parts.presence {
+            presence.update_config(now.presence.clone());
+        }
+        if let Some(presence_sip) = &parts.presence_sip {
+            presence_sip.reconfigure(
+                now.presence.default_subscription_expiry_secs,
+                now.presence.subscribe_rate_limit_per_ip,
+                now.presence.publish_rate_limit_per_ip,
+            );
+        }
+        info!("Presence settings changed");
+    }
+
+    // [e911] and [security]: the edge guard, the trusted edges, vouching.
+    if was.e911.trusted_edges != now.e911.trusted_edges || !same(&was.security, &now.security) {
+        match fcp_sip::emergency::TrustedEdges::parse(&now.e911.trusted_edges) {
+            Ok(edges) => {
+                parts.edge_guard.set(now.security.clone(), edges.clone());
+                parts.handler.set_trusted_edges(edges);
+            }
+            Err(e) => warn!(error = %e, "[e911] trusted_edges not applied"),
+        }
+    }
+    if was.e911.vouch_client_address != now.e911.vouch_client_address {
+        parts
+            .handler
+            .set_client_address_vouching(now.e911.vouch_client_address);
+    }
+
+    // The per-source limit's exemptions.
+    if was.sip.trusted_sources != now.sip.trusted_sources
+        || was.e911.trusted_edges != now.e911.trusted_edges
+    {
+        (parts.exemptions)(now);
+    }
+    // Sources that keep failing authentication.
+    if (
+        was.sip.max_auth_failures_per_source,
+        was.sip.auth_block_secs,
+    ) != (
+        now.sip.max_auth_failures_per_source,
+        now.sip.auth_block_secs,
+    ) {
+        if let Some(control) = fcp_sip::auth_block::control() {
+            control.configure(&fcp_core::sign_in_security::SipBlockSettings::from_toml(
+                now.sip.max_auth_failures_per_source,
+                now.sip.auth_block_secs,
+            ));
+        }
+    }
+
+    // [header_manipulation] and [stir_shaken]: made again.
+    if !same(&was.header_manipulation, &now.header_manipulation) {
+        parts
+            .handler
+            .set_header_rules(crate::build_header_rules(now));
+    }
+    if !same(&was.stir_shaken, &now.stir_shaken) {
+        parts.handler.set_call_signer(crate::build_call_signer(now));
+    }
+
+    parts.drain.set_wait_secs(now.service.drain_wait_secs);
+}

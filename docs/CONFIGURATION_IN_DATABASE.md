@@ -1034,6 +1034,91 @@ where marked:
 
 Its compose file shrinks to bootstrap.
 
+**As built (C5, v0.25.756).** `fcp-call-manager` runs the C3a
+`SettingsClient` (`reads_store` in the catalog): it imports its file at
+its first start, starts on the last-known-good file while the admin is
+away, reports pins, drift and pending restarts on its beacon, and takes
+drain and restart as the registrar does (the beacon's request, SIGTERM to
+itself, the drain wait read live). Its `FCP_CALL_MANAGER_*` variables and
+flags are pins (`pins()` in `main.rs`; `[settings] admin_url` and `token`
+have their own).
+- **`config_settings` retired for it.** It neither seeds nor reads the
+  rows: the nine `load_section` calls and the ten-second poll that applied
+  `auth_enabled` and the voicemail and conference URIs are gone.
+  `/api/v1/config` still writes both stores, so a change made there
+  reaches the call manager through the settings. The admin's SIP realm
+  (`fcp_api_core::sip_realm`) reads the platform's `registrar.realm` from
+  the settings store before the call managers' old row.
+- **Live where marked.** `live.rs` takes each change whole and tells what
+  holds a part only when that part changed: the admission controller
+  (`[admission]`, `calls.max_concurrent_calls`); the SIP handler's B2BUA
+  policy, read per call (`set_b2bua_config`, the voicemail and conference
+  URIs with it) and the conference placement's two limits; the registrar
+  (`set_realm` making its authenticator again, `enable_auth`,
+  `set_auth_invites`, `set_digest_uri_check`, `set_domain_aliases`,
+  `set_provisioning_url`, `set_push`) and the presence handler's digest
+  check beside it; the push sender made again for `[push] payload`; the
+  PBX's feature codes and the node's parking range and timeout; the
+  presence manager's limits and timers (`update_config`; on/off and
+  federation stay as started) and the presence handler's expiry and
+  SUBSCRIBE/PUBLISH rates; the edge guard, trusted edges and vouching
+  (`[security]`, `[e911]`); the per-source limit's exemptions and the
+  authentication block (`[sip] trusted_sources`, `auth_block_secs`,
+  `max_auth_failures_per_source`); the header rules and the call signer,
+  made again (`[header_manipulation]`, `[stir_shaken]`); the drain wait.
+  What runs on a timer reads its handle each tick (the lease settle, the
+  hoteling sweep, the presence cleanup, the queue sync and stats); the
+  queue sync runs at once on a change and gives the queue manager its
+  globals; the event forwarder and the queue's webhook are started again
+  when their address or token changes (`live::respawn`); `http.api_token`
+  and the realm on `/status` are read per request.
+- **Re-marked restart, 37 keys**, each because what reads it is built
+  once: `registrar.cache_ttl_secs` (the cache); `sip.local_ip`,
+  `sip.local_uri` (the transports, UAC and local URI), `sip.tls_ca_path`
+  (the TLS client), `sip.max_messages_per_source` (siphon-rs takes its
+  limit once); `storage.max_replica_lag_secs` (the replica);
+  `service.default_tenant_id` (handed to every component);
+  `calls.enable_sdp` (the media profile); `trunk_routing.refresh_secs`
+  (the refresh task); seven `cluster.*` (membership and the registries);
+  `routing.hot_reload` and `rules_file` (the routing service); thirteen
+  `media.*` (the media manager, its recorder, prompts and TTS);
+  `queue.queue_audio_dir` (loaded at start). Three of the types are
+  shared, and the mark goes with them: `cdr.dead_letter_days`,
+  `fsync_interval_ms`, `segment_bytes` and `ship_batch` (the spool and
+  shipper start with them, in the SBC too) and `stt.language` (the
+  recognizer is made at start, in voicemail too). The call manager's
+  catalog went from 161 live and 24 restart of 233 to 124 live and 61
+  restart of 237 (four `[settings]` keys, bootstrap).
+- **Shipped files.** `[settings] import_file` (a new bootstrap key of
+  `NodeSettingsSection`, the registrar's too): a file of the service's
+  settings imported with the node's own at its first start and never read
+  again, so nothing in it is drift; the node's file wins where both set a
+  key, and `--check-config` checks the two together. The compose and site
+  call managers' files are their bootstrap, the one `${HOST_IP}` pin and
+  `[settings]`; the rest is `configs/settings/fcp-call-manager.toml`,
+  mounted at `/app/settings`. The admins have `FCP_ADMIN_SETTINGS_NODE_TOKEN`
+  from `.env`'s `FCP_SETTINGS_NODE_TOKEN`, the call manager the same as
+  `FCP_CALL_MANAGER_SETTINGS_TOKEN`, and it waits for the admin to be
+  healthy. The single-node files do the same with
+  `fcp-call-manager-local.settings.toml` and the admin's `node_token`.
+- **The store's check leaves the HTTP token to the node.** Before a change
+  or an import is saved, the store checks the call manager's
+  configuration as the store holds it (`validate_stored_config`): the
+  node's own check without "`http.api_token` on a public bind", because
+  that token is usually a pin the store never sees. Held to it, the
+  compose seed's import (a public `[http] bind_address`) was refused as a
+  whole group. The node still refuses a public bind without a token at
+  every start and in `--check-config`, with its pins.
+- **Proved** by `fcp-call-manager/tests/settings.rs` against a real admin,
+  Postgres and Redis: the first start's import, a feature code moved, the
+  B2BUA's Min-SE raised (a short session refused 422), the SUBSCRIBE rate
+  lowered (503), the operator token and the realm a challenge names, all
+  without a restart; a listener pending on the beacon; a start on the
+  last-known-good file with the admin down; a pin winning. The compose
+  stack test runs the shipped files, so the call manager it finds on the
+  cluster page was clustered by its imported seed; `import.rs`'s
+  `the_shipped_call_manager_seeds_import_whole` checks the three seeds.
+
 **C6 — The SBC, registrar and presence server:** live admission, rate
 limits, the security and NAT rules, header manipulation, STIR/SHAKEN and LCR
 behaviour (rebuilt on change).

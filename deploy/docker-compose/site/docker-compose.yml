@@ -193,6 +193,8 @@ services:
       FCP_CLOUD_ADMIN_URL: ${FCP_CLOUD_ADMIN_URL}
       FCP_ADMIN_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
+      # What the nodes fetch their settings with (its [settings] node_token).
+      FCP_ADMIN_SETTINGS_NODE_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
       FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
       FCP_ADMIN_BACKUP_TOKEN: ${FCP_BACKUP_API_TOKEN}
     extra_hosts:
@@ -223,6 +225,9 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-call-manager.toml:/app/fcp-call-manager.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C5).
+      - ./configs/settings:/app/settings:ro
       - ./cloud-ca.crt:/var/lib/fcp/cloud/ca.crt:ro
       - fcp-certs:/var/lib/fcp/certs:ro
       - call-manager-data:/app/data
@@ -234,6 +239,7 @@ services:
       FCP_CALL_MANAGER_PUBLIC_IP: ${HOST_IP}
       FCP_CALL_MANAGER_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:15432/fcp
       FCP_CALL_MANAGER_API_TOKEN: ${FCP_CALL_MANAGER_API_TOKEN}
+      FCP_CALL_MANAGER_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
       certs:
         condition: service_completed_successfully

@@ -1327,4 +1327,34 @@ mod tests {
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert_eq!(dropped.len(), 2, "{dropped:?}");
     }
+
+    /// The call manager's shipped seeds (C5) are imported whole: none of
+    /// their keys is refused by the store's check, which leaves the HTTP
+    /// token on a public bind to the node's pins.
+    #[test]
+    fn the_shipped_call_manager_seeds_import_whole() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for seed in [
+            "deploy/docker-compose/configs/settings/fcp-call-manager.toml",
+            "deploy/docker-compose/site/configs/settings/fcp-call-manager.toml",
+            "fcp-call-manager-local.settings.toml",
+        ] {
+            let text = std::fs::read_to_string(root.join(seed)).expect(seed);
+            let doc = parse_document(&text).expect(seed);
+            let units = [Unit {
+                kind: "call-manager",
+                node: Some("cm-1"),
+                doc: &doc,
+                source: seed.into(),
+                shared_row: false,
+            }];
+            let p = plan(&c, &units, &[]);
+            assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
+            assert!(!p.writes.is_empty(), "{seed}");
+            let (_, dropped) =
+                validate_import(&c, &[], p.writes, true).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            assert!(dropped.is_empty(), "{seed}: {dropped:?}");
+        }
+    }
 }

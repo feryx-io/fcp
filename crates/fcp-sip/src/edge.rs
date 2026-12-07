@@ -29,6 +29,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// ACL rule action.
@@ -225,11 +226,11 @@ pub enum EdgeVerdict {
 
 /// The defences at this node's SIP port.
 pub struct EdgeGuard {
-    config: EdgeConfig,
-    /// Peers exempt from the per-source call rate: an edge or an inter-node
-    /// peer carries other people's calls by design, so its rate is not one
-    /// device's.
-    trusted_edges: crate::emergency::TrustedEdges,
+    /// What this node accepts, and the peers exempt from the per-source call
+    /// rate (an edge or an inter-node peer carries other people's calls by
+    /// design, so its rate is not one device's); live (`set`,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C5).
+    state: std::sync::RwLock<Arc<(EdgeConfig, crate::emergency::TrustedEdges)>>,
     /// Calls started this second, per source address.
     invites: PerSecond,
 }
@@ -237,15 +238,24 @@ pub struct EdgeGuard {
 impl EdgeGuard {
     pub fn new(config: EdgeConfig, trusted_edges: crate::emergency::TrustedEdges) -> Self {
         Self {
-            config,
-            trusted_edges,
+            state: std::sync::RwLock::new(Arc::new((config, trusted_edges))),
             invites: PerSecond::default(),
         }
     }
 
     /// What this node accepts, for a caller that wants to report it.
-    pub fn config(&self) -> &EdgeConfig {
-        &self.config
+    pub fn config(&self) -> EdgeConfig {
+        self.state().0.clone()
+    }
+
+    /// Change what this node accepts and whom the call rate exempts, for
+    /// what arrives from now on.
+    pub fn set(&self, config: EdgeConfig, trusted_edges: crate::emergency::TrustedEdges) {
+        *self.state.write().unwrap_or_else(|e| e.into_inner()) = Arc::new((config, trusted_edges));
+    }
+
+    fn state(&self) -> Arc<(EdgeConfig, crate::emergency::TrustedEdges)> {
+        Arc::clone(&self.state.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     /// Whether these bytes get as far as the parser.
@@ -253,21 +263,23 @@ impl EdgeGuard {
     /// Everything here **drops**: a denied address is told nothing, and a
     /// message that is not SIP has nothing to answer to.
     pub fn admit_bytes(&self, peer: IpAddr, payload: &[u8]) -> EdgeVerdict {
-        if self.config.acl.evaluate(peer) == AclAction::Deny {
+        let state = self.state();
+        let config = &state.0;
+        if config.acl.evaluate(peer) == AclAction::Deny {
             debug!(peer = %peer, "Dropping a message from an address this node does not answer");
             return EdgeVerdict::Drop("acl");
         }
-        if payload.len() > self.config.max_message_bytes {
+        if payload.len() > config.max_message_bytes {
             warn!(
                 peer = %peer,
                 bytes = payload.len(),
-                max = self.config.max_message_bytes,
+                max = config.max_message_bytes,
                 "Dropping an oversized SIP message"
             );
             return EdgeVerdict::Drop("oversize");
         }
         if !looks_like_sip(payload) {
-            if self.config.malformed_policy == MalformedPolicy::LogAndDrop {
+            if config.malformed_policy == MalformedPolicy::LogAndDrop {
                 warn!(peer = %peer, bytes = payload.len(), "Dropping a message that is not SIP");
             }
             return EdgeVerdict::Drop("malformed");
@@ -281,8 +293,9 @@ impl EdgeGuard {
     /// dialog is the shared handler's `reinvite_rate_limit` to bound, and
     /// counting it here would refuse a long call for holding twice.
     pub fn admit_invite(&self, peer: IpAddr) -> EdgeVerdict {
-        let limit = self.config.max_invite_cps_per_source;
-        if limit == 0 || self.trusted_edges.contains(peer) {
+        let state = self.state();
+        let limit = state.0.max_invite_cps_per_source;
+        if limit == 0 || state.1.contains(peer) {
             return EdgeVerdict::Allow;
         }
         if self.invites.try_record(&unmap(peer).to_string(), limit) {

@@ -4,13 +4,16 @@
 //! A user's or a device's `sip_ha1_hash` is `MD5(name:realm:password)`, so
 //! it opens only in the realm it was made in: the admin must make it in
 //! the realm the deployment's registrars challenge with. The admin takes
-//! `[sip] realm` when it is set, else the realm the call managers keep in
-//! the operational configuration (`call-manager` / `registrar`), else
+//! `[sip] realm` when it is set, else the call managers' realm: the
+//! settings store's `registrar.realm` (a platform setting, C5 of
+//! `docs/CONFIGURATION_IN_DATABASE.md`), else the row they kept in the old
+//! operational configuration (`call-manager` / `registrar`), else
 //! `fcp.local`. When the realm changes, every hash whose password is kept
 //! (for provisioning) is made again in the new one; the rest cannot be,
 //! and are named so their passwords can be set again.
 
 use fcp_core::config_store::ConfigStore;
+use fcp_core::settings::SettingsStore;
 use fcp_core::storage::{password::compute_ha1, CredentialStore, DeviceStore, TenantStore};
 use fcp_core::DynStorage;
 use tracing::{info, warn};
@@ -30,9 +33,20 @@ pub enum RealmSource {
     Default,
 }
 
-/// The call managers' realm, as they keep it in the operational
-/// configuration (`call-manager` / `registrar` / `_system`).
-pub async fn call_managers_realm(config_store: &dyn ConfigStore) -> Option<String> {
+/// The call managers' realm: the settings store's platform
+/// `registrar.realm`, where a call manager reads it since C5, else the
+/// old operational configuration's row (`call-manager` / `registrar` /
+/// `_system`), which call managers before C5 wrote.
+pub async fn call_managers_realm(
+    config_store: &dyn ConfigStore,
+    settings: Option<&dyn SettingsStore>,
+) -> Option<String> {
+    if let Some(realm) = match settings {
+        Some(s) => settings_realm(s).await,
+        None => None,
+    } {
+        return Some(realm);
+    }
     let entry = config_store
         .get_config("call-manager", "registrar", "_system")
         .await
@@ -44,14 +58,32 @@ pub async fn call_managers_realm(config_store: &dyn ConfigStore) -> Option<Strin
         .map(String::from)
 }
 
+/// The platform's `registrar.realm` in the settings store.
+async fn settings_realm(settings: &dyn SettingsStore) -> Option<String> {
+    let rows = settings.list_settings(false).await.ok()?;
+    rows.into_iter().find_map(|row| {
+        let platform = row.address.layer == fcp_core::settings::Layer::Platform
+            && row.address.key == "registrar.realm";
+        match (platform, row.value) {
+            (true, fcp_core::settings::SettingValue::Value(v)) => v
+                .as_str()
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(String::from),
+            _ => None,
+        }
+    })
+}
+
 /// The realm the admin computes hashes in, and where it came from.
 pub async fn resolve(
     configured: Option<&str>,
     config_store: Option<&dyn ConfigStore>,
+    settings: Option<&dyn SettingsStore>,
 ) -> (String, RealmSource) {
     if let Some(realm) = configured.map(str::trim).filter(|r| !r.is_empty()) {
         if let Some(store) = config_store {
-            if let Some(theirs) = call_managers_realm(store).await {
+            if let Some(theirs) = call_managers_realm(store, settings).await {
                 if !theirs.eq_ignore_ascii_case(realm) {
                     warn!(
                         admin = realm,
@@ -65,7 +97,7 @@ pub async fn resolve(
         return (realm.to_string(), RealmSource::Configured);
     }
     if let Some(store) = config_store {
-        if let Some(theirs) = call_managers_realm(store).await {
+        if let Some(theirs) = call_managers_realm(store, settings).await {
             return (theirs, RealmSource::CallManagers);
         }
     }
