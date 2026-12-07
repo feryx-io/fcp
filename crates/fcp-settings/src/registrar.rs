@@ -494,6 +494,18 @@ pub fn read_file(
 }
 
 pub fn validate_config(config: &RegistrarConfig) -> Result<()> {
+    validate_node_file(config)?;
+    validate_http_config(&config.http)
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C6): [`validate_config`] without "`http.api_token` on a public bind",
+/// a token the node commonly pins (`FCP_REGISTRAR_API_TOKEN`) and the store
+/// never sees. The node holds itself to the whole rule with its pins at
+/// every start and in `--check-config`; a change made at the admin is still
+/// held to it.
+pub fn validate_node_file(config: &RegistrarConfig) -> Result<()> {
     fcp_sip::auth_block::validate(
         config.sip.max_auth_failures_per_source,
         config.sip.auth_block_secs,
@@ -546,8 +558,6 @@ pub fn validate_config(config: &RegistrarConfig) -> Result<()> {
             config.sip.wss_bind
         );
     }
-
-    validate_http_config(&config.http)?;
 
     Ok(())
 }

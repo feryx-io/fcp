@@ -878,14 +878,15 @@ pub struct StirShakenStatus {
 }
 
 async fn get_stir_shaken_status(State(state): State<Arc<HealthState>>) -> Json<StirShakenStatus> {
-    match (&state.stir_metrics, &state.stir_verifier) {
+    match (&state.stir_metrics, state.stir_verifier.get()) {
         (Some(metrics), Some(verifier)) => Json(StirShakenStatus {
             enabled: true,
             metrics: Some(metrics.snapshot()),
             cert_cache_entries: Some(verifier.cache().len()),
         }),
+        // Off now; what it counted while it was on.
         (Some(metrics), None) => Json(StirShakenStatus {
-            enabled: true,
+            enabled: false,
             metrics: Some(metrics.snapshot()),
             cert_cache_entries: None,
         }),
@@ -902,7 +903,7 @@ async fn clear_stir_cache(
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<AdminError>)> {
     let verifier = state
         .stir_verifier
-        .as_ref()
+        .get()
         .ok_or_else(|| admin_err(StatusCode::NOT_FOUND, "STIR/SHAKEN not enabled"))?;
 
     let prev_size = verifier.cache().len();
@@ -952,7 +953,7 @@ mod tests {
             quality_tracker: None,
             lcr_routes: vec![],
             stir_metrics: None,
-            stir_verifier: None,
+            stir_verifier: Default::default(),
             link_peers: None,
         })
     }
@@ -1191,11 +1192,32 @@ mod tests {
         let mut state = test_state_with_trunks(vec![]);
         let inner = Arc::get_mut(&mut state).unwrap();
         inner.stir_metrics = Some(stir_metrics);
+        // On: a verifier is in its slot (live since C6).
+        inner
+            .stir_verifier
+            .set(Some(Arc::new(crate::stir_shaken::StirVerifier::new(
+                &fcp_sbc_core::stir_shaken::StirShakenConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+            ))));
 
         let (status, json) = get_json(app(state), "/stir-shaken").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(json["enabled"], true);
         assert_eq!(json["metrics"]["verifications_success"], 1);
         assert_eq!(json["metrics"]["signings_success"], 1);
+    }
+
+    /// Turned off while it runs: off, with what it counted while on.
+    #[tokio::test]
+    async fn test_stir_shaken_status_turned_off() {
+        let stir_metrics = Arc::new(crate::stir_shaken::StirMetrics::new());
+        stir_metrics.record_verification_success();
+        let mut state = test_state_with_trunks(vec![]);
+        Arc::get_mut(&mut state).unwrap().stir_metrics = Some(stir_metrics);
+        let (_, json) = get_json(app(state), "/stir-shaken").await;
+        assert_eq!(json["enabled"], false);
+        assert_eq!(json["metrics"]["verifications_success"], 1);
     }
 }

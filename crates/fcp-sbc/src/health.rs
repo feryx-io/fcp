@@ -35,7 +35,9 @@ pub struct HealthState {
     pub quality_tracker: Option<Arc<fcp_sbc_core::TrunkQualityTracker>>,
     pub lcr_routes: Vec<fcp_sbc_core::LcrRouteEntry>,
     pub stir_metrics: Option<Arc<StirMetrics>>,
-    pub stir_verifier: Option<Arc<StirVerifier>>,
+    /// The verifier while `[core.stir_shaken]` is on, made again when it
+    /// changes (`docs/CONFIGURATION_IN_DATABASE.md` C6).
+    pub stir_verifier: crate::slot::Slot<Option<Arc<StirVerifier>>>,
     pub api_token: Option<String>,
     /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     pub drain: Arc<fcp_sip::drain::Drain>,
@@ -337,7 +339,7 @@ async fn metrics_snapshot(State(state): State<Arc<HealthState>>) -> impl IntoRes
             stir_snap.signings_failed,
         );
 
-        if let Some(ref verifier) = state.stir_verifier {
+        if let Some(verifier) = state.stir_verifier.get() {
             prom_gauge(
                 &mut buf,
                 "fcp_sbc_stir_cert_cache_entries",
@@ -405,7 +407,7 @@ mod tests {
             quality_tracker: None,
             lcr_routes: vec![],
             stir_metrics: None,
-            stir_verifier: None,
+            stir_verifier: Default::default(),
             api_token: None,
             drain,
             link_peers: None,

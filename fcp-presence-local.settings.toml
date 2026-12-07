@@ -1,0 +1,31 @@
+# fcp-presence's settings for one machine, imported into the settings store
+# at its first start ([settings] import_file in fcp-presence-local.toml) and
+# not read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C6).
+
+[sip]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+udp_bind = "0.0.0.0:5076"
+tcp_bind = "0.0.0.0:5076"
+local_ip = "192.168.1.225"
+local_uri = "sip:presence@192.168.1.225:5076"
+
+[storage]
+max_connections = 10
+
+[presence]
+max_presentities = 10000
+default_subscription_expiry_secs = 3600
+cleanup_interval_secs = 60
+
+[http]
+bind_address = "0.0.0.0:8092"
+api_token = "svc-local-secret"
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15

@@ -149,15 +149,22 @@ with every secret masked and exits 0 (the node would start), 1 (a rule
 refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
 
-**The call manager's settings are in the database**
-(`docs/CONFIGURATION_IN_DATABASE.md` C5). `fcp-call-manager-local.toml`
-holds its bootstrap and where the admin is (`[settings]`, whose `token` is
-the admin's `[settings] node_token` in `fcp-admin-local.toml`); at its first
-start it imports `fcp-call-manager-local.settings.toml` into the settings
-store, and reads neither again. Start the admin first. Change the call
-manager's settings at **System › Configuration** in the admin UI: most
-apply within seconds, the rest are named as waiting for a restart. A key
-still set in its file after the import is drift, reported and not applied.
+**The call manager's, SBC's and presence server's settings are in the
+database** (`docs/CONFIGURATION_IN_DATABASE.md` C5, C6).
+`fcp-call-manager-local.toml`, `fcp-sbc-local.toml` and
+`fcp-presence-local.toml` hold each one's bootstrap and where the admin is
+(`[settings]`, whose `token` is the admin's `[settings] node_token` in
+`fcp-admin-local.toml`); at its first start each imports its
+`*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
+`fcp-sbc-local.settings.toml`, `fcp-presence-local.settings.toml`) into the
+settings store, and reads neither file's settings again. Start the admin
+first. Change their settings at **System › Configuration** in the admin UI:
+most apply within seconds, the rest are named as waiting for a restart. A
+key still set in a node's file after the import is drift, reported and not
+applied. Each keeps the settings it last applied beside its file
+(`<node id>.settings.json`) and starts on them while the admin is down. The
+SBC's trunks, LCR routes and header rules stay in its file. Their flags
+and `FCP_<BINARY>_*` variables are pins: they win over the store.
 
 **Secrets from the environment.** Every token and every database URL
 has an environment variable in the binary's `FCP_<BINARY>_*` style

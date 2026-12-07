@@ -10,6 +10,8 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use tracing::debug;
 
+use crate::slot::Slot;
+
 /// Transport dispatcher wrapper that applies egress HMR rules.
 ///
 /// On dispatch, parses the outbound bytes as a SIP request or response,
@@ -17,7 +19,10 @@ use tracing::debug;
 /// dispatcher. If parsing fails, the payload is forwarded unchanged.
 pub struct HmrTransportDispatcher {
     inner: Arc<dyn TransportDispatcher>,
-    engine: Arc<HeaderManipulationEngine>,
+    /// The rules, shared with the enforcement handler and made again when
+    /// the settings change; none while header manipulation is off, and
+    /// then messages pass unchanged.
+    engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
     /// Maps peer IP to trunk name for trunk identification on egress.
     peer_trunk_map: HashMap<IpAddr, String>,
 }
@@ -29,7 +34,7 @@ impl HmrTransportDispatcher {
     /// by resolving each trunk's host entries to IP addresses (best-effort).
     pub fn new(
         inner: Arc<dyn TransportDispatcher>,
-        engine: Arc<HeaderManipulationEngine>,
+        engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
         trunks: &[TrunkConfig],
     ) -> Self {
         let peer_trunk_map = build_peer_trunk_map(trunks);
@@ -44,6 +49,9 @@ impl HmrTransportDispatcher {
 #[async_trait::async_trait]
 impl TransportDispatcher for HmrTransportDispatcher {
     async fn dispatch(&self, ctx: &TransportContext, payload: Bytes) -> anyhow::Result<()> {
+        let Some(engine) = self.engine.get() else {
+            return self.inner.dispatch(ctx, payload).await;
+        };
         let trunk_name = self
             .peer_trunk_map
             .get(&ctx.peer().ip())
@@ -51,14 +59,14 @@ impl TransportDispatcher for HmrTransportDispatcher {
 
         // Try parse as request
         if let Some(mut req) = sip_parse::parse_request(&payload) {
-            self.engine.apply_request_egress(&mut req, trunk_name);
+            engine.apply_request_egress(&mut req, trunk_name);
             let rewritten = sip_parse::serialize_request(&req);
             return self.inner.dispatch(ctx, rewritten).await;
         }
 
         // Try parse as response
         if let Some(mut resp) = sip_parse::parse_response(&payload) {
-            self.engine.apply_response_egress(&mut resp, trunk_name);
+            engine.apply_response_egress(&mut resp, trunk_name);
             let rewritten = sip_parse::serialize_response(&resp);
             return self.inner.dispatch(ctx, rewritten).await;
         }

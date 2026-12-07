@@ -71,3 +71,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 fcp-testkit = { path = "../fcp-testkit" }
+# The settings test asks the admin and reads the beacon (C6).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }

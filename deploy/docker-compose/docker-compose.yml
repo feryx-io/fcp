@@ -620,13 +620,22 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-presence-server.toml:/app/fcp-presence-server.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C6).
+      - ./configs/settings:/app/settings:ro
       - fcp-certs:/var/lib/fcp/certs:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - presence-data:/app/data
     environment:
       <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_PRESENCE_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_PRESENCE_API_TOKEN: ${FCP_PRESENCE_API_TOKEN}
+      FCP_PRESENCE_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -651,7 +660,12 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-sbc.toml:/app/fcp-sbc.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C6).
+      - ./configs/settings:/app/settings:ro
       - fcp-certs:/var/lib/fcp/certs:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - sbc-data:/app/data
     environment:
       <<: [*otlp, *encryption, *database]
       RUST_LOG: info
@@ -660,7 +674,11 @@ services:
       FCP_SBC_HEALTH_BIND: 0.0.0.0:8094
       FCP_SBC_HEALTH_API_TOKEN: ${FCP_SBC_HEALTH_API_TOKEN}
       FCP_SBC_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
+      FCP_SBC_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -765,14 +783,23 @@ services:
     network_mode: host
     volumes:
       - ./configs/fcp-registrar.toml:/app/fcp-registrar.toml:ro
+      # The settings it imports into the store at its first start
+      # (docs/CONFIGURATION_IN_DATABASE.md C6).
+      - ./configs/settings:/app/settings:ro
       - fcp-certs:/var/lib/fcp/certs:ro
+      # Its last-known-good settings, to start on while the admin is away.
+      - registrar-data:/app/data
     environment:
       <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_REGISTRAR_LOG_FORMAT: pretty
       FCP_REGISTRAR_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@127.0.0.1:5432/fcp
       FCP_REGISTRAR_API_TOKEN: ${FCP_REGISTRAR_API_TOKEN}
+      FCP_REGISTRAR_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:
+      # Its settings come from the admin.
+      fcp-admin:
+        condition: service_healthy
       certs:
         condition: service_completed_successfully
       postgres:
@@ -966,6 +993,11 @@ volumes:
   redis-data:
   admin-data:
   call-manager-data:
+  # The last-known-good settings of the nodes on the settings store
+  # (re-derivable: the admin delivers them again).
+  sbc-data:
+  presence-data:
+  registrar-data:
   conference-recordings:
   conference-cdr-spool:
   media-recordings:

@@ -24,12 +24,14 @@ mod enforcement;
 mod health;
 mod hmr_dispatcher;
 mod hooks;
+mod live;
 mod local_capture;
 mod metrics;
 mod nat;
 mod recording_store;
 mod registration_store;
 mod siprec;
+mod slot;
 mod srtp;
 mod stir_shaken;
 mod topology;
@@ -43,7 +45,6 @@ use fcp_sbc_core::trunk_health::TrunkHealthMonitor;
 use fcp_sbc_core::trunk_registration::{self, TrunkRegistrar};
 use fcp_sbc_core::trunk_router::TrunkRouter;
 use fcp_sbc_core::CpsChecker;
-use fcp_sbc_core::HeaderManipulationEngine;
 use health::HealthState;
 use hooks::SbcEventHooks;
 use metrics::SbcRuntimeMetrics;
@@ -71,35 +72,28 @@ async fn run() -> Result<()> {
     // 1. Parse CLI arguments
     let cli = Cli::parse();
 
-    // 2. Load configuration from TOML (or defaults)
-    let mut deploy_config = fcp_core::config::check_stage(
-        config::load_config(cli.config.as_deref()),
+    // 2. The file, the pins, and the settings delivered by the admin
+    // (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.7, C6).
+    let (config_path, file_text) = fcp_core::config::check_stage(
+        fcp_settings::read_file(cli.config.as_deref(), "fcp-sbc.toml"),
         cli.check_config,
     )?;
-    // Secrets from the environment win over the file
-    // (`docs/SHIP_AND_OPERATE.md` phase 2).
-    if let Some(v) = &cli.database_url {
-        deploy_config.core.storage.database_url = v.clone();
-    }
-    let mut sbc_config = deploy_config.core.clone();
+    let pins = fcp_core::config::check_stage(pins(&cli), cli.check_config)?;
+    let (_file_config, options) = fcp_settings::client::prepare::<config::SbcDeployConfig>(
+        "sbc",
+        config_path,
+        file_text.as_deref(),
+        cli.check_config,
+        |c| c.service.node_id.clone(),
+        |c| c.settings.clone(),
+        pins,
+        cli.settings_admin_url.clone(),
+        cli.settings_token.clone(),
+    )?;
 
-    // 3. Initialize tracing subscriber
-    init_tracing(&cli.log_level, &cli.log_format);
-
-    info!(
-        version = env!("CARGO_PKG_VERSION"),
-        bind = %cli.bind,
-        health_bind = %cli.health_bind,
-        "fcp-sbc starting"
-    );
-
-    // 4. Validate config (best-effort; warn but don't abort if external_domain empty)
-    if let Err(e) = sbc_config.validate() {
-        warn!(%e, "SBC configuration validation warning");
-    }
-
-    // 4a. The health listener's rule, checked before anything is bound so
-    // `--check-config` sees it: a non-loopback bind needs the token.
+    // 3. The health listener's rule, checked before anything is bound so
+    // `--check-config` sees it: a non-loopback bind needs the token. Both
+    // are flags, not settings.
     let health_bind: std::net::SocketAddr = fcp_core::config::check_stage(
         cli.health_bind
             .parse()
@@ -118,17 +112,42 @@ async fn run() -> Result<()> {
         cli.check_config,
     )?;
     if cli.check_config {
-        println!(
-            "{}",
-            fcp_core::config::masked_toml(&deploy_config).map_err(anyhow::Error::msg)?
+        return fcp_settings::client::check_config::<config::SbcDeployConfig>(
+            &options,
+            accept_config,
         );
-        return Ok(());
     }
 
-    // 4a2. Storage: CDRs, and the sections the SBC shares
-    let (dyn_storage, config_store, replica_health): (
+    // 4. Logging is bootstrap: the flags', before settings arrive.
+    init_tracing(&cli.log_level, &cli.log_format);
+
+    let settings = fcp_settings::client::SettingsClient::<config::SbcDeployConfig>::start(
+        options,
+        accept_config,
+    )
+    .await?;
+    // What this process starts on. Live settings reach what holds them
+    // through `settings` (`live.rs`); restart-only ones stay as they are
+    // here until the next start.
+    let deploy_config = (*settings.current()).clone();
+    let sbc_config = deploy_config.core.clone();
+
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        node_id = %deploy_config.service.node_id,
+        bind = %cli.bind,
+        health_bind = %cli.health_bind,
+        "fcp-sbc starting"
+    );
+
+    // Validate config (best-effort; warn but don't abort if external_domain empty)
+    if let Err(e) = sbc_config.validate() {
+        warn!(%e, "SBC configuration validation warning");
+    }
+
+    // 4a. Storage: CDRs, trunks, the sites' links and dial plans
+    let (dyn_storage, replica_health): (
         Option<Arc<fcp_core::DynStorage>>,
-        Option<Arc<dyn fcp_core::config_store::ConfigStore>>,
         fcp_storage_postgres::ReplicaHealth,
     ) = if sbc_config.storage.enabled {
         let pg_config = fcp_storage_postgres::PostgresConfig {
@@ -153,47 +172,11 @@ async fn run() -> Result<()> {
         info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
         (
             Some(storage),
-            Some(pg_storage.clone() as Arc<dyn fcp_core::config_store::ConfigStore>),
             fcp_storage_postgres::ReplicaHealth::of(pg_storage),
         )
     } else {
-        (None, None, fcp_storage_postgres::ReplicaHealth::none())
+        (None, fcp_storage_postgres::ReplicaHealth::none())
     };
-
-    // 4b. The sections every SBC shares, from the database, before
-    // anything is built from them (docs/CONFIGURATION_IN_DATABASE.md
-    // §1.2, item 5): admission, header manipulation, STIR/SHAKEN, NAT and
-    // media, SIPREC and the LCR tracker all read the loaded values. Each
-    // node keeps its own settings and secrets from its file.
-    if let Some(ref config_store) = config_store {
-        let cs = config_store.as_ref();
-        let svc = "sbc";
-
-        sbc_config.admission =
-            fcp_core::load_section(cs, svc, "admission", &sbc_config.admission).await;
-        sbc_config.rate_limit =
-            fcp_core::load_section(cs, svc, "rate_limit", &sbc_config.rate_limit).await;
-        sbc_config.security =
-            fcp_core::load_section(cs, svc, "security", &sbc_config.security).await;
-        sbc_config.nat = fcp_core::load_section(cs, svc, "nat", &sbc_config.nat).await;
-        sbc_config.siprec = fcp_core::load_section(cs, svc, "siprec", &sbc_config.siprec).await;
-        sbc_config.metrics = fcp_core::load_section(cs, svc, "metrics", &sbc_config.metrics).await;
-        sbc_config.lcr = fcp_core::load_section(cs, svc, "lcr", &sbc_config.lcr).await;
-        sbc_config.header_manipulation = fcp_core::load_section(
-            cs,
-            svc,
-            "header_manipulation",
-            &sbc_config.header_manipulation,
-        )
-        .await;
-        sbc_config.stir_shaken =
-            fcp_core::load_section(cs, svc, "stir_shaken", &sbc_config.stir_shaken).await;
-        sbc_config.b2bua = fcp_core::load_section(cs, svc, "b2bua", &sbc_config.b2bua).await;
-        info!("Operational config loading complete (DB primary, TOML seed)");
-        if let Err(e) = sbc_config.validate() {
-            warn!(%e, "SBC configuration validation warning (after the database's sections)");
-        }
-    }
 
     // 4c. Warn about unsupported media feature flags
     if sbc_config.nat.enable_srtp {
@@ -259,58 +242,35 @@ async fn run() -> Result<()> {
         warn!("transport metrics already configured");
     }
 
-    // 7b. Build HMR engine (if enabled) and wrap dispatcher for egress
-    let hmr_engine = if sbc_config.header_manipulation.enabled {
-        Some(Arc::new(
-            HeaderManipulationEngine::new(&sbc_config.header_manipulation, &sbc_config.trunks)
-                .map_err(|e| anyhow::anyhow!("Failed to compile HMR rules: {e}"))?,
-        ))
-    } else {
-        None
-    };
-
-    let effective_dispatcher: Arc<dyn TransportDispatcher> = if let Some(ref engine) = hmr_engine {
+    // 7b. Header manipulation: the engine while it is on, made again when
+    // the settings change (`live.rs`); the egress dispatcher always wraps
+    // the transport and passes messages through while it is off.
+    let hmr_engine = crate::slot::Slot::new(
+        live::header_engine(&sbc_config).map_err(|e| anyhow::anyhow!("{e}"))?,
+    );
+    let effective_dispatcher: Arc<dyn TransportDispatcher> =
         Arc::new(hmr_dispatcher::HmrTransportDispatcher::new(
             Arc::clone(&dispatcher) as Arc<dyn TransportDispatcher>,
-            Arc::clone(engine),
+            hmr_engine.clone(),
             &sbc_config.trunks,
-        ))
-    } else {
-        Arc::clone(&dispatcher) as Arc<dyn TransportDispatcher>
-    };
+        ));
 
-    // 7c. STIR/SHAKEN verifier, signer, metrics (created early so signer can wrap dispatcher)
-    let stir_metrics = if sbc_config.stir_shaken.enabled {
-        Some(Arc::new(stir_shaken::StirMetrics::new()))
-    } else {
-        None
-    };
-    let stir_verifier = if sbc_config.stir_shaken.enabled {
-        Some(Arc::new(stir_shaken::StirVerifier::new(
-            &sbc_config.stir_shaken,
-        )))
-    } else {
-        None
-    };
-    let stir_signer = if sbc_config.stir_shaken.enabled {
-        stir_shaken::StirSigner::new(&sbc_config.stir_shaken)
-            .map_err(|e| anyhow::anyhow!("Failed to load STIR/SHAKEN signing key: {e}"))?
-            .map(Arc::new)
-    } else {
-        None
-    };
-
-    // 7d. Wrap dispatcher with STIR/SHAKEN signing (after HMR, before TransactionManager)
-    let effective_dispatcher: Arc<dyn TransportDispatcher> = if let Some(ref signer) = stir_signer {
+    // 7c. STIR/SHAKEN: the verifier and the signer while it is on, made
+    // again when the settings change; the signing dispatcher always wraps
+    // the transport (after HMR, before the TransactionManager) and signs
+    // nothing while there is no signer.
+    let stir_metrics = Some(Arc::new(stir_shaken::StirMetrics::new()));
+    let (verifier, signer) =
+        live::stir_parts(&sbc_config.stir_shaken).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let stir_verifier = crate::slot::Slot::new(verifier);
+    let stir_signer = crate::slot::Slot::new(signer);
+    let effective_dispatcher: Arc<dyn TransportDispatcher> =
         Arc::new(stir_shaken::StirTransportDispatcher::new(
             effective_dispatcher,
-            Arc::clone(signer),
+            stir_signer.clone(),
             &sbc_config.trunks,
-            Arc::clone(stir_metrics.as_ref().unwrap()),
-        ))
-    } else {
-        effective_dispatcher
-    };
+            Arc::clone(stir_metrics.as_ref().expect("made above")),
+        ));
 
     // 8. Create TransactionManager (uses effective dispatcher for HMR + STIR egress)
     let transaction_manager =
@@ -504,38 +464,31 @@ async fn run() -> Result<()> {
     //
     // The SBC is the platform's own edge: it routes by the trunks in its
     // configuration, not by a tenant's (`docs/TENANT_TRUNKS.md` §13.8).
-    let trunk_router = if sbc_config.lcr.enabled {
-        if let Some(ref qt) = quality_tracker {
+    let trunk_router = {
+        if sbc_config.lcr.enabled {
             info!(
                 routes = sbc_config.lcr.routes.len(),
                 strategy = ?sbc_config.lcr.load_balance_strategy,
                 max_failover = sbc_config.lcr.max_failover_attempts,
                 "LCR routing enabled"
             );
-            Arc::new(TrunkRouter::with_trunk_set_and_lcr(
-                Arc::clone(&trunk_set),
-                Arc::clone(&trunk_health),
-                Arc::clone(&admission) as Arc<dyn CpsChecker>,
-                sbc_config.lcr.clone(),
-                Arc::clone(qt),
-            ))
-        } else {
-            Arc::new(TrunkRouter::with_trunk_set(
-                Arc::clone(&trunk_set),
-                Arc::clone(&trunk_health),
-                Arc::clone(&admission) as Arc<dyn CpsChecker>,
-            ))
         }
-    } else {
-        Arc::new(TrunkRouter::with_trunk_set(
+        let router = TrunkRouter::with_trunk_set(
             Arc::clone(&trunk_set),
             Arc::clone(&trunk_health),
             Arc::clone(&admission) as Arc<dyn CpsChecker>,
-        ))
+        );
+        // The node's `[lcr]`, set again when the settings change.
+        router.set_lcr(sbc_config.lcr.clone(), quality_tracker.clone());
+        Arc::new(router)
     };
 
+    let trunk_router_for_live = Arc::clone(&trunk_router);
+
     // 14. Create RateLimiterSet from sip-ratelimit config
-    let rate_limiter = Arc::new(build_rate_limiter_set(&sbc_config.rate_limit));
+    let rate_limiter = Arc::new(
+        live::rate_limiter_set(&sbc_config.rate_limit).map_err(|e| anyhow::anyhow!("{e}"))?,
+    );
 
     // 15. Create SipMessageHandler (with B2buaConfig from SbcConfig)
     let media_profile = Some(MediaProfileBuilder::audio_only());
@@ -556,7 +509,7 @@ async fn run() -> Result<()> {
             media_config,
             None, // no flow handler
             sbc_config.b2bua.clone(),
-            Some(trunk_router as Arc<dyn fcp_sip::OutboundRouteProvider>),
+            Some(Arc::clone(&trunk_router) as Arc<dyn fcp_sip::OutboundRouteProvider>),
             None, // No PBX handler
             None, // No conference handler
             None, // No queue handler
@@ -591,26 +544,31 @@ async fn run() -> Result<()> {
 
     // 19c. Create SbcEnforcementHandler (wraps SipMessageHandler)
     let link_peers = handler.link_peers();
-    let enforcement_handler = Arc::new(SbcEnforcementHandler::new(
-        handler as Arc<dyn InboundMessageHandler>,
-        sbc_config.security.clone(),
-        Arc::clone(&rate_limiter),
-        Arc::clone(&admission),
-        Arc::clone(&sbc_metrics),
-        Arc::clone(&dispatcher),
-        hmr_engine,
-        peer_trunk_map,
-        stir_verifier.clone(),
-        trunk_stir_configs,
-        stir_metrics.clone(),
-    ));
+    let enforcement_handler = Arc::new(
+        SbcEnforcementHandler::new(
+            Arc::clone(&handler) as Arc<dyn InboundMessageHandler>,
+            sbc_config.security.clone(),
+            Arc::clone(&rate_limiter),
+            Arc::clone(&admission),
+            Arc::clone(&sbc_metrics),
+            Arc::clone(&dispatcher),
+            None,
+            peer_trunk_map,
+            None,
+            trunk_stir_configs,
+            stir_metrics.clone(),
+        )
+        .with_hmr_slot(hmr_engine.clone())
+        .with_stir_verifier_slot(stir_verifier.clone()),
+    );
 
-    // 20. Resolve TLS config: CLI args override config file
-    let tls_bind_str = cli.tls_bind.as_deref().or(sbc_config.tls_bind.as_deref());
-    let tls_cert = cli.tls_cert.as_deref().or(sbc_config.tls_cert.as_deref());
-    let tls_key = cli.tls_key.as_deref().or(sbc_config.tls_key.as_deref());
-    let ws_bind_str = cli.ws_bind.as_deref().or(sbc_config.ws_bind.as_deref());
-    let wss_bind_str = cli.wss_bind.as_deref().or(sbc_config.wss_bind.as_deref());
+    // 20. The TLS and WebSocket listeners: the settings', which the flags
+    // pin (`pins`).
+    let tls_bind_str = sbc_config.tls_bind.as_deref();
+    let tls_cert = sbc_config.tls_cert.as_deref();
+    let tls_key = sbc_config.tls_key.as_deref();
+    let ws_bind_str = sbc_config.ws_bind.as_deref();
+    let wss_bind_str = sbc_config.wss_bind.as_deref();
 
     let tls_bind_addr: Option<std::net::SocketAddr> = match tls_bind_str {
         Some(s) => Some(s.parse().context("Invalid TLS bind address")?),
@@ -646,28 +604,33 @@ async fn run() -> Result<()> {
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c): installed now,
     // and again with the cluster's members once membership starts.
     fcp_sip::ingress::set_limit(sbc_config.security.max_messages_per_source)?;
-    let exemptions = {
-        let trusted_sources =
-            fcp_sip::emergency::TrustedEdges::parse(&sbc_config.security.trusted_sources)
-                .context("[core.security] trusted_sources")?;
-        let trusted_edges = fcp_sip::emergency::TrustedEdges::parse(&sbc_config.e911.trusted_edges)
-            .context("[core.e911] trusted_edges")?;
+    // The cluster's members, once membership starts.
+    let cluster_peers: crate::slot::Slot<Option<fcp_sip::ingress::SourceCheck>> =
+        crate::slot::Slot::default();
+    let exemptions: live::InstallExemptions = {
         let trunk_set = Arc::clone(&trunk_set);
         let sites = Arc::clone(&link_peers.0);
-        move |cluster: Option<&fcp_cluster::ClusterManager>| {
+        let cluster_peers = cluster_peers.clone();
+        Arc::new(move |core: &fcp_sbc_core::SbcConfig| {
+            let trusted_sources =
+                fcp_sip::emergency::TrustedEdges::parse(&core.security.trusted_sources)
+                    .context("[core.security] trusted_sources")?;
+            let trusted_edges = fcp_sip::emergency::TrustedEdges::parse(&core.e911.trusted_edges)
+                .context("[core.e911] trusted_edges")?;
             let sites = Arc::clone(&sites);
             let mut exempt = fcp_sip::ingress::Exemptions::new()
-                .networks("[core.security] trusted_sources", trusted_sources.clone())
-                .networks("[core.e911] trusted_edges", trusted_edges.clone())
+                .networks("[core.security] trusted_sources", trusted_sources)
+                .networks("[core.e911] trusted_edges", trusted_edges)
                 .trunks(Arc::clone(&trunk_set) as Arc<dyn fcp_sip::trunk_ingress::InboundTrunks>)
                 .check("bound sites", Arc::new(move |ip| sites.has_address(ip)));
-            if let Some(cm) = cluster {
-                exempt = exempt.check("cluster members", cm.sip_peer_check());
+            if let Some(check) = cluster_peers.get() {
+                exempt = exempt.check("cluster members", check);
             }
-            exempt
-        }
+            exempt.install();
+            Ok(())
+        })
     };
-    exemptions(None).install();
+    exemptions(&sbc_config)?;
     // A source that keeps failing authentication is blocked
     // (`docs/EDGE_SECURITY.md` §2.8).
     fcp_sip::auth_block::install(
@@ -676,6 +639,7 @@ async fn run() -> Result<()> {
     );
 
     let enforcement_for_tcp = Arc::clone(&enforcement_handler);
+    let enforcement_for_live = Arc::clone(&enforcement_handler);
     let handler_dyn: Arc<dyn InboundMessageHandler> =
         enforcement_handler as Arc<dyn InboundMessageHandler>;
     let mut listener = TransportListener::new(listener_config, handler_dyn);
@@ -778,7 +742,8 @@ async fn run() -> Result<()> {
     };
 
     if let Some(cm) = &_cluster_manager {
-        exemptions(Some(cm)).install();
+        cluster_peers.set(Some(cm.sip_peer_check()));
+        exemptions(&settings.current().core)?;
     }
 
     // 21b. Leaving service without dropping calls
@@ -830,7 +795,9 @@ async fn run() -> Result<()> {
                 )])
             }
         })
-        .draining(move || leaving.is_draining());
+        .draining(move || leaving.is_draining())
+        // The store's version each tick, and what this node applied.
+        .settings(settings.beacon());
         if let Some(storage) = &dyn_storage {
             beacon = beacon.check(fcp_cluster::Check::tenants(
                 Arc::clone(storage) as Arc<dyn fcp_core::storage::TenantStore>
@@ -872,11 +839,12 @@ async fn run() -> Result<()> {
     // 22. Spawn metrics snapshot background task
     let metrics_admission = Arc::clone(&admission);
     let metrics_ref = Arc::clone(&sbc_metrics);
-    let snapshot_interval = sbc_config.metrics.snapshot_interval_secs;
+    // Its interval read each time, so a change is taken at the next one.
+    let snapshot_every =
+        settings.section(|c: &config::SbcDeployConfig| c.core.metrics.snapshot_interval_secs);
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(snapshot_interval));
         loop {
-            interval.tick().await;
+            tokio::time::sleep(Duration::from_secs((*snapshot_every.get()).max(1))).await;
             let cps = metrics_admission.current_cps();
             let calls = metrics_admission.concurrent_calls();
             let regs = metrics_admission.concurrent_registrations();
@@ -933,39 +901,30 @@ async fn run() -> Result<()> {
             .filter(|t| t.stir_shaken.sign_mode != fcp_sbc_core::StirSignMode::Disabled)
             .count();
         info!(
-            signing = stir_signer.is_some(),
+            signing = stir_signer.get().is_some(),
             verify_trunks = verify_trunks,
             sign_trunks = sign_trunks,
             "STIR/SHAKEN enabled (RFC 8224/8225/8588)"
         );
     }
 
-    // 22b. Spawn config poll loop (checks DB every 10s for config changes)
-    if let Some(ref cs) = config_store {
-        let cs = Arc::clone(cs);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(10));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_version: i64 = 0;
-            loop {
-                interval.tick().await;
-                match cs.get_latest_version("sbc", "_system").await {
-                    Ok(v) if v != last_version => {
-                        tracing::info!(
-                            old_version = last_version,
-                            new_version = v,
-                            "config version changed in database"
-                        );
-                        last_version = v;
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        tracing::debug!(error = %e, "config poll: failed to check version");
-                    }
-                }
-            }
-        });
-    }
+    // 22b. Live settings (docs/CONFIGURATION_IN_DATABASE.md C6): what
+    // the SBC holds is told when the admin changes it.
+    live::spawn(
+        settings.subscribe(),
+        live::Parts {
+            admission: Arc::clone(&admission),
+            handler: Arc::clone(&handler),
+            enforcement: Arc::clone(&enforcement_for_live),
+            hmr: hmr_engine.clone(),
+            stir_verifier: stir_verifier.clone(),
+            stir_signer: stir_signer.clone(),
+            trunk_router: Arc::clone(&trunk_router_for_live),
+            quality: quality_tracker.clone(),
+            drain: Arc::clone(&drain),
+            exemptions: Arc::clone(&exemptions),
+        },
+    );
 
     info!(
         udp = %cli.bind,
@@ -996,7 +955,7 @@ async fn run() -> Result<()> {
     // relaying, and end what is left with a BYE that says why. With
     // `drain_wait_secs = 0` — the default — this is what the SBC always
     // did: it stops where it stands, having said it is going.
-    if deploy_config.service.drain_wait_secs > 0 || drain.is_draining() {
+    if drain.wait_secs() > 0 || drain.is_draining() {
         fcp_sip::drain::drain_for_shutdown(&drain).await;
     } else {
         drain.start().await;
@@ -1078,37 +1037,31 @@ fn derive_local_ip(bind_str: &str) -> String {
     auto_detect_local_ip().unwrap_or_else(|| "127.0.0.1".to_string())
 }
 
-/// Convert SBC rate limit policy config to sip-ratelimit's RateLimiterSet.
-fn build_rate_limiter_set(
-    config: &fcp_sbc_core::RateLimitPolicyConfig,
-) -> sip_ratelimit::RateLimiterSet {
-    use sip_ratelimit::{RateLimitConfig, RateLimiterSet};
+/// The SBC's startup check, for the settings client: its own checks only
+/// warn (`SbcConfig::validate`), so a delivered configuration is never
+/// refused for them; what cannot be applied is refused by `live.rs`,
+/// which keeps what was.
+fn accept_config(_config: &config::SbcDeployConfig) -> Result<()> {
+    Ok(())
+}
 
-    if !config.enabled {
-        return RateLimiterSet::disabled();
-    }
-
-    let make_config = |entry: &fcp_sbc_core::RateLimitEntry| -> RateLimitConfig {
-        if !entry.enabled {
-            return RateLimitConfig::disabled();
-        }
-        let mut cfg = RateLimitConfig::new(entry.max_requests, entry.window_secs)
-            .expect("rate limit config already validated");
-        if let Some(burst) = entry.burst_capacity {
-            cfg = cfg
-                .with_burst_capacity(burst)
-                .expect("burst capacity already validated");
-        }
-        cfg = cfg.with_idle_timeout(config.idle_cleanup_secs);
-        cfg.with_enabled(true)
-    };
-
-    RateLimiterSet::with_configs(
-        make_config(&config.per_ip.auth_attempts),
-        make_config(&config.per_ip.register),
-        make_config(&config.per_ip.invite),
-        make_config(&config.per_ip.options), // connections bucket → use options config
-    )
+/// The command line's and environment's overrides (`FCP_SBC_*`): pins,
+/// which win over the store (`docs/CONFIGURATION_IN_DATABASE.md` §2.3). The
+/// SIP and health binds, the health token and the log are flags alone, not
+/// settings.
+fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
+    let mut pins = fcp_settings::delivery::Pins::new();
+    // Clap reads an empty variable as a value; an empty one pins nothing.
+    let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
+    pins.set("core.tls_bind", given(&cli.tls_bind))
+        .set("core.tls_cert", given(&cli.tls_cert))
+        .set("core.tls_key", given(&cli.tls_key))
+        .set("core.ws_bind", given(&cli.ws_bind))
+        .set("core.wss_bind", given(&cli.wss_bind))
+        .set("core.storage.database_url", given(&cli.database_url))
+        .set("settings.admin_url", given(&cli.settings_admin_url))
+        .set("settings.token", given(&cli.settings_token));
+    Ok(pins)
 }
 
 /// Auto-detect the local LAN IP.

@@ -268,7 +268,9 @@ fn extract_verifying_key_from_cert(cert_bytes: &[u8]) -> Result<VerifyingKey, St
 /// to outbound INVITE requests on signing-enabled trunks.
 pub struct StirTransportDispatcher {
     inner: Arc<dyn TransportDispatcher>,
-    signer: Arc<StirSigner>,
+    /// Made again when `[core.stir_shaken]` changes; none while signing is
+    /// off, and then nothing is signed.
+    signer: crate::slot::Slot<Option<Arc<StirSigner>>>,
     /// Maps peer IP to trunk name.
     peer_trunk_map: HashMap<IpAddr, String>,
     /// Maps trunk name to per-trunk STIR/SHAKEN config.
@@ -280,7 +282,7 @@ impl StirTransportDispatcher {
     /// Create a new STIR signing transport dispatcher.
     pub fn new(
         inner: Arc<dyn TransportDispatcher>,
-        signer: Arc<StirSigner>,
+        signer: crate::slot::Slot<Option<Arc<StirSigner>>>,
         trunks: &[TrunkConfig],
         metrics: Arc<StirMetrics>,
     ) -> Self {
@@ -315,7 +317,10 @@ impl StirTransportDispatcher {
 impl TransportDispatcher for StirTransportDispatcher {
     async fn dispatch(&self, ctx: &TransportContext, payload: Bytes) -> anyhow::Result<()> {
         // Only intercept outbound INVITE requests for signing-enabled trunks
-        if let Some((_trunk_name, trunk_config)) = self.should_sign(ctx.peer().ip()) {
+        let signer = self.signer.get();
+        if let (Some(signer), Some((_trunk_name, trunk_config))) =
+            (signer, self.should_sign(ctx.peer().ip()))
+        {
             // Quick check: is this an INVITE request?
             if payload.starts_with(b"INVITE ") {
                 if let Some(mut req) = sip_parse::parse_request(&payload) {
@@ -334,7 +339,7 @@ impl TransportDispatcher for StirTransportDispatcher {
                         .unwrap_or_default();
 
                     if !from_tn.is_empty() && !to_tn.is_empty() {
-                        match self.signer.sign(&from_tn, &to_tn, trunk_config.attestation) {
+                        match signer.sign(&from_tn, &to_tn, trunk_config.attestation) {
                             Ok(identity_value) => {
                                 if let Ok(()) = req.headers_mut().push("Identity", &identity_value)
                                 {
@@ -703,7 +708,7 @@ mod tests {
 
         let dispatcher = StirTransportDispatcher {
             inner: mock.clone(),
-            signer,
+            signer: crate::slot::Slot::new(Some(signer)),
             peer_trunk_map: HashMap::new(),
             trunk_configs: HashMap::new(),
             metrics,

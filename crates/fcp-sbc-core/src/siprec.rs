@@ -84,7 +84,10 @@ pub struct RecordingServer {
 pub struct SiprecConfig {
     /// Which calls are recorded: `None` (the default), `All`, or `Selective` by
     /// `rules`.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+    )]
     pub policy: RecordingPolicy,
 
     /// The SIPREC recording servers calls are sent to, by priority.
@@ -103,17 +106,27 @@ pub struct SiprecConfig {
 
     /// Also record calls the policy selects to files on this node, through the
     /// media relay. Off by default.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+    )]
     #[serde(default)]
     pub local_capture_enabled: bool,
 
     /// Where local recordings are written. Default: `./recordings`.
-    #[setting(node, live, format = "path")]
+    #[setting(
+        node,
+        restart = "the recorder and local capture are made at startup and handed to the call hooks",
+        format = "path"
+    )]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 
     /// Format of local recordings: `wav` (the default) or `opus`.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+    )]
     #[serde(default = "default_recording_format")]
     pub recording_format: String,
 }

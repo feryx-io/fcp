@@ -52,12 +52,13 @@ pub fn services() -> Vec<Service> {
             "fcp-registrar",
             true,
             registrar::validate_config,
-        ),
+        )
+        .with_node_file_check(registrar::validate_node_file),
         Service::of::<api_gateway::GatewayConfig>("api-gateway", "fcp-api-gateway", false),
         Service::of::<jobs::JobsConfig>("jobs", "fcp-jobs", false),
         Service::checked::<backup::BackupConfig>("backup", "fcp-backup", false, backup::validate),
         Service::checked::<link::LinkFileConfig>("link", "fcp-link", false, link::validate_config),
-        Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", false),
+        Service::of::<sbc::SbcDeployConfig>("sbc", "fcp-sbc", true),
         Service::checked::<call_manager::CallManagerConfig>(
             "call-manager",
             "fcp-call-manager",
@@ -99,9 +100,10 @@ pub fn services() -> Vec<Service> {
         Service::checked::<presence::PresenceServerConfig>(
             "presence",
             "fcp-presence-server",
-            false,
+            true,
             presence::validate_config,
-        ),
+        )
+        .with_node_file_check(presence::validate_node_file),
         Service::checked::<admin::AdminConfig>("admin", "fcp-admin", false, admin::validate_config),
         Service::of::<events::EventsConfig>("events", "fcp-events-server", false),
     ]
@@ -134,4 +136,29 @@ pub fn parse_file<T: serde::de::DeserializeOwned>(kind: &str, text: &str) -> any
         }
     }
     Ok(parsed)
+}
+
+/// The file a binary reads, and its text: `config_path` (its `--config`)
+/// when given, else `default_name` in the working directory when there is
+/// one, else none (the defaults, and whatever the admin delivers).
+pub fn read_file(
+    config_path: Option<&std::path::Path>,
+    default_name: &str,
+) -> anyhow::Result<(Option<std::path::PathBuf>, Option<String>)> {
+    use anyhow::Context;
+    let path = match config_path {
+        Some(p) => Some(p.to_path_buf()),
+        None => {
+            let default_path = std::path::Path::new(default_name);
+            default_path.exists().then(|| default_path.to_path_buf())
+        }
+    };
+    let Some(path) = path else {
+        tracing::info!("No configuration file found, using defaults");
+        return Ok((None, None));
+    };
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read config file: {}", path.display()))?;
+    tracing::info!("Configuration read from {}", path.display());
+    Ok((Some(path), Some(text)))
 }

@@ -31,7 +31,9 @@ pub struct AppState {
     pub replica: fcp_storage_postgres::ReplicaHealth,
     pub sip_handler: Option<Arc<SipPresenceHandler>>,
     pub start_time: Instant,
-    pub api_token: Option<String>,
+    /// `[http] api_token`, read per request: live
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C6).
+    pub api_token: fcp_settings::client::Settings<Option<String>>,
     pub resource_list_store: Arc<dyn fcp_core::storage::ResourceListStore>,
     pub tenant_store: Arc<dyn TenantStore>,
     pub default_tenant_id: fcp_core::TenantId,
@@ -97,7 +99,8 @@ async fn require_api_token(
     request: Request,
     next: Next,
 ) -> impl IntoResponse {
-    let Some(expected_token) = state.api_token.as_deref() else {
+    let expected = state.api_token.get();
+    let Some(expected_token) = expected.as_deref() else {
         return next.run(request).await;
     };
 

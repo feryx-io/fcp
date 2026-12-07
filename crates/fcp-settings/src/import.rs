@@ -1366,4 +1366,53 @@ mod tests {
             assert!(dropped.is_empty(), "{seed}: {dropped:?}");
         }
     }
+
+    /// The SBC's, presence server's and registrar's shipped seeds (C6) are
+    /// imported whole as a node's own file; a public HTTP bind without a
+    /// token is left to the node's pins, and refused as a change at the
+    /// admin.
+    #[test]
+    fn the_shipped_c6_seeds_import_whole() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (kind, seed, public_http) in [
+            (
+                "sbc",
+                "deploy/docker-compose/configs/settings/fcp-sbc.toml",
+                false,
+            ),
+            ("sbc", "fcp-sbc-local.settings.toml", false),
+            (
+                "presence",
+                "deploy/docker-compose/configs/settings/fcp-presence-server.toml",
+                true,
+            ),
+            ("presence", "fcp-presence-local.settings.toml", false),
+            (
+                "registrar",
+                "deploy/docker-compose/configs/settings/fcp-registrar.toml",
+                true,
+            ),
+        ] {
+            let text = std::fs::read_to_string(root.join(seed)).expect(seed);
+            let doc = parse_document(&text).expect(seed);
+            let units = [Unit {
+                kind,
+                node: Some("node-1"),
+                doc: &doc,
+                source: seed.into(),
+                shared_row: false,
+            }];
+            let p = plan(&c, &units, &[]);
+            assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
+            assert!(!p.writes.is_empty(), "{seed}");
+            if public_http {
+                let err = validate_import(&c, &[], p.writes.clone(), true, false).unwrap_err();
+                assert!(err.contains("api_token"), "{seed}: {err}");
+            }
+            let (_, dropped) = validate_import(&c, &[], p.writes, true, true)
+                .unwrap_or_else(|e| panic!("{seed}: {e}"));
+            assert!(dropped.is_empty(), "{seed}: {dropped:?}");
+        }
+    }
 }

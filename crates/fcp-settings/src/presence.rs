@@ -78,6 +78,12 @@ pub struct PresenceServerConfig {
     #[setting(section)]
     #[serde(default)]
     pub cluster: ClusterSection,
+
+    /// How this node takes its settings from the admin
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C6).
+    #[setting(section)]
+    #[serde(default)]
+    pub settings: crate::delivery::NodeSettingsSection,
 }
 
 #[crate::section]
@@ -98,7 +104,10 @@ pub struct ServiceSection {
 
     /// The tenant a request is taken to be in when its domain names none: the
     /// nil tenant unless set.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "handed to the presence handler and the HTTP API at startup"
+    )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -159,7 +168,10 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the SIP transport's limiter is set once, before the first packet"
+    )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -229,12 +241,18 @@ pub struct SipSection {
     /// The address this node puts in its Contact and Via, and advertises in
     /// cluster membership. Unset with an unspecified bind (`0.0.0.0`), it is
     /// detected from the host's interfaces.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the transports, the UAC and the local URI are made with it at startup"
+    )]
     pub local_ip: Option<String>,
 
     /// This node's own SIP URI, its From and Contact on the NOTIFYs it sends.
     /// Unset, `sip:presence@<local_ip>` with the UDP port unless it is 5060.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "the UAC and the local URI are made with it at startup"
+    )]
     pub local_uri: Option<String>,
 
     /// Challenge SUBSCRIBE and PUBLISH with SIP digest authentication. On by
@@ -314,7 +332,10 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the replica is set up with it when the pool is made"
+    )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -357,7 +378,7 @@ impl Default for StorageSection {
 
 /// Presence-specific settings (mapped to PresenceConfig).
 #[crate::section]
-#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresenceSection {
     /// Subscriptions the node holds at most.
@@ -368,27 +389,36 @@ pub struct PresenceSection {
     pub max_subscriptions: usize,
 
     /// Presentities the node tracks at once; past it a new one is refused.
-    /// 10000 when `[presence]` is written without it; when the whole
-    /// `[presence]` table is left out, 0, and every presentity is refused
-    /// (`docs/CONFIGURATION_IN_DATABASE.md` §1.4).
+    /// Default: 10000 (before C6, 0 when the whole `[presence]` table was
+    /// left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4).
     #[setting(service, live)]
     #[serde(default = "default_max_presentities")]
     pub max_presentities: usize,
 
-    /// Seconds a subscription lasts when the SUBSCRIBE names no expiry. 3600
-    /// when `[presence]` is written without it; when the whole `[presence]`
-    /// table is left out, 0.
+    /// Seconds a subscription lasts when the SUBSCRIBE names no expiry.
+    /// Default: 3600.
     #[setting(service, live)]
     #[serde(default = "default_default_subscription_expiry")]
     pub default_subscription_expiry_secs: u32,
 
-    /// Seconds between sweeps of expired watchers and publications. 60 when
-    /// `[presence]` is written without it; when the whole `[presence]` table is
-    /// left out, 0: the sweep's task panics as it starts (a zero interval),
-    /// and nothing expired is swept.
+    /// Seconds between sweeps of expired watchers and publications.
+    /// Default: 60.
     #[setting(service, live)]
     #[serde(default = "default_cleanup_interval")]
     pub cleanup_interval_secs: u64,
+}
+
+impl Default for PresenceSection {
+    /// What a `[presence]` table written empty gives, so a node whose file
+    /// and store set none of it runs with a sweep and room for presentities.
+    fn default() -> Self {
+        Self {
+            max_subscriptions: default_max_subscriptions(),
+            max_presentities: default_max_presentities(),
+            default_subscription_expiry_secs: default_default_subscription_expiry(),
+            cleanup_interval_secs: default_cleanup_interval(),
+        }
+    }
 }
 
 fn default_max_subscriptions() -> usize {
@@ -490,12 +520,12 @@ pub struct XcapSection {
     /// Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored
     /// and XCAP is still served at `/xcap-root`: the setting moves it, it does
     /// not turn it off.
-    #[setting(service, live)]
+    #[setting(service, restart = "the HTTP routes are made at startup")]
     #[serde(default = "default_xcap_enabled")]
     pub enabled: bool,
     /// The path XCAP is served under, on the HTTP API and behind its
     /// `api_token`. Default: `/xcap-root`.
-    #[setting(service, live)]
+    #[setting(service, restart = "the HTTP routes are made at startup")]
     #[serde(default = "default_xcap_root")]
     pub root_path: String,
 }
@@ -532,18 +562,18 @@ pub struct WebhookSection {
     pub enabled: bool,
 
     /// Times a failed delivery is tried again. Default: 3.
-    #[setting(service, live)]
+    #[setting(service, restart = "the webhook dispatcher is made at startup with it")]
     #[serde(default = "default_webhook_max_retries")]
     pub max_retries: u32,
 
     /// Milliseconds before a failed delivery's first retry, doubled each time.
     /// Default: 1000.
-    #[setting(service, live)]
+    #[setting(service, restart = "the webhook dispatcher is made at startup with it")]
     #[serde(default = "default_webhook_base_delay_ms")]
     pub base_delay_ms: u64,
 
     /// The longest wait between retries, in milliseconds. Default: 30000.
-    #[setting(service, live)]
+    #[setting(service, restart = "the webhook dispatcher is made at startup with it")]
     #[serde(default = "default_webhook_max_delay_ms")]
     pub max_delay_ms: u64,
 }
@@ -587,16 +617,19 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(node, live)]
+    #[setting(
+        node,
+        restart = "membership is joined at startup with it, and the beacon names it"
+    )]
     #[serde(default)]
     pub region: Option<String>,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, live)]
+    #[setting(service, restart = "membership is joined at startup with it")]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }
@@ -656,6 +689,17 @@ pub fn load_config(config_path: Option<&Path>) -> Result<PresenceServerConfig> {
 /// Validate configuration for logical consistency.
 pub fn validate_config(config: &PresenceServerConfig) -> Result<()> {
     validate_http_config(&config.http)?;
+    validate_node_file(config)
+}
+
+/// A node's own file as its first-start import is checked
+/// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
+/// C6): [`validate_config`] without "`http.api_token` on a public bind",
+/// a token the node commonly pins (`FCP_PRESENCE_API_TOKEN`) and the
+/// store never sees. The node holds itself to the whole rule with its pins
+/// at every start and in `--check-config`; a change made at the admin is
+/// still held to it.
+pub fn validate_node_file(config: &PresenceServerConfig) -> Result<()> {
     validate_sip_config(&config.sip)?;
     Ok(())
 }

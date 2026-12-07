@@ -46,7 +46,10 @@ pub struct LcrConfig {
 
     /// Seconds of history each trunk's answer rate is measured over. Default:
     /// 3600.
-    #[setting(service, live)]
+    #[setting(
+        service,
+        restart = "the trunk quality tracker is made at startup with its window"
+    )]
     #[serde(default = "default_quality_window_secs")]
     pub quality_window_secs: u64,
 }

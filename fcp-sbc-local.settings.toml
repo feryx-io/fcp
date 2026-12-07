@@ -1,0 +1,33 @@
+# fcp-sbc's settings for one machine, imported into the settings store at
+# its first start ([settings] import_file in fcp-sbc-local.toml) and not
+# read again: change them at System › Configuration in the admin
+# (docs/CONFIGURATION_IN_DATABASE.md C6).
+
+[cluster]
+enabled = true
+heartbeat_interval_secs = 5
+heartbeat_ttl_secs = 15
+
+[core]
+external_domain = "fcp.local"
+
+[core.security]
+# Siblings on this host reach each other over loopback; they carry many
+# parties' traffic, so the per-source message limit
+# (max_messages_per_source, default 200 a second) does not apply to them.
+trusted_sources = ["127.0.0.0/8"]
+max_message_size = 65535
+
+[core.admission]
+max_cps = 100
+max_concurrent_calls = 500
+
+[core.nat]
+external_ip = "192.168.1.225"
+rtp_port_start = 28000
+rtp_port_end = 29999
+enable_transcoding = true
+enable_dtmf = true
+
+[core.metrics]
+snapshot_interval_secs = 30

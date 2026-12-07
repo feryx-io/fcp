@@ -11,6 +11,7 @@
 //! (e.g. removing `Server` headers) works for both requests and responses.
 
 use crate::metrics::SbcRuntimeMetrics;
+use crate::slot::Slot;
 use crate::stir_shaken::{StirMetrics, StirVerifier, VerificationResult};
 use bytes::Bytes;
 use fcp_sbc_core::admission::AdmissionController;
@@ -41,16 +42,21 @@ use tracing::{debug, info, warn};
 /// 8. Delegate to inner `SipMessageHandler`
 pub struct SbcEnforcementHandler {
     inner: Arc<dyn InboundMessageHandler>,
-    security: SecurityConfig,
-    rate_limiter: Arc<RateLimiterSet>,
+    /// `[core.security]`, replaced when the settings change.
+    security: Slot<Arc<SecurityConfig>>,
+    /// `[core.rate_limit]`'s limiters, made again when the settings change.
+    rate_limiter: Slot<Arc<RateLimiterSet>>,
     admission: Arc<AdmissionController>,
     metrics: Arc<SbcRuntimeMetrics>,
     dispatcher: Arc<RealTransportDispatcher>,
-    hmr_engine: Option<Arc<HeaderManipulationEngine>>,
+    /// The header rules, shared with the egress dispatcher; none while
+    /// `[core.header_manipulation]` is off.
+    hmr_engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
     /// Maps peer IP to trunk name for trunk identification on ingress.
     peer_trunk_map: HashMap<IpAddr, String>,
-    /// STIR/SHAKEN verifier for inbound calls.
-    stir_verifier: Option<Arc<StirVerifier>>,
+    /// STIR/SHAKEN verifier for inbound calls; none while
+    /// `[core.stir_shaken]` is off.
+    stir_verifier: Slot<Option<Arc<StirVerifier>>>,
     /// Per-trunk STIR/SHAKEN verification configuration.
     trunk_stir_configs: HashMap<String, TrunkStirShakenConfig>,
     /// STIR/SHAKEN metrics.
@@ -74,17 +80,40 @@ impl SbcEnforcementHandler {
     ) -> Self {
         Self {
             inner,
-            security,
-            rate_limiter,
+            security: Slot::new(Arc::new(security)),
+            rate_limiter: Slot::new(rate_limiter),
             admission,
             metrics,
             dispatcher,
-            hmr_engine,
+            hmr_engine: Slot::new(hmr_engine),
             peer_trunk_map,
-            stir_verifier,
+            stir_verifier: Slot::new(stir_verifier),
             trunk_stir_configs,
             stir_metrics,
         }
+    }
+
+    /// Share the header rules with the egress dispatcher, so one change
+    /// reaches both (`docs/CONFIGURATION_IN_DATABASE.md` C6).
+    pub fn with_hmr_slot(mut self, slot: Slot<Option<Arc<HeaderManipulationEngine>>>) -> Self {
+        self.hmr_engine = slot;
+        self
+    }
+
+    /// Share the verifier with the health server's views.
+    pub fn with_stir_verifier_slot(mut self, slot: Slot<Option<Arc<StirVerifier>>>) -> Self {
+        self.stir_verifier = slot;
+        self
+    }
+
+    /// `[core.security]` from now on.
+    pub fn set_security(&self, security: SecurityConfig) {
+        self.security.set(Arc::new(security));
+    }
+
+    /// `[core.rate_limit]`'s limiters from now on; the counts start again.
+    pub fn set_rate_limiter(&self, limiter: Arc<RateLimiterSet>) {
+        self.rate_limiter.set(limiter);
     }
 
     /// Look up the trunk name for a given peer address.
@@ -138,7 +167,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         //    However, ingress HMR is still applied so trunk-specific header
         //    stripping works on responses too.
         if payload.starts_with(b"SIP/") {
-            let payload = if let Some(ref engine) = self.hmr_engine {
+            let payload = if let Some(engine) = self.hmr_engine.get() {
                 let trunk = self.identify_trunk_by_peer(peer);
                 if let Some(mut resp) = sip_parse::parse_response(&payload) {
                     engine.apply_response_ingress(&mut resp, trunk);
@@ -156,9 +185,11 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         }
 
         let peer_ip = peer.ip();
+        let security = self.security.get();
+        let rate_limiter = self.rate_limiter.get();
 
         // 1. IP ACL check
-        if self.security.signaling_acl.evaluate(peer_ip) == AclAction::Deny {
+        if security.signaling_acl.evaluate(peer_ip) == AclAction::Deny {
             warn!(%peer, "SBC: ACL denied");
             self.metrics.record_security_rejection();
             self.metrics.record_per_ip_security(peer_ip);
@@ -168,8 +199,8 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         }
 
         // 2. Message size check
-        if payload.len() > self.security.max_message_size {
-            warn!(%peer, len = payload.len(), max = self.security.max_message_size, "SBC: message too large");
+        if payload.len() > security.max_message_size {
+            warn!(%peer, len = payload.len(), max = security.max_message_size, "SBC: message too large");
             self.metrics.record_security_rejection();
             self.metrics.record_per_ip_security(peer_ip);
             self.send_rejection(transport, peer, &payload, &stream, 513, "Message Too Large")
@@ -179,7 +210,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
 
         // 3. Rate limit check — connections limiter as a general per-IP gate
         let ip_str = peer_ip.to_string();
-        if !self.rate_limiter.connections().check_rate_limit(&ip_str) {
+        if !rate_limiter.connections().check_rate_limit(&ip_str) {
             debug!(%peer, "SBC: rate limited (connections)");
             self.metrics.record_rate_limit_rejection();
             self.metrics.record_per_ip_rate_limit(peer_ip);
@@ -190,7 +221,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
 
         // 4. Malformed SIP structure check
         if !validate_sip_structure(&payload) {
-            match self.security.malformed_sip_policy {
+            match security.malformed_sip_policy {
                 MalformedSipPolicy::Drop => {
                     self.metrics.record_security_rejection();
                     self.metrics.record_per_ip_security(peer_ip);
@@ -216,8 +247,8 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         // 5. Method-specific rate limiting: quick-parse the first line to extract method
         if let Some(method) = extract_method_from_payload(&payload) {
             let allowed = match method {
-                "INVITE" => self.rate_limiter.invite().check_rate_limit(&ip_str),
-                "REGISTER" => self.rate_limiter.register().check_rate_limit(&ip_str),
+                "INVITE" => rate_limiter.invite().check_rate_limit(&ip_str),
+                "REGISTER" => rate_limiter.register().check_rate_limit(&ip_str),
                 _ => true, // Other methods pass through (covered by connections limiter)
             };
             if !allowed {
@@ -296,7 +327,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         }
 
         // 7. Apply ingress header manipulation rules (if enabled)
-        let payload = if let Some(ref engine) = self.hmr_engine {
+        let payload = if let Some(engine) = self.hmr_engine.get() {
             let trunk = self.identify_trunk_by_peer(peer);
             if let Some(mut req) = sip_parse::parse_request(&payload) {
                 engine.apply_request_ingress(&mut req, trunk);
@@ -312,7 +343,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         };
 
         // 7b. STIR/SHAKEN verification (INVITE only)
-        if let Some(ref verifier) = self.stir_verifier {
+        if let Some(verifier) = self.stir_verifier.get() {
             if let Some(method) = extract_method_from_payload(&payload) {
                 if method == "INVITE" {
                     let trunk_name = self.identify_trunk_by_peer(peer);

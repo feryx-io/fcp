@@ -53,6 +53,23 @@ bind_address = "0.0.0.0:8084"
 api_token = "…"                # or FCP_CALL_MANAGER_API_TOKEN
 ```
 
+**Settings from the admin.** The call manager, SBC, presence server and
+registrar take every setting but their bootstrap from the settings store
+(`docs/CONFIGURATION_IN_DATABASE.md` C5, C6): their files hold the node id,
+database, Redis, logging and `[settings]` (the admin's `admin_url`, its
+`node_token` as `token`, and the `import_file` imported at the node's
+first start). The keys above other than the bootstrap are therefore set at
+**System › Configuration** — for every node of a kind at once, or for one
+node (its node id) — not in each node's file. A node keeps what it last
+applied (`[settings] cache_file`) and starts on it while the admin is
+down; it says on its beacon what it runs on, what its file still sets
+(drift), what it is pinned to by its flags and `FCP_<BINARY>_*` variables,
+and what waits for a restart, which the page can ask for: the node drains
+and exits, one node of a kind at a time. A new node in a cluster starts
+with `[settings]` pointing at the admin and inherits its kind's settings;
+start the admin first. `FCP_SETTINGS=bootstrap-only` starts a node on its
+file alone, for recovery.
+
 There is no cluster secret on the call manager. Its inter-node routes
 (`/internal/*`: hangup, supervisor, unpark) are authenticated by
 `[http] api_token`, so **every call manager in a cluster carries the
