@@ -16,6 +16,7 @@ pub mod conferences;
 pub mod conferences_live;
 pub mod config;
 pub mod config_templates;
+pub mod content_import;
 pub mod dashboard;
 pub mod debug;
 pub mod device_captures;
@@ -1540,6 +1541,17 @@ pub fn router() -> Router<ApiState> {
         .route("/trunks/:id/test", post(trunks::test_trunk))
         .route("/trunks/:id/clone", post(trunks::clone_trunk))
         .route("/trunks/:id/stats", get(trunks::get_trunk_stats))
+        // The platform's trunks (docs/CONFIGURATION_IN_DATABASE.md C9a).
+        .route(
+            "/system/trunks",
+            get(trunks::list_platform_trunks).post(trunks::create_platform_trunk),
+        )
+        .route(
+            "/system/trunks/:id",
+            get(trunks::get_platform_trunk)
+                .patch(trunks::update_platform_trunk)
+                .delete(trunks::delete_platform_trunk),
+        )
         // Conference / Meetings
         .route(
             "/conferences/meetings",

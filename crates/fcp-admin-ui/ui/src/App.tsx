@@ -194,6 +194,7 @@ export function App() {
               <Route path="sso" element={<Suspense fallback={<PageLoader />}><IdentityProvidersPage /></Suspense>} />
               <Route path="settings" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
               <Route path="configuration" element={<Suspense fallback={<PageLoader />}><ConfigurationPage /></Suspense>} />
+              <Route path="platform-trunks" element={<Suspense fallback={<PageLoader />}><TrunksPage platform /></Suspense>} />
               <Route path="system-settings" element={<Navigate to="/admin/configuration" replace />} />
               <Route path="calls/:callId/sip-trace" element={<Suspense fallback={<PageLoader />}><SipLadderPage /></Suspense>} />
             </Route>

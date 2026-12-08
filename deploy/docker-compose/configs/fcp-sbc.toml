@@ -1,8 +1,9 @@
-# fcp-sbc in the compose stack, on the host's network: its bootstrap and its
-# trunks alone (docs/CONFIGURATION_IN_DATABASE.md C6). Everything else is in
-# the settings store, edited at System › Configuration in the admin; at this
-# node's first start it imports ./settings/fcp-sbc.toml, the stack's shipped
-# settings, with this file. SIP 5078 and health 8094 are flags
+# fcp-sbc in the compose stack, on the host's network: its bootstrap alone
+# (docs/CONFIGURATION_IN_DATABASE.md C6). Everything else is in the settings
+# store, edited at System › Configuration in the admin, and its trunks are
+# platform trunks at System › Platform Trunks (C9a); at this node's first
+# start it imports ./settings/fcp-sbc.toml, the stack's shipped settings and
+# trunk, with this file. SIP 5078 and health 8094 are flags
 # (FCP_SBC_BIND / FCP_SBC_HEALTH_BIND, which the compose file sets), as is
 # the health token. Secrets come from .env through the FCP_SBC_*
 # environment overrides, which are pins: they win over the store.
@@ -26,17 +27,3 @@ cache_file = "/app/data/sbc-docker-01.settings.json"
 # Imported with this file at the first start, never read again; beside
 # this file (/app/settings in the container).
 import_file = "settings/fcp-sbc.toml"
-
-# The PBX behind this SBC: the call manager on this host. Calls from it
-# are recognised by their source, calls to it go here. Trunks stay in this
-# file until they have a table of their own (§2.9).
-[[core.trunks]]
-name = "call-manager"
-enabled = true
-direction = "Bidirectional"
-hosts = ["127.0.0.1:5060"]
-inbound_sources = ["127.0.0.1/32"]
-priority = 1
-weight = 100
-register = false
-max_concurrent_calls = 0

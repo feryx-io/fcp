@@ -9,6 +9,10 @@ use std::fmt;
 use std::time::SystemTime;
 use uuid::Uuid;
 
+/// The kinds of node that route by trunks, by the settings catalog's names
+/// ([`Trunk::used_by`]).
+pub const TRUNK_NODE_KINDS: &[&str] = &["call-manager", "sbc", "conference", "ivr", "voicemail"];
+
 /// Unique identifier for a SIP trunk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TrunkId(String);
@@ -771,6 +775,16 @@ pub struct Trunk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owned_numbers: Option<Vec<String>>,
 
+    /// The kinds of node that route by this platform trunk
+    /// (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; the
+    /// settings catalog's names). Empty is every one. A platform trunk
+    /// moved from a node's `[[trunks]]` is its kind's
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9a): the SBC's trunk to the
+    /// PBX behind it is not a carrier for the call manager. A tenant's
+    /// trunk has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+
     /// Outbound caller ID override (replaces the From user/display).
     #[serde(default)]
     pub caller_id_override: Option<String>,
@@ -867,6 +881,7 @@ impl Default for Trunk {
             send_e164: false,
             pstn_account_id: None,
             owned_numbers: None,
+            used_by: Vec::new(),
             caller_id_override: None,
             from_domain: None,
             session_timer_secs: 0,
@@ -1001,6 +1016,17 @@ impl Trunk {
         }
     }
 
+    /// Whether a node of `kind` routes by this trunk: a platform trunk
+    /// names the kinds it is for, or none for every one
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9a). `None` is a node that
+    /// does not say, which takes every trunk.
+    pub fn used_by_node(&self, kind: Option<&str>) -> bool {
+        match kind {
+            Some(kind) => self.used_by.is_empty() || self.used_by.iter().any(|k| k == kind),
+            None => true,
+        }
+    }
+
     /// Validate a trunk as read from a configuration file or the API.
     pub fn validate(&self) -> Result<(), String> {
         if self.name.is_empty() {
@@ -1017,6 +1043,23 @@ impl Trunk {
         }
         if self.weight > 100 {
             return Err(format!("trunk {:?}: weight must not exceed 100", self.name));
+        }
+        if let Some(kind) = self
+            .used_by
+            .iter()
+            .find(|k| !TRUNK_NODE_KINDS.contains(&k.as_str()))
+        {
+            return Err(format!(
+                "trunk {:?}: used_by names {kind:?}, which routes by no trunk (one of {})",
+                self.name,
+                TRUNK_NODE_KINDS.join(", ")
+            ));
+        }
+        if !self.used_by.is_empty() && self.tenant_id.is_some() {
+            return Err(format!(
+                "trunk {:?}: only a platform trunk names the nodes that use it",
+                self.name
+            ));
         }
         if let Some(expiry) = self.register_expiry {
             if !(60..=86400).contains(&expiry) {

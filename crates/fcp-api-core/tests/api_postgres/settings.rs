@@ -1230,3 +1230,167 @@ async fn shared_keys_written_under_each_name_are_folded_into_one() {
     // A secret's values are never shown.
     assert!(!open.text.contains("events'"), "{}", open.text);
 }
+
+/// A node's `[[trunks]]` moved by its import (C9a): once, as platform
+/// trunks for its kind under their file keys; a second kind's trunk of the
+/// same name is the same trunk, used by both, its differences named; and
+/// the platform's trunks are edited at `/system/trunks`.
+#[tokio::test]
+async fn a_nodes_trunks_move_to_the_table_once_and_are_edited_there() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let request = |service: &str, node: &str, trunks: Value| ImportRequest {
+        node: node.into(),
+        service: service.into(),
+        toml: String::new(),
+        content: [(
+            if service == "sbc" {
+                "core.trunks"
+            } else {
+                "trunks"
+            }
+            .to_string(),
+            trunks,
+        )]
+        .into(),
+    };
+
+    let carrier = json!([{
+        "name": "carrier",
+        "hosts": ["10.0.0.1"],
+        "direction": "Upstream",
+    }]);
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("call-manager", "cm-1", carrier.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(moved[0].contains("moved to the trunks table"), "{moved:?}");
+
+    let listed = app.admin(Method::GET, "/api/v1/system/trunks", None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let data = listed.json.as_array().expect(&listed.text);
+    assert_eq!(data.len(), 1, "{}", listed.text);
+    assert_eq!(data[0]["id"], "platform:carrier");
+    assert_eq!(data[0]["used_by"], json!(["call-manager"]));
+    assert_eq!(data[0]["hosts"], json!(["10.0.0.1"]));
+    // Not a tenant's: the tenant's list does not hold it.
+    let tenants = app.admin(Method::GET, "/api/v1/trunks", None).await;
+    assert!(
+        !tenants.text.contains("platform:carrier"),
+        "{}",
+        tenants.text
+    );
+
+    // Once per node: its next import moves nothing, even changed.
+    let again = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "call-manager",
+            "cm-1",
+            json!([{"name": "carrier", "hosts": ["10.9.9.9"]}]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    // Another kind's trunk of that name is the same carrier: it stands,
+    // used by both, and the difference is named.
+    let sbc = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc",
+            "sbc-1",
+            json!([{"name": "Carrier", "hosts": ["10.0.0.2"], "direction": "Upstream"}]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(sbc[0].contains("now used by sbc too"), "{sbc:?}");
+    assert!(sbc[0].contains("hosts"), "{sbc:?}");
+    let one = app
+        .admin(Method::GET, "/api/v1/system/trunks/platform:carrier", None)
+        .await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.text);
+    assert_eq!(one.json["used_by"], json!(["call-manager", "sbc"]));
+    assert_eq!(one.json["hosts"], json!(["10.0.0.1"]));
+
+    // A node's trunk naming a tenant moves nothing.
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "ivr",
+            "ivr-1",
+            json!([{"name": "x", "hosts": ["10.0.0.3"], "tenant_id": app.tenant_a.to_string()}]),
+        ),
+    )
+    .await;
+    assert!(refused.is_err());
+
+    // Edited, made and removed at /system/trunks.
+    let edited = app
+        .admin(
+            Method::PATCH,
+            "/api/v1/system/trunks/platform:carrier",
+            Some(json!({"used_by": ["sbc", "call-manager", "sbc"], "hosts": ["10.0.0.5"]})),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.text);
+    assert_eq!(edited.json["used_by"], json!(["call-manager", "sbc"]));
+    let bad = app
+        .admin(
+            Method::PATCH,
+            "/api/v1/system/trunks/platform:carrier",
+            Some(json!({"used_by": ["registrar"]})),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/trunks",
+            Some(json!({"name": "second", "hosts": ["10.0.0.6"]})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["id"], "platform:second");
+    let clash = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/trunks",
+            Some(json!({"name": "SECOND", "hosts": ["10.0.0.7"]})),
+        )
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.text);
+    // A tenant's trunk names no nodes.
+    let tenants_own = app
+        .admin(
+            Method::POST,
+            "/api/v1/trunks",
+            Some(json!({"name": "own", "hosts": ["10.0.0.8"], "used_by": ["sbc"]})),
+        )
+        .await;
+    assert_eq!(
+        tenants_own.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        tenants_own.text
+    );
+    let gone = app
+        .admin(
+            Method::DELETE,
+            "/api/v1/system/trunks/platform:second",
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+}

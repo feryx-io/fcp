@@ -9,7 +9,10 @@
 //!   challenge names;
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file;
-//! - a pin from the environment wins over the store.
+//! - a pin from the environment wins over the store;
+//! - its `[[trunks]]` move to the trunks table at its first start, and it
+//!   routes by the table from then: a trunk edited in the admin carries
+//!   the next call, the file's copy drift (C9a).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -549,6 +552,179 @@ async fn the_call_manager_runs_on_settings_the_admin_delivers() {
         s["source"] == "admin" && lists(s, "pins").contains(&"http.api_token".to_string())
     })
     .await;
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// A carrier: a phone that answers whatever the node sends it.
+async fn carrier(name: &str) -> Phone {
+    let nowhere = SocketAddr::from(([127, 0, 0, 1], 9));
+    Phone::new(name, "x", REALM, nowhere)
+        .await
+        .expect("the carrier binds")
+}
+
+/// The node's `[[trunks]]`: one carrier, without health checks. A change
+/// reaches a node on the `system.config_changed` the admin forwards through
+/// the events server; there is none here, so the backstop is turned down.
+fn trunk_toml(name: &str, port: u16) -> String {
+    format!(
+        r#"
+[trunk_routing]
+refresh_secs = 1
+
+[[trunks]]
+name = "{name}"
+enabled = true
+direction = "Upstream"
+hosts = ["127.0.0.1"]
+weight = 100
+priority = 1
+
+[trunks.transport]
+protocol = "Udp"
+port = {port}
+verify_tls = false
+
+[trunks.failover]
+max_failures = 5
+recovery_interval_secs = 30
+health_check_enabled = false
+health_check_interval_secs = 60
+"#
+    )
+}
+
+/// A call from `phone` to an outside number: whether `carrier` was rung
+/// for it, answered and hung up.
+async fn reaches(phone: &Phone, carrier: &Phone) -> Result<(), String> {
+    let call = phone
+        .call("+15125550100")
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(incoming) = carrier.incoming(SOON).await else {
+        let _ = call.hangup().await;
+        return Err(format!(
+            "the carrier was not rung; the call is {:?}",
+            call.phase()
+        ));
+    };
+    let leg = incoming.answer().await.map_err(|e| e.to_string())?;
+    call.answered(SOON).await.map_err(|e| e.to_string())?;
+    call.hangup().await.map_err(|e| e.to_string())?;
+    leg.ended(SOON).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_trunks_move_to_the_table_and_follow_it() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let first = carrier("first-carrier").await;
+    let second = carrier("second-carrier").await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + &trunk_toml("carrier", first.local_addr.port());
+    let health = loopback(http, "/health");
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    // The first start moved the trunk: a platform trunk under its file's
+    // key, used by call managers.
+    let trunks = admin_get(admin_http, "/api/v1/system/trunks").await;
+    let moved = trunks["data"]
+        .as_array()
+        .and_then(|a| a.iter().find(|t| t["name"] == "carrier"))
+        .unwrap_or_else(|| panic!("the carrier moved: {trunks}"))
+        .clone();
+    assert_eq!(moved["id"], "platform:carrier", "{moved}");
+    assert_eq!(moved["used_by"], json!(["call-manager"]), "{moved}");
+    let b = until_beacon(&redis, "the file's trunks are drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "trunks")
+    })
+    .await;
+    assert!(lists(&b["settings"], "pending_restart").is_empty(), "{b}");
+
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+    reaches(&phone, &first)
+        .await
+        .expect("a call leaves on the moved trunk");
+
+    // The trunk edited in the admin: the next call goes where the table
+    // says, not where the file does.
+    let res = reqwest::Client::new()
+        .patch(loopback(
+            admin_http,
+            "/api/v1/system/trunks/platform:carrier",
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({ "transport_port": second.local_addr.port() }))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 200, "{}", res.text().await.unwrap_or_default());
+    eventually("the edited trunk carries the call", || async {
+        reaches(&phone, &second).await
+    })
+    .await;
+
+    // A restart moves nothing again: the edit stands.
+    drop(phone);
+    cm.stop().await;
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+    reaches(&phone, &second)
+        .await
+        .expect("the table's trunk after a restart");
+    let trunks = admin_get(admin_http, "/api/v1/system/trunks").await;
+    assert_eq!(trunks["data"].as_array().map(Vec::len), Some(1), "{trunks}");
+
+    drop(phone);
     cm.stop().await;
     admin.stop().await;
     db.drop_db().await;

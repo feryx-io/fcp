@@ -67,6 +67,22 @@ impl TrunkQualityTracker {
         }
     }
 
+    /// Start tracking each of `trunk_names` not tracked yet: a platform
+    /// trunk added to the store while the node runs
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
+    pub fn track(&self, trunk_names: &[String]) {
+        for name in trunk_names {
+            self.state
+                .entry(name.clone())
+                .or_insert_with(|| TrunkQualityState {
+                    samples: VecDeque::new(),
+                    window_secs: self._window_secs,
+                    round_robin_counter: AtomicU64::new(0),
+                    concurrent_calls: AtomicU64::new(0),
+                });
+        }
+    }
+
     /// Record that a call attempt was initiated on this trunk.
     pub fn record_call_attempt(&self, trunk: &str) {
         if let Some(mut entry) = self.state.get_mut(trunk) {

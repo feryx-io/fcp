@@ -18,7 +18,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
-import { lcrRoutes, trunks, sites, tenants } from '@/api/endpoints'
+import { lcrRoutes, platformTrunks, trunks, sites, tenants } from '@/api/endpoints'
 import { useEffectiveTenantId, useIsPlatformAdmin } from '@/components/TenantSelector'
 import type { SipTrunk, CreateTrunkRequest, TrunkStatsResponse } from '@/types'
 
@@ -102,6 +102,8 @@ interface TrunkFormData {
   health_check_interval_secs: number
   /** The site this trunk runs at; empty for the cloud's own. */
   site_id: string
+  /** A platform trunk's users, comma-separated node kinds; empty is every node. */
+  used_by: string
 }
 
 const defaultValues: TrunkFormData = {
@@ -142,6 +144,7 @@ const defaultValues: TrunkFormData = {
   health_check_enabled: true,
   health_check_interval_secs: 30,
   site_id: '',
+  used_by: '',
 }
 
 function trunkToForm(trunk: SipTrunk): TrunkFormData {
@@ -183,10 +186,11 @@ function trunkToForm(trunk: SipTrunk): TrunkFormData {
     recovery_interval_secs: trunk.recovery_interval_secs,
     health_check_enabled: trunk.health_check_enabled,
     health_check_interval_secs: trunk.health_check_interval_secs,
+    used_by: (trunk.used_by ?? []).join(', '),
   }
 }
 
-function formToRequest(form: TrunkFormData): CreateTrunkRequest {
+function formToRequest(form: TrunkFormData, platform = false): CreateTrunkRequest {
   const hosts = form.hosts.split('\n').map((h) => h.trim()).filter(Boolean)
   const inboundSources = form.inbound_sources.split('\n').map((h) => h.trim()).filter(Boolean)
   const codecs = form.codec_prefs.split(',').map((c) => c.trim()).filter(Boolean)
@@ -229,11 +233,26 @@ function formToRequest(form: TrunkFormData): CreateTrunkRequest {
     recovery_interval_secs: form.recovery_interval_secs,
     health_check_enabled: form.health_check_enabled,
     health_check_interval_secs: form.health_check_interval_secs,
+    // A platform trunk names the nodes that route by it; a tenant's does not.
+    ...(platform
+      ? { used_by: form.used_by.split(',').map((k) => k.trim()).filter(Boolean), site_id: '' }
+      : {}),
   }
 }
 
-export function TrunksPage() {
+/** The kinds of node that route by trunks, by the settings catalog's names. */
+const NODE_KINDS = ['call-manager', 'sbc', 'conference', 'ivr', 'voicemail']
+
+/**
+ * A tenant's trunks, or with `platform` the platform's (System › Platform Trunks,
+ * docs/CONFIGURATION_IN_DATABASE.md C9a): trunks with no tenant, each
+ * naming the kinds of node that route by it. A node's `[[trunks]]` are
+ * moved there at its first start.
+ */
+export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
   const queryClient = useQueryClient()
+  const api = platform ? platformTrunks : trunks
+  const listKey = platform ? 'platform-trunks' : 'trunks'
   const [createOpen, setCreateOpen] = useState(false)
   const [editTrunk, setEditTrunk] = useState<SipTrunk | null>(null)
   const [deleteTrunk, setDeleteTrunk] = useState<SipTrunk | null>(null)
@@ -245,43 +264,43 @@ export function TrunksPage() {
   const { data: trunkStats } = useQuery({
     queryKey: ['trunk-stats', detailTrunk?.id],
     queryFn: () => trunks.stats(detailTrunk!.id),
-    enabled: !!detailTrunk,
+    enabled: !!detailTrunk && !platform,
   })
 
   const { data: trunkList = [], isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['trunks'],
-    queryFn: trunks.list,
+    queryKey: [listKey],
+    queryFn: api.list,
     refetchInterval: 15000, // Auto-refresh every 15s for health status
   })
 
   const createMutation = useMutation({
-    mutationFn: (data: CreateTrunkRequest) => trunks.create(data),
+    mutationFn: (data: CreateTrunkRequest) => api.create(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['trunks'] })
+      queryClient.invalidateQueries({ queryKey: [listKey] })
       setCreateOpen(false)
       createForm.reset()
     },
   })
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<CreateTrunkRequest> }) => trunks.update(id, data),
+    mutationFn: ({ id, data }: { id: string; data: Partial<CreateTrunkRequest> }) => api.update(id, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['trunks'] })
+      queryClient.invalidateQueries({ queryKey: [listKey] })
       setEditTrunk(null)
     },
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => trunks.delete(id),
+    mutationFn: (id: string) => api.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['trunks'] })
+      queryClient.invalidateQueries({ queryKey: [listKey] })
       setDeleteTrunk(null)
     },
   })
 
   const cloneMutation = useMutation({
     mutationFn: (id: string) => trunks.clone(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['trunks'] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [listKey] }),
   })
 
   const [testResult, setTestResult] = useState<{ name: string; success: boolean; message: string } | null>(null)
@@ -297,17 +316,17 @@ export function TrunksPage() {
 
   const toggleMutation = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      trunks.update(id, { enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['trunks'] }),
+      api.update(id, { enabled }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [listKey] }),
   })
 
   const onCreateSubmit = (data: TrunkFormData) => {
-    createMutation.mutate(formToRequest(data))
+    createMutation.mutate(formToRequest(data, platform))
   }
 
   const onEditSubmit = (data: TrunkFormData) => {
     if (!editTrunk) return
-    updateMutation.mutate({ id: editTrunk.id, data: formToRequest(data) })
+    updateMutation.mutate({ id: editTrunk.id, data: formToRequest(data, platform) })
   }
 
   const openEdit = (trunk: SipTrunk) => {
@@ -319,8 +338,12 @@ export function TrunksPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">SIP Trunks</h1>
-          <p className="text-muted-foreground">Manage SIP trunk connections to carriers and PBXes</p>
+          <h1 className="text-3xl font-bold tracking-tight">{platform ? 'Platform Trunks' : 'SIP Trunks'}</h1>
+          <p className="text-muted-foreground">
+            {platform
+              ? "The platform's trunks: every tenant's calls may leave on them, and each names the nodes that route by it. A node's [[trunks]] are moved here at its first start."
+              : 'Manage SIP trunk connections to carriers and PBXes'}
+          </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => refetch()} disabled={isFetching}>
@@ -333,7 +356,7 @@ export function TrunksPage() {
         </div>
       </div>
 
-      <PlatformTrunksCard />
+      {!platform && <PlatformTrunksCard />}
 
       {isLoading ? (
         <div className="flex h-32 items-center justify-center text-muted-foreground">Loading...</div>
@@ -355,8 +378,8 @@ export function TrunksPage() {
               onEdit={() => openEdit(trunk)}
               onDelete={() => setDeleteTrunk(trunk)}
               onToggle={() => toggleMutation.mutate({ id: trunk.id, enabled: !trunk.enabled })}
-              onClone={() => cloneMutation.mutate(trunk.id)}
-              onTest={() => testMutation.mutate(trunk.id)}
+              onClone={platform ? undefined : () => cloneMutation.mutate(trunk.id)}
+              onTest={platform ? undefined : () => testMutation.mutate(trunk.id)}
               onViewCdrs={() => navigate(`/admin/cdrs?trunk=${encodeURIComponent(trunk.name)}`)}
             />
           ))}
@@ -370,7 +393,7 @@ export function TrunksPage() {
             <DialogTitle>Create SIP Trunk</DialogTitle>
             <DialogDescription>Configure a new SIP trunk connection.</DialogDescription>
           </DialogHeader>
-          <TrunkForm form={createForm} onSubmit={onCreateSubmit} isSubmitting={createMutation.isPending} error={createMutation.error} />
+          <TrunkForm form={createForm} onSubmit={onCreateSubmit} isSubmitting={createMutation.isPending} error={createMutation.error} platform={platform} />
         </DialogContent>
       </Dialog>
 
@@ -381,7 +404,7 @@ export function TrunksPage() {
             <DialogTitle>Edit Trunk: {editTrunk?.name}</DialogTitle>
             <DialogDescription>Update trunk configuration.</DialogDescription>
           </DialogHeader>
-          <TrunkForm form={editForm} onSubmit={onEditSubmit} isSubmitting={updateMutation.isPending} submitLabel="Save Changes" error={updateMutation.error} />
+          <TrunkForm form={editForm} onSubmit={onEditSubmit} isSubmitting={updateMutation.isPending} submitLabel="Save Changes" error={updateMutation.error} platform={platform} />
         </DialogContent>
       </Dialog>
 
@@ -395,7 +418,7 @@ export function TrunksPage() {
             </DialogTitle>
             <DialogDescription>Trunk configuration details</DialogDescription>
           </DialogHeader>
-          {detailTrunk && <TrunkDetailView trunk={detailTrunk} stats={trunkStats} onEdit={() => { setDetailTrunk(null); openEdit(detailTrunk) }} />}
+          {detailTrunk && <TrunkDetailView trunk={detailTrunk} stats={trunkStats} platform={platform} onEdit={() => { setDetailTrunk(null); openEdit(detailTrunk) }} />}
         </DialogContent>
       </Dialog>
 
@@ -445,8 +468,9 @@ function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTes
   onEdit: () => void
   onDelete: () => void
   onToggle: () => void
-  onClone: () => void
-  onTest: () => void
+  /** Absent for a platform trunk, which has neither. */
+  onClone?: () => void
+  onTest?: () => void
   onViewCdrs: () => void
 }) {
   return (
@@ -498,17 +522,26 @@ function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTes
             <span>P:{trunk.priority} W:{trunk.weight}</span>
             {trunk.register && <Badge variant="secondary" className="text-xs">REG</Badge>}
             {trunk.has_credentials && <Badge variant="secondary" className="text-xs">AUTH</Badge>}
+            {trunk.used_by && trunk.used_by.length > 0 && (
+              <Badge variant="outline" className="text-xs" title="The nodes that route by it">
+                {trunk.used_by.join(', ')}
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" className="h-7 w-7" title="Test connectivity" onClick={(e) => { e.stopPropagation(); onTest() }}>
-              <Zap className="h-3.5 w-3.5" />
-            </Button>
+            {onTest && (
+              <Button variant="ghost" size="icon" className="h-7 w-7" title="Test connectivity" onClick={(e) => { e.stopPropagation(); onTest() }}>
+                <Zap className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button variant="ghost" size="icon" className="h-7 w-7" title="View CDRs" onClick={(e) => { e.stopPropagation(); onViewCdrs() }}>
               <History className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7" title="Clone" onClick={(e) => { e.stopPropagation(); onClone() }}>
-              <Copy className="h-3.5 w-3.5" />
-            </Button>
+            {onClone && (
+              <Button variant="ghost" size="icon" className="h-7 w-7" title="Clone" onClick={(e) => { e.stopPropagation(); onClone() }}>
+                <Copy className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button variant="ghost" size="icon" className="h-7 w-7" title={trunk.enabled ? 'Disable' : 'Enable'} onClick={(e) => { e.stopPropagation(); onToggle() }}>
               {trunk.enabled ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
             </Button>
@@ -538,9 +571,10 @@ function Sparkline({ data, width = 120, height = 28 }: { data: number[]; width?:
   )
 }
 
-function TrunkDetailView({ trunk, stats, onEdit }: { trunk: SipTrunk; stats?: TrunkStatsResponse; onEdit: () => void }) {
-  // What this trunk is priced at (`docs/TENANT_TRUNKS.md` §12, phase 6c).
-  const { data: allRoutes = [] } = useQuery({ queryKey: ['lcr-routes'], queryFn: lcrRoutes.list })
+function TrunkDetailView({ trunk, stats, onEdit, platform = false }: { trunk: SipTrunk; stats?: TrunkStatsResponse; onEdit: () => void; platform?: boolean }) {
+  // What this trunk is priced at (`docs/TENANT_TRUNKS.md` §12, phase 6c);
+  // a tenant's routes price its own trunks.
+  const { data: allRoutes = [] } = useQuery({ queryKey: ['lcr-routes'], queryFn: lcrRoutes.list, enabled: !platform })
   const priced = allRoutes.filter((r) => r.trunk_id === trunk.id)
   const nodes = trunk.nodes ?? []
   return (
@@ -676,21 +710,25 @@ function TrunkDetailView({ trunk, stats, onEdit }: { trunk: SipTrunk; stats?: Tr
   )
 }
 
-function TrunkForm({ form, onSubmit, isSubmitting, submitLabel = 'Create Trunk', error }: {
+function TrunkForm({ form, onSubmit, isSubmitting, submitLabel = 'Create Trunk', error, platform = false }: {
   form: ReturnType<typeof useForm<TrunkFormData>>
   onSubmit: (data: TrunkFormData) => void
   isSubmitting: boolean
   submitLabel?: string
   /** Why the API refused the last save. */
   error?: Error | null
+  /** A platform trunk: no site, and the nodes that use it. */
+  platform?: boolean
 }) {
   const { register, handleSubmit, watch, setValue, formState: { errors } } = form
   const tenantForSites = useEffectiveTenantId()
   // The tenant's sites: a trunk may run at one, as a carrier of the
-  // site's own (docs/HYBRID_CONTROL_PLANE.md §3.6).
+  // site's own (docs/HYBRID_CONTROL_PLANE.md §3.6). A platform trunk runs
+  // at the cloud.
   const { data: siteList = [] } = useQuery({
     queryKey: ['sites', tenantForSites],
     queryFn: () => sites.list(tenantForSites || undefined),
+    enabled: !platform,
   })
   const transportProtocol = watch('transport_protocol')
   const registerEnabled = watch('register')
@@ -728,7 +766,22 @@ function TrunkForm({ form, onSubmit, isSubmitting, submitLabel = 'Create Trunk',
               </SelectContent>
             </Select>
           </div>
-          {siteList.length > 0 && (
+          {platform && (
+            <div className="col-span-2">
+              <Label htmlFor="used_by">Used by</Label>
+              <Input
+                id="used_by"
+                data-testid="trunk-used-by"
+                placeholder="every node"
+                {...register('used_by')}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                The kinds of node that route by it, comma-separated ({NODE_KINDS.join(', ')});
+                empty is every one.
+              </p>
+            </div>
+          )}
+          {!platform && siteList.length > 0 && (
             <div>
               <Label>Runs at</Label>
               <Select value={watch('site_id') || '__none__'} onValueChange={(v) => setValue('site_id', v === '__none__' ? '' : v)}>

@@ -72,7 +72,9 @@ pub struct IvrConfig {
 
     /// Platform trunks kept in the file, for a flow's Dial node to call out
     /// through.
-    #[setting(content = "platform trunks, the `trunks` table (§2.9, C9)")]
+    #[setting(
+        content = "the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a)"
+    )]
     #[serde(default)]
     pub trunks: Vec<fcp_sbc_core::TrunkConfig>,
 

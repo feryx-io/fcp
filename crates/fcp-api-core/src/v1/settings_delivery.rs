@@ -148,6 +148,16 @@ pub async fn delivery_for(
         .settings_import_done(&node_file_once(service.kind, node))
         .await
         .map_err(internal)?;
+    let mut moved = Vec::new();
+    for m in fcp_settings::content::moved_for(service.kind) {
+        if store_
+            .settings_import_done(&fcp_settings::content::once(service.kind, node, m.key))
+            .await
+            .map_err(internal)?
+        {
+            moved.push(m.key.to_string());
+        }
+    }
     Ok(Some(Delivery {
         version,
         kind: service.kind.to_string(),
@@ -155,6 +165,7 @@ pub async fn delivery_for(
         config: resolved.config,
         sources: resolved.sources,
         imported,
+        moved,
     }))
 }
 
@@ -173,6 +184,7 @@ fn answer(view: &SettingsImportView) -> ImportAnswer {
             .map(|s| format!("{}: {}", s.key, s.why))
             .collect(),
         conflicts: view.conflicts.iter().map(|c| c.key.clone()).collect(),
+        moved: Vec::new(),
     }
 }
 
@@ -185,11 +197,19 @@ pub async fn import(
     check_node(&state, &headers)?;
     let store_ = settings_store(&state)?;
     let request_id = crate::v1::settings::request_id(&headers);
+    // The records first (C9): a move is once per node and group and
+    // idempotent, so a settings import that fails after it is made again
+    // safely, and the node never runs on settings that drop records the
+    // table does not hold yet.
+    let moved =
+        crate::v1::content_import::move_node_content(&state, store_.as_ref(), &input).await?;
     let outcome = import_node_file(store_.as_ref(), &input, request_id).await?;
     if let Some(change) = &outcome.change {
         announce(&state, change, &outcome.view.restart, None).await;
     }
-    Ok(Json(answer(&outcome.view)))
+    let mut answer = answer(&outcome.view);
+    answer.moved = moved;
+    Ok(Json(answer))
 }
 
 /// A node's own file imported once by §2.7's rules

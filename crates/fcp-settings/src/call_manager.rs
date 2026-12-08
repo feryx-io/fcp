@@ -97,7 +97,9 @@ pub struct CallManagerConfig {
 
     /// Platform trunks kept in the file. With trunks here and `[registrar]
     /// enabled = false`, the node runs as a session manager.
-    #[setting(content = "platform trunks, the `trunks` table (§2.9, C9)")]
+    #[setting(
+        content = "the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a)"
+    )]
     #[serde(default)]
     pub trunks: Vec<fcp_sbc_core::TrunkConfig>,
 

@@ -3,7 +3,9 @@
 # change them at System › Configuration in the admin
 # (docs/CONFIGURATION_IN_DATABASE.md C6). Its one trunk is the call manager
 # on this host, so a carrier pointed at this SBC reaches the PBX
-# (docs/TENANT_TRUNKS.md §7 says how to point one); RTP 28000-28999.
+# (docs/TENANT_TRUNKS.md §7 says how to point one); RTP 28000-28999. The
+# trunk is moved to the trunks table at the first start, as a platform
+# trunk used by the SBC (C9a): edit it at System › Platform Trunks.
 
 [service]
 drain_wait_secs = 0
@@ -42,3 +44,16 @@ rtp_port_end = 28999
 
 [core.metrics]
 snapshot_interval_secs = 30
+
+# The PBX behind this SBC: the call manager on this host. Calls from it
+# are recognised by their source, calls to it go here.
+[[core.trunks]]
+name = "call-manager"
+enabled = true
+direction = "Bidirectional"
+hosts = ["127.0.0.1:5060"]
+inbound_sources = ["127.0.0.1/32"]
+priority = 1
+weight = 100
+register = false
+max_concurrent_calls = 0

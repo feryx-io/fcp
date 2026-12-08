@@ -10,7 +10,9 @@
 //! 1. the code's defaults (whatever a key not written deserializes to);
 //! 2. the store's layers as the admin resolved them for the node
 //!    (platform, service, node);
-//! 3. the node's file: its bootstrap and content keys always; its store
+//! 3. the node's file: its bootstrap and content keys always — but content
+//!    moved to a table (C9, [`crate::content`]) only until the node's move
+//!    of it is recorded, after which it is drift as a store key is; its store
 //!    keys only until the file has been imported (before that the file is
 //!    what the node has always run on), and a value naming `${NAME}`
 //!    always (the node resolves it: a pin). After the import a store key
@@ -89,6 +91,10 @@ pub struct Delivery {
     pub sources: BTreeMap<String, Source>,
     /// Whether this node's file has been imported (once per node).
     pub imported: bool,
+    /// The content keys whose records this node's import has moved to
+    /// their tables ([`crate::content`]): its file's are drift from then.
+    #[serde(default)]
+    pub moved: Vec<String>,
 }
 
 /// What a node's file import asks of the admin.
@@ -98,6 +104,12 @@ pub struct ImportRequest {
     pub service: String,
     /// The file as written, `${NAME}` and all.
     pub toml: String,
+    /// The records of each content key the node's kind moves to a table
+    /// ([`crate::content`]), from its file or else its import file, as the
+    /// node reads them (`${NAME}` and secret references resolved): the
+    /// admin cannot read the node's environment.
+    #[serde(default)]
+    pub content: BTreeMap<String, Value>,
 }
 
 /// What the admin answers.
@@ -116,6 +128,9 @@ pub struct ImportAnswer {
     /// The disagreements left for an administrator.
     #[serde(default)]
     pub conflicts: Vec<String>,
+    /// What each content key's move did, record by record.
+    #[serde(default)]
+    pub moved: Vec<String>,
 }
 
 /// The binary's environment and command-line overrides, by key: they
@@ -269,6 +284,48 @@ impl NodeFile {
         toml::to_string(&merged).ok()
     }
 
+    /// The records of each content key `kind` moves to a table
+    /// ([`crate::content`]) that the file sets, else its import file, as
+    /// the node reads them.
+    pub fn moved_content(&self, kind: &str) -> anyhow::Result<BTreeMap<String, Value>> {
+        let seed = match &self.import_text {
+            Some(text) => {
+                let mut seed: toml::Value = toml::from_str(text)?;
+                fcp_core::secrets::resolve_toml_secrets(&mut seed)?;
+                Some(serde_json::to_value(seed)?)
+            }
+            None => None,
+        };
+        let mut out = BTreeMap::new();
+        for m in crate::content::moved_for(kind) {
+            let found =
+                get_at(&self.value, m.key).or_else(|| seed.as_ref().and_then(|s| get_at(s, m.key)));
+            if let Some(v) = found {
+                out.insert(m.key.to_string(), v.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// The content keys this file (or its import file) sets that `kind`
+    /// moves and `delivered` does not say were moved: the node's import is
+    /// asked again for them.
+    pub fn pending_moves(&self, kind: &str, delivered: &Delivery) -> Vec<String> {
+        let seed: Option<Value> = self
+            .import_text
+            .as_deref()
+            .and_then(|t| toml::from_str::<toml::Value>(t).ok())
+            .and_then(|v| serde_json::to_value(v).ok());
+        crate::content::moved_for(kind)
+            .filter(|m| {
+                get_at(&self.value, m.key).is_some()
+                    || seed.as_ref().is_some_and(|s| get_at(s, m.key).is_some())
+            })
+            .filter(|m| !delivered.moved.iter().any(|k| k == m.key))
+            .map(|m| m.key.to_string())
+            .collect()
+    }
+
     /// Whether the store key `key` is set in this file by a value naming
     /// `${NAME}`.
     fn names_environment(&self, key: &str) -> bool {
@@ -324,6 +381,8 @@ fn env_named(value: &Value, path: &str, out: &mut BTreeSet<String>) {
 pub struct Keys {
     pub kind: &'static str,
     pub keys: Vec<StoreKey>,
+    /// The content keys this kind moves to tables ([`crate::content`]).
+    pub moved: Vec<&'static str>,
 }
 
 impl Keys {
@@ -331,6 +390,9 @@ impl Keys {
         Ok(Self {
             kind: service.kind,
             keys: store_keys(service)?,
+            moved: crate::content::moved_for(service.kind)
+                .map(|m| m.key)
+                .collect(),
         })
     }
 
@@ -393,6 +455,15 @@ pub fn compose(
         remove_at(&mut config, &k.key);
         if let Some(v) = delivered.and_then(|d| get_at(&d.config, &k.key)) {
             set_at(&mut config, &k.key, v.clone());
+        }
+    }
+    // Content moved to a table: the file's records are what the node runs
+    // on until its move is recorded, then drift.
+    for key in &keys.moved {
+        let moved = delivered.is_some_and(|d| d.moved.iter().any(|k| k == key));
+        if moved && get_at(&file.value, key).is_some() {
+            drift.push(key.to_string());
+            remove_at(&mut config, key);
         }
     }
     pins.apply(&mut config);
@@ -474,6 +545,9 @@ pub struct FileReport {
     pub pins: Vec<String>,
     /// Store keys the file sets: drift once the file has been imported.
     pub store: Vec<String>,
+    /// Content the file sets that moves to a table at the first start
+    /// ([`crate::content`]): drift after.
+    pub moved: Vec<String>,
 }
 
 pub fn file_report(service: &Service, keys: &Keys, file: &NodeFile, pins: &Pins) -> FileReport {
@@ -496,6 +570,7 @@ pub fn file_report(service: &Service, keys: &Keys, file: &NodeFile, pins: &Pins)
             config: Value::Object(Map::new()),
             sources: BTreeMap::new(),
             imported: true,
+            moved: Vec::new(),
         }),
         file,
         pins,
@@ -504,6 +579,12 @@ pub fn file_report(service: &Service, keys: &Keys, file: &NodeFile, pins: &Pins)
         bootstrap,
         pins: composed.pins,
         store: composed.drift,
+        moved: keys
+            .moved
+            .iter()
+            .filter(|k| get_at(&file.value, k).is_some())
+            .map(|k| k.to_string())
+            .collect(),
     }
 }
 
@@ -523,13 +604,21 @@ impl FileReport {
             Some(false) => "imported into the store at the next start",
             None => "imported at the first start that reaches the admin, drift after",
         };
-        format!(
+        let mut out = format!(
             "# settings (docs/CONFIGURATION_IN_DATABASE.md §2.3, §2.7)\n\
              # bootstrap: {}\n# pins: {}\n# store keys in the file, {store}: {}\n",
             list(&self.bootstrap),
             list(&self.pins),
             list(&self.store),
-        )
+        );
+        if !self.moved.is_empty() {
+            out.push_str(&format!(
+                "# records in the file, moved to their tables at the first start that \
+                 reaches the admin, drift after (§2.9): {}\n",
+                list(&self.moved)
+            ));
+        }
+        out
     }
 }
 
@@ -550,6 +639,7 @@ mod tests {
             config,
             sources: BTreeMap::new(),
             imported,
+            moved: Vec::new(),
         }
     }
 
@@ -596,6 +686,53 @@ database_url = "postgresql://db/fcp"
         assert_eq!(c.pins, vec!["http.api_token"]);
         // Bootstrap stays from the file.
         assert_eq!(c.config["storage"]["database_url"], "postgresql://db/fcp");
+    }
+
+    #[test]
+    fn moved_records_are_the_files_until_their_move_is_recorded() {
+        let keys = Keys::for_kind("call-manager").unwrap();
+        let file = NodeFile::read(
+            r#"
+[[trunks]]
+name = "carrier"
+hosts = ["10.0.0.1"]
+"#,
+        )
+        .unwrap();
+        let mut d = Delivery {
+            version: 3,
+            kind: "call-manager".into(),
+            node: "cm-1".into(),
+            config: json!({}),
+            sources: BTreeMap::new(),
+            imported: true,
+            moved: Vec::new(),
+        };
+        // Imported, the trunks not moved yet (an upgrade): still the file's.
+        let c = compose(&keys, Some(&d), &file, &Pins::new());
+        assert_eq!(c.config["trunks"][0]["name"], "carrier");
+        assert!(c.drift.is_empty());
+        assert_eq!(file.pending_moves("call-manager", &d), vec!["trunks"]);
+        // Moved: drift, and the node runs on the table's.
+        d.moved = vec!["trunks".into()];
+        let c = compose(&keys, Some(&d), &file, &Pins::new());
+        assert!(get_at(&c.config, "trunks").is_none());
+        assert_eq!(c.drift, vec!["trunks"]);
+        assert!(file.pending_moves("call-manager", &d).is_empty());
+        // On the file alone, always the file's.
+        let c = compose(&keys, None, &file, &Pins::new());
+        assert_eq!(c.config["trunks"][0]["name"], "carrier");
+        let moved = file.moved_content("call-manager").unwrap();
+        assert_eq!(moved["trunks"][0]["hosts"][0], "10.0.0.1");
+        let r = file_report(
+            &crate::service("call-manager").unwrap(),
+            &keys,
+            &file,
+            &Pins::new(),
+        );
+        assert_eq!(r.moved, vec!["trunks"]);
+        assert!(r.store.is_empty());
+        assert!(r.render(None).contains("moved to their tables"));
     }
 
     #[test]

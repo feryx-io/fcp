@@ -74,6 +74,10 @@ pub struct TrunkResponse {
     /// repairing the connection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pstn_account_id: Option<String>,
+    /// The kinds of node that route by this platform trunk (`call-manager`,
+    /// `sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A
+    /// tenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
+    pub used_by: Vec<String>,
     pub cps_limit: i32,
     pub description: Option<String>,
     pub srtp_mode: String,
@@ -154,6 +158,7 @@ impl From<Trunk> for TrunkResponse {
                 .filter(|p| !p.is_empty()),
             send_e164: t.send_e164,
             pstn_account_id: t.pstn_account_id.clone(),
+            used_by: t.used_by,
             cps_limit: t.cps_limit as i32,
             description: t.description,
             srtp_mode: t.srtp.mode.as_str().to_string(),
@@ -282,6 +287,11 @@ pub struct CreateTrunkRequest {
     pub outbound_proxy: Option<String>,
     pub trunk_group: Option<String>,
     pub header_rules: Option<String>,
+    /// A platform trunk's users, the kinds of node that route by it
+    /// (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is
+    /// every one). Refused on a tenant's trunk.
+    #[serde(default)]
+    pub used_by: Option<Vec<String>>,
 }
 
 /// Update trunk request.
@@ -326,6 +336,11 @@ pub struct UpdateTrunkRequest {
     pub outbound_proxy: Option<String>,
     pub trunk_group: Option<String>,
     pub header_rules: Option<String>,
+    /// A platform trunk's users, the kinds of node that route by it
+    /// (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is
+    /// every one). Refused on a tenant's trunk.
+    #[serde(default)]
+    pub used_by: Option<Vec<String>>,
 }
 
 /// List trunks.
@@ -463,6 +478,7 @@ struct TrunkFields {
     outbound_proxy: Option<String>,
     trunk_group: Option<String>,
     header_rules: Option<String>,
+    used_by: Option<Vec<String>>,
 }
 
 fn apply_trunk_fields(trunk: &mut Trunk, fields: TrunkFields) -> Result<(), ApiError> {
@@ -636,6 +652,25 @@ fn apply_trunk_fields(trunk: &mut Trunk, fields: TrunkFields) -> Result<(), ApiE
     if fields.trunk_group.is_some() {
         trunk.trunk_group = fields.trunk_group;
     }
+    if let Some(used_by) = fields.used_by {
+        let mut kinds: Vec<String> = used_by
+            .into_iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        if let Some(kind) = kinds
+            .iter()
+            .find(|k| !fcp_core::trunk::TRUNK_NODE_KINDS.contains(&k.as_str()))
+        {
+            return Err(ApiError::BadRequest(format!(
+                "used_by: {kind:?} routes by no trunk (one of {})",
+                fcp_core::trunk::TRUNK_NODE_KINDS.join(", ")
+            )));
+        }
+        trunk.used_by = kinds;
+    }
     if let Some(rules) = fields.header_rules {
         trunk.header_rules = rules
             .split(',')
@@ -686,6 +721,7 @@ impl From<CreateTrunkRequest> for TrunkFields {
             outbound_proxy: r.outbound_proxy,
             trunk_group: r.trunk_group,
             header_rules: r.header_rules,
+            used_by: r.used_by,
         }
     }
 }
@@ -729,6 +765,7 @@ impl From<UpdateTrunkRequest> for TrunkFields {
             outbound_proxy: r.outbound_proxy,
             trunk_group: r.trunk_group,
             header_rules: r.header_rules,
+            used_by: r.used_by,
         }
     }
 }
@@ -746,6 +783,17 @@ pub(crate) async fn announce_trunk_change(state: &ApiState, entity_id: &str, ten
             timestamp: SystemTime::now(),
         }))
         .await;
+}
+
+/// Only a platform trunk names the nodes that use it.
+fn a_tenants_trunk(trunk: &Trunk) -> Result<(), ApiError> {
+    if trunk.used_by.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(
+            "used_by: only a platform trunk names the nodes that use it".into(),
+        ))
+    }
 }
 
 /// A trunk a provider connection made is changed and removed through its
@@ -811,6 +859,7 @@ pub async fn create_trunk(
     let name = req.name.clone();
     let mut trunk = Trunk::new(name, tenant_id);
     apply_trunk_fields(&mut trunk, TrunkFields::from(req))?;
+    a_tenants_trunk(&trunk)?;
     site_is_the_tenants(storage, tenant_id, trunk.site_id).await?;
 
     info!(trunk_name = %trunk.name, trunk_id = %trunk.id, "Creating SIP trunk");
@@ -866,6 +915,7 @@ pub async fn update_trunk(
         trunk.name = name;
     }
     apply_trunk_fields(&mut trunk, TrunkFields::from(req))?;
+    a_tenants_trunk(&trunk)?;
     site_is_the_tenants(storage, trunk.tenant_id.unwrap_or(tenant.0), trunk.site_id).await?;
 
     trunk.updated_at = SystemTime::now();
@@ -1069,6 +1119,248 @@ pub async fn get_trunk_stats(
         .map_err(|e| ApiError::Internal(format!("Failed to get trunk stats: {}", e)))?;
 
     Ok(Json(stats))
+}
+
+// ── The platform's trunks (`docs/CONFIGURATION_IN_DATABASE.md` C9a) ──
+//
+// Trunks with no tenant: every tenant's calls may leave on them, and each
+// names the kinds of node that route by it. A node's `[[trunks]]` are moved
+// here at its first start; they are edited here from then. Platform
+// administrators only.
+
+fn require_platform(identity: &AuthIdentity) -> Result<(), ApiError> {
+    if identity.is_platform_admin() {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden("Platform admin access required".into()))
+    }
+}
+
+/// The platform trunk `id`, or 404.
+async fn platform_trunk(storage: &fcp_core::DynStorage, id: &str) -> Result<Trunk, ApiError> {
+    storage
+        .get_trunk(&TrunkId::from_string(id.to_string()))
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to get trunk: {e}")))?
+        .filter(|t| t.tenant_id.is_none() && t.site_id.is_none() && t.link.is_none())
+        .ok_or_else(|| ApiError::NotFound("Platform trunk not found".to_string()))
+}
+
+/// A platform trunk as kept: checked whole, its name its own among the
+/// platform's.
+async fn put_platform_trunk(storage: &fcp_core::DynStorage, trunk: &Trunk) -> Result<(), ApiError> {
+    trunk.validate().map_err(ApiError::BadRequest)?;
+    if trunk.site_id.is_some() {
+        return Err(ApiError::BadRequest(
+            "site_id: a platform trunk runs at the cloud".into(),
+        ));
+    }
+    let taken = storage
+        .list_all_trunks()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list trunks: {e}")))?
+        .into_iter()
+        .any(|t| {
+            t.tenant_id.is_none() && t.id != trunk.id && t.name.eq_ignore_ascii_case(&trunk.name)
+        });
+    if taken {
+        return Err(ApiError::Conflict(format!(
+            "A platform trunk named {:?} exists",
+            trunk.name
+        )));
+    }
+    storage
+        .put_trunk(trunk.clone())
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to save trunk: {e}")))
+}
+
+/// GET /system/trunks — the platform's trunks.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/trunks",
+    tag = "trunks",
+    operation_id = "trunks_list_platform_trunks",
+    params(crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<TrunkResponse>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_platform_trunks(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let trunks = storage
+        .list_all_trunks()
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to list trunks: {e}")))?;
+    let reports = node_reports(&state).await;
+    let response: Vec<TrunkResponse> = trunks
+        .into_iter()
+        .filter(|t| t.tenant_id.is_none() && t.site_id.is_none() && t.link.is_none())
+        .map(|t| {
+            TrunkResponse::from(t)
+                .with_health(&state.trunk_health)
+                .with_nodes(&reports)
+        })
+        .collect();
+    Ok(Json(crate::page::paginate(
+        response,
+        &page,
+        crate::page::Order::Ascending,
+        |r| format!("{}/{}", r.name.to_lowercase(), r.id),
+    )?))
+}
+
+/// GET /system/trunks/{id} — one platform trunk.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/trunks/{id}",
+    tag = "trunks",
+    operation_id = "trunks_get_platform_trunk",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, description = "OK", body = TrunkResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn get_platform_trunk(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let trunk = platform_trunk(storage, &id).await?;
+    let reports = node_reports(&state).await;
+    Ok(Json(
+        TrunkResponse::from(trunk)
+            .with_health(&state.trunk_health)
+            .with_nodes(&reports),
+    ))
+}
+
+/// POST /system/trunks — a platform trunk.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/trunks",
+    tag = "trunks",
+    operation_id = "trunks_create_platform_trunk",
+    request_body = CreateTrunkRequest,
+    responses(
+        (status = 201, description = "OK", body = TrunkResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn create_platform_trunk(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Json(req): Json<CreateTrunkRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("Trunk name is required".to_string()));
+    }
+    let mut trunk = Trunk {
+        // A platform trunk is named by its name, as a node's own always
+        // was, so what names it (health, records, leases) is the same on
+        // every node and across a move.
+        id: TrunkId::platform(&name),
+        name,
+        ..Trunk::default()
+    };
+    apply_trunk_fields(&mut trunk, TrunkFields::from(req))?;
+    if storage
+        .get_trunk(&trunk.id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to get trunk: {e}")))?
+        .is_some()
+    {
+        return Err(ApiError::Conflict(format!(
+            "A trunk with the id {} exists",
+            trunk.id
+        )));
+    }
+    put_platform_trunk(storage, &trunk).await?;
+    info!(trunk_name = %trunk.name, trunk_id = %trunk.id, "Creating platform trunk");
+    announce_trunk_change(&state, &trunk.id.to_string(), TenantId::nil()).await;
+    if trunk.enabled {
+        crate::v1::sign_in_security::lift_for_trunk(&state, &trunk.hosts, &identity.actor()).await;
+    }
+    Ok((StatusCode::CREATED, Json(TrunkResponse::from(trunk))))
+}
+
+/// PATCH /system/trunks/{id} — change a platform trunk.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/system/trunks/{id}",
+    tag = "trunks",
+    operation_id = "trunks_update_platform_trunk",
+    params(("id" = String, Path)),
+    request_body = UpdateTrunkRequest,
+    responses(
+        (status = 200, description = "OK", body = TrunkResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn update_platform_trunk(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateTrunkRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let mut trunk = platform_trunk(storage, &id).await?;
+    provider_managed(&trunk)?;
+    if let Some(name) = req.name.clone() {
+        trunk.name = name.trim().to_string();
+    }
+    apply_trunk_fields(&mut trunk, TrunkFields::from(req))?;
+    trunk.updated_at = SystemTime::now();
+    put_platform_trunk(storage, &trunk).await?;
+    info!(trunk_name = %trunk.name, trunk_id = %trunk.id, "Updating platform trunk");
+    announce_trunk_change(&state, &trunk.id.to_string(), TenantId::nil()).await;
+    if trunk.enabled {
+        crate::v1::sign_in_security::lift_for_trunk(&state, &trunk.hosts, &identity.actor()).await;
+    }
+    Ok(Json(TrunkResponse::from(trunk)))
+}
+
+/// DELETE /system/trunks/{id} — remove a platform trunk.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/trunks/{id}",
+    tag = "trunks",
+    operation_id = "trunks_delete_platform_trunk",
+    params(("id" = String, Path)),
+    responses(
+        (status = 204, description = "Done"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn delete_platform_trunk(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let storage = require_storage!(state);
+    let trunk = platform_trunk(storage, &id).await?;
+    provider_managed(&trunk)?;
+    info!(trunk_name = %trunk.name, trunk_id = %trunk.id, "Deleting platform trunk");
+    storage
+        .delete_trunk(&trunk.id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to delete trunk: {e}")))?;
+    announce_trunk_change(&state, &trunk.id.to_string(), TenantId::nil()).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[cfg(test)]

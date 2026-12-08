@@ -4,54 +4,82 @@
 //! can automatically retry on 401/407 challenges from upstream trunks.
 
 use crate::trunk::TrunkConfig;
+use crate::TrunkSet;
 use async_trait::async_trait;
 use sip_uac::CredentialProvider;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Provides trunk authentication credentials for SIP digest challenges.
 ///
-/// Lookup is by realm string. Credentials are indexed at construction time
-/// from the configured trunks:
+/// Lookup is by realm string, over the trunks it was made from or, when it
+/// follows a node's [`TrunkSet`], over the platform's trunks as they are at
+/// the challenge (`docs/CONFIGURATION_IN_DATABASE.md` C9a: they are kept in
+/// the store and change while the node runs):
 ///
 /// 1. Explicit `credentials.realm` (highest priority)
 /// 2. Each trunk host name (SIP servers commonly use their domain as realm)
+///
+/// An INVITE to a trunk carries the trunk's own account
+/// (`docs/CLOUD_PSTN_PROVIDERS.md` P2b); this answers what else a carrier
+/// challenges.
 pub struct TrunkCredentialProvider {
-    /// realm/host -> (username, password)
-    credentials: HashMap<String, (String, String)>,
+    source: Source,
+}
+
+enum Source {
+    Fixed(HashMap<String, (String, String)>),
+    Following(Arc<TrunkSet>),
+}
+
+fn index(trunks: &[Arc<TrunkConfig>]) -> HashMap<String, (String, String)> {
+    let mut credentials = HashMap::new();
+
+    for trunk in trunks {
+        if let Some(creds) = &trunk.credentials {
+            let pair = (creds.username.clone(), creds.password.clone());
+
+            // Index by explicit realm if configured
+            if let Some(realm) = &creds.realm {
+                credentials.insert(realm.clone(), pair.clone());
+            }
+
+            // Also index by each trunk host (common SIP pattern:
+            // the trunk's domain is used as the digest realm).
+            // entry() ensures explicit realm takes precedence on collision.
+            for host in &trunk.hosts {
+                credentials
+                    .entry(host.clone())
+                    .or_insert_with(|| pair.clone());
+            }
+        }
+    }
+    credentials
 }
 
 impl TrunkCredentialProvider {
     pub fn from_trunks(trunks: &[TrunkConfig]) -> Self {
-        let mut credentials = HashMap::new();
-
-        for trunk in trunks {
-            if let Some(creds) = &trunk.credentials {
-                let pair = (creds.username.clone(), creds.password.clone());
-
-                // Index by explicit realm if configured
-                if let Some(realm) = &creds.realm {
-                    credentials.insert(realm.clone(), pair.clone());
-                }
-
-                // Also index by each trunk host (common SIP pattern:
-                // the trunk's domain is used as the digest realm).
-                // entry() ensures explicit realm takes precedence on collision.
-                for host in &trunk.hosts {
-                    credentials
-                        .entry(host.clone())
-                        .or_insert_with(|| pair.clone());
-                }
-            }
+        let trunks: Vec<Arc<TrunkConfig>> = trunks.iter().cloned().map(Arc::new).collect();
+        Self {
+            source: Source::Fixed(index(&trunks)),
         }
+    }
 
-        Self { credentials }
+    /// The platform's trunks of `set`, read at each challenge.
+    pub fn following(set: Arc<TrunkSet>) -> Self {
+        Self {
+            source: Source::Following(set),
+        }
     }
 }
 
 #[async_trait]
 impl CredentialProvider for TrunkCredentialProvider {
     async fn credentials(&self, realm: &str) -> Option<(String, String)> {
-        self.credentials.get(realm).cloned()
+        match &self.source {
+            Source::Fixed(map) => map.get(realm).cloned(),
+            Source::Following(set) => index(&set.platform()).get(realm).cloned(),
+        }
     }
 }
 
@@ -71,6 +99,27 @@ mod tests {
             credentials,
             ..TrunkConfig::default()
         }
+    }
+
+    #[tokio::test]
+    async fn a_provider_following_a_set_sees_its_trunks_as_they_change() {
+        let set = Arc::new(TrunkSet::platform_only(Vec::new()));
+        let provider = TrunkCredentialProvider::following(Arc::clone(&set));
+        assert!(provider.credentials("carrier.example").await.is_none());
+        let trunk = make_trunk(
+            "carrier",
+            vec!["carrier.example"],
+            Some(TrunkCredentials {
+                username: "acct".into(),
+                password: "pw".into(),
+                realm: None,
+            }),
+        );
+        set.set_tenant_trunks(vec![trunk], &std::collections::HashMap::new());
+        assert_eq!(
+            provider.credentials("carrier.example").await,
+            Some(("acct".into(), "pw".into()))
+        );
     }
 
     #[tokio::test]

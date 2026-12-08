@@ -1,0 +1,103 @@
+//! Content that a node's first import moves out of its file into a table of
+//! its own (`docs/CONFIGURATION_IN_DATABASE.md` §2.9, C9).
+//!
+//! Settings are values; content is records a deployment edits one at a
+//! time (trunks, queues, …). Each group moves in its own phase. Once a
+//! group has moved, the import at a node's first start takes the node's
+//! records of it to their table, and from then on the node builds from the
+//! table: the same records left in the file are drift, reported and not
+//! applied, as a store key is (§2.7).
+//!
+//! The move is once per node and group, recorded as an import under
+//! [`once`], so a node that imported its settings before the group moved
+//! (an upgrade) moves its records at its next start.
+
+/// The table a group of records moves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Table {
+    /// `[[trunks]]` → `trunks`, as platform trunks for the node's kind
+    /// (C9a).
+    Trunks,
+}
+
+impl Table {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Table::Trunks => "trunks",
+        }
+    }
+}
+
+/// One group of records a kind of node keeps in its file under `key`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moved {
+    pub kind: &'static str,
+    /// The key, dotted as the file nests it.
+    pub key: &'static str,
+    pub table: Table,
+}
+
+/// Every group moved so far.
+pub const MOVED: &[Moved] = &[
+    Moved {
+        kind: "call-manager",
+        key: "trunks",
+        table: Table::Trunks,
+    },
+    Moved {
+        kind: "sbc",
+        key: "core.trunks",
+        table: Table::Trunks,
+    },
+    Moved {
+        kind: "conference",
+        key: "trunks",
+        table: Table::Trunks,
+    },
+    Moved {
+        kind: "ivr",
+        key: "trunks",
+        table: Table::Trunks,
+    },
+    Moved {
+        kind: "voicemail",
+        key: "trunks",
+        table: Table::Trunks,
+    },
+];
+
+/// The groups a node of `kind` moves.
+pub fn moved_for(kind: &str) -> impl Iterator<Item = &'static Moved> + '_ {
+    MOVED.iter().filter(move |m| m.kind == kind)
+}
+
+/// The `once` name a node's move of `key` is recorded under.
+pub fn once(kind: &str, node: &str, key: &str) -> String {
+    format!("node-content:{kind}:{node}:{key}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Apply;
+
+    #[test]
+    fn every_moved_key_is_content_in_the_catalog() {
+        for m in MOVED {
+            let service =
+                crate::service(m.kind).unwrap_or_else(|| panic!("{} is a service", m.kind));
+            let setting = service
+                .settings()
+                .unwrap()
+                .into_iter()
+                .find(|s| s.key == m.key)
+                .unwrap_or_else(|| panic!("{} sets {}", m.kind, m.key));
+            assert!(
+                matches!(setting.apply, Apply::Content(_)),
+                "{} {} is content",
+                m.kind,
+                m.key
+            );
+        }
+    }
+}

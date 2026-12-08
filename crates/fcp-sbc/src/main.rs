@@ -11,7 +11,6 @@ use fcp_sip::registrar::FcpRegistrar;
 use fcp_sip::service::{DialogService, TransactionService};
 use fcp_sip::transport::ConnectionPool;
 use sip_observe::{set_transport_metrics, TracingTransportMetrics};
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -28,6 +27,7 @@ mod live;
 mod local_capture;
 mod metrics;
 mod nat;
+mod peer_trunks;
 mod recording_store;
 mod registration_store;
 mod siprec;
@@ -242,17 +242,36 @@ async fn run() -> Result<()> {
         warn!("transport metrics already configured");
     }
 
+    // 7a. The trunks this node routes by: the platform's, kept in the
+    // database for the SBC (its file's `[[core.trunks]]` on its file alone,
+    // `docs/CONFIGURATION_IN_DATABASE.md` C9a), and — with storage — the
+    // cloud's ends of the sites' links, whose registrations it takes and
+    // whose numbers it reaches down them (`docs/HYBRID_CONTROL_PLANE.md`
+    // §3.6). No tenant's carriers: the SBC routes by the platform's
+    // trunks alone (`docs/TENANT_TRUNKS.md` §13.8). What is built from the
+    // platform's is made again when they change (`live::spawn_trunk_watch`).
+    let trunk_set = Arc::new(
+        fcp_sbc_core::TrunkSet::platform_only(sbc_config.trunks.clone())
+            .link_peers_only()
+            .for_node_kind("sbc"),
+    );
+    let peers: peer_trunks::PeerSlot = crate::slot::Slot::new(Arc::new(
+        peer_trunks::PeerTrunks::of(&trunk_set.platform_trunks()),
+    ));
+
     // 7b. Header manipulation: the engine while it is on, made again when
-    // the settings change (`live.rs`); the egress dispatcher always wraps
-    // the transport and passes messages through while it is off.
+    // the settings or the trunks change (`live.rs`); the egress dispatcher
+    // always wraps the transport and passes messages through while it is
+    // off.
     let hmr_engine = crate::slot::Slot::new(
-        live::header_engine(&sbc_config).map_err(|e| anyhow::anyhow!("{e}"))?,
+        live::header_engine(&sbc_config, &trunk_set.platform_trunks())
+            .map_err(|e| anyhow::anyhow!("{e}"))?,
     );
     let effective_dispatcher: Arc<dyn TransportDispatcher> =
         Arc::new(hmr_dispatcher::HmrTransportDispatcher::new(
             Arc::clone(&dispatcher) as Arc<dyn TransportDispatcher>,
             hmr_engine.clone(),
-            &sbc_config.trunks,
+            peers.clone(),
         ));
 
     // 7c. STIR/SHAKEN: the verifier and the signer while it is on, made
@@ -268,7 +287,7 @@ async fn run() -> Result<()> {
         Arc::new(stir_shaken::StirTransportDispatcher::new(
             effective_dispatcher,
             stir_signer.clone(),
-            &sbc_config.trunks,
+            peers.clone(),
             Arc::clone(stir_metrics.as_ref().expect("made above")),
         ));
 
@@ -288,9 +307,9 @@ async fn run() -> Result<()> {
     let local_uri = create_local_uri(&cli.bind)?;
 
     let resolver = Arc::new(SipResolver::from_system().context("Failed to create DNS resolver")?);
-    let credential_provider = Arc::new(trunk_auth::TrunkCredentialProvider::from_trunks(
-        &sbc_config.trunks,
-    ));
+    let credential_provider = Arc::new(trunk_auth::TrunkCredentialProvider::following(Arc::clone(
+        &trunk_set,
+    )));
     let integrated_uac = IntegratedUAC::builder()
         .local_uri(local_uri.as_str())?
         .local_addr(&local_addr)?
@@ -361,7 +380,11 @@ async fn run() -> Result<()> {
 
     // 12b2. Create quality tracker early (needed by hooks AND TrunkRouter)
     let quality_tracker = if sbc_config.lcr.enabled || sbc_config.metrics.per_trunk_metrics {
-        let trunk_names: Vec<String> = sbc_config.trunks.iter().map(|t| t.name.clone()).collect();
+        let trunk_names: Vec<String> = trunk_set
+            .platform()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
         Some(Arc::new(fcp_sbc_core::TrunkQualityTracker::new(
             &trunk_names,
             sbc_config.lcr.quality_window_secs,
@@ -421,14 +444,8 @@ async fn run() -> Result<()> {
 
     // 12e. Create registrar with event publishing so registration lifecycle
     //      updates admission counters (registration_added / registration_removed)
-    // The trunks this node routes by: its own, and — with storage — the
-    // cloud's ends of the sites' links, whose registrations it takes and
-    // whose numbers it reaches down them (`docs/HYBRID_CONTROL_PLANE.md`
-    // §3.6). No tenant's carriers: the SBC routes by the platform's
-    // trunks alone (`docs/TENANT_TRUNKS.md` §13.8).
-    let trunk_set = Arc::new(
-        fcp_sbc_core::TrunkSet::platform_only(sbc_config.trunks.clone()).link_peers_only(),
-    );
+    // The platform's trunks and the sites' links, read now and kept
+    // current (7a).
     if let Some(storage) = &dyn_storage {
         fcp_sbc_core::spawn_trunk_refresh(
             Arc::clone(&trunk_set),
@@ -531,16 +548,16 @@ async fn run() -> Result<()> {
         .with_client_address_vouching(sbc_config.e911.vouch_client_address),
     );
 
-    // 19. Build peer-trunk IP map for ingress trunk identification (reuses shared
-    //     implementation that also resolves FQDN hosts via DNS)
-    let peer_trunk_map = hmr_dispatcher::build_peer_trunk_map(&sbc_config.trunks);
-
-    // 19b. Build per-trunk STIR/SHAKEN config map for enforcement handler
-    let trunk_stir_configs: HashMap<String, fcp_sbc_core::TrunkStirShakenConfig> = sbc_config
-        .trunks
-        .iter()
-        .map(|t| (t.name.clone(), t.stir_shaken.clone()))
-        .collect();
+    // 19. What is built from the platform's trunks — the peer map ingress
+    //     trunk identification and STIR/SHAKEN go by, the header rules and
+    //     the quality tracker's trunks — made again as they change.
+    live::spawn_trunk_watch(
+        Arc::clone(&trunk_set),
+        settings.subscribe(),
+        peers.clone(),
+        hmr_engine.clone(),
+        quality_tracker.clone(),
+    );
 
     // 19c. Create SbcEnforcementHandler (wraps SipMessageHandler)
     let link_peers = handler.link_peers();
@@ -553,9 +570,8 @@ async fn run() -> Result<()> {
             Arc::clone(&sbc_metrics),
             Arc::clone(&dispatcher),
             None,
-            peer_trunk_map,
+            peers.clone(),
             None,
-            trunk_stir_configs,
             stir_metrics.clone(),
         )
         .with_hmr_slot(hmr_engine.clone())
@@ -816,7 +832,7 @@ async fn run() -> Result<()> {
         health_monitor: Arc::clone(&trunk_health),
         metrics: Arc::clone(&sbc_metrics),
         call_manager: Arc::clone(&call_manager),
-        trunk_configs: sbc_config.trunks.clone(),
+        trunk_set: Arc::clone(&trunk_set),
         trunk_registrar: Some(Arc::clone(&trunk_registrar)),
         uac: Some(Arc::clone(&uac)),
         dialog_manager: Arc::clone(&dialog_manager_ref),
@@ -890,13 +906,12 @@ async fn run() -> Result<()> {
     }
 
     if sbc_config.stir_shaken.enabled {
-        let verify_trunks = sbc_config
-            .trunks
+        let platform = trunk_set.platform();
+        let verify_trunks = platform
             .iter()
             .filter(|t| t.stir_shaken.verify_mode != fcp_sbc_core::StirVerifyMode::Disabled)
             .count();
-        let sign_trunks = sbc_config
-            .trunks
+        let sign_trunks = platform
             .iter()
             .filter(|t| t.stir_shaken.sign_mode != fcp_sbc_core::StirSignMode::Disabled)
             .count();
@@ -923,6 +938,7 @@ async fn run() -> Result<()> {
             quality: quality_tracker.clone(),
             drain: Arc::clone(&drain),
             exemptions: Arc::clone(&exemptions),
+            trunk_set: Arc::clone(&trunk_set),
         },
     );
 
@@ -933,7 +949,7 @@ async fn run() -> Result<()> {
         ws = ?ws_bind_str,
         wss = ?wss_bind_str,
         health = %cli.health_bind,
-        trunks = sbc_config.trunks.len(),
+        trunks = trunk_set.platform().len(),
         "fcp-sbc ready — listening for SIP messages"
     );
 

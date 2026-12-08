@@ -63,6 +63,9 @@ class CreateTrunkRequest:
             outbound_proxy (None | str | Unset):
             trunk_group (None | str | Unset):
             header_rules (None | str | Unset):
+            used_by (list[str] | None | Unset): A platform trunk's users, the kinds of node that route by it
+                (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is
+                every one). Refused on a tenant's trunk.
      """
 
     name: str
@@ -102,6 +105,7 @@ class CreateTrunkRequest:
     outbound_proxy: None | str | Unset = UNSET
     trunk_group: None | str | Unset = UNSET
     header_rules: None | str | Unset = UNSET
+    used_by: list[str] | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -339,6 +343,16 @@ class CreateTrunkRequest:
         else:
             header_rules = self.header_rules
 
+        used_by: list[str] | None | Unset
+        if isinstance(self.used_by, Unset):
+            used_by = UNSET
+        elif isinstance(self.used_by, list):
+            used_by = self.used_by
+
+
+        else:
+            used_by = self.used_by
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -417,6 +431,8 @@ class CreateTrunkRequest:
             field_dict["trunk_group"] = trunk_group
         if header_rules is not UNSET:
             field_dict["header_rules"] = header_rules
+        if used_by is not UNSET:
+            field_dict["used_by"] = used_by
 
         return field_dict
 
@@ -811,6 +827,24 @@ class CreateTrunkRequest:
         header_rules = _parse_header_rules(d.pop("header_rules", UNSET))
 
 
+        def _parse_used_by(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                used_by_type_0 = cast(list[str], data)
+
+                return used_by_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        used_by = _parse_used_by(d.pop("used_by", UNSET))
+
+
         create_trunk_request = cls(
             name=name,
             enabled=enabled,
@@ -849,6 +883,7 @@ class CreateTrunkRequest:
             outbound_proxy=outbound_proxy,
             trunk_group=trunk_group,
             header_rules=header_rules,
+            used_by=used_by,
         )
 
 

@@ -477,14 +477,17 @@ async fn run() -> Result<()> {
     let transaction_manager_ref = Arc::clone(transaction_service.manager());
     let dialog_manager_ref = Arc::clone(dialog_service.manager());
 
-    // 10. Build credential provider from trunks (if any) so UAC can handle 401/407 challenges
-    let trunk_cred_provider: Option<Arc<TrunkCredentialProvider>> = if !config.trunks.is_empty() {
-        Some(Arc::new(TrunkCredentialProvider::from_trunks(
-            &config.trunks,
-        )))
-    } else {
-        None
-    };
+    // 10. The trunks this node routes by: the platform's, kept in the
+    // database for the call manager (its file's `[[trunks]]` on its file
+    // alone, `docs/CONFIGURATION_IN_DATABASE.md` C9a), and every tenant's,
+    // read and kept current below (`docs/TENANT_TRUNKS.md` §4). The UAC
+    // answers a carrier's 401/407 from the platform's as they are then.
+    let trunk_set = Arc::new(
+        fcp_sbc_core::TrunkSet::platform_only(config.trunks.clone()).for_node_kind("call-manager"),
+    );
+    let trunk_cred_provider: Option<Arc<TrunkCredentialProvider>> = Some(Arc::new(
+        TrunkCredentialProvider::following(Arc::clone(&trunk_set)),
+    ));
 
     // 11. Create UAC for outbound calls (B-leg)
     let dispatcher_for_flow = dispatcher.clone();
@@ -557,7 +560,6 @@ async fn run() -> Result<()> {
     // current as they change (`docs/TENANT_TRUNKS.md` §4). Either may be
     // empty at startup and filled later, so the provider always exists.
     let trunk_shutdown_tx: Option<tokio::sync::watch::Sender<bool>>;
-    let trunk_set = Arc::new(fcp_sbc_core::TrunkSet::platform_only(config.trunks.clone()));
     trunk_set.resolve_names().await;
     // What this node will carry, and what it refuses
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §5). The trunk set reads every
@@ -739,27 +741,23 @@ async fn run() -> Result<()> {
             trunk_shutdown_tx = Some(tx);
         }
 
-        if config.trunks.is_empty() && trunk_set.tenant_count() == 0 {
+        let platform = trunk_set.platform();
+        if platform.is_empty() && trunk_set.tenant_count() == 0 {
             warn!(
-                "No trunks: neither this node's [[trunks]] nor any tenant's. Calls that need a \
+                "No trunks: neither the platform's nor any tenant's. Calls that need a \
                  carrier, emergency calls included, have no route"
             );
         } else {
             info!(
-                platform_trunks = config.trunks.len(),
+                platform_trunks = platform.len(),
                 tenants_with_trunks = trunk_set.tenant_count(),
                 "Trunk routing enabled"
             );
         }
-        if !config.trunks.is_empty()
-            && !config
-                .trunks
-                .iter()
-                .any(|t| t.enabled && t.emergency_capable)
-        {
+        if !platform.is_empty() && !platform.iter().any(|t| t.enabled && t.emergency_capable) {
             warn!(
-                "No enabled [[trunks]] entry is emergency_capable: emergency calls take the \
-                 ordinary route. The admin API's trunk flag does not route calls \
+                "No enabled platform trunk is emergency_capable: emergency calls with no \
+                 emergency-capable trunk of their tenant's take the ordinary route \
                  (docs/E911.md)"
             );
         }
@@ -2300,14 +2298,15 @@ async fn run() -> Result<()> {
     }
 
     // Log operating mode
-    if !config.trunks.is_empty() && !config.registrar.enabled {
+    let platform_trunks = trunk_set.platform().len();
+    if platform_trunks > 0 && !config.registrar.enabled {
         info!(
-            trunks = config.trunks.len(),
+            trunks = platform_trunks,
             "Operating in session-manager mode"
         );
-    } else if !config.trunks.is_empty() {
+    } else if platform_trunks > 0 {
         info!(
-            trunks = config.trunks.len(),
+            trunks = platform_trunks,
             "Operating in call-manager mode with trunks"
         );
     } else {
@@ -2324,7 +2323,7 @@ async fn run() -> Result<()> {
         auth = config.registrar.auth_enabled,
         realm = %config.registrar.realm,
         rtp_ports = format!("{}-{}", config.media.rtp_port_start, config.media.rtp_port_end),
-        trunks = config.trunks.len(),
+        trunks = platform_trunks,
         routing = config.routing.rules_file.is_some(),
         events_forwarding = config.events.server_url.is_some(),
         webhooks = config.events.webhooks.len(),

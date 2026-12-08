@@ -27,7 +27,8 @@ pub struct HealthState {
     pub health_monitor: Arc<TrunkHealthMonitor>,
     pub metrics: Arc<SbcRuntimeMetrics>,
     pub call_manager: Arc<fcp_b2bua_core::CallManager>,
-    pub trunk_configs: Vec<fcp_sbc_core::TrunkConfig>,
+    /// The platform's trunks the SBC routes by, as they are now.
+    pub trunk_set: Arc<fcp_sbc_core::TrunkSet>,
     pub trunk_registrar: Option<Arc<TrunkRegistrar>>,
     pub uac: Option<Arc<fcp_sip::uac::SipUserAgentClient>>,
     pub dialog_manager: Arc<sip_dialog::DialogManager>,
@@ -399,7 +400,7 @@ mod tests {
                 drain = crate::drain::test_drain(Arc::clone(&cm));
                 cm
             },
-            trunk_configs: vec![],
+            trunk_set: Arc::new(fcp_sbc_core::TrunkSet::platform_only(Vec::new())),
             trunk_registrar: None,
             uac: None,
             dialog_manager: Arc::new(sip_dialog::DialogManager::new()),

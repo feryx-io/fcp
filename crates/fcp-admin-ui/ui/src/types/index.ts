@@ -291,6 +291,12 @@ export interface SipTrunk {
   site_id?: string
   /** Which end of a site's link this trunk is, when it is one; made at enrollment. */
   link?: 'cloud' | 'site'
+  /**
+   * A platform trunk's users: the kinds of node that route by it
+   * (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`); empty is
+   * every one (docs/CONFIGURATION_IN_DATABASE.md C9a).
+   */
+  used_by?: string[]
   transport_protocol: string // "udp" | "tcp" | "tls"
   transport_port: number
   verify_tls: boolean

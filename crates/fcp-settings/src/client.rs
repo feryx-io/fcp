@@ -201,6 +201,9 @@ struct State {
     seen: Option<i64>,
     /// The admin was not reached last time.
     degraded: bool,
+    /// Content the file sets whose move to its table is not recorded yet
+    /// (an upgrade, or a move the admin refused): asked for again.
+    moves_pending: bool,
 }
 
 struct Inner<T> {
@@ -339,7 +342,14 @@ where
                 // before the node runs, rather than by the next poll after
                 // other nodes have fetched — which would leave them behind
                 // until the version is told again.
-                if trusted_cache && matches!(&fetched, Ok(Some(d)) if !d.imported) {
+                // Records the file keeps that moved to a table after its
+                // settings were imported (C9): moved now, before the node
+                // builds from the table.
+                let moves_pending = matches!(&fetched, Ok(Some(d))
+                    if d.imported && !options.file.pending_moves(options.kind, d).is_empty());
+                if (trusted_cache && matches!(&fetched, Ok(Some(d)) if !d.imported))
+                    || moves_pending
+                {
                     match probe.import().await {
                         Ok(_) => fetched = probe.fetch(None).await,
                         Err(e) => {
@@ -422,6 +432,9 @@ where
         status.drift = composed.drift.clone();
         status.pins = composed.pins.clone();
         let degraded = from_cache || status.error.is_some();
+        let moves_pending = delivered
+            .as_ref()
+            .is_some_and(|d| !options.file.pending_moves(options.kind, d).is_empty());
         let (tx, _) = watch::channel(Arc::new(config));
         let inner = Arc::new(Inner {
             mode,
@@ -435,6 +448,7 @@ where
                 status,
                 seen: None,
                 degraded,
+                moves_pending,
             }),
             tx,
             wake: Notify::new(),
@@ -612,12 +626,18 @@ impl Probe<'_> {
             // No file: nothing to import, and nothing to drift.
             return Ok(ImportAnswer::default());
         };
+        let content = self
+            .options
+            .file
+            .moved_content(self.options.kind)
+            .map_err(|e| FetchError::Refused(format!("this node's records: {e}")))?;
         let answer = self
             .source
             .import(ImportRequest {
                 node: self.options.node.clone(),
                 service: self.options.kind.to_string(),
                 toml: text,
+                content,
             })
             .await?;
         if !answer.already {
@@ -626,6 +646,13 @@ impl Probe<'_> {
                 skipped = ?answer.skipped,
                 conflicts = ?answer.conflicts,
                 "Settings: this node's file imported into the store"
+            );
+        }
+        if !answer.moved.is_empty() {
+            info!(
+                moved = ?answer.moved,
+                "Settings: this node's records moved to their tables; they are drift in its \
+                 file from now (remove them)"
             );
         }
         Ok(answer)
@@ -804,17 +831,20 @@ where
             source: inner.source.as_ref(),
             options: &inner.options,
         };
-        let (imported, since) = {
+        let (imported, since, moves_pending) = {
             let s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
-            (s.status.imported, s.status.version)
+            (s.status.imported, s.status.version, s.moves_pending)
         };
         let mut import_error = None;
-        if !imported {
+        if !imported || moves_pending {
             if let Err(e) = probe.import().await {
                 import_error = Some(format!("import: {e}"));
             }
         }
-        match probe.fetch(Some(since)).await {
+        // A move changes no setting, so the version does not say it
+        // happened: the whole delivery is asked for.
+        let since = (!moves_pending).then_some(since);
+        match probe.fetch(since).await {
             Ok(None) => {
                 let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
                 if s.degraded {
@@ -880,6 +910,11 @@ where
     s.status.drift = composed.drift;
     s.status.pins = composed.pins;
     s.status.imported = d.imported;
+    s.moves_pending = !inner
+        .options
+        .file
+        .pending_moves(inner.options.kind, &d)
+        .is_empty();
     s.degraded = import_error.is_some();
     s.status.error = import_error;
     drop(s);

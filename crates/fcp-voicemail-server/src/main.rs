@@ -177,14 +177,17 @@ async fn run() -> Result<()> {
     let transaction_manager_ref = Arc::clone(transaction_service.manager());
     let dialog_manager_ref = Arc::clone(dialog_service.manager());
 
-    // 10. Build credential provider from trunks (if any)
-    let trunk_cred_provider: Option<Arc<TrunkCredentialProvider>> = if !config.trunks.is_empty() {
-        Some(Arc::new(TrunkCredentialProvider::from_trunks(
-            &config.trunks,
-        )))
-    } else {
-        None
-    };
+    // 10. The trunks this node routes by: the platform's, kept in the
+    // database for its kind (its file's `[[trunks]]` on its file alone,
+    // `docs/CONFIGURATION_IN_DATABASE.md` C9a), and every tenant's, read
+    // and kept current below. The UAC answers a carrier's 401/407 from the
+    // platform's as they are then.
+    let trunk_set = Arc::new(
+        fcp_sbc_core::TrunkSet::platform_only(config.trunks.clone()).for_node_kind("voicemail"),
+    );
+    let trunk_cred_provider: Option<Arc<TrunkCredentialProvider>> = Some(Arc::new(
+        TrunkCredentialProvider::following(Arc::clone(&trunk_set)),
+    ));
 
     // 11. Create UAC for outbound calls
     let uac = create_uac(
@@ -282,7 +285,6 @@ async fn run() -> Result<()> {
     // later, so the provider always exists.
     let trunk_shutdown_tx: Option<tokio::sync::watch::Sender<bool>>;
     let outbound_route_provider: Option<Arc<dyn fcp_sip::OutboundRouteProvider>> = {
-        let trunk_set = Arc::new(fcp_sbc_core::TrunkSet::platform_only(config.trunks.clone()));
         let health = Arc::new(TrunkHealthMonitor::new(&config.trunks));
         let cps: Arc<dyn CpsChecker> = Arc::new(NoCpsLimit);
         // This node never releases a call it counted on a trunk, so it
@@ -353,7 +355,7 @@ async fn run() -> Result<()> {
         }
 
         info!(
-            platform_trunks = config.trunks.len(),
+            platform_trunks = trunk_set.platform().len(),
             tenants_with_trunks = trunk_set.tenant_count(),
             "Trunk routing enabled"
         );
@@ -875,7 +877,7 @@ async fn run() -> Result<()> {
         rtp_ports = format!("{}-{}", config.media.rtp_port_start, config.media.rtp_port_end),
         voicemail_routes = config.voicemail.routes.len(),
         default_mailbox = config.voicemail.default_mailbox_id.as_deref().unwrap_or("none"),
-        trunks = config.trunks.len(),
+        trunks = trunk_set.platform().len(),
         events_forwarding = config.events.server_url.is_some(),
         "fcp-voicemail ready — listening for SIP INVITE messages"
     );
