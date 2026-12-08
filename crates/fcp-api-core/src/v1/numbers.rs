@@ -1,7 +1,7 @@
 //! One tenant's dialable numbers, checked in one place
 //! (`docs/LOCATION_DIAL_PLANS.md` L0): an extension, a parking lot's park
-//! number and slots, a queue's number and a meeting room's number are all
-//! dialed the same way, so none may take another's.
+//! number and slots, a queue's number, a hunt group's number and a meeting
+//! room's number are all dialed the same way, so none may take another's.
 
 use crate::error::ApiError;
 use fcp_core::storage::{ConferenceStore, ExtensionStore, QueueConfigStore};
@@ -19,6 +19,8 @@ pub(crate) enum Owner<'a> {
     Queue(Option<&'a QueueConfigId>),
     /// A meeting, by id when it exists.
     Meeting(Option<&'a MeetingId>),
+    /// A hunt group, by id when it exists (C9c).
+    HuntGroup(Option<&'a str>),
 }
 
 /// The first of `numbers` that something else in the tenant already
@@ -105,6 +107,19 @@ pub(crate) async fn taken_at(
                 "{} is the queue {:?}'s number",
                 queue.extension, queue.name
             )));
+        }
+    }
+    if let Some(groups) = storage.pbx_group_store() {
+        for group in groups.list_hunt_groups(tenant).await.map_err(internal)? {
+            if matches!(owner, Owner::HuntGroup(Some(id)) if id == group.id) {
+                continue;
+            }
+            if has(&group.extension) {
+                return Ok(Some(format!(
+                    "{} is the hunt group {:?}'s number",
+                    group.extension, group.name
+                )));
+            }
         }
     }
     for meeting in storage.list_meetings(tenant).await.map_err(internal)? {

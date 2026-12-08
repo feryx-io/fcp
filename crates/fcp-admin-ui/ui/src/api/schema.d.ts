@@ -7604,6 +7604,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/hunt-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/hunt-groups */
+        get: operations["hunt_groups_list"];
+        put?: never;
+        /** POST /api/v1/hunt-groups — 409 when its number is taken. */
+        post: operations["hunt_groups_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hunt-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/hunt-groups/:id */
+        get: operations["hunt_groups_get"];
+        /** PUT /api/v1/hunt-groups/:id — the whole group, replaced. */
+        put: operations["hunt_groups_update"];
+        post?: never;
+        /** DELETE /api/v1/hunt-groups/:id */
+        delete: operations["hunt_groups_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pickup-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/pickup-groups */
+        get: operations["pickup_groups_list"];
+        put?: never;
+        /**
+         * POST /api/v1/pickup-groups — 409 when its name is taken or a member is
+         *     in another group.
+         */
+        post: operations["pickup_groups_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pickup-groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/pickup-groups/:id */
+        get: operations["pickup_groups_get"];
+        /** PUT /api/v1/pickup-groups/:id — the whole group, replaced. */
+        put: operations["pickup_groups_update"];
+        post?: never;
+        /** DELETE /api/v1/pickup-groups/:id */
+        delete: operations["pickup_groups_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parking/lots": {
         parameters: {
             query?: never;
@@ -12118,6 +12195,47 @@ export interface components {
              */
             to?: string | null;
         };
+        /** @description What a hunt group is written as; a `PUT` replaces it whole. */
+        HuntGroupRequest: {
+            extension: string;
+            name: string;
+            /** @description `simultaneous` when unset. */
+            strategy?: string | null;
+            members?: string[];
+            /**
+             * Format: int32
+             * @description 20 when unset.
+             */
+            ring_timeout_secs?: number | null;
+            /**
+             * Format: int32
+             * @description 30 when unset.
+             */
+            total_timeout_secs?: number | null;
+            no_answer_destination?: string | null;
+            skip_busy?: boolean;
+            enabled?: boolean;
+        };
+        HuntGroupResponse: {
+            id: string;
+            tenant_id: string;
+            extension: string;
+            name: string;
+            /** @description `simultaneous`, `sequential`, `round_robin` or `random`. */
+            strategy: string;
+            members: string[];
+            /** Format: int32 */
+            ring_timeout_secs: number;
+            /** Format: int32 */
+            total_timeout_secs: number;
+            no_answer_destination?: string | null;
+            skip_busy: boolean;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /**
          * @description A provider written: its settings, and the client secret — absent to
          *     keep the one it has, empty to remove it.
@@ -14318,6 +14436,36 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_HuntGroupResponse: {
+            data: {
+                id: string;
+                tenant_id: string;
+                extension: string;
+                name: string;
+                /** @description `simultaneous`, `sequential`, `round_robin` or `random`. */
+                strategy: string;
+                members: string[];
+                /** Format: int32 */
+                ring_timeout_secs: number;
+                /** Format: int32 */
+                total_timeout_secs: number;
+                no_answer_destination?: string | null;
+                skip_busy: boolean;
+                enabled: boolean;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_IdentityProviderResponse: {
             data: {
                 id: string;
@@ -15162,6 +15310,26 @@ export interface components {
                 recording_enabled: boolean;
                 block_anonymous: boolean;
                 tags: string[];
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_PickupGroupResponse: {
+            data: {
+                id: string;
+                tenant_id: string;
+                name: string;
+                members: string[];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -16925,6 +17093,21 @@ export interface components {
             recording_enabled: boolean;
             block_anonymous: boolean;
             tags: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description What a pickup group is written as; a `PUT` replaces it whole. */
+        PickupGroupRequest: {
+            name: string;
+            members?: string[];
+        };
+        PickupGroupResponse: {
+            id: string;
+            tenant_id: string;
+            name: string;
+            members: string[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -39160,6 +39343,326 @@ export interface operations {
         };
     };
     schedules_delete_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hunt_groups_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_HuntGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hunt_groups_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hunt_groups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hunt_groups_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HuntGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HuntGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hunt_groups_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pickup_groups_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PickupGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pickup_groups_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PickupGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickupGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pickup_groups_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickupGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pickup_groups_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PickupGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickupGroupResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pickup_groups_delete: {
         parameters: {
             query?: never;
             header?: never;

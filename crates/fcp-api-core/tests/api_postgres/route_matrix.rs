@@ -451,6 +451,26 @@ async fn seed_tenant_b(app: &App) -> Seeded {
         .await,
     );
     ids.insert(
+        "/hunt-groups",
+        make_in_b(
+            app,
+            "/api/v1/hunt-groups",
+            json!({"extension": "2750", "name": "bravo-hunt", "members": ["2001"]}),
+            "id",
+        )
+        .await,
+    );
+    ids.insert(
+        "/pickup-groups",
+        make_in_b(
+            app,
+            "/api/v1/pickup-groups",
+            json!({"name": "bravo-pickup", "members": ["2001"]}),
+            "id",
+        )
+        .await,
+    );
+    ids.insert(
         "/rate-plans",
         make_in_b(
             app,

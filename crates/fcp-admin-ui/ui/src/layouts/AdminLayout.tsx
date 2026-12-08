@@ -53,6 +53,7 @@ const navItems: NavItem[] = [
   { label: 'Recordings', href: '/admin/recordings', icon: Disc, section: 'Operations' },
   { label: 'Presence', href: '/admin/presence', icon: Radio, section: 'Operations' },
   { label: 'Hoteling', href: '/admin/hoteling', icon: BedDouble, section: 'Operations' },
+  { label: 'Hunt & Pickup Groups', href: '/admin/call-groups', icon: Users, section: 'Operations' },
   { label: 'Parking', href: '/admin/parking', icon: CircleParking, section: 'Operations' },
   { label: 'Audio Prompts', href: '/admin/prompts', icon: FileAudio, section: 'Operations' },
   { label: 'Speech', href: '/admin/speech', icon: Mic, section: 'Operations' },

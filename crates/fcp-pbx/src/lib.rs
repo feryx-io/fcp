@@ -22,6 +22,7 @@ pub mod hunt_group;
 pub mod intercom;
 pub mod parking;
 pub mod pickup;
+pub mod record;
 
 pub use codes::AuthorizationRequirement;
 pub use config::PbxConfig;
@@ -35,6 +36,7 @@ pub use pickup::PickupGroups;
 use fcp_b2bua_core::call::{CallId, CallState};
 use fcp_b2bua_core::CallManager;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tracing::debug;
 
 /// Central PBX handler that coordinates all PBX features.
@@ -46,34 +48,107 @@ pub struct PbxHandler {
     /// The feature codes, live (`set_feature_codes`,
     /// `docs/CONFIGURATION_IN_DATABASE.md` C5).
     feature_codes: std::sync::RwLock<config::FeatureCodeConfig>,
-    hunt_groups: HashMap<String, HuntGroup>,
-    pickup_groups: PickupGroups,
+    /// Hunt groups by tenant and number, live (`set_groups`,
+    /// `docs/CONFIGURATION_IN_DATABASE.md` C9c).
+    hunt_groups: std::sync::RwLock<HashMap<(fcp_core::TenantId, String), Arc<HuntGroup>>>,
+    /// Pickup groups by tenant, live.
+    pickup_groups: std::sync::RwLock<HashMap<fcp_core::TenantId, Arc<PickupGroups>>>,
     parking_manager: ParkingManager,
 }
 
-impl PbxHandler {
-    /// Create a new PBX handler from configuration.
-    pub fn new(config: PbxConfig) -> Self {
-        // Build hunt groups from config
-        let hunt_groups: HashMap<String, HuntGroup> = config
-            .hunt_groups
-            .iter()
-            .map(|(ext, hg_config)| (ext.clone(), HuntGroup::new(ext.clone(), hg_config.clone())))
-            .collect();
+/// The groups a node runs: hunt groups by tenant and number, pickup groups
+/// by tenant and name.
+#[derive(Debug, Clone, Default)]
+pub struct Groups {
+    pub hunt: Vec<(fcp_core::TenantId, String, config::HuntGroupConfig)>,
+    pub pickup: Vec<(fcp_core::TenantId, String, config::PickupGroupConfig)>,
+}
 
-        // Build pickup group lookups
-        let pickup_groups = PickupGroups::from_config(&config.pickup_groups);
-
-        // Build parking manager
-        let parking_manager = ParkingManager::new(config.parking.clone());
-
+impl Groups {
+    /// A file's groups: a hunt group in its own `tenant` or
+    /// `default_tenant`, every pickup group in `default_tenant`.
+    pub fn from_file(config: &PbxConfig, default_tenant: fcp_core::TenantId) -> Self {
         Self {
-            feature_codes: std::sync::RwLock::new(config.feature_codes.clone()),
-            config,
-            hunt_groups,
-            pickup_groups,
-            parking_manager,
+            hunt: config
+                .hunt_groups
+                .iter()
+                .map(|(ext, g)| (g.tenant_or(default_tenant), ext.clone(), g.clone()))
+                .collect(),
+            pickup: config
+                .pickup_groups
+                .iter()
+                .map(|(name, g)| (default_tenant, name.clone(), g.clone()))
+                .collect(),
         }
+    }
+}
+
+impl PbxHandler {
+    /// Create a new PBX handler from configuration, its file's groups in
+    /// the nil tenant.
+    pub fn new(config: PbxConfig) -> Self {
+        Self::with_default_tenant(config, fcp_core::TenantId::nil())
+    }
+
+    /// A PBX handler whose file groups without a tenant serve
+    /// `default_tenant`.
+    pub fn with_default_tenant(config: PbxConfig, default_tenant: fcp_core::TenantId) -> Self {
+        let parking_manager = ParkingManager::new(config.parking.clone());
+        let handler = Self {
+            feature_codes: std::sync::RwLock::new(config.feature_codes.clone()),
+            hunt_groups: Default::default(),
+            pickup_groups: Default::default(),
+            parking_manager,
+            config,
+        };
+        handler.set_groups(Groups::from_file(&handler.config, default_tenant));
+        handler
+    }
+
+    /// Run `groups` from now on. A hunt group whose configuration is
+    /// unchanged keeps its round-robin place.
+    pub fn set_groups(&self, groups: Groups) {
+        let mut hunt = self.hunt_groups.write().unwrap_or_else(|e| e.into_inner());
+        let mut next = HashMap::with_capacity(groups.hunt.len());
+        for (tenant, ext, config) in groups.hunt {
+            let key = (tenant, ext.clone());
+            let group = match hunt.get(&key) {
+                Some(g) if g.config == config => Arc::clone(g),
+                _ => Arc::new(HuntGroup::new(ext, config)),
+            };
+            next.insert(key, group);
+        }
+        *hunt = next;
+        drop(hunt);
+        let mut by_tenant: HashMap<fcp_core::TenantId, HashMap<String, config::PickupGroupConfig>> =
+            HashMap::new();
+        for (tenant, name, config) in groups.pickup {
+            by_tenant.entry(tenant).or_default().insert(name, config);
+        }
+        *self
+            .pickup_groups
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = by_tenant
+            .into_iter()
+            .map(|(t, g)| (t, Arc::new(PickupGroups::from_config(&g))))
+            .collect();
+    }
+
+    /// How many hunt and pickup groups run.
+    pub fn group_counts(&self) -> (usize, usize) {
+        let hunt = self
+            .hunt_groups
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .len();
+        let pickup = self
+            .pickup_groups
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(|g| g.len())
+            .sum();
+        (hunt, pickup)
     }
 
     /// Parse a dialed string to see if it matches a configured feature code.
@@ -91,8 +166,7 @@ impl PbxHandler {
     }
 
     /// Resolve a hunt group for the given extension, dialed by a caller of
-    /// `tenant`: a group configured for another tenant (one with no
-    /// `tenant` is the default tenant's) is not theirs.
+    /// `tenant`: another tenant's group of that number is not theirs.
     ///
     /// Returns `None` if the extension is not this tenant's hunt group.
     pub fn resolve_hunt_group(
@@ -100,10 +174,13 @@ impl PbxHandler {
         tenant: &fcp_core::TenantId,
         extension: &str,
     ) -> Option<HuntGroupPlan> {
-        self.hunt_groups
-            .get(extension)
-            .filter(|hg| hg.tenant().unwrap_or(fcp_core::TenantId::nil()) == *tenant)
-            .map(|hg| hg.resolve())
+        let group = self
+            .hunt_groups
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(*tenant, extension.to_string()))
+            .cloned()?;
+        Some(group.resolve())
     }
 
     /// Take a parked call out of the tenant's slot on this node.
@@ -135,10 +212,17 @@ impl PbxHandler {
     /// Returns the `CallId` of the first ringing call found, or `None`.
     pub fn find_ringing_in_group(
         &self,
+        tenant: &fcp_core::TenantId,
         caller_extension: &str,
         call_manager: &CallManager,
     ) -> Option<CallId> {
-        let group_members = self.pickup_groups.group_members_for(caller_extension)?;
+        let groups = self
+            .pickup_groups
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(tenant)
+            .cloned()?;
+        let group_members = groups.group_members_for(caller_extension)?;
 
         debug!(
             caller = caller_extension,
@@ -148,7 +232,7 @@ impl PbxHandler {
 
         let active = call_manager.active_calls();
         for call in &active {
-            if call.state != CallState::Proceeding {
+            if call.state != CallState::Proceeding || call.tenant_id != *tenant {
                 continue;
             }
             // Check if the B-leg targets a group member

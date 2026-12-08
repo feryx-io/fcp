@@ -14358,7 +14358,11 @@ impl SipMessageHandler {
             .and_then(|from| Self::extract_did_from_uri(from.as_str()))
             .unwrap_or_default();
 
-        match pbx.find_ringing_in_group(&caller_ext, &self.call_manager) {
+        let caller_tenant = self
+            .call_tenant(call_id)
+            .or(self.default_tenant_id)
+            .unwrap_or_else(fcp_core::TenantId::nil);
+        match pbx.find_ringing_in_group(&caller_tenant, &caller_ext, &self.call_manager) {
             Some(ringing_call_id) => {
                 info!(
                     call_id = %call_id,
@@ -17477,19 +17481,28 @@ impl SipMessageHandler {
                         continue;
                     }
                     let member_aor = format!("sip:{}@{}", member, self.local_addr);
-                    match registrar.get_registrations(&member_aor).await {
-                        Ok(bindings) if !bindings.is_empty() => {
-                            for binding in bindings {
-                                contacts.push((member.clone(), binding));
-                            }
-                        }
-                        _ => {
-                            debug!(
-                                call_id = %call_id,
-                                member = %member,
-                                "Hunt group member not registered, skipping"
-                            );
-                        }
+                    // A member registers under its tenant's domain, not
+                    // this node's address: found by name or extension in
+                    // the call's tenant when the node's address has none
+                    // (C9c; a hunt group never rang a phone otherwise).
+                    let mut found = registrar
+                        .get_registrations(&member_aor)
+                        .await
+                        .unwrap_or_default();
+                    if found.is_empty() {
+                        found = self
+                            .registrations_of_named_user(&call_id, &member_aor)
+                            .await;
+                    }
+                    if found.is_empty() {
+                        debug!(
+                            call_id = %call_id,
+                            member = %member,
+                            "Hunt group member not registered, skipping"
+                        );
+                    }
+                    for binding in found {
+                        contacts.push((member.clone(), binding));
                     }
                 }
             }
@@ -17544,7 +17557,7 @@ impl SipMessageHandler {
                 // Note: Hunt group calls don't use flow tokens (RFC 5626) currently
                 let mut b_leg_calls = Vec::new();
                 for (member, binding) in &contacts {
-                    let target_uri = binding.contact().to_string();
+                    let target_uri = crate::ring_plan::contact_uri(binding);
                     match self
                         .create_outbound_call(request, &target_uri, &uac, None)
                         .await
@@ -17590,7 +17603,7 @@ impl SipMessageHandler {
             } else {
                 // Sequential: try one contact at a time
                 for (member, binding) in &contacts {
-                    let target_uri = binding.contact().to_string();
+                    let target_uri = crate::ring_plan::contact_uri(binding);
                     info!(
                         call_id = %call_id,
                         member = %member,

@@ -458,3 +458,125 @@ async fn a_queues_options_are_kept_and_checked() {
     assert_eq!(cleared.json["options"]["hours"], json!([]));
     app.finish().await;
 }
+
+/// A tenant's hunt groups are numbers in its dial plan and its pickup
+/// groups share no member (docs/CONFIGURATION_IN_DATABASE.md C9c).
+#[tokio::test]
+async fn hunt_and_pickup_groups_are_kept_and_checked() {
+    let app = require_app!();
+    let t = app.tenant_a;
+    let made = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/hunt-groups",
+            Some(
+                json!({"extension": "7700", "name": "Sales", "strategy": "round_robin",
+                        "members": ["1001", " 1002 "], "no_answer_destination": "voicemail:7700"}),
+            ),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["members"], json!(["1001", "1002"]));
+    assert_eq!(made.json["ring_timeout_secs"], 20);
+    let path = format!("/api/v1/hunt-groups/{}", made.json["id"].as_str().unwrap());
+
+    for (body, code) in [
+        (
+            json!({"extension": "7700", "name": "Again"}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"extension": "77a", "name": "Bad"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"extension": "7701", "name": "Bad", "strategy": "ring_all"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"extension": "7701", "name": "Bad", "members": ["7701"]}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app
+            .admin_in(t, Method::POST, "/api/v1/hunt-groups", Some(body.clone()))
+            .await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    // Its number is taken for a queue too.
+    let queue = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({"name": "q-7700", "extension": "7700"})),
+        )
+        .await;
+    assert_eq!(queue.status, StatusCode::CONFLICT, "{}", queue.text);
+    assert!(queue.text.contains("hunt group"), "{}", queue.text);
+
+    let changed = app
+        .admin_in(
+            t,
+            Method::PUT,
+            &path,
+            Some(
+                json!({"extension": "7700", "name": "Sales East", "members": ["1003"],
+                        "skip_busy": true, "enabled": false}),
+            ),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["strategy"], "simultaneous", "replaced whole");
+    assert_eq!(changed.json["enabled"], false);
+    let listed = app
+        .admin_in(t, Method::GET, "/api/v1/hunt-groups", None)
+        .await;
+    assert_eq!(
+        listed.json.as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        listed.text
+    );
+    // Another tenant does not see it.
+    let theirs = app.admin_in(app.tenant_b, Method::GET, &path, None).await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
+
+    let floor = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/pickup-groups",
+            Some(json!({"name": "floor1", "members": ["1001", "1002"]})),
+        )
+        .await;
+    assert_eq!(floor.status, StatusCode::CREATED, "{}", floor.text);
+    for body in [
+        json!({"name": "FLOOR1", "members": ["1009"]}),
+        json!({"name": "floor2", "members": ["1002"]}),
+    ] {
+        let res = app
+            .admin_in(t, Method::POST, "/api/v1/pickup-groups", Some(body.clone()))
+            .await;
+        assert_eq!(res.status, StatusCode::CONFLICT, "{body}: {}", res.text);
+    }
+    let pickup_path = format!(
+        "/api/v1/pickup-groups/{}",
+        floor.json["id"].as_str().unwrap()
+    );
+    let renamed = app
+        .admin_in(
+            t,
+            Method::PUT,
+            &pickup_path,
+            Some(json!({"name": "first floor", "members": ["1001"]})),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    for p in [&path, &pickup_path] {
+        let gone = app.admin_in(t, Method::DELETE, p, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    }
+    app.finish().await;
+}

@@ -725,6 +725,10 @@ export type Holiday = S['Holiday']
 export type Schedule = S['ScheduleResponse']
 
 /** A tenant's parking lot and the calls waiting in its slots (`docs/PARKING.md`). */
+export type HuntGroup = S['HuntGroupResponse']
+export type HuntGroupRequest = S['HuntGroupRequest']
+export type PickupGroup = S['PickupGroupResponse']
+export type PickupGroupRequest = S['PickupGroupRequest']
 export type ParkingLot = S['ParkingLotResponse']
 export type ParkingLotRequest = S['ParkingLotRequest']
 export type ParkedCall = S['ParkedCallResponse']

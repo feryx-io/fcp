@@ -82,6 +82,7 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         .with_brand_store(storage.clone() as Arc<dyn fcp_core::branding::BrandStore>)
         .with_contact_store(storage.clone() as Arc<dyn fcp_core::contact::ContactStore>)
         .with_parking_lot_store(storage.clone() as Arc<dyn fcp_core::parking::ParkingLotStore>)
+        .with_pbx_group_store(storage.clone() as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>)
         .with_dial_plan_store(storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>)
         .with_speech_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechSettingsStore>)
         .with_speech_account_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechAccountStore>)
@@ -434,6 +435,21 @@ impl Syncer {
                 }
                 None => warn!(table, id, "No parking lot store at the site; skipped"),
             },
+            // Hunt and pickup groups (C9c).
+            "hunt_groups" => match storage.pbx_group_store() {
+                Some(store) => {
+                    let group: fcp_core::pbx_groups::HuntGroupRecord = parse!();
+                    store.put_hunt_group(&group).await?
+                }
+                None => warn!(table, id, "No group store at the site; skipped"),
+            },
+            "pickup_groups" => match storage.pbx_group_store() {
+                Some(store) => {
+                    let group: fcp_core::pbx_groups::PickupGroupRecord = parse!();
+                    store.put_pickup_group(&group).await?
+                }
+                None => warn!(table, id, "No group store at the site; skipped"),
+            },
             // Dial plans (docs/LOCATION_DIAL_PLANS.md L4).
             "tenant_dial_plans" => match storage.dial_plan_store() {
                 Some(store) => {
@@ -707,6 +723,16 @@ impl Syncer {
             "parking_lots" => {
                 if let Some(store) = storage.parking_lot_store() {
                     store.delete_parking_lot(&self.tenant, id).await?;
+                }
+            }
+            "hunt_groups" => {
+                if let Some(store) = storage.pbx_group_store() {
+                    store.delete_hunt_group(&self.tenant, id).await?;
+                }
+            }
+            "pickup_groups" => {
+                if let Some(store) = storage.pbx_group_store() {
+                    store.delete_pickup_group(&self.tenant, id).await?;
                 }
             }
             // A plan gone is the default plan (L4).

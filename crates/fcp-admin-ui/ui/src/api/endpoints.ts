@@ -9,6 +9,7 @@ import type {
   RelayView, RelayInput, PlatformRelay, TenantRelay, RelayTestResult,
   DeliveryView, DeliveryStatus, DeliveryKind,
   ParkingLot, ParkingLotRequest, ParkedCall,
+  HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
   IdentityProvider,
@@ -825,6 +826,23 @@ export const schedules = {
   update: (id: string, data: ScheduleRequest) =>
     apiClient.put<Schedule>(`/schedules/${encodeURIComponent(id)}`, data),
   delete: (id: string) => apiClient.delete<void>(`/schedules/${encodeURIComponent(id)}`),
+}
+
+// Hunt and pickup groups (docs/CONFIGURATION_IN_DATABASE.md C9c)
+export const huntGroups = {
+  list: () => apiClient.getAll<HuntGroup>('/hunt-groups'),
+  create: (data: HuntGroupRequest) => apiClient.post<HuntGroup>('/hunt-groups', data),
+  update: (id: string, data: HuntGroupRequest) =>
+    apiClient.put<HuntGroup>(`/hunt-groups/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/hunt-groups/${encodeURIComponent(id)}`),
+}
+
+export const pickupGroups = {
+  list: () => apiClient.getAll<PickupGroup>('/pickup-groups'),
+  create: (data: PickupGroupRequest) => apiClient.post<PickupGroup>('/pickup-groups', data),
+  update: (id: string, data: PickupGroupRequest) =>
+    apiClient.put<PickupGroup>(`/pickup-groups/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/pickup-groups/${encodeURIComponent(id)}`),
 }
 
 export const parking = {

@@ -51,6 +51,9 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // Parking lots (docs/PARKING.md phase 4); the calls parked in them are
     // the site's own (`parking/calls`).
     "parking/lots",
+    // Hunt and pickup groups (C9c).
+    "hunt-groups",
+    "pickup-groups",
     // The tenant's speech and its own accounts (docs/TENANT_SPEECH.md S5);
     // a preview or an account's test is the site's own.
     "speech/settings",

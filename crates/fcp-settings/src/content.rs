@@ -21,6 +21,12 @@ pub enum Table {
     /// `[queue.queues.*]` → `queue_configs`, in the node's default tenant
     /// (C9b).
     Queues,
+    /// `[pbx.hunt_groups]` → `hunt_groups`, in each group's `tenant` or the
+    /// node's default tenant (C9c).
+    HuntGroups,
+    /// `[pbx.pickup_groups]` → `pickup_groups`, in the node's default
+    /// tenant (C9c).
+    PickupGroups,
 }
 
 impl Table {
@@ -28,6 +34,8 @@ impl Table {
         match self {
             Table::Trunks => "trunks",
             Table::Queues => "queue_configs",
+            Table::HuntGroups => "hunt_groups",
+            Table::PickupGroups => "pickup_groups",
         }
     }
 }
@@ -80,6 +88,18 @@ pub const MOVED: &[Moved] = &[
         kind: "call-manager",
         key: "queue.queues",
         table: Table::Queues,
+        context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "pbx.hunt_groups",
+        table: Table::HuntGroups,
+        context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "pbx.pickup_groups",
+        table: Table::PickupGroups,
         context: &["service.default_tenant_id"],
     },
 ];

@@ -1509,3 +1509,130 @@ async fn a_nodes_queues_move_to_the_table_once_in_its_tenant() {
     assert_eq!(n, 1, "{}", one.text);
     app.finish().await;
 }
+
+/// A call manager's `[pbx.hunt_groups]` and `[pbx.pickup_groups]` move once
+/// to their tables in its default tenant, or a hunt group's own tenant; a
+/// group already there stands, and a taken number or a shared member
+/// refuses the move (docs/CONFIGURATION_IN_DATABASE.md C9c).
+#[tokio::test]
+async fn a_nodes_hunt_and_pickup_groups_move_to_their_tables_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let tenant = app.tenant_a.to_string();
+    let request = |node: &str, key: &str, groups: Value| ImportRequest {
+        node: node.into(),
+        service: "call-manager".into(),
+        toml: String::new(),
+        content: [
+            (key.to_string(), groups),
+            ("service.default_tenant_id".to_string(), json!(tenant)),
+        ]
+        .into(),
+    };
+    let list = |path: &'static str| {
+        let app = &app;
+        async move {
+            app.admin_in(app.tenant_a, Method::GET, path, None)
+                .await
+                .json
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        }
+    };
+
+    // A number a queue answers refuses the hunt groups' move whole.
+    let queue = app
+        .admin_in(
+            app.tenant_a,
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({"name": "q-7801", "extension": "7801"})),
+        )
+        .await;
+    assert_eq!(queue.status, StatusCode::CREATED, "{}", queue.text);
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-g",
+            "pbx.hunt_groups",
+            json!({"7800": {"name": "Sales", "members": ["1001"]},
+                   "7801": {"name": "Support", "members": ["1002"]}}),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(list("/api/v1/hunt-groups").await.is_empty());
+
+    let hunt = json!({
+        "7800": {"name": "Sales", "strategy": "sequential", "members": ["1001", "1002"],
+                 "ring_timeout": 10, "no_answer_destination": "voicemail:7800"},
+    });
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("cm-g", "pbx.hunt_groups", hunt.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(moved[0].contains("moved to hunt_groups"), "{moved:?}");
+    let groups = list("/api/v1/hunt-groups").await;
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0]["extension"], "7800");
+    assert_eq!(groups[0]["tenant_id"], json!(tenant));
+    assert_eq!(groups[0]["strategy"], "sequential");
+    assert_eq!(groups[0]["ring_timeout_secs"], 10);
+    // Once per node.
+    let again = move_node_content(
+        &app.state,
+        store,
+        &request("cm-g", "pbx.hunt_groups", hunt.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    // Another node's copy stands, its difference named.
+    let mut other = hunt.clone();
+    other["7800"]["skip_busy"] = json!(true);
+    let second = move_node_content(
+        &app.state,
+        store,
+        &request("cm-g2", "pbx.hunt_groups", other),
+    )
+    .await
+    .unwrap();
+    assert!(second[0].contains("it stands"), "{second:?}");
+    assert!(second[0].contains("skip_busy"), "{second:?}");
+
+    // Pickup groups: two of the file's sharing a member are refused.
+    let shared = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-g",
+            "pbx.pickup_groups",
+            json!({"a": {"members": ["1001"]}, "b": {"members": ["1001"]}}),
+        ),
+    )
+    .await;
+    assert!(shared.is_err(), "{shared:?}");
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-g",
+            "pbx.pickup_groups",
+            json!({"floor1": {"members": ["1001", "1002"]}}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(moved[0].contains("moved to pickup_groups"), "{moved:?}");
+    let pickups = list("/api/v1/pickup-groups").await;
+    assert_eq!(pickups.len(), 1, "{pickups:?}");
+    assert_eq!(pickups[0]["members"], json!(["1001", "1002"]));
+    app.finish().await;
+}

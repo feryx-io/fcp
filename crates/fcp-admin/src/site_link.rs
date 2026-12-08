@@ -1310,6 +1310,14 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("parking_lots", &lot.id, &lot)?);
         }
     }
+    if let Some(store) = storage.pbx_group_store() {
+        for g in store.list_hunt_groups(tenant).await? {
+            items.push(item("hunt_groups", &g.id, &g)?);
+        }
+        for g in store.list_pickup_groups(tenant).await? {
+            items.push(item("pickup_groups", &g.id, &g)?);
+        }
+    }
     for class in storage.list_classes_of_service(tenant).await? {
         items.push(item("classes_of_service", &class.id, &class)?);
     }
@@ -1498,6 +1506,14 @@ async fn object_now(
         },
         "parking_lots" => match storage.parking_lot_store() {
             Some(store) => same_tenant!(store.get_parking_lot(tenant, id).await?),
+            None => None,
+        },
+        "hunt_groups" => match storage.pbx_group_store() {
+            Some(store) => same_tenant!(store.get_hunt_group(tenant, id).await?),
+            None => None,
+        },
+        "pickup_groups" => match storage.pbx_group_store() {
+            Some(store) => same_tenant!(store.get_pickup_group(tenant, id).await?),
             None => None,
         },
         // A plan is the tenant's by its row (L4): a location's is read only

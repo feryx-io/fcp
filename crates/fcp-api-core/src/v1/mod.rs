@@ -47,6 +47,7 @@ pub mod media;
 pub mod metrics;
 pub(crate) mod numbers;
 pub mod parking;
+pub mod pbx_groups;
 pub mod phone_numbers;
 pub mod presence;
 pub mod prompts;
@@ -1489,6 +1490,26 @@ pub fn router() -> Router<ApiState> {
             get(schedules::get_schedule)
                 .put(schedules::update_schedule)
                 .delete(schedules::delete_schedule),
+        )
+        .route(
+            "/hunt-groups",
+            get(pbx_groups::list_hunt_groups).post(pbx_groups::create_hunt_group),
+        )
+        .route(
+            "/hunt-groups/:id",
+            get(pbx_groups::get_hunt_group)
+                .put(pbx_groups::update_hunt_group)
+                .delete(pbx_groups::delete_hunt_group),
+        )
+        .route(
+            "/pickup-groups",
+            get(pbx_groups::list_pickup_groups).post(pbx_groups::create_pickup_group),
+        )
+        .route(
+            "/pickup-groups/:id",
+            get(pbx_groups::get_pickup_group)
+                .put(pbx_groups::update_pickup_group)
+                .delete(pbx_groups::delete_pickup_group),
         )
         .route(
             "/parking/lots",

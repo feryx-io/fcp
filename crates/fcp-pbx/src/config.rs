@@ -20,7 +20,9 @@ pub struct PbxConfig {
     pub feature_codes: FeatureCodeConfig,
 
     /// Hunt groups kept in the file, by extension (e.g. `"5000"`).
-    #[setting(content = "hunt groups, a table per tenant with a page (§2.9, C9)")]
+    #[setting(
+        content = "the `hunt_groups` table, in the group's `tenant` or the node's default tenant: moved there at the node's first start (C9c)"
+    )]
     #[serde(default)]
     pub hunt_groups: HashMap<String, HuntGroupConfig>,
 
@@ -31,7 +33,9 @@ pub struct PbxConfig {
     pub parking: ParkingConfig,
 
     /// Pickup groups kept in the file, by name.
-    #[setting(content = "pickup groups, a table per tenant with a page (§2.9, C9)")]
+    #[setting(
+        content = "the `pickup_groups` table, in the node's default tenant: moved there at the node's first start (C9c)"
+    )]
     #[serde(default)]
     pub pickup_groups: HashMap<String, PickupGroupConfig>,
 
@@ -51,6 +55,17 @@ pub struct PbxConfig {
     #[setting(service, live)]
     #[serde(default = "default_hoteling_sweep_secs")]
     pub hoteling_sweep_secs: u64,
+
+    /// How often a node reads every tenant's hunt and pickup groups from
+    /// the database again (`docs/CONFIGURATION_IN_DATABASE.md` C9c), in
+    /// seconds.
+    #[setting(service, live)]
+    #[serde(default = "default_groups_sync_secs")]
+    pub groups_sync_secs: u64,
+}
+
+fn default_groups_sync_secs() -> u64 {
+    30
 }
 
 fn default_pbx_enabled() -> bool {
@@ -72,6 +87,7 @@ impl Default for PbxConfig {
             cmc: CmcConfig::default(),
             fac: FacConfig::default(),
             hoteling_sweep_secs: default_hoteling_sweep_secs(),
+            groups_sync_secs: default_groups_sync_secs(),
         }
     }
 }
@@ -385,7 +401,7 @@ pub enum RingStrategy {
 }
 
 /// Configuration for a single hunt group.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HuntGroupConfig {
     /// Human-readable name (e.g., "Sales").
@@ -477,7 +493,7 @@ impl Default for ParkingConfig {
 }
 
 /// A pickup group — a set of extensions that can pick up each other's ringing calls.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PickupGroupConfig {
     /// Member extensions in this pickup group.
