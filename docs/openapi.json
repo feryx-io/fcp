@@ -34520,6 +34520,17 @@
               "boolean",
               "null"
             ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueueOptions",
+                "description": "Everything else the queue does; unset, the file's defaults."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -48035,6 +48046,7 @@
                 "callback_enabled",
                 "timezone",
                 "enabled",
+                "options",
                 "created_at",
                 "updated_at"
               ],
@@ -48131,6 +48143,10 @@
                 },
                 "enabled": {
                   "type": "boolean"
+                },
+                "options": {
+                  "$ref": "#/components/schemas/QueueOptions",
+                  "description": "Everything else the queue does: what a node's `[queue.queues.*]`\nset (docs/CONFIGURATION_IN_DATABASE.md C9b)."
                 },
                 "created_at": {
                   "type": "string",
@@ -54688,6 +54704,7 @@
           "callback_enabled",
           "timezone",
           "enabled",
+          "options",
           "created_at",
           "updated_at"
         ],
@@ -54785,6 +54802,10 @@
           "enabled": {
             "type": "boolean"
           },
+          "options": {
+            "$ref": "#/components/schemas/QueueOptions",
+            "description": "Everything else the queue does: what a node's `[queue.queues.*]`\nset (docs/CONFIGURATION_IN_DATABASE.md C9b)."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -54794,6 +54815,212 @@
             "format": "date-time"
           }
         }
+      },
+      "QueueHours": {
+        "type": "object",
+        "description": "One weekly window a queue is open in, by its own `timezone`.",
+        "required": [
+          "days",
+          "opens",
+          "closes"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Days of the week, 0 = Monday … 6 = Sunday."
+          },
+          "opens": {
+            "type": "string",
+            "description": "`HH:MM`, 24-hour."
+          },
+          "closes": {
+            "type": "string",
+            "description": "`HH:MM`, 24-hour."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QueueOptions": {
+        "type": "object",
+        "description": "What a queue does beyond its name, number, strategy and agents: the\nfields a node's `[queue.queues.*]` always had, kept with the queue in\nthe table since C9b (`docs/CONFIGURATION_IN_DATABASE.md`). Every field\nhas the file's default, so `{}` is a queue as it always ran.",
+        "properties": {
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the queue is called on screens and in announcements; unset,\nits name.",
+            "default": null
+          },
+          "overflow_destinations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where an overflowing caller is sent, tried in order after\n`overflow_destination` (`queue:<name>`, `voicemail:<box>`, an\nextension or a SIP URI).",
+            "default": []
+          },
+          "announce_eta": {
+            "type": "boolean",
+            "description": "Announce the estimated wait with the position.",
+            "default": false
+          },
+          "agent_skills": {
+            "type": "object",
+            "description": "Each static agent's skills, by extension.",
+            "default": {},
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "dtmf_exit_options": {
+            "type": "object",
+            "description": "A digit a waiting caller presses to leave, and where it takes them.",
+            "default": {},
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "callback_digit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digit that asks for a callback, with `callback_enabled`.",
+            "default": null
+          },
+          "callback_max_attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Callback attempts before giving up; 0 is no limit.",
+            "default": 3,
+            "minimum": 0
+          },
+          "callback_retry_delay_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds between callback attempts.",
+            "default": 60,
+            "minimum": 0
+          },
+          "agent_priorities": {
+            "type": "object",
+            "description": "An agent's priority in this queue, by agent (lower first).",
+            "default": {},
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "agent_weights": {
+            "type": "object",
+            "description": "An agent's weight for the `weighted` strategy, by agent.",
+            "default": {},
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "priority_escalation_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds after which a waiting call's priority rises by one; 0 never.",
+            "default": 0,
+            "minimum": 0
+          },
+          "hours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueueHours"
+            },
+            "description": "The weekly windows the queue is open in, by `timezone`; empty is\nalways (a tenant's `schedule_id` is checked before the queue).",
+            "default": []
+          },
+          "closed_destination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where a caller goes outside `hours`; unset, the overflow.",
+            "default": null
+          },
+          "entry_prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A prompt file played as a caller enters, under the node's\n`[queue] queue_audio_dir`.",
+            "default": null
+          },
+          "connect_prompt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A prompt file played to the caller when an agent answers.",
+            "default": null
+          },
+          "recording_format": {
+            "type": "string",
+            "description": "`wav` or `opus`, with `record_calls`.",
+            "default": "wav"
+          },
+          "sla_warning_threshold_pct": {
+            "type": "number",
+            "format": "double",
+            "description": "The service level, in per cent, under which a warning is raised; 0\nraises none.",
+            "default": 0.0
+          },
+          "announcement_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The announcements' language (`en` when unset or missing).",
+            "default": null
+          },
+          "campaign_enabled": {
+            "type": "boolean",
+            "description": "Dial out for the queue's agents (a progressive or predictive\ncampaign).",
+            "default": false
+          },
+          "campaign_dial_ratio": {
+            "type": "number",
+            "format": "double",
+            "description": "Calls placed per available agent: 1 progressive, more predictive.",
+            "default": 1.0
+          },
+          "campaign_abandon_timeout_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds an answered campaign call waits for an agent.",
+            "default": 30,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "QueueResponse": {
         "type": "object",
@@ -63190,6 +63417,17 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QueueOptions",
+                "description": "Everything else the queue does, replaced whole; a field left out\nis its default."
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         }

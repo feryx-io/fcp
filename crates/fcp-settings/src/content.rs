@@ -18,12 +18,16 @@ pub enum Table {
     /// `[[trunks]]` → `trunks`, as platform trunks for the node's kind
     /// (C9a).
     Trunks,
+    /// `[queue.queues.*]` → `queue_configs`, in the node's default tenant
+    /// (C9b).
+    Queues,
 }
 
 impl Table {
     pub fn as_str(self) -> &'static str {
         match self {
             Table::Trunks => "trunks",
+            Table::Queues => "queue_configs",
         }
     }
 }
@@ -35,6 +39,9 @@ pub struct Moved {
     /// The key, dotted as the file nests it.
     pub key: &'static str,
     pub table: Table,
+    /// Keys the node sends with the records, as its file or import file
+    /// sets them, for the admin to place them by (the queues' tenant).
+    pub context: &'static [&'static str],
 }
 
 /// Every group moved so far.
@@ -43,26 +50,37 @@ pub const MOVED: &[Moved] = &[
         kind: "call-manager",
         key: "trunks",
         table: Table::Trunks,
+        context: &[],
     },
     Moved {
         kind: "sbc",
         key: "core.trunks",
         table: Table::Trunks,
+        context: &[],
     },
     Moved {
         kind: "conference",
         key: "trunks",
         table: Table::Trunks,
+        context: &[],
     },
     Moved {
         kind: "ivr",
         key: "trunks",
         table: Table::Trunks,
+        context: &[],
     },
     Moved {
         kind: "voicemail",
         key: "trunks",
         table: Table::Trunks,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "queue.queues",
+        table: Table::Queues,
+        context: &["service.default_tenant_id"],
     },
 ];
 

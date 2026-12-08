@@ -46,6 +46,9 @@ pub struct AppState {
     /// The configuration file, whose `[queue.queues.*]` (content, still
     /// kept in the file until C9) a queue reload reads again.
     pub config_path: Option<std::path::PathBuf>,
+    /// The node runs on its file alone: a reload reads its queues there
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9b).
+    pub queues_from_file: bool,
     /// `[queue]`, live: what a queue reload builds from.
     pub queue_settings: fcp_settings::client::Settings<fcp_queue::QueueSystemConfig>,
     /// `[http] api_token`, live: the current value at each request.
@@ -1465,6 +1468,7 @@ async fn reload_queues_handler(State(state): State<Arc<AppState>>) -> Json<serde
     let queue_settings = crate::queue_runtime_config::with_file_queues(
         &state.queue_settings.get(),
         state.config_path.as_deref(),
+        state.queues_from_file,
     );
 
     let (effective_queue_config, queue_definitions) =

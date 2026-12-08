@@ -51,6 +51,72 @@ interface QueueFormData {
   schedule_id: string
   closed_target: string
   agent_group_id: string
+  // What a node's [queue.queues.*] set (docs/CONFIGURATION_IN_DATABASE.md C9b).
+  display_name: string
+  overflow_destinations: string
+  announce_eta: boolean
+  announcement_language: string
+  entry_prompt: string
+  connect_prompt: string
+  callback_digit: string
+  callback_max_attempts: number
+  callback_retry_delay_secs: number
+  /** One `digit=destination` a line. */
+  dtmf_exit_options: string
+  /** One `agent=weight` a line. */
+  agent_weights: string
+  /** One `agent=priority` a line. */
+  agent_priorities: string
+  /** One `agent=skill, skill` a line. */
+  agent_skills: string
+  priority_escalation_secs: number
+  /** One `days HH:MM-HH:MM` a line, days 0 (Monday) to 6, comma-separated. */
+  hours: string
+  closed_destination: string
+  recording_format: string
+  sla_warning_threshold_pct: number
+  campaign_enabled: boolean
+  campaign_dial_ratio: number
+  campaign_abandon_timeout_secs: number
+}
+
+type QueueOptions = QueueConfigResponse['options']
+
+/** `key=value` lines as a map; blank lines left out. */
+function linesToMap(text: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of text.split('\n')) {
+    const at = line.indexOf('=')
+    if (at < 0) continue
+    const key = line.slice(0, at).trim()
+    if (key) out[key] = line.slice(at + 1).trim()
+  }
+  return out
+}
+
+function mapToLines(map: Record<string, unknown> | undefined, show = (v: unknown) => String(v)): string {
+  return Object.entries(map ?? {}).map(([k, v]) => `${k}=${show(v)}`).join('\n')
+}
+
+function numbers(map: Record<string, string>): Record<string, number> {
+  return Object.fromEntries(Object.entries(map).map(([k, v]) => [k, Number(v)]))
+}
+
+function list(text: string): string[] {
+  return text.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
+/** `0,1,2,3,4 09:00-17:00` lines as hours. */
+function linesToHours(text: string): QueueOptions['hours'] {
+  return text.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const [days = '', span = ''] = line.split(/\s+/)
+    const [opens = '', closes = ''] = span.split('-')
+    return { days: days.split(',').filter(Boolean).map(Number), opens, closes }
+  })
+}
+
+function hoursToLines(hours: QueueOptions['hours'] | undefined): string {
+  return (hours ?? []).map((h) => `${h.days.join(',')} ${h.opens}-${h.closes}`).join('\n')
 }
 
 const defaultFormValues: QueueFormData = {
@@ -74,6 +140,27 @@ const defaultFormValues: QueueFormData = {
   schedule_id: '',
   closed_target: '',
   agent_group_id: '',
+  display_name: '',
+  overflow_destinations: '',
+  announce_eta: false,
+  announcement_language: '',
+  entry_prompt: '',
+  connect_prompt: '',
+  callback_digit: '',
+  callback_max_attempts: 3,
+  callback_retry_delay_secs: 60,
+  dtmf_exit_options: '',
+  agent_weights: '',
+  agent_priorities: '',
+  agent_skills: '',
+  priority_escalation_secs: 0,
+  hours: '',
+  closed_destination: '',
+  recording_format: 'wav',
+  sla_warning_threshold_pct: 0,
+  campaign_enabled: false,
+  campaign_dial_ratio: 1,
+  campaign_abandon_timeout_secs: 30,
 }
 
 function configToForm(c: QueueConfigResponse): QueueFormData {
@@ -98,6 +185,27 @@ function configToForm(c: QueueConfigResponse): QueueFormData {
     schedule_id: c.schedule_id ?? '',
     closed_target: c.closed_target ?? '',
     agent_group_id: c.agent_group_id ?? '',
+    display_name: c.options.display_name ?? '',
+    overflow_destinations: (c.options.overflow_destinations ?? []).join(', '),
+    announce_eta: c.options.announce_eta ?? false,
+    announcement_language: c.options.announcement_language ?? '',
+    entry_prompt: c.options.entry_prompt ?? '',
+    connect_prompt: c.options.connect_prompt ?? '',
+    callback_digit: c.options.callback_digit ?? '',
+    callback_max_attempts: c.options.callback_max_attempts ?? 3,
+    callback_retry_delay_secs: c.options.callback_retry_delay_secs ?? 60,
+    dtmf_exit_options: mapToLines(c.options.dtmf_exit_options),
+    agent_weights: mapToLines(c.options.agent_weights),
+    agent_priorities: mapToLines(c.options.agent_priorities),
+    agent_skills: mapToLines(c.options.agent_skills, (v) => (v as string[]).join(', ')),
+    priority_escalation_secs: c.options.priority_escalation_secs ?? 0,
+    hours: hoursToLines(c.options.hours),
+    closed_destination: c.options.closed_destination ?? '',
+    recording_format: c.options.recording_format ?? 'wav',
+    sla_warning_threshold_pct: c.options.sla_warning_threshold_pct ?? 0,
+    campaign_enabled: c.options.campaign_enabled ?? false,
+    campaign_dial_ratio: c.options.campaign_dial_ratio ?? 1,
+    campaign_abandon_timeout_secs: c.options.campaign_abandon_timeout_secs ?? 30,
   }
 }
 
@@ -123,6 +231,30 @@ function formToRequest(f: QueueFormData): CreateQueueConfigRequest {
     schedule_id: f.schedule_id,
     closed_target: f.closed_target,
     agent_group_id: f.agent_group_id,
+    // Replaced whole: what the form shows is what the queue does.
+    options: {
+      display_name: f.display_name || null,
+      overflow_destinations: list(f.overflow_destinations),
+      announce_eta: f.announce_eta,
+      announcement_language: f.announcement_language || null,
+      entry_prompt: f.entry_prompt || null,
+      connect_prompt: f.connect_prompt || null,
+      callback_digit: f.callback_digit || null,
+      callback_max_attempts: f.callback_max_attempts,
+      callback_retry_delay_secs: f.callback_retry_delay_secs,
+      dtmf_exit_options: linesToMap(f.dtmf_exit_options),
+      agent_weights: numbers(linesToMap(f.agent_weights)),
+      agent_priorities: numbers(linesToMap(f.agent_priorities)),
+      agent_skills: Object.fromEntries(Object.entries(linesToMap(f.agent_skills)).map(([k, v]) => [k, list(v)])),
+      priority_escalation_secs: f.priority_escalation_secs,
+      hours: linesToHours(f.hours),
+      closed_destination: f.closed_destination || null,
+      recording_format: f.recording_format,
+      sla_warning_threshold_pct: f.sla_warning_threshold_pct,
+      campaign_enabled: f.campaign_enabled,
+      campaign_dial_ratio: f.campaign_dial_ratio,
+      campaign_abandon_timeout_secs: f.campaign_abandon_timeout_secs,
+    },
   }
 }
 
@@ -567,6 +699,118 @@ function QueueForm({ form, onSubmit, isSubmitting, submitLabel = 'Create Queue',
           <div>
             <Label htmlFor="moh_class">Music on Hold Class</Label>
             <Input id="moh_class" placeholder="default" {...register('moh_class')} />
+          </div>
+        </div>
+      </div>
+
+      {/* What a node's [queue.queues.*] set (docs/CONFIGURATION_IN_DATABASE.md C9b) */}
+      <div className="space-y-4">
+        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">More</h3>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Label htmlFor="display_name">Display Name</Label>
+            <Input id="display_name" placeholder="the queue's name" {...register('display_name')} />
+          </div>
+          <div>
+            <Label htmlFor="overflow_destinations">Then overflow to (comma-separated, in order)</Label>
+            <Input id="overflow_destinations" placeholder="queue:support, voicemail:6000" {...register('overflow_destinations')} />
+          </div>
+          <div>
+            <Label htmlFor="hours">Open hours (one a line: days HH:MM-HH:MM)</Label>
+            <textarea id="hours" rows={2} className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono" placeholder="0,1,2,3,4 09:00-17:00" {...register('hours')} />
+            <p className="text-xs text-muted-foreground">Days 0 (Monday) to 6, in the queue's timezone; empty is always open.</p>
+          </div>
+          <div className="space-y-2">
+            <div>
+              <Label htmlFor="timezone">Timezone</Label>
+              <Input id="timezone" placeholder="UTC" {...register('timezone')} />
+            </div>
+            <div>
+              <Label htmlFor="closed_destination">Outside those hours</Label>
+              <Input id="closed_destination" placeholder="voicemail:6000" {...register('closed_destination')} />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="dtmf_exit_options">Exit keys (one a line: digit=destination)</Label>
+            <textarea id="dtmf_exit_options" rows={2} className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono" placeholder="1=voicemail:6000" {...register('dtmf_exit_options')} />
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <Label htmlFor="callback_digit">Callback key</Label>
+              <Input id="callback_digit" placeholder="2" {...register('callback_digit')} />
+            </div>
+            <div>
+              <Label htmlFor="callback_max_attempts">Attempts</Label>
+              <Input id="callback_max_attempts" type="number" {...register('callback_max_attempts', { valueAsNumber: true })} />
+            </div>
+            <div>
+              <Label htmlFor="callback_retry_delay_secs">Every (s)</Label>
+              <Input id="callback_retry_delay_secs" type="number" {...register('callback_retry_delay_secs', { valueAsNumber: true })} />
+            </div>
+          </div>
+          <div>
+            <Label htmlFor="agent_weights">Agent weights (one a line: agent=weight)</Label>
+            <textarea id="agent_weights" rows={2} className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono" placeholder="1001=40" {...register('agent_weights')} />
+          </div>
+          <div>
+            <Label htmlFor="agent_priorities">Agent priorities (one a line: agent=priority)</Label>
+            <textarea id="agent_priorities" rows={2} className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono" placeholder="1001=1" {...register('agent_priorities')} />
+          </div>
+          <div>
+            <Label htmlFor="agent_skills">Agent skills (one a line: agent=skill, skill)</Label>
+            <textarea id="agent_skills" rows={2} className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono" placeholder="1001=spanish, billing" {...register('agent_skills')} />
+          </div>
+          <div>
+            <Label htmlFor="priority_escalation_secs">Raise a waiting call's priority every (s, 0 never)</Label>
+            <Input id="priority_escalation_secs" type="number" {...register('priority_escalation_secs', { valueAsNumber: true })} />
+          </div>
+          <div>
+            <Label htmlFor="entry_prompt">Entry prompt</Label>
+            <Input id="entry_prompt" placeholder="welcome.wav" {...register('entry_prompt')} />
+          </div>
+          <div>
+            <Label htmlFor="connect_prompt">Connect prompt</Label>
+            <Input id="connect_prompt" placeholder="connecting.wav" {...register('connect_prompt')} />
+          </div>
+          <div>
+            <Label htmlFor="announcement_language">Announcement language</Label>
+            <Input id="announcement_language" placeholder="en" {...register('announcement_language')} />
+          </div>
+          <div className="flex items-end">
+            <div className="flex items-center gap-2">
+              <Switch id="announce_eta" checked={watch('announce_eta')} onCheckedChange={(v) => setValue('announce_eta', v)} />
+              <Label htmlFor="announce_eta">Announce the expected wait</Label>
+            </div>
+          </div>
+          <div>
+            <Label>Recording format</Label>
+            <Select value={watch('recording_format')} onValueChange={(v) => setValue('recording_format', v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="wav">WAV</SelectItem>
+                <SelectItem value="opus">Opus</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="sla_warning_threshold_pct">Warn under service level (%, 0 never)</Label>
+            <Input id="sla_warning_threshold_pct" type="number" step="any" {...register('sla_warning_threshold_pct', { valueAsNumber: true })} />
+          </div>
+          <div className="flex items-end">
+            <div className="flex items-center gap-2">
+              <Switch id="campaign_enabled" checked={watch('campaign_enabled')} onCheckedChange={(v) => setValue('campaign_enabled', v)} />
+              <Label htmlFor="campaign_enabled">Dial out (campaign)</Label>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <Label htmlFor="campaign_dial_ratio">Calls per agent</Label>
+              <Input id="campaign_dial_ratio" type="number" step="any" {...register('campaign_dial_ratio', { valueAsNumber: true })} />
+            </div>
+            <div>
+              <Label htmlFor="campaign_abandon_timeout_secs">Wait for an agent (s)</Label>
+              <Input id="campaign_abandon_timeout_secs" type="number" {...register('campaign_abandon_timeout_secs', { valueAsNumber: true })} />
+            </div>
           </div>
         </div>
       </div>

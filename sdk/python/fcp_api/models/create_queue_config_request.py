@@ -11,6 +11,8 @@ from ..types import UNSET, Unset
 from ..types import UNSET, Unset
 from typing import cast
 
+if TYPE_CHECKING:
+  from ..models.queue_options import QueueOptions
 
 
 
@@ -45,6 +47,7 @@ class CreateQueueConfigRequest:
             closed_target (None | str | Unset): A call target; empty clears it.
             agent_group_id (None | str | Unset): A group of the tenant whose members are agents too; empty clears it.
             enabled (bool | None | Unset):
+            options (None | QueueOptions | Unset):
      """
 
     name: str
@@ -67,6 +70,7 @@ class CreateQueueConfigRequest:
     closed_target: None | str | Unset = UNSET
     agent_group_id: None | str | Unset = UNSET
     enabled: bool | None | Unset = UNSET
+    options: None | QueueOptions | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -74,6 +78,7 @@ class CreateQueueConfigRequest:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.queue_options import QueueOptions # noqa: PLC0415
         name = self.name
 
         extension = self.extension
@@ -194,6 +199,14 @@ class CreateQueueConfigRequest:
         else:
             enabled = self.enabled
 
+        options: dict[str, Any] | None | Unset
+        if isinstance(self.options, Unset):
+            options = UNSET
+        elif isinstance(self.options, QueueOptions):
+            options = self.options.to_dict()
+        else:
+            options = self.options
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -237,6 +250,8 @@ class CreateQueueConfigRequest:
             field_dict["agent_group_id"] = agent_group_id
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if options is not UNSET:
+            field_dict["options"] = options
 
         return field_dict
 
@@ -244,6 +259,7 @@ class CreateQueueConfigRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.queue_options import QueueOptions # noqa: PLC0415
         d = dict(src_dict)
         name = d.pop("name")
 
@@ -445,6 +461,26 @@ class CreateQueueConfigRequest:
         enabled = _parse_enabled(d.pop("enabled", UNSET))
 
 
+        def _parse_options(data: object) -> None | QueueOptions | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                options_type_0 = QueueOptions.from_dict(data)
+
+
+
+                return options_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | QueueOptions | Unset, data)
+
+        options = _parse_options(d.pop("options", UNSET))
+
+
         create_queue_config_request = cls(
             name=name,
             extension=extension,
@@ -466,6 +502,7 @@ class CreateQueueConfigRequest:
             closed_target=closed_target,
             agent_group_id=agent_group_id,
             enabled=enabled,
+            options=options,
         )
 
 

@@ -1,69 +1,10 @@
 use anyhow::{bail, Context, Result};
 use fcp_core::storage::{QueueConfigStore, TenantStore};
-use fcp_core::{DynStorage, QueueConfigRecord, TenantId};
+use fcp_core::{DynStorage, TenantId};
 use fcp_queue::queue_manager::TenantQueueDefinition;
-use fcp_queue::{DistributionStrategy, QueueConfig, QueueKey, QueueSystemConfig};
+use fcp_queue::{QueueConfig, QueueKey, QueueSystemConfig};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-fn parse_distribution_strategy(strategy: &str) -> DistributionStrategy {
-    match strategy.trim().to_ascii_lowercase().as_str() {
-        "round_robin" => DistributionStrategy::RoundRobin,
-        "longest_idle" => DistributionStrategy::LongestIdle,
-        "fewest_calls" => DistributionStrategy::FewestCalls,
-        "random" => DistributionStrategy::Random,
-        "linear" => DistributionStrategy::Linear,
-        "skills_based" => DistributionStrategy::SkillsBased,
-        "weighted" => DistributionStrategy::Weighted,
-        _ => DistributionStrategy::RoundRobin,
-    }
-}
-
-fn queue_config_from_record(record: &QueueConfigRecord) -> QueueConfig {
-    QueueConfig {
-        name: record.name.clone(),
-        extension: record.extension.clone(),
-        strategy: parse_distribution_strategy(&record.strategy),
-        max_wait_time_secs: record.max_wait_time_secs.max(0) as u32,
-        max_queue_depth: record.max_queue_depth.max(0) as usize,
-        overflow_destination: record.overflow_destination.clone(),
-        overflow_destinations: Vec::new(),
-        moh_class: record.moh_class.clone(),
-        announce_position: record.announce_position,
-        announce_interval_secs: record.announce_interval_secs.max(0) as u32,
-        announce_eta: false,
-        retry_on_no_answer: record.retry_on_no_answer,
-        agents: record.agents.clone(),
-        agent_group_id: record.agent_group_id.map(|id| id.to_string()),
-        priority: record.priority.max(0) as u32,
-        required_skills: record.required_skills.clone(),
-        agent_skills: HashMap::new(),
-        dtmf_exit_options: HashMap::new(),
-        callback_enabled: record.callback_enabled,
-        callback_digit: None,
-        agent_priorities: HashMap::new(),
-        agent_weights: HashMap::new(),
-        priority_escalation_secs: 0,
-        schedule: Vec::new(),
-        closed_destination: None,
-        timezone: if record.timezone.trim().is_empty() {
-            "UTC".to_string()
-        } else {
-            record.timezone.clone()
-        },
-        entry_prompt: None,
-        connect_prompt: None,
-        record_calls: record.record_calls,
-        recording_format: "wav".to_string(),
-        callback_max_attempts: 3,
-        callback_retry_delay_secs: 60,
-        sla_warning_threshold_pct: 0.0,
-        announcement_language: None,
-        campaign_enabled: false,
-        campaign_dial_ratio: 1.0,
-        campaign_abandon_timeout_secs: 15,
-    }
-}
 
 fn validate_extension_uniqueness(
     definitions: impl Iterator<Item = TenantQueueDefinition>,
@@ -132,7 +73,7 @@ pub async fn build_effective_queue_runtime(
             let definition = TenantQueueDefinition {
                 name: record.name.clone(),
                 tenant_id: record.tenant_id,
-                config: queue_config_from_record(&record),
+                config: QueueConfig::from_record(&record),
             };
             definitions_by_key.insert(definition.key(), definition);
         }
@@ -143,15 +84,21 @@ pub async fn build_effective_queue_runtime(
 }
 
 /// The queue settings `settings` has (the store's, live), with the queues
-/// the configuration file declares read again: `[queue.queues.*]` is
-/// content kept in the file until it moves to its table
-/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.9), so a reload reads it there. A
-/// file that no longer reads leaves the queues as they were.
+/// to run beside the database's. A node taking its settings from the admin
+/// has them in `settings`: its file's until they moved to `queue_configs`
+/// at its first start, none after — what the file still declares is drift
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9b). A node on its file alone
+/// (`from_file`) reads its file's queues again, so a reload takes an edit;
+/// a file that no longer reads leaves the queues as they were.
 pub fn with_file_queues(
     settings: &QueueSystemConfig,
     config_path: Option<&std::path::Path>,
+    from_file: bool,
 ) -> QueueSystemConfig {
     let mut queue = settings.clone();
+    if !from_file {
+        return queue;
+    }
     match crate::config::read_file(config_path) {
         Ok((_, Some(text))) => {
             match fcp_core::config::parse_toml::<crate::config::CallManagerConfig>(&text) {

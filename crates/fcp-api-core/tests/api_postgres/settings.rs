@@ -1394,3 +1394,118 @@ async fn a_nodes_trunks_move_to_the_table_once_and_are_edited_there() {
         .await;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
 }
+
+/// A call manager's `[queue.queues.*]` move to `queue_configs` once, in its
+/// default tenant; a queue of that name there stands, and a number already
+/// taken refuses the move (docs/CONFIGURATION_IN_DATABASE.md C9b).
+#[tokio::test]
+async fn a_nodes_queues_move_to_the_table_once_in_its_tenant() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let tenant = app.tenant_a.to_string();
+    let request = |node: &str, queues: Value| ImportRequest {
+        node: node.into(),
+        service: "call-manager".into(),
+        toml: String::new(),
+        content: [
+            ("queue.queues".to_string(), queues),
+            ("service.default_tenant_id".to_string(), json!(tenant)),
+        ]
+        .into(),
+    };
+
+    // A queue whose number another queue of the tenant already answers
+    // refuses the whole move: nothing is written, and the node may try
+    // again.
+    let other = app
+        .admin_in(
+            app.tenant_a,
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({"name": "existing", "extension": "7601"})),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::CREATED, "{}", other.text);
+    let clash = json!({
+        "sales": {"extension": "7600", "name": "Sales Line", "agent_weights": {"1001": 5}},
+        "billing": {"extension": "7601"},
+    });
+    let refused = move_node_content(&app.state, store, &request("cm-q", clash)).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let none = app
+        .admin_in(app.tenant_a, Method::GET, "/api/v1/queue-configs", None)
+        .await;
+    assert!(!none.text.contains("\"sales\""), "{}", none.text);
+
+    // Two of the file's queues on one number are refused too.
+    let twice = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-q",
+            json!({"a": {"extension": "7610"}, "b": {"extension": "7610"}}),
+        ),
+    )
+    .await;
+    assert!(twice.is_err(), "{twice:?}");
+
+    let file = json!({
+        "sales": {
+            "extension": "7600",
+            "name": "Sales Line",
+            "strategy": "weighted",
+            "agent_weights": {"1001": 5},
+            "schedule": [{"days": [0, 1], "start_time": "08:00", "end_time": "12:00"}],
+            "closed_destination": "voicemail:7600",
+        },
+    });
+    let moved = move_node_content(&app.state, store, &request("cm-q", file.clone()))
+        .await
+        .unwrap();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(moved[0].contains("moved to queue_configs"), "{moved:?}");
+    let listed = app
+        .admin_in(app.tenant_a, Method::GET, "/api/v1/queue-configs", None)
+        .await;
+    let data = listed.json.as_array().expect(&listed.text);
+    let q = data
+        .iter()
+        .find(|q| q["name"] == "sales")
+        .expect(&listed.text);
+    assert_eq!(q["tenant_id"], json!(tenant));
+    assert_eq!(q["strategy"], "weighted");
+    assert_eq!(q["options"]["display_name"], "Sales Line");
+    assert_eq!(q["options"]["agent_weights"], json!({"1001": 5}));
+    assert_eq!(q["options"]["hours"][0]["closes"], "12:00");
+    assert_eq!(q["options"]["closed_destination"], "voicemail:7600");
+
+    // Once per node.
+    let again = move_node_content(&app.state, store, &request("cm-q", file.clone()))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    // Another call manager's queue of that name is the same queue: it
+    // stands, and the difference is named.
+    let mut other = file.clone();
+    other["sales"]["strategy"] = json!("linear");
+    let second = move_node_content(&app.state, store, &request("cm-q2", other))
+        .await
+        .unwrap();
+    assert!(second[0].contains("it stands"), "{second:?}");
+    assert!(second[0].contains("strategy"), "{second:?}");
+    let one = app
+        .admin_in(app.tenant_a, Method::GET, "/api/v1/queue-configs", None)
+        .await;
+    let n = one
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["name"] == "sales")
+        .count();
+    assert_eq!(n, 1, "{}", one.text);
+    app.finish().await;
+}

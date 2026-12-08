@@ -10809,6 +10809,7 @@ export interface components {
             /** @description A group of the tenant whose members are agents too; empty clears it. */
             agent_group_id?: string | null;
             enabled?: boolean | null;
+            options?: components["schemas"]["QueueOptions"] | null;
         };
         /** @description Create rate plan request. */
         CreateRatePlanRequest: {
@@ -15335,6 +15336,11 @@ export interface components {
                 /** @description A group whose members may log in to the queue besides `agents`. */
                 agent_group_id?: string | null;
                 enabled: boolean;
+                /**
+                 * @description Everything else the queue does: what a node's `[queue.queues.*]`
+                 *     set (docs/CONFIGURATION_IN_DATABASE.md C9b).
+                 */
+                options: components["schemas"]["QueueOptions"];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -17612,10 +17618,158 @@ export interface components {
             /** @description A group whose members may log in to the queue besides `agents`. */
             agent_group_id?: string | null;
             enabled: boolean;
+            /**
+             * @description Everything else the queue does: what a node's `[queue.queues.*]`
+             *     set (docs/CONFIGURATION_IN_DATABASE.md C9b).
+             */
+            options: components["schemas"]["QueueOptions"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description One weekly window a queue is open in, by its own `timezone`. */
+        QueueHours: {
+            /** @description Days of the week, 0 = Monday … 6 = Sunday. */
+            days: number[];
+            /** @description `HH:MM`, 24-hour. */
+            opens: string;
+            /** @description `HH:MM`, 24-hour. */
+            closes: string;
+        };
+        /**
+         * @description What a queue does beyond its name, number, strategy and agents: the
+         *     fields a node's `[queue.queues.*]` always had, kept with the queue in
+         *     the table since C9b (`docs/CONFIGURATION_IN_DATABASE.md`). Every field
+         *     has the file's default, so `{}` is a queue as it always ran.
+         */
+        QueueOptions: {
+            /**
+             * @description What the queue is called on screens and in announcements; unset,
+             *     its name.
+             * @default null
+             */
+            display_name: string | null;
+            /**
+             * @description Where an overflowing caller is sent, tried in order after
+             *     `overflow_destination` (`queue:<name>`, `voicemail:<box>`, an
+             *     extension or a SIP URI).
+             * @default []
+             */
+            overflow_destinations: string[];
+            /**
+             * @description Announce the estimated wait with the position.
+             * @default false
+             */
+            announce_eta: boolean;
+            /**
+             * @description Each static agent's skills, by extension.
+             * @default {}
+             */
+            agent_skills: {
+                [key: string]: string[];
+            };
+            /**
+             * @description A digit a waiting caller presses to leave, and where it takes them.
+             * @default {}
+             */
+            dtmf_exit_options: {
+                [key: string]: string;
+            };
+            /**
+             * @description The digit that asks for a callback, with `callback_enabled`.
+             * @default null
+             */
+            callback_digit: string | null;
+            /**
+             * Format: int32
+             * @description Callback attempts before giving up; 0 is no limit.
+             * @default 3
+             */
+            callback_max_attempts: number;
+            /**
+             * Format: int32
+             * @description Seconds between callback attempts.
+             * @default 60
+             */
+            callback_retry_delay_secs: number;
+            /**
+             * @description An agent's priority in this queue, by agent (lower first).
+             * @default {}
+             */
+            agent_priorities: {
+                [key: string]: number;
+            };
+            /**
+             * @description An agent's weight for the `weighted` strategy, by agent.
+             * @default {}
+             */
+            agent_weights: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int32
+             * @description Seconds after which a waiting call's priority rises by one; 0 never.
+             * @default 0
+             */
+            priority_escalation_secs: number;
+            /**
+             * @description The weekly windows the queue is open in, by `timezone`; empty is
+             *     always (a tenant's `schedule_id` is checked before the queue).
+             * @default []
+             */
+            hours: components["schemas"]["QueueHours"][];
+            /**
+             * @description Where a caller goes outside `hours`; unset, the overflow.
+             * @default null
+             */
+            closed_destination: string | null;
+            /**
+             * @description A prompt file played as a caller enters, under the node's
+             *     `[queue] queue_audio_dir`.
+             * @default null
+             */
+            entry_prompt: string | null;
+            /**
+             * @description A prompt file played to the caller when an agent answers.
+             * @default null
+             */
+            connect_prompt: string | null;
+            /**
+             * @description `wav` or `opus`, with `record_calls`.
+             * @default wav
+             */
+            recording_format: string;
+            /**
+             * Format: double
+             * @description The service level, in per cent, under which a warning is raised; 0
+             *     raises none.
+             * @default 0
+             */
+            sla_warning_threshold_pct: number;
+            /**
+             * @description The announcements' language (`en` when unset or missing).
+             * @default null
+             */
+            announcement_language: string | null;
+            /**
+             * @description Dial out for the queue's agents (a progressive or predictive
+             *     campaign).
+             * @default false
+             */
+            campaign_enabled: boolean;
+            /**
+             * Format: double
+             * @description Calls placed per available agent: 1 progressive, more predictive.
+             * @default 1
+             */
+            campaign_dial_ratio: number;
+            /**
+             * Format: int32
+             * @description Seconds an answered campaign call waits for an agent.
+             * @default 30
+             */
+            campaign_abandon_timeout_secs: number;
         };
         /** @description Queue info response. */
         QueueResponse: {
@@ -20643,6 +20797,7 @@ export interface components {
             /** @description A group of the tenant whose members are agents too; empty clears it. */
             agent_group_id?: string | null;
             enabled?: boolean | null;
+            options?: components["schemas"]["QueueOptions"] | null;
         };
         /** @description Update rate plan request (partial). */
         UpdateRatePlanRequest: {

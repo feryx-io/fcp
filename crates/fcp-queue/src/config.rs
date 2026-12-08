@@ -15,7 +15,9 @@ pub struct QueueSystemConfig {
 
     /// Queues kept in the file, by name, beside those made on the admin
     /// API.
-    #[setting(content = "queues, the `queue_configs` table (§2.9, C9)")]
+    #[setting(
+        content = "the `queue_configs` table, in the node's default tenant: moved there at the node's first start (C9b)"
+    )]
     #[serde(default)]
     pub queues: HashMap<String, QueueConfig>,
 

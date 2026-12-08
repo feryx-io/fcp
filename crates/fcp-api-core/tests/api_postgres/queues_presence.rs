@@ -379,3 +379,82 @@ async fn a_watcher_is_ended_in_its_tenant_only() {
     );
     app.finish().await;
 }
+
+/// What a node's `[queue.queues.*]` set beyond the table's columns is kept
+/// in a queue's `options`, replaced whole and checked
+/// (docs/CONFIGURATION_IN_DATABASE.md C9b).
+#[tokio::test]
+async fn a_queues_options_are_kept_and_checked() {
+    let app = require_app!();
+    let options = json!({
+        "display_name": "Sales Line",
+        "agent_weights": {"1001": 40},
+        "dtmf_exit_options": {"1": "voicemail:7400"},
+        "callback_digit": "2",
+        "hours": [{"days": [0, 1, 2, 3, 4], "opens": "09:00", "closes": "17:00"}],
+        "closed_destination": "voicemail:7400",
+        "recording_format": "opus",
+        "campaign_enabled": true,
+        "campaign_dial_ratio": 1.5,
+    });
+    let made = app
+        .admin_in(
+            app.tenant_a,
+            Method::POST,
+            "/api/v1/queue-configs",
+            Some(json!({ "name": "sales-c9b", "extension": "7400", "options": options })),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let o = &made.json["options"];
+    assert_eq!(o["display_name"], "Sales Line", "{}", made.text);
+    assert_eq!(o["agent_weights"], json!({"1001": 40}));
+    assert_eq!(o["hours"][0]["opens"], "09:00");
+    assert_eq!(o["campaign_dial_ratio"], 1.5);
+    // Left out, a field is its default.
+    assert_eq!(o["callback_max_attempts"], 3);
+    let path = format!(
+        "/api/v1/queue-configs/{}",
+        made.json["id"].as_str().unwrap()
+    );
+    let read = app.admin_in(app.tenant_a, Method::GET, &path, None).await;
+    assert_eq!(read.json["options"], made.json["options"], "{}", read.text);
+
+    for bad in [
+        json!({"hours": [{"days": [7], "opens": "09:00", "closes": "17:00"}]}),
+        json!({"hours": [{"days": [1], "opens": "9am", "closes": "17:00"}]}),
+        json!({"dtmf_exit_options": {"12": "voicemail:7400"}}),
+        json!({"dtmf_exit_options": {"2": "x"}, "callback_digit": "2"}),
+        json!({"recording_format": "mp3"}),
+        json!({"campaign_dial_ratio": 0.5}),
+        json!({"no_such_option": true}),
+    ] {
+        let res = app
+            .admin_in(
+                app.tenant_a,
+                Method::PATCH,
+                &path,
+                Some(json!({ "options": bad })),
+            )
+            .await;
+        assert!(
+            res.status == StatusCode::BAD_REQUEST || res.status == StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}: {} {}",
+            res.status,
+            res.text
+        );
+    }
+    // Replaced whole.
+    let cleared = app
+        .admin_in(
+            app.tenant_a,
+            Method::PATCH,
+            &path,
+            Some(json!({ "options": {} })),
+        )
+        .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.text);
+    assert_eq!(cleared.json["options"]["display_name"], Value::Null);
+    assert_eq!(cleared.json["options"]["hours"], json!([]));
+    app.finish().await;
+}

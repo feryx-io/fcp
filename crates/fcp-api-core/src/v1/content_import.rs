@@ -15,13 +15,25 @@
 //! is: it is the one carrier, so the node's kind is added to its users, and
 //! where this node's copy differs the difference is named for an
 //! administrator to settle at System › Platform Trunks.
+//!
+//! **Queues (C9b).** Each of a call manager's `[queue.queues.*]` becomes a
+//! row of `queue_configs` in the node's default tenant (its
+//! `service.default_tenant_id`, as its file or import file sets it, else
+//! the store's for it, else the nil tenant), named by its file key. A queue
+//! of that name already in the tenant is the same queue (another call
+//! manager of the deployment moved it first): it stands, and where this
+//! node's copy differs the difference is named. A new queue whose number
+//! is taken in the tenant — by another queue, an extension, a parking lot
+//! or a room — refuses the move, as two queues in a file answering one
+//! number do.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
 use crate::v1::settings::internal;
 use fcp_core::settings::{NewSettingsImport, SettingsStore};
+use fcp_core::storage::QueueConfigStore;
 use fcp_core::storage::TrunkStore;
-use fcp_core::{TenantId, Trunk, TrunkId};
+use fcp_core::{QueueConfigId, QueueConfigRecord, TenantId, Trunk, TrunkId};
 use fcp_settings::content::{self, Table};
 use fcp_settings::delivery::ImportRequest;
 use serde_json::{json, Value};
@@ -46,6 +58,7 @@ pub async fn move_node_content(
         }
         let moved = match m.table {
             Table::Trunks => move_trunks(state, m.kind, m.key, records).await?,
+            Table::Queues => move_queues(state, store, input, m.key, records).await?,
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -116,6 +129,170 @@ fn differences(a: &Trunk, b: &Trunk) -> Vec<String> {
 
 fn storage_error(e: impl std::fmt::Display) -> ApiError {
     ApiError::Internal(format!("trunks: {e}"))
+}
+
+/// The tenant a call manager's own queues are in: its
+/// `service.default_tenant_id` as it sent it, else the store's for it,
+/// else the nil tenant (the setting's default).
+async fn node_tenant(
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+) -> Result<TenantId, ApiError> {
+    const KEY: &str = "service.default_tenant_id";
+    let value = match input.content.get(KEY) {
+        Some(v) => Some(v.clone()),
+        None => {
+            crate::v1::settings_delivery::delivery_for(store, &input.node, &input.service, None)
+                .await?
+                .and_then(|d| {
+                    d.config
+                        .get("service")
+                        .and_then(|s| s.get("default_tenant_id"))
+                        .cloned()
+                })
+        }
+    };
+    match value {
+        None | Some(Value::Null) => Ok(TenantId::nil()),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(TenantId::nil()),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+            ApiError::BadRequest(format!(
+                "{}'s `{KEY}` {v} is not a tenant: {e}",
+                input.service
+            ))
+        }),
+    }
+}
+
+/// A queue as compared with another of its name: what the store keeps of
+/// it, without what says which row and when.
+fn comparable_queue(queue: &QueueConfigRecord) -> Value {
+    let mut q = queue.clone();
+    q.id = QueueConfigId::from_string(String::new());
+    q.created_at = std::time::UNIX_EPOCH;
+    q.updated_at = std::time::UNIX_EPOCH;
+    serde_json::to_value(q).unwrap_or(Value::Null)
+}
+
+fn queue_differences(a: &QueueConfigRecord, b: &QueueConfigRecord) -> Vec<String> {
+    let (a, b) = (comparable_queue(a), comparable_queue(b));
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = Vec::new();
+    for k in a.keys().chain(b.keys()) {
+        if k == "options" {
+            let empty = serde_json::Map::new();
+            let (oa, ob) = (
+                a.get(k).and_then(Value::as_object).unwrap_or(&empty),
+                b.get(k).and_then(Value::as_object).unwrap_or(&empty),
+            );
+            for o in oa.keys().chain(ob.keys()) {
+                if oa.get(o) != ob.get(o) {
+                    keys.push(format!("options.{o}"));
+                }
+            }
+        } else if a.get(k) != b.get(k) {
+            keys.push(k.clone());
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+async fn move_queues(
+    state: &ApiState,
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let kind = input.service.as_str();
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("queues are kept in the database, which is not here".into())
+    })?;
+    let queues: std::collections::BTreeMap<String, fcp_queue::QueueConfig> =
+        serde_json::from_value(records.clone())
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let tenant = node_tenant(store, input).await?;
+    // Every one checked before any is written: the node's queues move whole
+    // or not at all, and it runs on its file until they do.
+    let mut incoming = Vec::new();
+    for (name, queue) in &queues {
+        let record = queue.to_record(name, tenant);
+        if name.trim().is_empty() || record.extension.trim().is_empty() {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s queue {name:?} needs a name and an extension"
+            )));
+        }
+        let problems = record.options.problems();
+        if !problems.is_empty() {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s queue {name:?}: {}",
+                problems.join("; ")
+            )));
+        }
+        if let Some((other, _)) = incoming
+            .iter()
+            .find(|(_, r): &&(String, QueueConfigRecord)| r.extension == record.extension)
+        {
+            return Err(ApiError::Conflict(format!(
+                "{kind}'s queues {other:?} and {name:?} both answer at {}",
+                record.extension
+            )));
+        }
+        incoming.push((name.clone(), record));
+    }
+    let stored = storage
+        .list_queue_configs(&tenant)
+        .await
+        .map_err(|e| ApiError::Internal(format!("queues: {e}")))?;
+    let mut fresh = Vec::new();
+    let mut lines = Vec::new();
+    for (name, record) in incoming {
+        match stored.iter().find(|q| q.name.eq_ignore_ascii_case(&name)) {
+            Some(have) => {
+                let differs = queue_differences(have, &record);
+                let mut line =
+                    format!("queue {name:?}: one of that name was in the tenant; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at Queues)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => {
+                crate::v1::numbers::ensure_free(
+                    storage,
+                    &tenant,
+                    std::slice::from_ref(&record.extension),
+                    crate::v1::numbers::Owner::Queue(None),
+                )
+                .await
+                .map_err(|e| match e {
+                    ApiError::Conflict(why) => ApiError::Conflict(format!(
+                        "{kind}'s queue {name:?} answers at {}: {why}",
+                        record.extension
+                    )),
+                    other => other,
+                })?;
+                fresh.push((name, record));
+            }
+        }
+    }
+    for (name, record) in fresh {
+        storage
+            .put_queue_config(record)
+            .await
+            .map_err(|e| ApiError::Internal(format!("queues: {e}")))?;
+        lines.push(format!(
+            "queue {name:?}: moved to queue_configs, in tenant {tenant}"
+        ));
+    }
+    Ok(lines)
 }
 
 async fn move_trunks(
@@ -222,5 +399,24 @@ mod tests {
         assert!(differences(&file, &stored).is_empty());
         stored.hosts = vec!["10.0.0.2".into()];
         assert_eq!(differences(&file, &stored), vec!["hosts"]);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn two_copies_of_a_queue_differ_in_what_they_set() {
+        let tenant = TenantId::nil();
+        let a = QueueConfigRecord::new("sales".into(), "6000".into(), tenant);
+        let mut b = QueueConfigRecord::new("sales".into(), "6000".into(), tenant);
+        assert!(queue_differences(&a, &b).is_empty());
+        b.strategy = "linear".into();
+        b.options.callback_digit = Some("2".into());
+        assert_eq!(
+            queue_differences(&a, &b),
+            ["options.callback_digit", "strategy"]
+        );
     }
 }
