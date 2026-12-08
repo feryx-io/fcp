@@ -16,6 +16,7 @@ pub mod auth_block;
 pub mod claims;
 pub mod class_of_service;
 pub use fcp_b2bua_core::body;
+pub mod account_codes;
 pub mod call_control;
 pub mod conference;
 pub mod conference_migration;

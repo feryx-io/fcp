@@ -471,6 +471,26 @@ async fn seed_tenant_b(app: &App) -> Seeded {
         .await,
     );
     ids.insert(
+        "/account-codes/matter-codes",
+        make_in_b(
+            app,
+            "/api/v1/account-codes/matter-codes",
+            json!({"code": "2760"}),
+            "id",
+        )
+        .await,
+    );
+    ids.insert(
+        "/account-codes/authorization-codes",
+        make_in_b(
+            app,
+            "/api/v1/account-codes/authorization-codes",
+            json!({"name": "bravo-fac", "code": "2761"}),
+            "id",
+        )
+        .await,
+    );
+    ids.insert(
         "/rate-plans",
         make_in_b(
             app,

@@ -24789,6 +24789,498 @@
         }
       }
     },
+    "/api/v1/account-codes/policy": {
+      "get": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "GET /api/v1/account-codes/policy — nothing asked for when never set.",
+        "operationId": "account_code_policy_get",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCodePolicyResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "PUT /api/v1/account-codes/policy",
+        "operationId": "account_code_policy_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountCodePolicyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCodePolicyResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account-codes/matter-codes": {
+      "get": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "GET /api/v1/account-codes/matter-codes",
+        "operationId": "matter_codes_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ClientMatterCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "POST /api/v1/account-codes/matter-codes — 409 when the code exists.",
+        "operationId": "matter_codes_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientMatterCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientMatterCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account-codes/matter-codes/{id}": {
+      "get": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "GET /api/v1/account-codes/matter-codes/:id",
+        "operationId": "matter_codes_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientMatterCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "PUT /api/v1/account-codes/matter-codes/:id",
+        "operationId": "matter_codes_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientMatterCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientMatterCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "DELETE /api/v1/account-codes/matter-codes/:id",
+        "operationId": "matter_codes_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account-codes/authorization-codes": {
+      "get": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "GET /api/v1/account-codes/authorization-codes",
+        "operationId": "authorization_codes_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AuthorizationCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "POST /api/v1/account-codes/authorization-codes — 409 when its name or\nits digits are another's.",
+        "operationId": "authorization_codes_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account-codes/authorization-codes/{id}": {
+      "get": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "GET /api/v1/account-codes/authorization-codes/:id",
+        "operationId": "authorization_codes_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "PUT /api/v1/account-codes/authorization-codes/:id — the digits kept\nwhen `code` is left out.",
+        "operationId": "authorization_codes_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizationCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pbx"
+        ],
+        "summary": "DELETE /api/v1/account-codes/authorization-codes/:id",
+        "operationId": "authorization_codes_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/parking/lots": {
       "get": {
         "tags": [
@@ -30072,6 +30564,50 @@
   },
   "components": {
     "schemas": {
+      "AccountCodePolicyRequest": {
+        "type": "object",
+        "description": "The policy, written whole.",
+        "required": [
+          "cmc",
+          "fac"
+        ],
+        "properties": {
+          "cmc": {
+            "$ref": "#/components/schemas/CodeRuleBody"
+          },
+          "fac": {
+            "$ref": "#/components/schemas/CodeRuleBody"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountCodePolicyResponse": {
+        "type": "object",
+        "description": "Which of the tenant's calls ask for which codes.",
+        "required": [
+          "tenant_id",
+          "cmc",
+          "fac",
+          "updated_at"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string"
+          },
+          "cmc": {
+            "$ref": "#/components/schemas/CodeRuleBody",
+            "description": "Client matter codes: with none listed, any code of `digits` digits\nis taken."
+          },
+          "fac": {
+            "$ref": "#/components/schemas/CodeRuleBody",
+            "description": "Forced authorization codes: with none listed, a call that asks for\none is refused."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AccountHeard": {
         "type": "object",
         "description": "An account that only hears, tested: what the default voice said and what\nthe account heard.",
@@ -31010,6 +31546,64 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "AuthorizationCodeRequest": {
+        "type": "object",
+        "description": "An authorization code, written whole but for `code`, which a `PUT`\nkeeps when it is left out. The digits are taken and never shown.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The digits (1–16), unique in the tenant. Required to create."
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AuthorizationCodeResponse": {
+        "type": "object",
+        "description": "An authorization code as the API shows it: never its digits.",
+        "required": [
+          "id",
+          "tenant_id",
+          "name",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Who or what it is for; kept on the record of each call it placed."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -33198,6 +33792,61 @@
           }
         }
       },
+      "ClientMatterCodeRequest": {
+        "type": "object",
+        "description": "A client matter code, written whole.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Digits, unique in the tenant."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientMatterCodeResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "code",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ClusterNodeInfo": {
         "type": "object",
         "description": "Information about a single cluster node, enriched with derived fields.",
@@ -33517,6 +34166,33 @@
             "description": "One sentence for a person."
           }
         }
+      },
+      "CodeRuleBody": {
+        "type": "object",
+        "description": "When one kind of code is asked for.",
+        "required": [
+          "digits"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Asked for at all."
+          },
+          "required_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The dialed numbers that ask: `_` then digits, `X` (any digit) and\n`N` (2–9); a prefix ending in `*`; or a number exactly."
+          },
+          "digits": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many digits the code has (1–16): the caller keys that many, or\nfewer and `#`.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "ConfigEntryResponse": {
         "type": "object",
@@ -42344,6 +43020,69 @@
           }
         }
       },
+      "Page_AuthorizationCodeResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An authorization code as the API shows it: never its digits.",
+              "required": [
+                "id",
+                "tenant_id",
+                "name",
+                "enabled",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Who or what it is for; kept on the record of each call it placed."
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_BalanceTransactionResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -43313,6 +44052,69 @@
                 },
                 "is_default": {
                   "type": "boolean"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_ClientMatterCodeResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "tenant_id",
+                "code",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
                 },
                 "updated_at": {
                   "type": "string",

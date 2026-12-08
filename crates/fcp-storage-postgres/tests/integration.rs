@@ -3098,3 +3098,84 @@ async fn a_tenants_speech_account_keeps_its_key_sealed() {
         .is_none());
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_tenants_authorization_codes_are_sealed_and_its_own() {
+    use fcp_core::account_codes::{
+        AccountCodePolicy, AccountCodeStore, AuthorizationCode, ClientMatterCode, CodeRule,
+    };
+    let Some(db) = TestDb::with_encryption(master_key(9)).await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let s = db.storage();
+    let a = tenant("codes-a");
+    let b = tenant("codes-b");
+    s.put_tenant(a.clone()).await.unwrap();
+    s.put_tenant(b.clone()).await.unwrap();
+
+    let fac = AuthorizationCode::new(a.id, "Alice", "48151623");
+    s.put_authorization_code(&fac).await.unwrap();
+    let back = s
+        .get_authorization_code(&a.id, &fac.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(back.code, "48151623");
+    let raw = db
+        .raw(
+            "SELECT code FROM authorization_codes WHERE id = $1",
+            &fac.id,
+        )
+        .await
+        .unwrap();
+    assert!(
+        raw.starts_with("enc:v1:") && !raw.contains("48151623"),
+        "{raw}"
+    );
+    assert!(s
+        .encryption_status()
+        .await
+        .unwrap()
+        .sealed_columns
+        .iter()
+        .any(|c| c == "authorization_codes.code"));
+    // Another tenant neither lists, reads, overwrites nor deletes it.
+    assert!(s.list_authorization_codes(&b.id).await.unwrap().is_empty());
+    assert!(s
+        .get_authorization_code(&b.id, &fac.id)
+        .await
+        .unwrap()
+        .is_none());
+    let mut theirs = fac.clone();
+    theirs.tenant_id = b.id;
+    theirs.code = "0000".into();
+    s.put_authorization_code(&theirs).await.unwrap();
+    assert!(!s.delete_authorization_code(&b.id, &fac.id).await.unwrap());
+    assert_eq!(
+        s.list_authorization_codes(&a.id).await.unwrap()[0].code,
+        "48151623"
+    );
+
+    let cmc = ClientMatterCode::new(a.id, "100200");
+    s.put_client_matter_code(&cmc).await.unwrap();
+    let listed = s.list_client_matter_codes(&a.id).await.unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|c| (c.id.as_str(), c.code.as_str()))
+            .collect::<Vec<_>>(),
+        [(cmc.id.as_str(), "100200")]
+    );
+
+    assert!(s.get_account_code_policy(&a.id).await.unwrap().is_none());
+    let mut policy = AccountCodePolicy::off(a.id);
+    policy.fac = CodeRule {
+        enabled: true,
+        required_for: vec!["011*".into()],
+        digits: 8,
+    };
+    s.put_account_code_policy(&policy).await.unwrap();
+    let got = s.get_account_code_policy(&a.id).await.unwrap().unwrap();
+    assert_eq!((got.fac, got.cmc), (policy.fac, policy.cmc));
+}

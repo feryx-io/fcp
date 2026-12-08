@@ -7681,6 +7681,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/account-codes/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/account-codes/policy — nothing asked for when never set. */
+        get: operations["account_code_policy_get"];
+        /** PUT /api/v1/account-codes/policy */
+        put: operations["account_code_policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-codes/matter-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/account-codes/matter-codes */
+        get: operations["matter_codes_list"];
+        put?: never;
+        /** POST /api/v1/account-codes/matter-codes — 409 when the code exists. */
+        post: operations["matter_codes_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-codes/matter-codes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/account-codes/matter-codes/:id */
+        get: operations["matter_codes_get"];
+        /** PUT /api/v1/account-codes/matter-codes/:id */
+        put: operations["matter_codes_update"];
+        post?: never;
+        /** DELETE /api/v1/account-codes/matter-codes/:id */
+        delete: operations["matter_codes_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-codes/authorization-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/account-codes/authorization-codes */
+        get: operations["authorization_codes_list"];
+        put?: never;
+        /**
+         * POST /api/v1/account-codes/authorization-codes — 409 when its name or
+         *     its digits are another's.
+         */
+        post: operations["authorization_codes_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-codes/authorization-codes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/account-codes/authorization-codes/:id */
+        get: operations["authorization_codes_get"];
+        /**
+         * PUT /api/v1/account-codes/authorization-codes/:id — the digits kept
+         *     when `code` is left out.
+         */
+        put: operations["authorization_codes_update"];
+        post?: never;
+        /** DELETE /api/v1/account-codes/authorization-codes/:id */
+        delete: operations["authorization_codes_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/parking/lots": {
         parameters: {
             query?: never;
@@ -9291,6 +9389,27 @@ export interface webhooks {
 }
 export interface components {
     schemas: {
+        /** @description The policy, written whole. */
+        AccountCodePolicyRequest: {
+            cmc: components["schemas"]["CodeRuleBody"];
+            fac: components["schemas"]["CodeRuleBody"];
+        };
+        /** @description Which of the tenant's calls ask for which codes. */
+        AccountCodePolicyResponse: {
+            tenant_id: string;
+            /**
+             * @description Client matter codes: with none listed, any code of `digits` digits
+             *     is taken.
+             */
+            cmc: components["schemas"]["CodeRuleBody"];
+            /**
+             * @description Forced authorization codes: with none listed, a call that asks for
+             *     one is refused.
+             */
+            fac: components["schemas"]["CodeRuleBody"];
+            /** Format: date-time */
+            updated_at: string;
+        };
         /**
          * @description An account that only hears, tested: what the default voice said and what
          *     the account heard.
@@ -9619,6 +9738,28 @@ export interface components {
             role: string;
             tenant_id: string;
             display_name?: string | null;
+        };
+        /**
+         * @description An authorization code, written whole but for `code`, which a `PUT`
+         *     keeps when it is left out. The digits are taken and never shown.
+         */
+        AuthorizationCodeRequest: {
+            name: string;
+            /** @description The digits (1–16), unique in the tenant. Required to create. */
+            code?: string | null;
+            enabled?: boolean;
+        };
+        /** @description An authorization code as the API shows it: never its digits. */
+        AuthorizationCodeResponse: {
+            id: string;
+            tenant_id: string;
+            /** @description Who or what it is for; kept on the record of each call it placed. */
+            name: string;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description `POST /me/profile/avatar`. */
         AvatarUpload: {
@@ -10348,6 +10489,22 @@ export interface components {
             class: components["schemas"]["DestinationClass"];
             e164?: string | null;
         };
+        /** @description A client matter code, written whole. */
+        ClientMatterCodeRequest: {
+            /** @description Digits, unique in the tenant. */
+            code: string;
+            description?: string | null;
+        };
+        ClientMatterCodeResponse: {
+            id: string;
+            tenant_id: string;
+            code: string;
+            description?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description Information about a single cluster node, enriched with derived fields. */
         ClusterNodeInfo: {
             node_id: string;
@@ -10461,6 +10618,22 @@ export interface components {
             database_reachable?: boolean | null;
             /** @description One sentence for a person. */
             summary: string;
+        };
+        /** @description When one kind of code is asked for. */
+        CodeRuleBody: {
+            /** @description Asked for at all. */
+            enabled?: boolean;
+            /**
+             * @description The dialed numbers that ask: `_` then digits, `X` (any digit) and
+             *     `N` (2–9); a prefix ending in `*`; or a number exactly.
+             */
+            required_for?: string[];
+            /**
+             * Format: int32
+             * @description How many digits the code has (1–16): the caller keys that many, or
+             *     fewer and `#`.
+             */
+            digits: number;
         };
         ConfigEntryResponse: {
             service: string;
@@ -13453,6 +13626,27 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_AuthorizationCodeResponse: {
+            data: {
+                id: string;
+                tenant_id: string;
+                /** @description Who or what it is for; kept on the record of each call it placed. */
+                name: string;
+                enabled: boolean;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_BalanceTransactionResponse: {
             data: {
                 id: string;
@@ -13751,6 +13945,26 @@ export interface components {
                 /** @description Its users' calls may carry video. */
                 video: boolean;
                 is_default: boolean;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_ClientMatterCodeResponse: {
+            data: {
+                id: string;
+                tenant_id: string;
+                code: string;
+                description?: string | null;
+                /** Format: date-time */
+                created_at: string;
                 /** Format: date-time */
                 updated_at: string;
             }[];
@@ -39663,6 +39877,388 @@ export interface operations {
         };
     };
     pickup_groups_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    account_code_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCodePolicyResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    account_code_policy_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountCodePolicyRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountCodePolicyResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    matter_codes_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ClientMatterCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    matter_codes_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientMatterCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientMatterCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    matter_codes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientMatterCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    matter_codes_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientMatterCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientMatterCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    matter_codes_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    authorization_codes_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_AuthorizationCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    authorization_codes_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    authorization_codes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    authorization_codes_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationCodeResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    authorization_codes_delete: {
         parameters: {
             query?: never;
             header?: never;

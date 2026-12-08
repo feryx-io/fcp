@@ -1017,9 +1017,9 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pbx.cmc` | records | (see the description) |  | content: client matter codes, a table per tenant with a page (§2.9, C9) | Client matter codes: which calls ask for one, and which are valid. |
+| `pbx.cmc` | records | (see the description) |  | content: the `cmc` rule of `account_code_policies` and the `client_matter_codes` table, in the node's default tenant: moved there at the node's first start (C9c2) | Client matter codes: which calls ask for one, and which are valid. |
 | `pbx.enabled` | boolean | `true` | service | restart: the PBX features are built at startup | The PBX features: feature codes, hunt groups, parking, pickup, intercom, client matter and authorization codes. On by default. |
-| `pbx.fac` | records | (see the description) |  | content: forced authorization codes, a table per tenant with a page (§2.9, C9) | Forced authorization codes: which calls need one, and which are valid. |
+| `pbx.fac` | records | (see the description) |  | content: the `fac` rule of `account_code_policies` and the `authorization_codes` table (codes sealed), in the node's default tenant: moved there at the node's first start (C9c2) | Forced authorization codes: which calls need one, and which are valid. |
 
 ### `[pbx.feature_codes]`
 

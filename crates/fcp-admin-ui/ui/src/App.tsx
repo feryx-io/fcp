@@ -26,6 +26,7 @@ const ConferencesPage = lazy(() => import('@/pages/ConferencesPage').then((m) =>
 const TrunksPage = lazy(() => import('@/pages/TrunksPage').then((m) => ({ default: m.TrunksPage })))
 const RoutingPage = lazy(() => import('@/pages/RoutingPage').then((m) => ({ default: m.RoutingPage })))
 const CallGroupsPage = lazy(() => import('@/pages/CallGroupsPage').then((m) => ({ default: m.CallGroupsPage })))
+const AccountCodesPage = lazy(() => import('@/pages/AccountCodesPage').then((m) => ({ default: m.AccountCodesPage })))
 const ParkingPage = lazy(() => import('@/pages/ParkingPage').then((m) => ({ default: m.ParkingPage })))
 const HotelingPage = lazy(() => import('@/pages/HotelingPage').then((m) => ({ default: m.HotelingPage })))
 const ClassesOfServicePage = lazy(() => import('@/pages/ClassesOfServicePage').then((m) => ({ default: m.ClassesOfServicePage })))
@@ -171,6 +172,7 @@ export function App() {
               <Route path="classes-of-service" element={<Suspense fallback={<PageLoader />}><TenantScope what="Classes of service"><ClassesOfServicePage /></TenantScope></Suspense>} />
               <Route path="hoteling" element={<Suspense fallback={<PageLoader />}><HotelingPage /></Suspense>} />
               <Route path="call-groups" element={<Suspense fallback={<PageLoader />}><TenantScope what="Hunt and pickup groups"><CallGroupsPage /></TenantScope></Suspense>} />
+              <Route path="account-codes" element={<Suspense fallback={<PageLoader />}><TenantScope what="Account codes"><AccountCodesPage /></TenantScope></Suspense>} />
               <Route path="parking" element={<Suspense fallback={<PageLoader />}><TenantScope what="Parking lots"><ParkingPage /></TenantScope></Suspense>} />
               <Route path="lcr" element={<Suspense fallback={<PageLoader />}><TenantScope what="Least-cost routes"><LcrRoutesPage /></TenantScope></Suspense>} />
               <Route path="flows" element={<Suspense fallback={<PageLoader />}><TenantScope what="Flows"><FlowsPage /></TenantScope></Suspense>} />

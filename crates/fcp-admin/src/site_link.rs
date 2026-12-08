@@ -1318,6 +1318,19 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("pickup_groups", &g.id, &g)?);
         }
     }
+    // Account codes (C9c2): an authorization code opened here, sent over
+    // the link's mutual TLS and sealed again with the site's key.
+    if let Some(store) = storage.account_code_store() {
+        if let Some(p) = store.get_account_code_policy(tenant).await? {
+            items.push(item("account_code_policies", &tenant.to_string(), &p)?);
+        }
+        for c in store.list_client_matter_codes(tenant).await? {
+            items.push(item("client_matter_codes", &c.id, &c)?);
+        }
+        for c in store.list_authorization_codes(tenant).await? {
+            items.push(item("authorization_codes", &c.id, &c)?);
+        }
+    }
     for class in storage.list_classes_of_service(tenant).await? {
         items.push(item("classes_of_service", &class.id, &class)?);
     }
@@ -1514,6 +1527,20 @@ async fn object_now(
         },
         "pickup_groups" => match storage.pbx_group_store() {
             Some(store) => same_tenant!(store.get_pickup_group(tenant, id).await?),
+            None => None,
+        },
+        "account_code_policies" => match storage.account_code_store() {
+            Some(store) if id == tenant.to_string() => {
+                same_tenant!(store.get_account_code_policy(tenant).await?)
+            }
+            _ => None,
+        },
+        "client_matter_codes" => match storage.account_code_store() {
+            Some(store) => same_tenant!(store.get_client_matter_code(tenant, id).await?),
+            None => None,
+        },
+        "authorization_codes" => match storage.account_code_store() {
+            Some(store) => same_tenant!(store.get_authorization_code(tenant, id).await?),
             None => None,
         },
         // A plan is the tenant's by its row (L4): a location's is read only

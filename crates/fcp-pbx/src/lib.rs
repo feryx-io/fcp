@@ -24,7 +24,6 @@ pub mod parking;
 pub mod pickup;
 pub mod record;
 
-pub use codes::AuthorizationRequirement;
 pub use config::PbxConfig;
 pub use error::PbxError;
 pub use feature_codes::{CallingCode, FeatureCodeAction};
@@ -190,21 +189,6 @@ impl PbxHandler {
         slot: &str,
     ) -> Result<ParkedCall, PbxError> {
         self.parking_manager.retrieve(tenant_id, slot)
-    }
-
-    /// Check whether a destination requires CMC, FAC, or both.
-    pub fn check_authorization_required(&self, destination: &str) -> AuthorizationRequirement {
-        codes::check_required(destination, &self.config.cmc, &self.config.fac)
-    }
-
-    /// Validate a Forced Authorization Code.
-    pub fn validate_fac(&self, code: &str) -> bool {
-        codes::validate_fac(code, &self.config.fac)
-    }
-
-    /// Validate a Client Matter Code.
-    pub fn validate_cmc(&self, code: &str) -> bool {
-        codes::validate_cmc(code, &self.config.cmc)
     }
 
     /// Find a ringing call targeting any member of the caller's pickup group.

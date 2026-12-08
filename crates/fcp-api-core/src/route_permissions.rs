@@ -991,6 +991,55 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/pickup-groups/:id", Needs(ExtensionRead)),
     (PUT, "/pickup-groups/:id", Needs(ExtensionManage)),
     (DELETE, "/pickup-groups/:id", Needs(ExtensionManage)),
+    // Account codes (C9c2).
+    (GET, "/account-codes/policy", Needs(RoutingRuleRead)),
+    (PUT, "/account-codes/policy", Needs(RoutingRuleManage)),
+    (GET, "/account-codes/matter-codes", Needs(RoutingRuleRead)),
+    (
+        POST,
+        "/account-codes/matter-codes",
+        Needs(RoutingRuleManage),
+    ),
+    (
+        GET,
+        "/account-codes/matter-codes/:id",
+        Needs(RoutingRuleRead),
+    ),
+    (
+        PUT,
+        "/account-codes/matter-codes/:id",
+        Needs(RoutingRuleManage),
+    ),
+    (
+        DELETE,
+        "/account-codes/matter-codes/:id",
+        Needs(RoutingRuleManage),
+    ),
+    (
+        GET,
+        "/account-codes/authorization-codes",
+        Needs(RoutingRuleRead),
+    ),
+    (
+        POST,
+        "/account-codes/authorization-codes",
+        Needs(RoutingRuleManage),
+    ),
+    (
+        GET,
+        "/account-codes/authorization-codes/:id",
+        Needs(RoutingRuleRead),
+    ),
+    (
+        PUT,
+        "/account-codes/authorization-codes/:id",
+        Needs(RoutingRuleManage),
+    ),
+    (
+        DELETE,
+        "/account-codes/authorization-codes/:id",
+        Needs(RoutingRuleManage),
+    ),
     (GET, "/parking/lots", Needs(ParkingRead)),
     (POST, "/parking/lots", Needs(ParkingManage)),
     (GET, "/parking/lots/:id", Needs(ParkingRead)),

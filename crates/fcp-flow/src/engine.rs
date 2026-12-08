@@ -633,6 +633,18 @@ impl FlowEngine {
                 Ok(FlowExecutionResult::Continue(open.clone()))
             }
 
+            NodeType::AccountCodes {
+                ticket,
+                max_attempts,
+                next,
+                on_failure,
+            } => Ok(FlowExecutionResult::WaitingForAccountCodes {
+                ticket: ticket.clone(),
+                max_attempts: *max_attempts,
+                next: next.clone(),
+                on_failure: on_failure.clone(),
+            }),
+
             NodeType::HotelingLogin {
                 device_id,
                 max_attempts,
@@ -805,6 +817,12 @@ impl FlowEngine {
                     call_id = %context.call_id,
                     mailbox = %mailbox,
                     "Flow execution paused, waiting for voicemail access IVR"
+                );
+            }
+            Ok(FlowExecutionResult::WaitingForAccountCodes { .. }) => {
+                debug!(
+                    call_id = %context.call_id,
+                    "Flow execution paused, waiting for account codes"
                 );
             }
             Ok(FlowExecutionResult::WaitingForHotelingLogin { device_id, .. }) => {
@@ -1320,6 +1338,14 @@ pub enum FlowExecutionResult {
         max_pin_attempts: u32,
         next: String,
         on_auth_failure: Option<String>,
+    },
+
+    /// Waiting for a call's account codes (by DTMF).
+    WaitingForAccountCodes {
+        ticket: String,
+        max_attempts: u32,
+        next: String,
+        on_failure: Option<String>,
     },
 
     /// Waiting for a hoteling login (extension and PIN by DTMF).

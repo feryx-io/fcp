@@ -663,6 +663,19 @@ Changes that need something of a configuration the operator keeps:
   and another tenant's caller dialing its number no longer reaches it —
   set `tenant` on a group meant for any other.
 
+- **v0.25.769: account codes in a call manager's file start blocking
+  calls** (`docs/CONFIGURATION_IN_DATABASE.md` C9c2). `[pbx.cmc]` and
+  `[pbx.fac]` were read and never acted on before this release. At its
+  first start a call manager moves them into its default tenant, and from
+  then a call to a number they name is answered and asked for its codes:
+  a wrong or missing code ends the call unplaced, and `[pbx.fac]
+  enabled = true` with no `valid_codes` refuses every call it names.
+  Before upgrading, remove from each call manager's file the sections you
+  do not mean to enforce, or set `enabled = false`. Afterwards they are
+  kept at Operations › Account Codes (`/api/v1/account-codes/…`), and a
+  wrong authorization code counts toward the caller's PIN lockout. Emergency
+  calls are never asked.
+
 ### 5.5 Proved
 
 - `crates/fcp-storage-postgres/tests/upgrade.rs`: this release opens an

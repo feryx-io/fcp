@@ -83,6 +83,9 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
         .with_contact_store(storage.clone() as Arc<dyn fcp_core::contact::ContactStore>)
         .with_parking_lot_store(storage.clone() as Arc<dyn fcp_core::parking::ParkingLotStore>)
         .with_pbx_group_store(storage.clone() as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>)
+        .with_account_code_store(
+            storage.clone() as Arc<dyn fcp_core::account_codes::AccountCodeStore>
+        )
         .with_dial_plan_store(storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>)
         .with_speech_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechSettingsStore>)
         .with_speech_account_store(storage.clone() as Arc<dyn fcp_core::speech::SpeechAccountStore>)
@@ -450,6 +453,30 @@ impl Syncer {
                 }
                 None => warn!(table, id, "No group store at the site; skipped"),
             },
+            // Account codes (C9c2).
+            "account_code_policies" => match storage.account_code_store() {
+                Some(store) => {
+                    let policy: fcp_core::account_codes::AccountCodePolicy = parse!();
+                    if policy.tenant_id == self.tenant {
+                        store.put_account_code_policy(&policy).await?
+                    }
+                }
+                None => warn!(table, id, "No account code store at the site; skipped"),
+            },
+            "client_matter_codes" => match storage.account_code_store() {
+                Some(store) => {
+                    let code: fcp_core::account_codes::ClientMatterCode = parse!();
+                    store.put_client_matter_code(&code).await?
+                }
+                None => warn!(table, id, "No account code store at the site; skipped"),
+            },
+            "authorization_codes" => match storage.account_code_store() {
+                Some(store) => {
+                    let code: fcp_core::account_codes::AuthorizationCode = parse!();
+                    store.put_authorization_code(&code).await?
+                }
+                None => warn!(table, id, "No account code store at the site; skipped"),
+            },
             // Dial plans (docs/LOCATION_DIAL_PLANS.md L4).
             "tenant_dial_plans" => match storage.dial_plan_store() {
                 Some(store) => {
@@ -733,6 +760,21 @@ impl Syncer {
             "pickup_groups" => {
                 if let Some(store) = storage.pbx_group_store() {
                     store.delete_pickup_group(&self.tenant, id).await?;
+                }
+            }
+            "account_code_policies" => {
+                if let Some(store) = storage.account_code_store() {
+                    store.delete_account_code_policy(&self.tenant).await?;
+                }
+            }
+            "client_matter_codes" => {
+                if let Some(store) = storage.account_code_store() {
+                    store.delete_client_matter_code(&self.tenant, id).await?;
+                }
+            }
+            "authorization_codes" => {
+                if let Some(store) = storage.account_code_store() {
+                    store.delete_authorization_code(&self.tenant, id).await?;
                 }
             }
             // A plan gone is the default plan (L4).

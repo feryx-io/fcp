@@ -67,6 +67,12 @@ pub const SYNC_TABLES: &[&str] = &[
     // Hunt and pickup groups (docs/CONFIGURATION_IN_DATABASE.md C9c).
     "hunt_groups",
     "pickup_groups",
+    // Account codes (C9c2): the policy, matter codes and authorization
+    // codes, an authorization code sealed again with the site's key; a site
+    // asks for them as the cloud does.
+    "account_code_policies",
+    "client_matter_codes",
+    "authorization_codes",
     // The tenant's speech and its own vendor accounts
     // (docs/TENANT_SPEECH.md S5), an account's key sealed with the site's
     // own key.

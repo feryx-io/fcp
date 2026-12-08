@@ -2391,6 +2391,260 @@ impl FlowCallHandler {
         Box::pin(self.execute_next_node(call_id)).await
     }
 
+    /// The AccountCodes node (`docs/CONFIGURATION_IN_DATABASE.md` C9c2):
+    /// the call's authorization code, then its matter code, until right or
+    /// the attempts run out; `account_codes_status` says which. The codes
+    /// themselves are never put in the flow's variables, which a trace
+    /// keeps.
+    async fn handle_account_codes(
+        &self,
+        call_id: CallId,
+        ticket: String,
+        max_attempts: u32,
+        next: String,
+        on_failure: Option<String>,
+    ) -> Result<()> {
+        let context = {
+            let entry = self
+                .contexts
+                .get(&call_id)
+                .ok_or_else(|| anyhow::anyhow!("Flow context not found for call {}", call_id))?;
+            Arc::clone(entry.value())
+        };
+        let media_call_id = {
+            let guard = context.read().await;
+            let core_call_id = fcp_core::CallId::from_uuid(*call_id.as_uuid());
+            guard.media_session_id.unwrap_or(core_call_id)
+        };
+        let given = self
+            .account_codes_ivr(call_id, &ticket, max_attempts, media_call_id)
+            .await;
+        if given.is_none() {
+            crate::account_codes::forget(&ticket);
+        }
+        let mut guard = context.write().await;
+        guard.set_variable(
+            "account_codes_status".to_string(),
+            if given.is_some() { "ok" } else { "failed" }.to_string(),
+        );
+        guard.current_node = if given.is_some() {
+            next
+        } else {
+            on_failure.unwrap_or(next)
+        };
+        drop(guard);
+        Box::pin(self.execute_next_node(call_id)).await
+    }
+
+    async fn account_codes_ivr(
+        &self,
+        call_id: CallId,
+        ticket: &str,
+        max_attempts: u32,
+        media_call_id: fcp_core::CallId,
+    ) -> Option<crate::account_codes::Given> {
+        use fcp_core::storage::VoicemailStore;
+        let pending = crate::account_codes::pending(ticket)?;
+        let (Some(mm), Some(storage)) = (&self.media_manager, &self.storage) else {
+            warn!(call_id = %call_id, "Account codes without media or storage configured");
+            return None;
+        };
+        let store = storage.account_code_store()?;
+        let tenant = pending.tenant_id;
+        let policy = storage
+            .voicemail_pin_policy(&tenant)
+            .await
+            .unwrap_or_default();
+        let attempts = max_attempts.max(1).min(policy.attempts_per_call.max(1));
+        let mut given = crate::account_codes::Given::default();
+
+        if let Some(digits) = pending.required.fac {
+            let user = pending.caller_user.clone();
+            let now = std::time::SystemTime::now();
+            let lock = match &user {
+                Some(u) => storage.user_pin_lock(u).await.ok().flatten(),
+                None => None,
+            };
+            if lock.as_ref().is_some_and(|l| l.is_locked(now)) {
+                info!(call_id = %call_id, caller = %pending.caller, "Account codes: the caller is locked out");
+                self.say(
+                    mm,
+                    &media_call_id,
+                    Some(&tenant),
+                    "account_codes_locked",
+                    "Your codes are locked after too many incorrect attempts. Please contact your administrator.",
+                )
+                .await;
+                return None;
+            }
+            let codes = match store.list_authorization_codes(&tenant).await {
+                Ok(codes) => codes,
+                Err(e) => {
+                    warn!(call_id = %call_id, error = %e, "Account codes: the authorization codes could not be read");
+                    return None;
+                }
+            };
+            let mut found = None;
+            for attempt in 1..=attempts {
+                let typed = self
+                    .prompt_code(
+                        mm,
+                        &media_call_id,
+                        Some(&tenant),
+                        "account_codes_enter_authorization",
+                        "Enter your authorization code, then pound.",
+                        digits,
+                    )
+                    .await;
+                if let Some(code) = fcp_core::account_codes::authorizes(&codes, &typed) {
+                    found = Some(code.name.clone());
+                    if let (Some(u), Some(l)) = (&user, &lock) {
+                        if l.failed_attempts > 0 {
+                            let _ = storage.clear_user_pin_lock(u, None).await;
+                        }
+                    }
+                    break;
+                }
+                info!(call_id = %call_id, attempt, caller = %pending.caller, "Account codes: a wrong authorization code");
+                if let Some(u) = &user {
+                    match storage
+                        .record_user_pin_failure(
+                            &tenant,
+                            u,
+                            Some(&pending.caller),
+                            policy.max_failed_attempts,
+                            policy.lockout_secs,
+                        )
+                        .await
+                    {
+                        Ok(l) if l.is_locked(std::time::SystemTime::now()) => {
+                            warn!(
+                                call_id = %call_id,
+                                tenant_id = %tenant,
+                                user_id = %u,
+                                attempts = l.failed_attempts,
+                                "A user's codes were locked after too many wrong authorization codes"
+                            );
+                            self.say(
+                                mm,
+                                &media_call_id,
+                                Some(&tenant),
+                                "account_codes_locked",
+                                "Your codes are locked after too many incorrect attempts. Please contact your administrator.",
+                            )
+                            .await;
+                            return None;
+                        }
+                        Ok(_) => {}
+                        Err(e) => warn!(error = %e, "A wrong authorization code was not counted"),
+                    }
+                }
+                if attempt < attempts {
+                    self.say(
+                        mm,
+                        &media_call_id,
+                        Some(&tenant),
+                        "account_codes_invalid",
+                        "That code is not valid.",
+                    )
+                    .await;
+                }
+            }
+            given.fac = Some(found?);
+        }
+
+        if let Some(digits) = pending.required.cmc {
+            let codes = match store.list_client_matter_codes(&tenant).await {
+                Ok(codes) => codes,
+                Err(e) => {
+                    warn!(call_id = %call_id, error = %e, "Account codes: the matter codes could not be read");
+                    return None;
+                }
+            };
+            let mut found = None;
+            for attempt in 1..=attempts {
+                let typed = self
+                    .prompt_code(
+                        mm,
+                        &media_call_id,
+                        Some(&tenant),
+                        "account_codes_enter_matter",
+                        "Enter the client matter code, then pound.",
+                        digits,
+                    )
+                    .await;
+                let valid = if codes.is_empty() {
+                    typed.len() == digits as usize && typed.bytes().all(|b| b.is_ascii_digit())
+                } else {
+                    codes.iter().any(|c| c.code == typed)
+                };
+                if valid {
+                    found = Some(typed);
+                    break;
+                }
+                info!(call_id = %call_id, attempt, caller = %pending.caller, "Account codes: a matter code that is not the tenant's");
+                if attempt < attempts {
+                    self.say(
+                        mm,
+                        &media_call_id,
+                        Some(&tenant),
+                        "account_codes_invalid",
+                        "That code is not valid.",
+                    )
+                    .await;
+                }
+            }
+            given.cmc = Some(found?);
+        }
+
+        info!(
+            call_id = %call_id,
+            caller = %pending.caller,
+            destination = %pending.destination,
+            authorization_code = ?given.fac,
+            cmc = ?given.cmc,
+            "Account codes given; placing the call"
+        );
+        crate::account_codes::authorize(ticket, given.clone());
+        if let Some(cm) = &self.call_manager {
+            let data = given.record();
+            let _ = cm.update_call(&call_id, |c| {
+                let mut all = match c.custom_data.take() {
+                    Some(serde_json::Value::Object(m)) => m,
+                    _ => serde_json::Map::new(),
+                };
+                all.extend(data);
+                c.custom_data = Some(serde_json::Value::Object(all));
+            });
+        }
+        Some(given)
+    }
+
+    /// A code of at most `digits` digits, ended early by `#`.
+    async fn prompt_code(
+        &self,
+        mm: &Arc<fcp_media::MediaManager>,
+        cid: &fcp_core::CallId,
+        tenant: Option<&fcp_core::TenantId>,
+        prompt: &str,
+        text: &str,
+        digits: u32,
+    ) -> String {
+        use fcp_media::CollectionResult;
+        let collector = mm.create_dtmf_collector(cid, digits as usize, Some('#'));
+        let playback = self.start_prompt(mm, cid, tenant, prompt, text).await;
+        let result = collector.collect(std::time::Duration::from_secs(10)).await;
+        if let Some(playback) = playback {
+            let _ = mm.stop_playback(cid, playback).await;
+        }
+        match result {
+            CollectionResult::Complete(d) | CollectionResult::Timeout(d) => {
+                d.trim_end_matches('#').to_string()
+            }
+            CollectionResult::Cancelled => String::new(),
+        }
+    }
+
     /// The HotelingLogin node (`docs/ENTERPRISE_CALLING.md` §3.8): the
     /// caller's extension, then their PIN, until a login or the attempts
     /// run out; `hoteling_login_status` says which.
@@ -4964,6 +5218,17 @@ impl FlowCallHandler {
                     next_on_error,
                 )
                 .await?;
+            }
+
+            FlowExecutionResult::WaitingForAccountCodes {
+                ticket,
+                max_attempts,
+                next,
+                on_failure,
+            } => {
+                drop(context_guard);
+                self.handle_account_codes(call_id, ticket, max_attempts, next, on_failure)
+                    .await?;
             }
 
             FlowExecutionResult::WaitingForHotelingLogin {
