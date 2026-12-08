@@ -24789,6 +24789,217 @@
         }
       }
     },
+    "/api/v1/system/header-rules": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/header-rules — by priority, then name.",
+        "operationId": "header_rules_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HeaderRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/system/header-rules — 409 when the name is taken.",
+        "operationId": "header_rules_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeaderRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeaderRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/header-rules/{id}": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/header-rules/{id}",
+        "operationId": "header_rules_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeaderRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "PUT /api/v1/system/header-rules/{id} — replaces it whole. A rule a trunk\nnames keeps its name (409): rename it once no trunk names it.",
+        "operationId": "header_rules_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeaderRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeaderRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "DELETE /api/v1/system/header-rules/{id} — 409 while a trunk names it.",
+        "operationId": "header_rules_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account-codes/policy": {
       "get": {
         "tags": [
@@ -39391,6 +39602,137 @@
         },
         "additionalProperties": false
       },
+      "HeaderRuleRequest": {
+        "type": "object",
+        "description": "A header rule, whole: a `PUT` replaces it.",
+        "required": [
+          "name",
+          "actions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Lower runs first, 0 to 10,000. Default 100.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default true."
+          },
+          "direction": {
+            "$ref": "#/components/schemas/HmrDirection"
+          },
+          "message_type": {
+            "$ref": "#/components/schemas/HmrMessageType"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HmrCondition"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HmrAction"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "HeaderRuleResponse": {
+        "type": "object",
+        "description": "A header rule as the API shows it: the rule, the trunks that name it.",
+        "required": [
+          "id",
+          "name",
+          "priority",
+          "enabled",
+          "direction",
+          "message_type",
+          "methods",
+          "conditions",
+          "actions",
+          "trunks",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lower runs first.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/HmrDirection"
+          },
+          "message_type": {
+            "$ref": "#/components/schemas/HmrMessageType"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "SIP methods it applies to; empty is every one."
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HmrCondition"
+            },
+            "description": "All must match for the rule to fire."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HmrAction"
+            },
+            "description": "Run in order when it fires."
+          },
+          "trunks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The stored trunks (any tenant's or the platform's) that name it."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Heard": {
         "type": "object",
         "description": "What a recognition heard.",
@@ -39462,6 +39804,90 @@
             "description": "Where it rings instead (another trunk or connection, an app or URL):\nimporting it takes it from there, so the import must confirm."
           }
         }
+      },
+      "HmrAction": {
+        "type": "object",
+        "description": "A single manipulation action within a rule.",
+        "required": [
+          "action_type",
+          "header_name"
+        ],
+        "properties": {
+          "action_type": {
+            "$ref": "#/components/schemas/HmrActionType",
+            "description": "The type of manipulation to perform."
+          },
+          "header_name": {
+            "type": "string",
+            "description": "Target header name. Special values: `$request-uri`."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "New value (for Add/Replace) or replacement string (for Modify, supports `$1` captures)."
+          },
+          "pattern": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Regex pattern for Modify action (find portion)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "HmrActionType": {
+        "type": "string",
+        "description": "Type of manipulation action.",
+        "enum": [
+          "Add",
+          "Remove",
+          "Replace",
+          "Modify"
+        ]
+      },
+      "HmrCondition": {
+        "type": "object",
+        "description": "Condition that must match for a rule to fire (all conditions are ANDed).",
+        "required": [
+          "header_name",
+          "pattern"
+        ],
+        "properties": {
+          "header_name": {
+            "type": "string",
+            "description": "Header to check. Special values: `$request-uri`, `$method`, `$status-code`."
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Regex pattern to match against the header value."
+          },
+          "negate": {
+            "type": "boolean",
+            "description": "If true, the condition passes when the pattern does NOT match."
+          }
+        },
+        "additionalProperties": false
+      },
+      "HmrDirection": {
+        "type": "string",
+        "description": "Direction when this rule applies.",
+        "enum": [
+          "Ingress",
+          "Egress",
+          "Both"
+        ]
+      },
+      "HmrMessageType": {
+        "type": "string",
+        "description": "Which message types this rule applies to.",
+        "enum": [
+          "Request",
+          "Response",
+          "Any"
+        ]
       },
       "HoldRequest": {
         "type": "object",
@@ -46063,6 +46489,111 @@
                 "member_count": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_HeaderRuleResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A header rule as the API shows it: the rule, the trunks that name it.",
+              "required": [
+                "id",
+                "name",
+                "priority",
+                "enabled",
+                "direction",
+                "message_type",
+                "methods",
+                "conditions",
+                "actions",
+                "trunks",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Lower runs first.",
+                  "minimum": 0
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "direction": {
+                  "$ref": "#/components/schemas/HmrDirection"
+                },
+                "message_type": {
+                  "$ref": "#/components/schemas/HmrMessageType"
+                },
+                "methods": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "SIP methods it applies to; empty is every one."
+                },
+                "conditions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HmrCondition"
+                  },
+                  "description": "All must match for the rule to fire."
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HmrAction"
+                  },
+                  "description": "Run in order when it fires."
+                },
+                "trunks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The stored trunks (any tenant's or the platform's) that name it."
                 },
                 "created_at": {
                   "type": "string",

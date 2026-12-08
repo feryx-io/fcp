@@ -226,6 +226,11 @@ impl HeaderManipulationEngine {
         self.apply_rules_to_request(req, &rules);
     }
 
+    /// The rules this engine runs, by name, in the order it runs them.
+    pub fn rule_names(&self) -> Vec<String> {
+        self.rules.iter().map(|r| r.name.clone()).collect()
+    }
+
     /// Whether this engine knows any rule at all.
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()

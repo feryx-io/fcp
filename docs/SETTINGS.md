@@ -638,7 +638,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.header_manipulation.enabled` | boolean | `false` | service | live | Apply the header manipulation rules. Off by default. |
-| `core.header_manipulation.rules` | records | `[]` |  | content: a `header_rules` table named by trunks (§2.9, C9) | The rules: which messages each matches, and what it adds, replaces, rewrites or removes. |
+| `core.header_manipulation.rules` | records | `[]` |  | content: the platform's `header_rules` table, named by trunks: moved there at the node's first start (C9d) | The rules: which messages each matches, and what it adds, replaces, rewrites or removes. |
 
 ### `[core.lcr]`
 
@@ -976,7 +976,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `header_manipulation.enabled` | boolean | `false` | service | live | Apply the header manipulation rules. Off by default. |
-| `header_manipulation.rules` | records | `[]` |  | content: a `header_rules` table named by trunks (§2.9, C9) | The rules: which messages each matches, and what it adds, replaces, rewrites or removes. |
+| `header_manipulation.rules` | records | `[]` |  | content: the platform's `header_rules` table, named by trunks: moved there at the node's first start (C9d) | The rules: which messages each matches, and what it adds, replaces, rewrites or removes. |
 
 ### `[http]`
 

@@ -11,7 +11,7 @@ import type {
   ParkingLot, ParkingLotRequest, ParkedCall,
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
-  AuthorizationCode, AuthorizationCodeRequest,
+  AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
   IdentityProvider,
@@ -742,6 +742,15 @@ export const trunks = {
 
 /** The platform's trunks, for platform administrators
  * (docs/CONFIGURATION_IN_DATABASE.md C9a). */
+// The platform's header rules, named by trunks (C9d).
+export const headerRules = {
+  list: () => apiClient.getAll<HeaderRule>('/system/header-rules'),
+  create: (data: HeaderRuleRequest) => apiClient.post<HeaderRule>('/system/header-rules', data),
+  update: (id: string, data: HeaderRuleRequest) =>
+    apiClient.put<HeaderRule>(`/system/header-rules/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/header-rules/${encodeURIComponent(id)}`),
+}
+
 export const platformTrunks = {
   list: () => apiClient.getAll<SipTrunk>('/system/trunks'),
   get: (id: string) => apiClient.get<SipTrunk>(`/system/trunks/${encodeURIComponent(id)}`),

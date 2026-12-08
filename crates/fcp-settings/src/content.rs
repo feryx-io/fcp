@@ -35,6 +35,10 @@ pub enum Table {
     /// codes in `authorization_codes`, sealed, in the node's default tenant
     /// (C9c2).
     AuthorizationCodes,
+    /// `[core.header_manipulation] rules` (SBC) and `[header_manipulation]
+    /// rules` (call manager) → the platform's `header_rules`, named by
+    /// trunks (C9d).
+    HeaderRules,
 }
 
 impl Table {
@@ -46,6 +50,7 @@ impl Table {
             Table::PickupGroups => "pickup_groups",
             Table::MatterCodes => "client_matter_codes",
             Table::AuthorizationCodes => "authorization_codes",
+            Table::HeaderRules => "header_rules",
         }
     }
 }
@@ -123,6 +128,18 @@ pub const MOVED: &[Moved] = &[
         key: "pbx.fac",
         table: Table::AuthorizationCodes,
         context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "sbc",
+        key: "core.header_manipulation.rules",
+        table: Table::HeaderRules,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "header_manipulation.rules",
+        table: Table::HeaderRules,
+        context: &[],
     },
 ];
 

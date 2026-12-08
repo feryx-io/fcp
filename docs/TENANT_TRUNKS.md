@@ -534,6 +534,9 @@ One PR per phase, reviewed before the next starts.
      already reading, and the SBC now uses it from there. A call manager
      reads the same `[header_manipulation]` section the SBC does: the rules
      are the node's, and which of them run on a call is the trunk's to say.
+     (Since v0.25.770 the rules are the platform's `header_rules` table, at
+     System › Header Rules; only `enabled` is each node's —
+     `docs/CONFIGURATION_IN_DATABASE.md` C9d.)
    - **A trunk names its rules.** The engine gained
      `apply_request_egress_named`, which takes rule names rather than a
      trunk name, because a tenant's trunk arrives after the engine is built

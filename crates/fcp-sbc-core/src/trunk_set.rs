@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 /// How long one trunk host's name may take to resolve during a refresh.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -102,8 +102,13 @@ pub struct TrunkSet {
     /// platform's stored trunks it keeps those for its kind
     /// ([`Trunk::used_by`]). `None` keeps every one.
     node_kind: Option<String>,
-    /// Told each time the platform's trunks change, for what is built from
-    /// them (the SBC's header rules, peer map and STIR/SHAKEN).
+    /// The platform's header manipulation rules kept in the database, as
+    /// of the last refresh (`docs/CONFIGURATION_IN_DATABASE.md` C9d): the
+    /// enabled and disabled alike, as the engine is given a file's.
+    header_rules: RwLock<Vec<fcp_core::header_rules::HmrRule>>,
+    /// Told each time the platform's trunks or the header rules change, for
+    /// what is built from them (the header rules' engine, the SBC's peer
+    /// map and STIR/SHAKEN).
     changes: tokio::sync::watch::Sender<u64>,
 }
 
@@ -133,6 +138,7 @@ impl TrunkSet {
             site: RwLock::new(None),
             link_peers_only: false,
             node_kind: None,
+            header_rules: RwLock::new(Vec::new()),
             changes: tokio::sync::watch::channel(0).0,
         };
         set.rebuild_inbound();
@@ -157,6 +163,28 @@ impl TrunkSet {
     /// Told (with a count) each time the platform's trunks change.
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changes.subscribe()
+    }
+
+    /// The platform's stored header rules as of the last refresh (C9d).
+    pub fn header_rules(&self) -> Vec<fcp_core::header_rules::HmrRule> {
+        self.header_rules
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Replace the stored header rules; those watching are told when they
+    /// differ. `true` when they did.
+    pub fn set_header_rules(&self, rules: Vec<fcp_core::header_rules::HmrRule>) -> bool {
+        {
+            let mut held = self.header_rules.write().unwrap_or_else(|e| e.into_inner());
+            if *held == rules {
+                return false;
+            }
+            *held = rules;
+        }
+        self.changes.send_modify(|n| *n += 1);
+        true
     }
 
     /// The platform's trunks as values, for what is built from a list of
@@ -614,6 +642,16 @@ impl TrunkSet {
             Err(e) => {
                 warn!(error = %e, "Could not read the tenants' least-cost routes; keeping the last")
             }
+        }
+        // The platform's header rules, read with the trunks that name them;
+        // a table that cannot be read leaves the last in force.
+        match store.list_header_rules().await {
+            Ok(rules) => {
+                if self.set_header_rules(rules.into_iter().map(|r| r.rule).collect()) {
+                    info!("The platform's header rules changed");
+                }
+            }
+            Err(e) => warn!(error = %e, "Could not read the header rules; keeping the last"),
         }
         self.resolve_names().await;
         debug!(

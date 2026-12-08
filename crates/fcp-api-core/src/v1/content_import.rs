@@ -44,6 +44,13 @@
 //! naming numbers) stands, its differences named; a code already there
 //! stands. A code failing its check refuses that key's move whole. Codes in
 //! a file were never asked for; once moved, they are (§2.9).
+//!
+//! **Header rules (C9d).** An SBC's `[core.header_manipulation] rules` and a
+//! call manager's `[header_manipulation] rules` become the platform's
+//! `header_rules`, by name, as a trunk names them. A rule of that name
+//! already there stands (the same rule another node moved), its differences
+//! named. A rule failing its check (a pattern that does not compile
+//! included) or two of the file's with one name refuse the key's move whole.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -82,6 +89,7 @@ pub async fn move_node_content(
             Table::MatterCodes | Table::AuthorizationCodes => {
                 move_account_codes(state, store, input, m.table, m.key, records).await?
             }
+            Table::HeaderRules => move_header_rules(state, m.kind, m.key, records).await?,
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -779,4 +787,62 @@ mod queue_tests {
             ["options.callback_digit", "strategy"]
         );
     }
+}
+
+async fn move_header_rules(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::header_rules::{HmrRule, StoredHeaderRule};
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "header rules are kept in the database, which is not here".into(),
+        )
+    })?;
+    let rules: Vec<HmrRule> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let mut names = std::collections::HashSet::new();
+    for (i, rule) in rules.iter().enumerate() {
+        crate::v1::header_rules::check(rule, &format!("{kind}'s {key}[{i}]"))
+            .map_err(ApiError::BadRequest)?;
+        if !names.insert(rule.name.as_str()) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two rules are named {:?}",
+                rule.name
+            )));
+        }
+    }
+    let have = storage
+        .list_header_rules()
+        .await
+        .map_err(|e| ApiError::Internal(format!("header rules: {e}")))?;
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for rule in rules {
+        let what = format!("header rule {:?}", rule.name);
+        match have.iter().find(|h| h.rule.name == rule.name) {
+            Some(h) => {
+                let differs = record_differences(&h.rule, &rule);
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › Header Rules)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, rule)),
+        }
+    }
+    for (what, rule) in fresh {
+        storage
+            .put_header_rule(&StoredHeaderRule::new(rule))
+            .await
+            .map_err(|e| ApiError::Internal(format!("header rules: {e}")))?;
+        lines.push(format!("{what}: moved to header_rules"));
+    }
+    Ok(lines)
 }

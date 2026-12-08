@@ -214,9 +214,16 @@ from .group_member_response import GroupMemberResponse
 from .group_request import GroupRequest
 from .group_response import GroupResponse
 from .group_role import GroupRole
+from .header_rule_request import HeaderRuleRequest
+from .header_rule_response import HeaderRuleResponse
 from .heard import Heard
 from .held_in import HeldIn
 from .held_number import HeldNumber
+from .hmr_action import HmrAction
+from .hmr_action_type import HmrActionType
+from .hmr_condition import HmrCondition
+from .hmr_direction import HmrDirection
+from .hmr_message_type import HmrMessageType
 from .hold_request import HoldRequest
 from .hold_response import HoldResponse
 from .hold_response_held_type_0 import HoldResponseHeldType0
@@ -380,6 +387,8 @@ from .page_group_member_response import PageGroupMemberResponse
 from .page_group_member_response_data_item import PageGroupMemberResponseDataItem
 from .page_group_response import PageGroupResponse
 from .page_group_response_data_item import PageGroupResponseDataItem
+from .page_header_rule_response import PageHeaderRuleResponse
+from .page_header_rule_response_data_item import PageHeaderRuleResponseDataItem
 from .page_held_number import PageHeldNumber
 from .page_held_number_data_item import PageHeldNumberDataItem
 from .page_hold_response import PageHoldResponse
@@ -1097,9 +1106,16 @@ __all__ = (
     "GroupRequest",
     "GroupResponse",
     "GroupRole",
+    "HeaderRuleRequest",
+    "HeaderRuleResponse",
     "Heard",
     "HeldIn",
     "HeldNumber",
+    "HmrAction",
+    "HmrActionType",
+    "HmrCondition",
+    "HmrDirection",
+    "HmrMessageType",
     "HoldRequest",
     "HoldResponse",
     "HoldResponseHeldType0",
@@ -1263,6 +1279,8 @@ __all__ = (
     "PageGroupMemberResponseDataItem",
     "PageGroupResponse",
     "PageGroupResponseDataItem",
+    "PageHeaderRuleResponse",
+    "PageHeaderRuleResponseDataItem",
     "PageHeldNumber",
     "PageHeldNumberDataItem",
     "PageHoldResponse",

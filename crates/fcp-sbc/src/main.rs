@@ -264,8 +264,12 @@ async fn run() -> Result<()> {
     // always wraps the transport and passes messages through while it is
     // off.
     let hmr_engine = crate::slot::Slot::new(
-        live::header_engine(&sbc_config, &trunk_set.platform_trunks())
-            .map_err(|e| anyhow::anyhow!("{e}"))?,
+        live::header_engine(
+            &sbc_config,
+            &trunk_set.platform_trunks(),
+            &trunk_set.header_rules(),
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?,
     );
     let effective_dispatcher: Arc<dyn TransportDispatcher> =
         Arc::new(hmr_dispatcher::HmrTransportDispatcher::new(
@@ -841,6 +845,7 @@ async fn run() -> Result<()> {
         lcr_routes: sbc_config.lcr.routes.clone(),
         stir_metrics: stir_metrics.clone(),
         stir_verifier: stir_verifier.clone(),
+        hmr: hmr_engine.clone(),
         api_token: cli.health_api_token.clone(),
         drain: Arc::clone(&drain),
         replica: replica_health,

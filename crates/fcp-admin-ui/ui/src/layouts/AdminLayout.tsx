@@ -84,6 +84,7 @@ const navItems: NavItem[] = [
   { label: 'Sites', href: '/admin/sites', icon: Cable, section: 'System' },
   { label: 'Configuration', href: '/admin/configuration', icon: SlidersHorizontal, section: 'System', platformOnly: true },
   { label: 'Platform Trunks', href: '/admin/platform-trunks', icon: Server, section: 'System', platformOnly: true },
+  { label: 'Header Rules', href: '/admin/header-rules', icon: FileText, section: 'System', platformOnly: true },
   { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },
   { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System' },
   { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System' },
