@@ -16,7 +16,11 @@
 //! - its `[queue.queues.*]` move to `queue_configs` in its default tenant,
 //!   with every field the file had, and it runs the table's from then: a
 //!   queue renamed in the admin is answered by its new name and the file's
-//!   is not run again, even after a restart (C9b).
+//!   is not run again, even after a restart (C9b);
+//! - its `[pbx.hunt_groups]` and `[pbx.pickup_groups]` move to their
+//!   tables in its default tenant and it rings by the table's from then: a
+//!   hunt group's members changed in the admin are the ones rung, before
+//!   and after a restart (C9c).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -55,6 +59,7 @@ auth_token = "{ADMIN_TOKEN}"
 
 [storage]
 database_url = "{db}"
+max_connections = 10
 
 [cluster]
 redis_url = "{redis}"
@@ -97,6 +102,9 @@ realm = "{REALM}"
 [storage]
 database_url = "{db}"
 redis_url = "{redis}"
+# Four tests run at once, each an admin and a call manager, against one
+# test Postgres of 100 connections: the default pools of 50 would fill it.
+max_connections = 10
 
 [cdr]
 spool_dir = "{dir}/cdr-spool"
@@ -895,6 +903,158 @@ end_time = "17:00"
     let listed = admin_get(admin_http, "/api/v1/queue-configs").await;
     assert_eq!(listed["data"].as_array().map(Vec::len), Some(1), "{listed}");
 
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// A call from `caller` to `number`: whether `callee` was rung for it,
+/// answered and hung up.
+async fn rings(caller: &Phone, number: &str, callee: &Phone) -> Result<(), String> {
+    let call = caller.call(number).await.map_err(|e| e.to_string())?;
+    let Some(incoming) = callee.incoming(SOON).await else {
+        let _ = call.hangup().await;
+        return Err(format!(
+            "{number} did not ring; the call is {:?}",
+            call.phase()
+        ));
+    };
+    let leg = incoming.answer().await.map_err(|e| e.to_string())?;
+    call.answered(SOON).await.map_err(|e| e.to_string())?;
+    call.hangup().await.map_err(|e| e.to_string())?;
+    leg.ended(SOON).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_hunt_and_pickup_groups_move_to_their_tables() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
+    let carol = seed.user("carol", "carol-secret", "1003").await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + &format!(
+        r#"
+[pbx]
+groups_sync_secs = 1
+
+[pbx.hunt_groups.7800]
+name = "Sales"
+members = ["{bob}"]
+ring_timeout = 10
+
+[pbx.pickup_groups.floor1]
+members = ["{alice}", "{bob}"]
+"#,
+        bob = bob.username,
+        alice = alice.username,
+    );
+    let health = loopback(http, "/health");
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    let hunt = admin_get(admin_http, "/api/v1/hunt-groups").await;
+    let groups = hunt["data"].as_array().cloned().unwrap_or_default();
+    assert_eq!(groups.len(), 1, "{hunt}");
+    assert_eq!(groups[0]["extension"], "7800");
+    assert_eq!(groups[0]["members"], json!([bob.username]));
+    assert_eq!(groups[0]["ring_timeout_secs"], 10);
+    assert_eq!(
+        groups[0]["tenant_id"],
+        fcp_core::TenantId::nil().to_string()
+    );
+    let pickup = admin_get(admin_http, "/api/v1/pickup-groups").await;
+    assert_eq!(pickup["data"][0]["name"], "floor1", "{pickup}");
+    until_beacon(&redis, "the file's groups are drift", |s| {
+        let drift = lists(s, "drift");
+        drift.iter().any(|k| k == "pbx.hunt_groups")
+            && drift.iter().any(|k| k == "pbx.pickup_groups")
+    })
+    .await;
+
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let phone = |u: &fcp_testkit::seed::SeededUser| {
+        let (name, password) = (u.username.clone(), u.password.clone());
+        async move {
+            let p = Phone::new(&name, &password, REALM, sip_addr).await.unwrap();
+            assert_eq!(p.register().await.unwrap(), 200);
+            p
+        }
+    };
+    let (a, b, c) = (phone(&alice).await, phone(&bob).await, phone(&carol).await);
+    rings(&a, "7800", &b)
+        .await
+        .expect("the moved group rings bob");
+
+    // Its members changed in the admin: carol is rung, not bob.
+    let id = groups[0]["id"].as_str().unwrap().to_string();
+    let res = reqwest::Client::new()
+        .put(loopback(admin_http, &format!("/api/v1/hunt-groups/{id}")))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"extension": "7800", "name": "Sales", "members": [carol.username]}))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 200, "{}", res.text().await.unwrap_or_default());
+    eventually("the edited group rings carol", || async {
+        rings(&a, "7800", &c).await
+    })
+    .await;
+
+    // A restart moves nothing again.
+    drop((a, b, c));
+    cm.stop().await;
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    let (a, c) = (phone(&alice).await, phone(&carol).await);
+    rings(&a, "7800", &c)
+        .await
+        .expect("the table's group after a restart");
+    let hunt = admin_get(admin_http, "/api/v1/hunt-groups").await;
+    assert_eq!(
+        hunt["data"][0]["members"],
+        json!([carol.username]),
+        "{hunt}"
+    );
+
+    drop((a, c));
     cm.stop().await;
     admin.stop().await;
     db.drop_db().await;

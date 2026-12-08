@@ -39,6 +39,7 @@ mod config;
 mod health;
 mod live;
 mod parking;
+mod pbx_groups;
 mod queue_audio;
 mod queue_handler;
 mod queue_recording;
@@ -1051,10 +1052,21 @@ async fn run() -> Result<()> {
 
     // 16. Create PBX handler (if enabled)
     let pbx_handler: Option<Arc<fcp_pbx::PbxHandler>> = if config.pbx.enabled {
-        let handler = Arc::new(fcp_pbx::PbxHandler::new(config.pbx.clone()));
+        let handler = Arc::new(fcp_pbx::PbxHandler::with_default_tenant(
+            config.pbx.clone(),
+            config.service.default_tenant_id,
+        ));
+        // Every tenant's hunt and pickup groups, kept up to date
+        // (`docs/CONFIGURATION_IN_DATABASE.md` C9c).
+        pbx_groups::spawn(
+            Arc::clone(&handler),
+            Arc::clone(&dyn_storage),
+            settings.section(|c: &CallManagerConfig| c.pbx.clone()),
+            config.service.default_tenant_id,
+        );
         info!(
-            hunt_groups = config.pbx.hunt_groups.len(),
-            pickup_groups = config.pbx.pickup_groups.len(),
+            file_hunt_groups = config.pbx.hunt_groups.len(),
+            file_pickup_groups = config.pbx.pickup_groups.len(),
             parking = config.pbx.parking.enabled,
             cmc = config.pbx.cmc.enabled,
             fac = config.pbx.fac.enabled,

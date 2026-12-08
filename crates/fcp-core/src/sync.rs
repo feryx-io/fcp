@@ -64,6 +64,9 @@ pub const SYNC_TABLES: &[&str] = &[
     "email_relays",
     // Parking lots (docs/PARKING.md phase 4); a site parks in its own Redis.
     "parking_lots",
+    // Hunt and pickup groups (docs/CONFIGURATION_IN_DATABASE.md C9c).
+    "hunt_groups",
+    "pickup_groups",
     // The tenant's speech and its own vendor accounts
     // (docs/TENANT_SPEECH.md S5), an account's key sealed with the site's
     // own key.

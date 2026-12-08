@@ -52,6 +52,7 @@ mod line_label;
 pub mod login_session;
 mod offboarding;
 mod parking;
+mod pbx_groups;
 mod pin_locks;
 mod presence_status;
 pub mod primary_health;

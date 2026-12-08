@@ -26,6 +26,15 @@
 //! is taken in the tenant — by another queue, an extension, a parking lot
 //! or a room — refuses the move, as two queues in a file answering one
 //! number do.
+//!
+//! **Hunt and pickup groups (C9c).** A call manager's `[pbx.hunt_groups]`
+//! become rows of `hunt_groups`, each in its own `tenant` or else the
+//! node's default tenant (as queues), keyed by number; its
+//! `[pbx.pickup_groups]` rows of `pickup_groups` in the default tenant,
+//! keyed by name. A group of that number (or name) already in the tenant
+//! stands, its differences named. A new hunt group whose number is taken,
+//! a new pickup group sharing a member with another of the tenant's, or a
+//! group failing its check refuses that key's move whole.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -59,6 +68,8 @@ pub async fn move_node_content(
         let moved = match m.table {
             Table::Trunks => move_trunks(state, m.kind, m.key, records).await?,
             Table::Queues => move_queues(state, store, input, m.key, records).await?,
+            Table::HuntGroups => move_hunt_groups(state, store, input, m.key, records).await?,
+            Table::PickupGroups => move_pickup_groups(state, store, input, m.key, records).await?,
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -199,6 +210,162 @@ fn queue_differences(a: &QueueConfigRecord, b: &QueueConfigRecord) -> Vec<String
     keys.sort();
     keys.dedup();
     keys
+}
+
+/// The fields two copies of a record differ in, beside which row and when.
+fn record_differences(a: &impl serde::Serialize, b: &impl serde::Serialize) -> Vec<String> {
+    let (a, b) = (
+        serde_json::to_value(a).unwrap_or(Value::Null),
+        serde_json::to_value(b).unwrap_or(Value::Null),
+    );
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = a
+        .keys()
+        .chain(b.keys())
+        .filter(|k| !matches!(k.as_str(), "id" | "created_at" | "updated_at"))
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+fn stands(what: &str, differs: Vec<String>) -> String {
+    let mut line = format!("{what}: one was in the tenant; it stands");
+    if !differs.is_empty() {
+        line.push_str(&format!(
+            ", and this node's differs in {} (settle it in the admin)",
+            differs.join(", ")
+        ));
+    }
+    line
+}
+
+async fn move_hunt_groups(
+    state: &ApiState,
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let kind = input.service.as_str();
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("groups are kept in the database, which is not here".into())
+    })?;
+    let groups_store = storage
+        .pbx_group_store()
+        .ok_or_else(|| ApiError::ServiceUnavailable("no store for hunt groups here".into()))?;
+    let groups: std::collections::BTreeMap<String, fcp_pbx::config::HuntGroupConfig> =
+        serde_json::from_value(records.clone())
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let tenant = node_tenant(store, input).await?;
+    let mut fresh = Vec::new();
+    let mut lines = Vec::new();
+    let mut stored = std::collections::HashMap::new();
+    for (extension, group) in &groups {
+        let record = group.to_record(extension.trim(), tenant);
+        record
+            .validate()
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s hunt group {extension:?}: {e}")))?;
+        if let std::collections::hash_map::Entry::Vacant(slot) = stored.entry(record.tenant_id) {
+            slot.insert(
+                groups_store
+                    .list_hunt_groups(&record.tenant_id)
+                    .await
+                    .map_err(|e| ApiError::Internal(format!("hunt groups: {e}")))?,
+            );
+        }
+        let what = format!("hunt group {extension:?}");
+        match stored[&record.tenant_id]
+            .iter()
+            .find(|g| g.extension == record.extension)
+        {
+            Some(have) => lines.push(stands(&what, record_differences(have, &record))),
+            None => {
+                if let Some(why) =
+                    crate::v1::pbx_groups::hunt_clash(storage, &record, false).await?
+                {
+                    return Err(ApiError::Conflict(format!(
+                        "{kind}'s {what} in tenant {}: {why} already",
+                        record.tenant_id
+                    )));
+                }
+                fresh.push((what, record));
+            }
+        }
+    }
+    for (what, record) in fresh {
+        groups_store
+            .put_hunt_group(&record)
+            .await
+            .map_err(|e| ApiError::Internal(format!("hunt groups: {e}")))?;
+        lines.push(format!(
+            "{what}: moved to hunt_groups, in tenant {}",
+            record.tenant_id
+        ));
+    }
+    Ok(lines)
+}
+
+async fn move_pickup_groups(
+    state: &ApiState,
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let kind = input.service.as_str();
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("groups are kept in the database, which is not here".into())
+    })?;
+    let groups_store = storage
+        .pbx_group_store()
+        .ok_or_else(|| ApiError::ServiceUnavailable("no store for pickup groups here".into()))?;
+    let groups: std::collections::BTreeMap<String, fcp_pbx::config::PickupGroupConfig> =
+        serde_json::from_value(records.clone())
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let tenant = node_tenant(store, input).await?;
+    let mut all = groups_store
+        .list_pickup_groups(&tenant)
+        .await
+        .map_err(|e| ApiError::Internal(format!("pickup groups: {e}")))?;
+    let mut fresh = Vec::new();
+    let mut lines = Vec::new();
+    for (name, group) in &groups {
+        let record = group.to_record(name.trim(), tenant);
+        record
+            .validate()
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s pickup group {name:?}: {e}")))?;
+        let what = format!("pickup group {name:?}");
+        match all
+            .iter()
+            .find(|g| g.name.eq_ignore_ascii_case(&record.name))
+        {
+            Some(have) => lines.push(stands(&what, record_differences(have, &record))),
+            None => {
+                if let Some(why) = crate::v1::pbx_groups::pickup_clash(&record, &all) {
+                    return Err(ApiError::Conflict(format!(
+                        "{kind}'s {what} in tenant {tenant}: {why}"
+                    )));
+                }
+                all.push(record.clone());
+                fresh.push((what, record));
+            }
+        }
+    }
+    for (what, record) in fresh {
+        groups_store
+            .put_pickup_group(&record)
+            .await
+            .map_err(|e| ApiError::Internal(format!("pickup groups: {e}")))?;
+        lines.push(format!(
+            "{what}: moved to pickup_groups, in tenant {tenant}"
+        ));
+    }
+    Ok(lines)
 }
 
 async fn move_queues(
@@ -405,6 +572,17 @@ mod tests {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn two_copies_of_a_group_differ_in_what_they_set() {
+        let tenant = TenantId::nil();
+        let a = fcp_core::pbx_groups::HuntGroupRecord::new(tenant, "5000", "Sales");
+        let mut b = fcp_core::pbx_groups::HuntGroupRecord::new(tenant, "5000", "Sales");
+        assert!(record_differences(&a, &b).is_empty(), "ids and times aside");
+        b.members = vec!["1001".into()];
+        b.skip_busy = true;
+        assert_eq!(record_differences(&a, &b), ["members", "skip_busy"]);
+    }
 
     #[test]
     fn two_copies_of_a_queue_differ_in_what_they_set() {

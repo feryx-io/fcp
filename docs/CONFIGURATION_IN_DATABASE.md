@@ -655,6 +655,7 @@ and routing rules did:
 | `[queue.queues.*]` | `queue_configs`, gaining the 22 fields it lacks (schedules, DTMF exits, weights, prompts, campaigns, overflow list) |
 | | As built (C9b): in one `options` column — see C9b in §7 |
 | `[pbx.hunt_groups]`, `[pbx.pickup_groups]` | tables per tenant, with pages |
+| | As built (C9c1): `hunt_groups` and `pickup_groups` — see C9c1 in §7 |
 | `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
 | `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
 | `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
@@ -1699,6 +1700,70 @@ are rows of `queue_configs`, moved by C9a's mechanism
   once per node, a second node's copy standing with its difference named)
   and `a_queues_options_are_kept_and_checked`, and the units in
   `fcp-queue` (the round trip) and `fcp-api-core` (differences).
+
+**As built (C9c1, v0.25.767): hunt and pickup groups.** C9c is split:
+C9c1 moves hunt and pickup groups; C9c2 the client matter and forced
+authorization codes, which nothing in the call path reads today
+(`PbxHandler::check_authorization_required` has no caller), so moving
+them means deciding first where they are enforced.
+- **Nothing to reuse.** No table held either group. A line binding's
+  `hunt_group` type is a number's ringing of devices, not a group of
+  extensions, so it was left alone. Two tables, journaled for sites
+  (migration 189): `hunt_groups` (unique per tenant and number) and
+  `pickup_groups` (unique per tenant and name, case aside), members as a
+  JSON list; `fcp_core::pbx_groups` (`HuntGroupRecord`,
+  `PickupGroupRecord`, `PbxGroupStore`, `DynStorage::pbx_group_store`).
+  `fcp_pbx::record` converts both ways, so a group moved and read back
+  runs as the file's did (unit-tested).
+- **Whose.** A file hunt group in its own `tenant` if it named one, else
+  the node's default tenant (`service.default_tenant_id`, sent with the
+  records as C9b's queues are, else the store's, else nil); every file
+  pickup group in the default tenant. Before C9c1 a tenant-less file hunt
+  group served the nil tenant whatever the default, and pickup groups
+  knew no tenant at all; now both serve the default tenant, and a pickup
+  finds only its own tenant's ringing calls.
+- **The move** (`Table::HuntGroups`, `Table::PickupGroups`), once per node
+  and group, all or none per group: a group of that number (or name)
+  already in the tenant stands, its differences named; a new hunt group
+  whose number is taken (an extension, queue, parking lot, meeting room or
+  another hunt group, `numbers::taken`), a new pickup group sharing a
+  member with another of the tenant's, or a group failing its check
+  (number of digits, `*`, `#`; a known strategy; members unique, not the
+  group's own number; timeouts) refuses that key's move, and the node
+  runs on its file and asks again at each poll. Hunt groups are now in
+  `numbers::taken`, so an extension, queue, lot or room cannot take a
+  hunt group's number either.
+- **Runtime and live.** `PbxHandler` keeps hunt groups by tenant and number
+  and pickup groups by tenant behind locks, replaced by `set_groups` (a
+  hunt group whose configuration is unchanged keeps its round-robin
+  place). The call manager's `pbx_groups` task loads every tenant's
+  enabled rows over what its settings still hold of the file (the file's
+  until moved, none after: compose drops them as drift) every
+  `[pbx] groups_sync_secs` (new, live, 30) and at once on a settings
+  change.
+- **Two fixes the test found.** A hunt group had never rung a phone
+  through a running call manager: it looked its members up at
+  `sip:<member>@<node address>`, where nobody registers, and dialed the
+  contact with its angle brackets (`<sip:…>`), which resolved as the host
+  `invalid`. A member is now found by name or extension in the call's
+  tenant (`registrations_of_named_user`) when the node's address has none,
+  and dialed at `ring_plan::contact_uri`.
+- **API and page.** `/api/v1/hunt-groups` and `/api/v1/pickup-groups`
+  (list, create, get, `PUT` replacing whole, delete) under
+  `extension_read`/`extension_manage`; 409 for a taken number, a pickup
+  group's name or a shared member, 400 for a failed check; each change
+  published as `system.config_changed`. A site's admin refuses them
+  (`managed`). Operations › Hunt & Pickup Groups shows both.
+- **Shipped files.** None had either group.
+- **Proved** by `fcp-call-manager/tests/settings.rs`
+  (`the_call_managers_hunt_and_pickup_groups_move_to_their_tables`: moved
+  into the default tenant, drift on the beacon, the group's number ringing
+  its member, its members changed in the admin ringing the new one, the
+  same after a restart), `api_postgres`'s
+  `a_nodes_hunt_and_pickup_groups_move_to_their_tables_once` and
+  `hunt_and_pickup_groups_are_kept_and_checked`, the route matrix (both
+  resources cross-tenant), and units in `fcp-core`, `fcp-pbx` and
+  `fcp-api-core`.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

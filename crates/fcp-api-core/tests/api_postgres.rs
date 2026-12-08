@@ -333,6 +333,9 @@ impl App {
                     .with_parking_lot_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::parking::ParkingLotStore>
                     )
+                    .with_pbx_group_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>
+                    )
                     .with_line_label_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::line_label::LineLabelStore>
                     )

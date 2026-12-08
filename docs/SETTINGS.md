@@ -18,7 +18,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [backup](#backup) | `fcp-backup` | 30 | the store |
 | [link](#link) | `fcp-link` | 34 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 237 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 238 | the store |
 | [conference](#conference) | `fcp-conference-server` | 192 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 94 | the store |
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
@@ -1059,8 +1059,9 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
+| `pbx.groups_sync_secs` | integer | `30` | service | live | How often a node reads every tenant's hunt and pickup groups from the database again (`docs/CONFIGURATION_IN_DATABASE.md` C9c), in seconds. |
 | `pbx.hoteling_sweep_secs` | integer | `60` | service | live | How often a node ends the hoteling sessions that have run out (`docs/ENTERPRISE_CALLING.md` §3.8), in seconds. |
-| `pbx.hunt_groups` | records | `{}` |  | content: hunt groups, a table per tenant with a page (§2.9, C9) | Hunt groups kept in the file, by extension (e.g. `"5000"`). |
+| `pbx.hunt_groups` | records | `{}` |  | content: the `hunt_groups` table, in the group's `tenant` or the node's default tenant: moved there at the node's first start (C9c) | Hunt groups kept in the file, by extension (e.g. `"5000"`). |
 
 ### `[pbx.parking]`
 
@@ -1075,7 +1076,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pbx.pickup_groups` | records | `{}` |  | content: pickup groups, a table per tenant with a page (§2.9, C9) | Pickup groups kept in the file, by name. |
+| `pbx.pickup_groups` | records | `{}` |  | content: the `pickup_groups` table, in the node's default tenant: moved there at the node's first start (C9c) | Pickup groups kept in the file, by name. |
 
 ### `[presence]`
 

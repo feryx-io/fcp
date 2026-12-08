@@ -51,6 +51,11 @@ impl PickupGroups {
         self.member_to_group.get(extension).map(|s| s.as_str())
     }
 
+    /// How many groups there are.
+    pub fn len(&self) -> usize {
+        self.group_members.len()
+    }
+
     /// Check whether the lookup has any groups defined.
     pub fn is_empty(&self) -> bool {
         self.group_members.is_empty()
