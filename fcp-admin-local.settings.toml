@@ -1,0 +1,37 @@
+# fcp-admin's settings on one machine, imported into the settings store at
+# its first start ([settings] import_file in fcp-admin-local.toml) and not
+# read again: change them at System › Configuration
+# (docs/CONFIGURATION_IN_DATABASE.md C8b).
+
+prompts_dir = "/tmp/fcp/audio/prompts"
+
+[api]
+bind_address = "0.0.0.0:8080"
+auth_enabled = true
+auth_token = "fcp-local-dev-token-2026"
+provisioning_require_https = false
+
+[storage]
+max_connections = 10
+
+[events]
+server_url = "http://localhost:8081/ingest"
+auth_token = "events-local-secret"
+
+[tts]
+engine = "kokoro"
+python_path = ".venv/bin/python3"
+cache_dir = "/tmp/fcp/tts_cache"
+voice = "af_heart"
+
+[cluster]
+key_prefix = "fcp:"
+
+[conference]
+# Live room controls go through this conference server.
+server_url = "http://localhost:8090"
+auth_token = "svc-local-secret"
+# Browser join tokens: the same secret on every conference server
+# (conference.join_secret), and the WebRTC gateway the join links open.
+join_secret = "join-local-secret"
+gateway_url = "http://192.168.1.225:8095"

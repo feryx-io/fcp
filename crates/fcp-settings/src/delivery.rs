@@ -239,9 +239,19 @@ impl NodeFile {
         }
         let text = std::fs::read_to_string(&full)
             .map_err(|e| anyhow::anyhow!("[settings] import_file {}: {e}", full.display()))?;
-        toml::from_str::<toml::Value>(&text)
+        let mut seed = toml::from_str::<toml::Value>(&text)
             .map_err(|e| anyhow::anyhow!("[settings] import_file {}: {e}", full.display()))?;
-        self.import_text = Some(text);
+        // `${NAME}` in a seed is the environment's value now, imported as
+        // a value (C8b): a seed is what the store starts with, and a
+        // deployment's address is known only from its environment. In the
+        // node's own file it stays a pin.
+        if text.contains("${") {
+            fcp_core::config::resolve_toml_references(&mut seed, &|name| std::env::var(name).ok())
+                .map_err(|e| anyhow::anyhow!("[settings] import_file {}: {e}", full.display()))?;
+            self.import_text = Some(toml::to_string(&seed)?);
+        } else {
+            self.import_text = Some(text);
+        }
         Ok(self)
     }
 

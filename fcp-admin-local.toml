@@ -1,49 +1,25 @@
-# Top-level keys come before any section.
-prompts_dir = "/tmp/fcp/audio/prompts"
+# fcp-admin on one machine (docs/SINGLE-NODE-SETUP.md): its bootstrap
+# alone. Its other settings are in the settings store, edited at
+# System › Configuration (docs/CONFIGURATION_IN_DATABASE.md C8b); at the
+# first start it imports fcp-admin-local.settings.toml with this file.
 
 [service]
 node_id = "admin-local"
 
-[api]
-bind_address = "0.0.0.0:8080"
-auth_enabled = true
-auth_token = "fcp-local-dev-token-2026"
-provisioning_require_https = false
-
 [storage]
 database_url = "postgresql://fcp:fcp_password@localhost:5432/fcp"
-max_connections = 10
 
-[events]
-server_url = "http://localhost:8081/ingest"
-auth_token = "events-local-secret"
+[cluster]
+redis_url = "redis://localhost:6379"
 
 [logging]
 level = "info"
 format = "pretty"
 
-[tts]
-engine = "kokoro"
-python_path = ".venv/bin/python3"
-cache_dir = "/tmp/fcp/tts_cache"
-voice = "af_heart"
-
-[cluster]
-redis_url = "redis://localhost:6379"
-key_prefix = "fcp:"
-
-[conference]
-# Live room controls go through this conference server.
-server_url = "http://localhost:8090"
-auth_token = "svc-local-secret"
-# Browser join tokens: the same secret on every conference server
-# (conference.join_secret), and the WebRTC gateway the join links open.
-join_secret = "join-local-secret"
-gateway_url = "http://192.168.1.225:8095"
-
 [settings]
-# What the nodes on the settings store fetch their settings with: the call
-# manager's, SBC's, presence server's, conference server's, IVR's, voicemail
-# server's, media server's and WebRTC gateway's [settings] token
-# (docs/CONFIGURATION_IN_DATABASE.md C5–C7).
+# What the nodes on the settings store fetch their settings with: every
+# node's [settings] token (docs/CONFIGURATION_IN_DATABASE.md C5–C8). With
+# it this admin takes its own settings from the store too.
 node_token = "settings-local-secret"
+# Imported with this file at the first start, never read again.
+import_file = "fcp-admin-local.settings.toml"

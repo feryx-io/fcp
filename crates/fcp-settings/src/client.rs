@@ -208,7 +208,7 @@ struct Inner<T> {
     keys: Keys,
     options: Options,
     cache: PathBuf,
-    http: reqwest::Client,
+    source: Arc<dyn Source>,
     /// The configuration the process started on.
     started: Value,
     state: Mutex<State>,
@@ -216,6 +216,18 @@ struct Inner<T> {
     wake: Notify,
     validate: fn(&T) -> anyhow::Result<()>,
 }
+
+/// A delivery taken: what it composed to, and the delivery itself.
+struct TakenComposed {
+    composed: delivery::Composed,
+    delivered: Option<Delivery>,
+}
+
+/// What a process whose stored settings are refused is told: the ways
+/// out (`docs/CONFIGURATION_IN_DATABASE.md` §2.8).
+pub const RECOVERY: &str = "settings: the configuration is refused — fix the key at System › \
+     Configuration, remove it while this process is down (fcp-admin --reset-setting <key> \
+     [--service <kind>] [--node <id>]), or start with FCP_SETTINGS=bootstrap-only";
 
 /// A node's settings: the configuration it started on, kept current.
 pub struct SettingsClient<T> {
@@ -232,9 +244,31 @@ impl<T> Clone for SettingsClient<T> {
 
 /// Why a node could not reach the admin, or what it said.
 #[derive(Debug)]
-enum FetchError {
+pub enum FetchError {
+    /// Not reached, or not answering as it should: tried again.
     Unreachable(String),
+    /// Reached, and refused.
     Refused(String),
+}
+
+/// Where a node's settings come from: the admin over HTTP ([`HttpSource`])
+/// for every node but the admin, and the store itself for the admin
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C8).
+#[async_trait::async_trait]
+pub trait Source: Send + Sync {
+    /// Import the node's own file, once per node.
+    async fn import(&self, request: ImportRequest) -> Result<ImportAnswer, FetchError>;
+    /// The node's settings, or `None` when `since` is still the store's
+    /// version.
+    async fn fetch(
+        &self,
+        node: &str,
+        kind: &str,
+        since: Option<i64>,
+    ) -> Result<Option<Delivery>, FetchError>;
+    /// What a node with neither this source nor a last-known-good file is
+    /// told.
+    fn unreachable_hint(&self) -> String;
 }
 
 impl std::fmt::Display for FetchError {
@@ -256,13 +290,21 @@ where
         options: Options,
         validate: fn(&T) -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
-        let keys = Keys::for_kind(options.kind).map_err(|e| anyhow!("settings: {e}"))?;
         let mode = mode(&options.section);
+        let source = Arc::new(HttpSource::new(&options.section)?);
+        Self::start_from(options, validate, mode, source).await
+    }
+
+    /// [`SettingsClient::start`] from another source, in `mode`: the admin
+    /// takes its own settings from its store this way.
+    pub async fn start_from(
+        options: Options,
+        validate: fn(&T) -> anyhow::Result<()>,
+        mode: Mode,
+        source: Arc<dyn Source>,
+    ) -> anyhow::Result<Self> {
+        let keys = Keys::for_kind(options.kind).map_err(|e| anyhow!("settings: {e}"))?;
         let cache = cache_path(&options);
-        let http = reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .context("settings: an HTTP client")?;
         let mut status = SettingsStatus::default();
         let (delivered, from_cache) = match mode {
             Mode::FileOnly => {
@@ -280,16 +322,33 @@ where
             Mode::Delivered => {
                 let cached = read_cache(&cache);
                 let probe = Probe {
-                    http: &http,
+                    source: source.as_ref(),
                     options: &options,
                 };
-                if !cached.as_ref().is_some_and(|c| c.imported) {
+                let trusted_cache = cached.as_ref().is_some_and(|c| c.imported);
+                if !trusted_cache {
                     if let Err(e) = probe.import().await {
                         warn!(error = %e, "Settings: this node's file was not imported; tried again later");
                         status.error = Some(format!("import: {e}"));
                     }
                 }
-                match probe.fetch(None).await {
+                let mut fetched = probe.fetch(None).await;
+                // A last-known-good file that says the file was imported,
+                // where the store says it was not (another database: a
+                // restore, a reused path), is not believed: imported now,
+                // before the node runs, rather than by the next poll after
+                // other nodes have fetched — which would leave them behind
+                // until the version is told again.
+                if trusted_cache && matches!(&fetched, Ok(Some(d)) if !d.imported) {
+                    match probe.import().await {
+                        Ok(_) => fetched = probe.fetch(None).await,
+                        Err(e) => {
+                            warn!(error = %e, "Settings: this node's file was not imported; tried again later");
+                            status.error = Some(format!("import: {e}"));
+                        }
+                    }
+                }
+                match fetched {
                     Ok(Some(d)) => {
                         status.source = "admin".into();
                         (Some(d), false)
@@ -310,11 +369,10 @@ where
                         }
                         None => {
                             return Err(anyhow!(
-                                "settings: the admin at {} could not be reached ({e}) and \
-                                 there is no last-known-good file at {}: a node starts the \
-                                 first time with the admin up (or with \
-                                 FCP_SETTINGS=bootstrap-only)",
-                                options.section.admin_url.as_deref().unwrap_or_default(),
+                                "settings: {} could not be reached ({e}) and there is no \
+                                 last-known-good file at {}: a node starts the first time \
+                                 with it up (or with FCP_SETTINGS=bootstrap-only)",
+                                source.unreachable_hint(),
                                 cache.display()
                             ));
                         }
@@ -322,10 +380,35 @@ where
                 }
             }
         };
-        let composed = Self::compose(&keys, delivered.as_ref(), &options)?;
-        let config: T = serde_json::from_value(composed.config.clone())
-            .map_err(|e| anyhow!("settings: the configuration does not read: {e}"))?;
-        validate(&config).context("settings: the configuration is refused")?;
+        let (taken, from_cache, config) = match Self::take(&keys, delivered, &options, validate) {
+            Ok((taken, config)) => (taken, from_cache, config),
+            Err((refused, e)) => {
+                // What the store resolves to is refused: start on the
+                // last-known-good file when there is another that reads, and
+                // say so; else refuse to start, naming the ways out.
+                let fallback = (mode == Mode::Delivered && !from_cache)
+                    .then(|| read_cache(&cache))
+                    .flatten()
+                    .filter(|c| refused.is_none_or(|v| v != c.version));
+                match fallback.map(|c| Self::take(&keys, Some(c), &options, validate)) {
+                    Some(Ok((taken, config))) => {
+                        error!(
+                            error = %format!("{e:#}"),
+                            "Settings: the store's settings are refused; starting on the \
+                             last-known-good settings (fix the key at System › Configuration)"
+                        );
+                        status.source = "last_known_good".into();
+                        status.error = Some(format!("{e:#}"));
+                        (taken, true, config)
+                    }
+                    _ => return Err(e.context(RECOVERY)),
+                }
+            }
+        };
+        let TakenComposed {
+            composed,
+            delivered,
+        } = taken;
         if let Some(d) = &delivered {
             status.version = d.version;
             status.imported = d.imported;
@@ -345,7 +428,7 @@ where
             keys,
             options,
             cache,
-            http,
+            source,
             started: composed.config.clone(),
             state: Mutex::new(State {
                 applied: composed.config,
@@ -361,6 +444,40 @@ where
             tokio::spawn(run(Arc::clone(&inner)));
         }
         Ok(Self { inner })
+    }
+
+    /// A delivery made into the configuration and checked: the refused
+    /// delivery's version with the error when it is refused.
+    fn take(
+        keys: &Keys,
+        delivered: Option<Delivery>,
+        options: &Options,
+        validate: fn(&T) -> anyhow::Result<()>,
+    ) -> Result<(TakenComposed, T), (Option<i64>, anyhow::Error)> {
+        let version = delivered.as_ref().map(|d| d.version);
+        let composed = match Self::compose(keys, delivered.as_ref(), options) {
+            Ok(c) => c,
+            Err(e) => return Err((version, e)),
+        };
+        let config: T = match serde_json::from_value(composed.config.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                return Err((
+                    version,
+                    anyhow!("settings: the configuration does not read: {e}"),
+                ))
+            }
+        };
+        if let Err(e) = validate(&config) {
+            return Err((version, e));
+        }
+        Ok((
+            TakenComposed {
+                composed,
+                delivered,
+            },
+            config,
+        ))
     }
 
     fn compose(
@@ -483,55 +600,26 @@ fn report_drift(drift: &[String], imported: bool) {
 
 /// The requests to the admin.
 struct Probe<'a> {
-    http: &'a reqwest::Client,
+    source: &'a dyn Source,
     options: &'a Options,
 }
 
 impl Probe<'_> {
-    fn url(&self, path: &str) -> String {
-        format!(
-            "{}{path}",
-            self.options
-                .section
-                .admin_url
-                .as_deref()
-                .unwrap_or_default()
-                .trim_end_matches('/')
-        )
-    }
-
-    fn token(&self) -> &str {
-        self.options.section.token.as_deref().unwrap_or_default()
-    }
-
     /// Import this node's file, once per node; the admin says when it was
     /// before.
     async fn import(&self) -> Result<ImportAnswer, FetchError> {
-        let Some(text) = &self.options.file.import_document() else {
+        let Some(text) = self.options.file.import_document() else {
             // No file: nothing to import, and nothing to drift.
             return Ok(ImportAnswer::default());
         };
-        let res = self
-            .http
-            .post(self.url(delivery::IMPORT_PATH))
-            .bearer_auth(self.token())
-            .json(&ImportRequest {
+        let answer = self
+            .source
+            .import(ImportRequest {
                 node: self.options.node.clone(),
                 service: self.options.kind.to_string(),
-                toml: text.clone(),
+                toml: text,
             })
-            .send()
-            .await
-            .map_err(|e| FetchError::Unreachable(short(&e)))?;
-        let code = res.status();
-        if !code.is_success() {
-            let body = res.text().await.unwrap_or_default();
-            return Err(refusal(code.as_u16(), &body));
-        }
-        let answer: ImportAnswer = res
-            .json()
-            .await
-            .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))?;
+            .await?;
         if !answer.already {
             info!(
                 written = ?answer.written,
@@ -543,20 +631,100 @@ impl Probe<'_> {
         Ok(answer)
     }
 
-    /// The node's settings, or `None` when `since` is still the store's
-    /// version.
     async fn fetch(&self, since: Option<i64>) -> Result<Option<Delivery>, FetchError> {
-        let mut query = vec![
-            ("node", self.options.node.clone()),
-            ("service", self.options.kind.to_string()),
-        ];
+        self.source
+            .fetch(&self.options.node, self.options.kind, since)
+            .await
+    }
+}
+
+/// No source: a process on its file alone, which never asks.
+pub struct NoSource;
+
+#[async_trait::async_trait]
+impl Source for NoSource {
+    async fn import(&self, _request: ImportRequest) -> Result<ImportAnswer, FetchError> {
+        Err(FetchError::Unreachable("no settings store".into()))
+    }
+
+    async fn fetch(
+        &self,
+        _node: &str,
+        _kind: &str,
+        _since: Option<i64>,
+    ) -> Result<Option<Delivery>, FetchError> {
+        Err(FetchError::Unreachable("no settings store".into()))
+    }
+
+    fn unreachable_hint(&self) -> String {
+        "no settings store".into()
+    }
+}
+
+/// The admin over HTTP: every node but the admin.
+pub struct HttpSource {
+    http: reqwest::Client,
+    admin_url: String,
+    token: String,
+}
+
+impl HttpSource {
+    pub fn new(section: &NodeSettingsSection) -> anyhow::Result<Self> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .context("settings: an HTTP client")?,
+            admin_url: section
+                .admin_url
+                .as_deref()
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_string(),
+            token: section.token.clone().unwrap_or_default(),
+        })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.admin_url)
+    }
+}
+
+#[async_trait::async_trait]
+impl Source for HttpSource {
+    async fn import(&self, request: ImportRequest) -> Result<ImportAnswer, FetchError> {
+        let res = self
+            .http
+            .post(self.url(delivery::IMPORT_PATH))
+            .bearer_auth(&self.token)
+            .json(&request)
+            .send()
+            .await
+            .map_err(|e| FetchError::Unreachable(short(&e)))?;
+        let code = res.status();
+        if !code.is_success() {
+            let body = res.text().await.unwrap_or_default();
+            return Err(refusal(code.as_u16(), &body));
+        }
+        res.json()
+            .await
+            .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))
+    }
+
+    async fn fetch(
+        &self,
+        node: &str,
+        kind: &str,
+        since: Option<i64>,
+    ) -> Result<Option<Delivery>, FetchError> {
+        let mut query = vec![("node", node.to_string()), ("service", kind.to_string())];
         if let Some(v) = since {
             query.push(("since", v.to_string()));
         }
         let res = self
             .http
             .get(self.url(delivery::FETCH_PATH))
-            .bearer_auth(self.token())
+            .bearer_auth(&self.token)
             .query(&query)
             .send()
             .await
@@ -573,6 +741,10 @@ impl Probe<'_> {
             .await
             .map(Some)
             .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))
+    }
+
+    fn unreachable_hint(&self) -> String {
+        format!("the admin at {}", self.admin_url)
     }
 }
 
@@ -629,7 +801,7 @@ where
             return;
         }
         let probe = Probe {
-            http: &inner.http,
+            source: inner.source.as_ref(),
             options: &inner.options,
         };
         let (imported, since) = {

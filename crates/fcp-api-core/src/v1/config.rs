@@ -267,8 +267,12 @@ fn overlay_of(kind: &str, prefix: &str, stored: &[StoredSetting]) -> Option<Over
         .iter()
         .filter(|(k, _)| k.starts_with(&under))
         .filter_map(|(k, src)| {
+            let named = match src.layer {
+                Layer::Platform => fcp_settings::store::platform_name(kind, k),
+                _ => k.as_str(),
+            };
             stored.iter().find(|s| {
-                s.address.key == *k
+                s.address.key == named
                     && s.address.layer == src.layer
                     && s.address.target == src.target
                     && (src.layer == Layer::Platform || s.address.service == kind)
@@ -391,7 +395,11 @@ fn section_changes(
             },
             target: None,
             service: (!platform).then(|| kind.to_string()),
-            key: k.key.clone(),
+            key: if platform {
+                fcp_settings::store::platform_name(kind, &k.key).to_string()
+            } else {
+                k.key.clone()
+            },
             value,
             reference: None,
             remove,

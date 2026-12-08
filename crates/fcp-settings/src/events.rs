@@ -113,9 +113,9 @@ pub struct VoicemailEmailConfig {
     pub admin_url: Option<String>,
     /// Where people reach the admin (`https://pbx.example.com`): the email
     /// links to the user's voicemail page and shows the tenant's logo from it.
-    /// The same address as the admin's `[api.sso] public_url` and
-    /// `[api.provisioning] public_url`, each read by its own binary; unset, the
-    /// email has no links.
+    /// The platform's public URL: in the settings store the admin's
+    /// `api.sso.public_url`, one setting (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// §2.10). Unset, the email has no links.
     #[setting(platform, restart = "the voicemail mailer is made at startup with it")]
     #[serde(default)]
     pub public_url: Option<String>,
@@ -568,16 +568,19 @@ pub struct AuthConfig {
     pub token: Option<String>,
 
     /// The admin's `[api.session] signing_key`, so a signed-in browser's access
-    /// token is accepted here too (`docs/IDENTITY_AND_DEVICES.md` phase 1). The
-    /// admin's is the key tokens are signed with; this copy must say the same.
-    /// Unset, the key is derived from `token`, which works while the admin
-    /// derives its key from the same token.
+    /// token is accepted here too (`docs/IDENTITY_AND_DEVICES.md` phase 1). In
+    /// the settings store it is that one sealed platform secret,
+    /// `api.session.signing_key` (`docs/CONFIGURATION_IN_DATABASE.md` §2.10);
+    /// in a file it must say the same. Unset, the key is derived from `token`,
+    /// which works while the admin derives its key from the same token.
     #[setting(platform, live, secret)]
     #[serde(default)]
     pub session_signing_key: Option<String>,
 
     /// The admin's `[api.session] previous_signing_keys`: tokens they signed
-    /// are still accepted. Keep it the same as the admin's.
+    /// are still accepted. In the settings store that one platform secret,
+    /// `api.session.previous_signing_keys`; in a file, the same as the
+    /// admin's.
     #[setting(platform, live, secret)]
     #[serde(default)]
     pub previous_session_signing_keys: Vec<String>,

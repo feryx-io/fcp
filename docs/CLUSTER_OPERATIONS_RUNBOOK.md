@@ -72,6 +72,19 @@ with `[settings]` pointing at the admin and inherits its kind's settings;
 start the admin first. `FCP_SETTINGS=bootstrap-only` starts a node on its
 file alone, for recovery.
 
+The admin reads the same store itself when its `[settings] node_token` is
+set (C8b), with no `admin_url`: it is the store. Its token, listener and
+session keys are lifelines, typed back when saved and taken only at each
+admin's restart. With several admins, restart the ones you are not using
+first: the one you are signed in to refuses its own restart (409) while
+another admin still has a restart pending. If a stored setting stops an
+admin starting, remove it while it is down with `fcp-admin --config <file>
+--reset-setting <key> [--service admin] [--node <id>]`, or start it with
+`FCP_SETTINGS=bootstrap-only` and fix it on the page. The session signing
+key is one platform setting the events server reads too, and the public
+URL is one setting the provisioning service and the voicemail email read
+(§2.10).
+
 There is no cluster secret on the call manager. Its inter-node routes
 (`/internal/*`: hangup, supervisor, unpark) are authenticated by
 `[http] api_token`, so **every call manager in a cluster carries the

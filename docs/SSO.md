@@ -21,6 +21,13 @@ public_url = "https://pbx.example.com"
 allow_private_issuers = false
 ```
 
+- **One public URL.** An admin on the settings store keeps this as one
+  platform setting, `api.sso.public_url`, set at System › Configuration.
+  The admin's `[api.provisioning] public_url` and the events server's and
+  link's `[voicemail_email] public_url` read the same row
+  (`docs/CONFIGURATION_IN_DATABASE.md` §2.10, C8b). Writing it under one of
+  those names is refused at the platform. In a file it is still each
+  binary's own key.
 - **Without `public_url`**, providers can be configured, but nobody
   signs in through one. The login page offers none, and
   `/auth/sso/*/start` answers 503.
@@ -239,7 +246,8 @@ sign-in works while the link to the cloud is down
     link stores it sealed with the site's own master key.
   - The site's admin reads providers, but a change is the cloud's.
 - **The site's own address.** Set `[api.sso] public_url` on the site's
-  admin to where browsers reach it. Register its callback,
+  admin to where browsers reach it, in the site's own settings store (its
+  link's voicemail email reads the same row). Register its callback,
   `<site public_url>/api/v1/auth/sso/callback`, with the provider as a
   second redirect URI of the same client.
 - **What a site does not do.**

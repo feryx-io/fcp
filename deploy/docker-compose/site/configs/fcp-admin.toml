@@ -1,42 +1,13 @@
-# fcp-admin at a site (docs/SITE_SETUP.md): the same admin as the
-# cloud's, over the site's copy of the tenant's configuration. Secrets
-# come from .env through the FCP_ADMIN_* environment overrides; nothing
-# secret is written here.
-
-# Prompts uploaded and spoken here, in the prompts volume the call manager
-# plays them from (unset, they stayed in the container's /tmp).
-prompts_dir = "/app/data/prompts"
-# People's pictures, in admin-data with the rest of what is kept here.
-profile_pictures_dir = "/app/data/profile-pictures"
+# fcp-admin at a site (docs/SITE_SETUP.md): the same admin as the cloud's,
+# over the site's copy of the tenant's configuration, and its bootstrap
+# alone (docs/CONFIGURATION_IN_DATABASE.md C8b). Everything else is in the
+# site's settings store, edited at System › Configuration here; at this
+# admin's first start it imports ./settings/fcp-admin.toml with this file.
+# Secrets come from .env through the FCP_ADMIN_* environment overrides,
+# which are pins; nothing secret is written here.
 
 [service]
 node_id = "site-admin-01"
-
-[api]
-bind_address = "0.0.0.0:8080"
-# A non-loopback bind needs auth_enabled and a token: FCP_ADMIN_AUTH_TOKEN
-# comes from .env.
-auth_enabled = true
-# This admin is a site of a cloud: a write to anything the link keeps in
-# sync — the tenant, users, devices, numbers, routes, trunks, flows and
-# the rest — is refused here and names the cloud's admin, where it is
-# made (docs/HYBRID_CONTROL_PLANE.md §4). FCP_CLOUD_ADMIN_URL is in .env.
-managed_by = "${FCP_CLOUD_ADMIN_URL}"
-
-[api.firmware]
-# The firmware the tenant's targets name, fetched from the cloud by the
-# link into the site-firmware volume (docs/PROVISIONING.md §11).
-directory = "/var/lib/fcp/firmware"
-
-[sip]
-# The realm digest hashes are computed in: the call manager's and the
-# registrar's [registrar] realm, which must say the same.
-realm = "fcp.local"
-
-[backup]
-# The site's own fcp-backup (docs/SCHEDULED_BACKUPS.md B5);
-# FCP_ADMIN_BACKUP_TOKEN authenticates.
-url = "http://fcp-backup:8096"
 
 [storage]
 # Overridden by FCP_ADMIN_DATABASE_URL (the password is in .env).
@@ -46,20 +17,18 @@ database_url = "postgresql://fcp:change-me@postgres:5432/fcp"
 # The site's Redis: the cluster page lists the site's own nodes.
 redis_url = "redis://redis:6379"
 
-[call_manager]
-# The site's call manager runs on the host's network;
-# FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN authenticates.
-url = "http://host.docker.internal:18084"
-
-[compliance]
-exports_dir = "/app/data/exports"
-
 [logging]
 level = "info"
 format = "pretty"
 
 [settings]
-# node_token: FCP_ADMIN_SETTINGS_NODE_TOKEN, .env's FCP_SETTINGS_NODE_TOKEN: what
-# the nodes on the settings store fetch their settings with (the call
-# manager, docs/CONFIGURATION_IN_DATABASE.md C5). Edit settings at
-# System › Configuration.
+# node_token: FCP_ADMIN_SETTINGS_NODE_TOKEN, .env's FCP_SETTINGS_NODE_TOKEN:
+# what the site's nodes fetch their settings with. With it this admin takes
+# its own settings from the store too.
+# The settings last applied, to start on when the store's are refused; in
+# a volume of its own, which backups leave out.
+cache_file = "/app/lkg/site-admin-01.settings.json"
+# Imported with this file at the first start, never read again; beside
+# this file (/app/settings in the container). ${NAME} in it is the
+# environment's at that start.
+import_file = "settings/fcp-admin.toml"

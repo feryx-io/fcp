@@ -246,6 +246,9 @@ impl ComposeStack {
                 .replace("redis://redis:6379\"", &format!("{redis_url}\""))
                 .replace("redis://127.0.0.1:6379\"", &format!("{redis_url}\""))
                 .replace("/app/data", &format!("{d}/app-data"))
+                // The admin's last-known-good file (its `admin-settings`
+                // volume).
+                .replace("/app/lkg", &format!("{d}/app-lkg"))
                 .replace(
                     "/app/routing.yaml",
                     &root

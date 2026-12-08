@@ -243,6 +243,48 @@ pub fn not_stored(service: &Service, stored: &[StoreKey]) -> Vec<NotStored> {
     out
 }
 
+/// Keys several services read under names of their own that are one
+/// platform setting (`docs/CONFIGURATION_IN_DATABASE.md` §2.10, C8b): each
+/// is stored once, under the first name, and every service reads that row
+/// under its own. Writing one of the other names at the platform is refused
+/// with the name to set.
+pub const SHARED_KEYS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "api.session.signing_key",
+        &[("events", "auth.session_signing_key")],
+    ),
+    (
+        "api.session.previous_signing_keys",
+        &[("events", "auth.previous_session_signing_keys")],
+    ),
+    (
+        "api.sso.public_url",
+        &[
+            ("admin", "api.provisioning.public_url"),
+            ("events", "voicemail_email.public_url"),
+            ("link", "voicemail_email.public_url"),
+        ],
+    ),
+];
+
+/// The name `kind`'s platform key `key` is stored under: the shared name
+/// when it is one of [`SHARED_KEYS`], else its own.
+pub fn platform_name<'a>(kind: &str, key: &'a str) -> &'a str {
+    SHARED_KEYS
+        .iter()
+        .find(|(_, also)| also.iter().any(|(k, n)| *k == kind && *n == key))
+        .map(|(shared, _)| *shared)
+        .unwrap_or(key)
+}
+
+/// The shared name a key is read as by some service, when it is one.
+pub fn shared_name_of(key: &str) -> Option<&'static str> {
+    SHARED_KEYS
+        .iter()
+        .find(|(_, also)| also.iter().any(|(_, n)| *n == key))
+        .map(|(shared, _)| *shared)
+}
+
 /// The catalog the store checks against: each service with its keys.
 pub struct Catalog {
     pub services: Vec<(Service, Vec<StoreKey>)>,
@@ -263,14 +305,17 @@ impl Catalog {
     }
 
     /// The services a platform key applies to, with the key as each has
-    /// it.
+    /// it: a shared key ([`SHARED_KEYS`]) under each name it is read by,
+    /// so one service may be there twice.
     pub fn platform_key(&self, key: &str) -> Vec<(&Service, &StoreKey)> {
         self.services
             .iter()
-            .filter_map(|(s, keys)| {
+            .flat_map(|(s, keys)| {
                 keys.iter()
-                    .find(|k| k.key == key && k.scope == Scope::Platform)
-                    .map(|k| (s, k))
+                    .filter(move |k| {
+                        k.scope == Scope::Platform && platform_name(s.kind, &k.key) == key
+                    })
+                    .map(move |k| (s, k))
             })
             .collect()
     }
@@ -288,6 +333,13 @@ impl Catalog {
                 let found = self.platform_key(&address.key);
                 if !found.is_empty() {
                     return Ok(found);
+                }
+                if let Some(shared) = shared_name_of(&address.key) {
+                    return Err(format!(
+                        "`{}` is the platform's `{shared}`, one setting read by every \
+                         service that has it: set `{shared}`",
+                        address.key
+                    ));
                 }
                 // Say why: the key is another scope's, or not storable.
                 let mut why = Vec::new();
@@ -440,22 +492,32 @@ pub fn resolve(service: &Service, keys: &[StoreKey], rows: &[Row], node: Option<
     let mut chosen: BTreeMap<String, (u8, &Row)> = BTreeMap::new();
     for row in rows {
         let a = &row.address;
-        let Some(key) = known.get(a.key.as_str()) else {
-            continue;
+        // A platform row is read under every name the service has for it
+        // (a shared key under its own); the others by the key itself.
+        let named: Vec<&StoreKey> = match a.layer {
+            Layer::Platform => keys
+                .iter()
+                .filter(|k| {
+                    k.scope == Scope::Platform && platform_name(service.kind, &k.key) == a.key
+                })
+                .collect(),
+            _ => known.get(a.key.as_str()).copied().into_iter().collect(),
         };
-        let rank = match a.layer {
-            Layer::Platform if key.scope == Scope::Platform => 1,
-            Layer::Service if a.service == service.kind => 2,
-            Layer::Node if a.service == service.kind && Some(a.target.as_str()) == node => 3,
-            _ => continue,
-        };
-        if !key.layers().contains(&a.layer) {
-            continue;
-        }
-        match chosen.get(&a.key) {
-            Some((have, _)) if *have >= rank => {}
-            _ => {
-                chosen.insert(a.key.clone(), (rank, row));
+        for key in named {
+            let rank = match a.layer {
+                Layer::Platform => 1,
+                Layer::Service if a.service == service.kind => 2,
+                Layer::Node if a.service == service.kind && Some(a.target.as_str()) == node => 3,
+                _ => continue,
+            };
+            if !key.layers().contains(&a.layer) {
+                continue;
+            }
+            match chosen.get(&key.key) {
+                Some((have, _)) if *have >= rank => {}
+                _ => {
+                    chosen.insert(key.key.clone(), (rank, row));
+                }
             }
         }
     }

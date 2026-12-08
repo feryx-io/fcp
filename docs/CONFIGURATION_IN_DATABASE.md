@@ -625,6 +625,8 @@ pure; the admin saves what they come to.
   admin reads the store (C8), it gets C3a's client like every node; a
   lifeline change then waits as a restart key on every admin, and the first
   admin asked to restart is the one the operator is not using.
+
+  As built (C8b): so it does — see C8b in §7.
 - **Recovery without the page.**
   - `fcp-admin --reset-setting <key> [--node <id>]` removes a row while the
     admin is down. As built (C2b): `--reset-setting <key>` removes the
@@ -1374,8 +1376,8 @@ section and `--settings-admin-url`/`--settings-token`
 TTS server's and events server's node-file checks leave their tokens to
 pins (the events server's "a public bind needs `auth.token`" moved from
 `main.rs` into `fcp_settings::events::validate_config`); the link's leaves
-out its two cloud addresses, which are bootstrap. The admin (C8b) still
-reads its file.
+out its two cloud addresses, which are bootstrap. The admin followed in
+C8b.
 - **The link.** It takes its settings from its site's admin, the same
   store the site's call manager has used since C5. That is C8's, not
   C10's: C10's "sites on the store" is the cloud's view of a site through
@@ -1435,7 +1437,8 @@ reads its file.
   `fcp-events-server.toml`, `fcp-jobs.toml`, `fcp-backup.toml` and
   `fcp-tts-server.toml`; the TTS server's speech providers stay in its
   file (content, C9), and the events server's voicemail `public_url`,
-  which names `${HOST_IP}`, stays its own. Each takes its token from
+  which names `${HOST_IP}`, stays its own (until C8b, which made it the
+  admin's public URL). Each takes its token from
   `FCP_SETTINGS_NODE_TOKEN`, waits for a healthy admin (the admin no
   longer waits for the events server), and keeps its last-known-good file
   in `gateway-data`, `events-data`, `jobs-data`, `tts-data` (at
@@ -1453,6 +1456,95 @@ reads its file.
   the beacon; a start on last-known-good with the admin down, the listener
   taken then; a pin winning. `import.rs`'s `the_shipped_c8_seeds_import_whole`
   checks the eleven new seeds.
+
+**As built (C8b, v0.25.763): the admin on its own store.** With `[settings]
+node_token` set the admin reads the settings store it keeps, through the same
+`SettingsClient` as every node, its `Source` the store itself
+(`fcp_api_core::v1::settings_delivery::StoreSource`) rather than HTTP. Its
+first start imports its own file and `[settings] import_file` once (§2.7);
+an admin's import writes the lifelines it is running with, and an events
+server's the signing keys it shares with the admin. It keeps a
+last-known-good file at `[settings] cache_file` and names its settings on its
+beacon. Without a `node_token` it runs on its file alone, as before;
+`FCP_SETTINGS=bootstrap-only` starts it on its file and defaults.
+- **Live.** The router is rebuilt on every change and served through a
+  swappable handle, so a live key takes the next request: `security.*`,
+  public sign-up, `deployment_mode` and `provisioning_require_https`,
+  `[conference]` (the gateway URL and tokens), `[backup]`, and from
+  `fcp-core` the session lifetimes, `[api.sso]`, `[api.provisioning]`,
+  `[api.redirection]`, `[api.rate_limit]` and the firmware and capture stores.
+- **Re-marked restart** (98 live and 9 restart before, 45 and 62 after):
+  everything made once at startup — `sip.realm` and the five directories,
+  `[webhooks]`, the link's certificate lifetime, heartbeat and SIP host and
+  realm, `[e911.validator]`, `[compliance]`, `[retention]`, `[tts]`,
+  `service.default_tenant_id`, `api.managed_by`,
+  `storage.max_replica_lag_secs`, `[events]`, `services.forget_after_days`,
+  `[call_manager]`, `[pstn]` (its providers, ranges and sweeps), and the
+  lifelines (`api.auth_enabled`, `api.auth_token`, `api.session.signing_key`,
+  `api.session.previous_signing_keys`; `api.bind_address` already was).
+- **Lifelines (§2.8).** A saved lifeline is held at its started value on
+  every admin and is pending on their beacons. The admin the operator is
+  using refuses its own restart (409) while another admin that is up still
+  has restarts pending: restart that one first, sign in there, then restart
+  this one from it.
+- **Recovery (§2.8).** A stored configuration the admin's own checks refuse
+  at start is replaced by the last-known-good file when it holds another
+  version. Otherwise the admin stops with
+  `fcp_settings::client::RECOVERY`, which names the page,
+  `fcp-admin --reset-setting <key> [--service <kind>] [--node <id>]` while
+  it is down, and `FCP_SETTINGS=bootstrap-only`. A setting that passes the
+  checks and still stops the start (a listener on an address the host
+  does not have) is recovered the same two ways. An admin that cannot bind
+  its listener now stops and names them; before, it ran on with nothing
+  listening.
+- **The duplicates (§2.10).** A shared key is one platform row, read by each
+  service under its own name (`fcp_settings::store::SHARED_KEYS`):
+  `api.session.signing_key` and `api.session.previous_signing_keys`,
+  sealed, are the events server's `auth.session_signing_key` and
+  `auth.previous_session_signing_keys`. `api.sso.public_url` is the admin's
+  `api.provisioning.public_url` and the events server's and link's
+  `voicemail_email.public_url`. A write to another name at the platform is
+  refused with the name to set. The inter-service URLs (the admin's
+  `call_manager.url`, `conference.server_url`, `backup.url` and
+  `tts.remote_url`, and the events server's
+  `notifications.call.call_manager_url`) were platform settings since C1.
+  They stay apart: sharing the call manager's would make the events server
+  a `[notifications.call]` table and turn its call channel on.
+- **Upgrade.** At each start the admin folds platform rows under another
+  name into the shared one (`settings_import::fold_shared_keys`, an import
+  with source `shared_keys`). A value moves when the shared name is unset.
+  A disagreement keeps the shared name's value and is listed at
+  `GET /conflicts` as "the platform's `<name>`, before it was `<shared>`".
+- **Shipped files.** The compose admin's file is its bootstrap: node id,
+  storage, cluster, logging and `[settings]`. Its settings are in
+  `configs/settings/fcp-admin.toml`, whose `${HOST_IP}` is resolved at the
+  import, so the public URL reaches the store. Its last-known-good file is
+  in `admin-settings` at `/app/lkg`, left out of backups because it holds
+  secrets opened. The events server's `[voicemail_email] public_url` pin is
+  gone: it reads the admin's public URL. The site project's admin does the
+  same (`site/configs/settings/fcp-admin.toml`). The single-node
+  `fcp-admin-local.toml` is reduced, its settings in
+  `fcp-admin-local.settings.toml`. The UI writes a shared key under its
+  stored name (`stored_as` on the schema's key).
+- **Proved** by `fcp-admin/tests/settings.rs`, against a real Postgres and
+  Redis:
+  - the import, and public sign-up turned on live;
+  - the token changed on two admins, pending on both, the one in use
+    refused its restart until the other is back on the new token;
+  - a listener moved to an address the host does not have, the start
+    refused naming the way out, the row removed by `--reset-setting`, and
+    the listener put back from an admin started `bootstrap-only`;
+  - one signing key accepted by the admin and the events server.
+
+  `api_postgres`'s `shared_keys_written_under_each_name_are_folded_into_one`
+  proves the fold and its conflict, and `import.rs`'s
+  `the_shipped_c8b_admin_seeds_import_whole` proves the three admin seeds.
+- **Fixed after (v0.25.764).** A last-known-good file that says a node's
+  file was imported is no longer believed where the store says it was not
+  (a file from another database: a restore, or test admins sharing a path):
+  the node imports before it runs. The admin had skipped its import at
+  start and made it on its next poll, after other nodes had fetched, which
+  left them behind until the version was told again (#557's CI failure).
 
 **C9 — Content out of files** (§2.9): imports, tables and pages, one group per
 PR. Trunks first; then queues; then hunt groups, pickup groups and account

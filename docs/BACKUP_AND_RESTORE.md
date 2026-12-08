@@ -94,9 +94,10 @@ Not in it: `postgres-data` (that is the dump), `tts-cache` and
 `redis-data` (re-derivable, §1), `sbc-data`, `presence-data`,
 `registrar-data`, `conference-data`, `ivr-data`, `voicemail-settings`,
 `media-data`, `webrtc-gw-data`, `gateway-data`, `events-data`, `jobs-data`,
-`tts-data` and the site's `link-settings` (each node's last-known-good
-settings, delivered again by the admin; `docs/CONFIGURATION_IN_DATABASE.md`
-C6–C8; fcp-backup keeps its own in `backup-data`, which is not in the
+`tts-data`, the site's `link-settings` and both projects' `admin-settings`
+(each node's last-known-good settings, delivered again by the admin, the
+admin's read again from the database it keeps them in, and holding
+secrets opened; `docs/CONFIGURATION_IN_DATABASE.md` C6–C8; fcp-backup keeps its own in `backup-data`, which is not in the
 backup either),
 `prometheus-data` and `grafana-data`
 (the monitoring stack's own). The script refuses to finish without

@@ -557,6 +557,124 @@ pub async fn import_config_settings_once(
     Ok((!outcome.view.already_imported).then_some(outcome.view))
 }
 
+/// Platform rows under a name a shared key is read by
+/// (`fcp_settings::store::SHARED_KEYS`, §2.10, C8b) folded into the
+/// shared name, at each admin start: before C8b the events server's
+/// signing keys and the public URL were rows of their own. The first value
+/// stands; one that disagrees with it is a conflict, settled at `GET
+/// /system/settings/conflicts` as any import's. `None` when there was none.
+pub async fn fold_shared_keys(
+    store: &dyn SettingsStore,
+    actor: &str,
+) -> anyhow::Result<Option<SettingsImportView>> {
+    use fcp_settings::store::SHARED_KEYS;
+    let stored = store.list_settings(true).await?;
+    let mut values: std::collections::BTreeMap<String, SettingValue> = stored
+        .iter()
+        .filter(|s| s.address.layer == Layer::Platform)
+        .map(|s| (s.address.key.clone(), s.value.clone()))
+        .collect();
+    let mut writes: Vec<SettingWrite> = Vec::new();
+    let mut conflicts: Vec<NewSettingsConflict> = Vec::new();
+    let mut folded = Vec::new();
+    for (shared, also) in SHARED_KEYS {
+        let mut names: Vec<&str> = also.iter().map(|(_, n)| *n).collect();
+        names.sort();
+        names.dedup();
+        for name in names.into_iter().filter(|n| n != shared) {
+            let Some(old) = values.remove(name) else {
+                continue;
+            };
+            folded.push(format!("platform {name} → {shared}"));
+            writes.push(SettingWrite {
+                address: SettingAddress::platform(name),
+                value: None,
+            });
+            match values.get(*shared) {
+                Some(have) if have.resolved() == old.resolved() && have.resolved().is_some() => {}
+                Some(have) => {
+                    let secret = have.is_secret() || old.is_secret();
+                    conflicts.push(NewSettingsConflict {
+                        address: SettingAddress::platform(shared),
+                        secret,
+                        kept: if secret { None } else { have.resolved() },
+                        seen: ConflictSeen {
+                            source: format!("the platform's `{name}`, before it was `{shared}`"),
+                            node: None,
+                            value: if secret { None } else { old.resolved() },
+                        },
+                    });
+                }
+                None => {
+                    values.insert(shared.to_string(), old.clone());
+                    writes.push(SettingWrite {
+                        address: SettingAddress::platform(shared),
+                        value: Some(old),
+                    });
+                }
+            }
+        }
+    }
+    if writes.is_empty() {
+        return Ok(None);
+    }
+    let saved = store
+        .save_settings_import(&NewSettingsImport {
+            source: "shared_keys".into(),
+            kind: None,
+            node: None,
+            once: None,
+            change: Some(NewSettingsChange {
+                writes,
+                actor: actor.into(),
+                request_id: None,
+                reverts: None,
+            }),
+            conflicts: conflicts.clone(),
+            report: serde_json::json!({ "folded": folded }),
+            actor: actor.into(),
+        })
+        .await?;
+    let mut view = empty_view(false, "shared_keys", false);
+    view.import_id = saved.as_ref().map(|s| s.id);
+    view.change = saved
+        .as_ref()
+        .and_then(|s| s.change.clone())
+        .map(SettingsChangeView::from);
+    view.conflicts = conflicts
+        .iter()
+        .map(|c| SettingsConflictView {
+            id: None,
+            layer: c.address.layer,
+            target: c.address.target.clone(),
+            service: c.address.service.clone(),
+            key: c.address.key.clone(),
+            secret: c.secret,
+            kept: c.kept.clone(),
+            seen: vec![ConflictSeenView {
+                source: c.seen.source.clone(),
+                node: None,
+                value: c.seen.value.clone(),
+            }],
+            status: "open".into(),
+            import_id: view.import_id,
+            found_at: None,
+            settled_at: None,
+            settled_by: None,
+            resolution: None,
+            change_id: None,
+        })
+        .collect();
+    view.skipped = folded
+        .into_iter()
+        .map(|f| SkippedView {
+            key: f,
+            why: "a shared key's other name, folded into the shared one".into(),
+        })
+        .collect();
+    Ok(Some(view))
+}
+
 /// The whole configuration as TOML (`fcp_settings::import::export`).
 pub async fn export_settings(
     store: &dyn SettingsStore,

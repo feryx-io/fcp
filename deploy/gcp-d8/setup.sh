@@ -84,10 +84,11 @@ chmod 600 .env
 
 # What phones, apps and browsers are told: the name the certificate is for.
 sed -i "s|^provisioning_url = .*|provisioning_url = \"https://$DOMAIN:8444\"|" configs/fcp-call-manager.toml
-sed -i "s|^gateway_url = .*|gateway_url = \"https://$DOMAIN:8095\"|" configs/fcp-admin.toml
+# The admin's settings are in its seed, imported at its first start (C8b).
+sed -i "s|^gateway_url = .*|gateway_url = \"https://$DOMAIN:8095\"|" configs/settings/fcp-admin.toml
 # Phones register to the name (the default tenant claims it, below) and
 # fetch from it.
-sed -i "s|^sip_server = .*|sip_server = \"$DOMAIN\"|; s|^public_url = \"https://\${HOST_IP}:8444\"|public_url = \"https://$DOMAIN:8444\"|" configs/fcp-admin.toml
+sed -i "s|^sip_server = .*|sip_server = \"$DOMAIN\"|; s|^public_url = \"https://\${HOST_IP}:8444\"|public_url = \"https://$DOMAIN:8444\"|" configs/settings/fcp-admin.toml
 
 # Push: the publisher's keys in /opt/d8/push (push.toml naming the files
 # under /var/lib/fcp/push), added to the call manager when present.

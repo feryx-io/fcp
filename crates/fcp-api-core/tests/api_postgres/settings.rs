@@ -1123,3 +1123,110 @@ async fn a_node_shows_what_it_runs_on_and_is_asked_to_restart() {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
     app.finish().await;
 }
+
+/// A store that a release before C8b wrote kept each name of a shared key
+/// as its own platform row (§2.10): the admin's start folds each into its
+/// one name, a disagreement listed at `GET /conflicts`.
+#[tokio::test]
+async fn shared_keys_written_under_each_name_are_folded_into_one() {
+    use fcp_core::settings::{NewSettingsChange, SettingAddress, SettingValue, SettingWrite};
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let write = |key: &str, value: SettingValue| SettingWrite {
+        address: SettingAddress::platform(key),
+        value: Some(value),
+    };
+    store
+        .save_settings_change(&NewSettingsChange {
+            writes: vec![
+                // The same address twice: one row.
+                write(
+                    "api.sso.public_url",
+                    SettingValue::Value(json!("https://fcp.example")),
+                ),
+                write(
+                    "api.provisioning.public_url",
+                    SettingValue::Value(json!("https://fcp.example")),
+                ),
+                // Two different keys: one kept, one a conflict.
+                write(
+                    "api.session.signing_key",
+                    SettingValue::Secret(json!("admin's")),
+                ),
+                write(
+                    "auth.session_signing_key",
+                    SettingValue::Secret(json!("events'")),
+                ),
+                // Only the events server's name: moved.
+                write(
+                    "auth.previous_session_signing_keys",
+                    SettingValue::Secret(json!(["old"])),
+                ),
+            ],
+            actor: "test".into(),
+            request_id: None,
+            reverts: None,
+        })
+        .await
+        .unwrap();
+
+    let folded = fcp_api_core::v1::settings_import::fold_shared_keys(store, "test")
+        .await
+        .unwrap()
+        .expect("something folded");
+    assert_eq!(folded.conflicts.len(), 1, "{folded:?}");
+    // Once: nothing left to fold at the next start.
+    assert!(
+        fcp_api_core::v1::settings_import::fold_shared_keys(store, "test")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let rows: std::collections::BTreeMap<String, Option<Value>> = store
+        .list_settings(true)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|s| s.address.layer == fcp_core::settings::Layer::Platform)
+        .map(|s| (s.address.key.clone(), s.value.resolved()))
+        .collect();
+    for alias in [
+        "api.provisioning.public_url",
+        "auth.session_signing_key",
+        "auth.previous_session_signing_keys",
+    ] {
+        assert!(!rows.contains_key(alias), "{alias} folded: {rows:?}");
+    }
+    assert_eq!(
+        rows["api.sso.public_url"],
+        Some(json!("https://fcp.example"))
+    );
+    assert_eq!(rows["api.session.signing_key"], Some(json!("admin's")));
+    assert_eq!(
+        rows["api.session.previous_signing_keys"],
+        Some(json!(["old"]))
+    );
+
+    let open = app
+        .admin(Method::GET, "/api/v1/system/settings/conflicts", None)
+        .await;
+    assert_eq!(open.status, StatusCode::OK, "{}", open.text);
+    let conflicts = open.json.as_array().unwrap();
+    assert_eq!(conflicts.len(), 1, "{}", open.text);
+    assert_eq!(
+        conflicts[0]["key"], "api.session.signing_key",
+        "{}",
+        open.text
+    );
+    assert!(
+        conflicts[0]["seen"][0]["source"]
+            .as_str()
+            .unwrap()
+            .contains("auth.session_signing_key"),
+        "{}",
+        open.text
+    );
+    // A secret's values are never shown.
+    assert!(!open.text.contains("events'"), "{}", open.text);
+}

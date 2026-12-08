@@ -326,7 +326,10 @@ pub fn plan(catalog: &Catalog, units: &[Unit<'_>], existing: &[StoredSetting]) -
                 continue;
             };
             let (address, per_node) = match k.scope {
-                Scope::Platform => (SettingAddress::platform(&key), false),
+                Scope::Platform => (
+                    SettingAddress::platform(store::platform_name(unit.kind, &key)),
+                    false,
+                ),
                 Scope::Service => (SettingAddress::service(unit.kind, &key), false),
                 Scope::Node if unit.shared_row => {
                     out.skipped.push(Skipped {
@@ -1553,5 +1556,135 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{seed}: {e}"));
             assert!(dropped.is_empty(), "{seed}: {dropped:?}");
         }
+    }
+
+    #[test]
+    fn the_shipped_c8b_admin_seeds_import_whole() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (seed, needs_pin) in [
+            // The link's certificate is the node's own, beside its token
+            // a pin: the admin's own check at its start has both.
+            (
+                "deploy/docker-compose/configs/settings/fcp-admin.toml",
+                Some("link.cert"),
+            ),
+            (
+                "deploy/docker-compose/site/configs/settings/fcp-admin.toml",
+                Some("api.auth_token"),
+            ),
+            ("fcp-admin-local.settings.toml", None),
+        ] {
+            // `${NAME}` in a seed is the environment's at the first start.
+            let text = std::fs::read_to_string(root.join(seed))
+                .expect(seed)
+                .replace("${HOST_IP}", "192.0.2.10")
+                .replace("${FCP_CLOUD_ADMIN_URL}", "https://cloud.example");
+            let doc = parse_document(&text).expect(seed);
+            let units = [Unit {
+                kind: "admin",
+                node: Some("admin-1"),
+                doc: &doc,
+                source: seed.into(),
+                shared_row: false,
+            }];
+            let p = plan(&c, &units, &[]);
+            assert!(p.invalid.is_empty(), "{seed}: {:?}", p.invalid);
+            assert!(p.skipped.is_empty(), "{seed}: {:?}", p.skipped);
+            assert!(!p.writes.is_empty(), "{seed}");
+            if let Some(token) = needs_pin {
+                let err = validate_import(&c, &[], p.writes.clone(), true, false).unwrap_err();
+                assert!(err.contains(token), "{seed}: {err}");
+            }
+            let (_, dropped) = validate_import(&c, &[], p.writes, true, true)
+                .unwrap_or_else(|e| panic!("{seed}: {e}"));
+            assert!(dropped.is_empty(), "{seed}: {dropped:?}");
+        }
+    }
+
+    #[test]
+    fn a_shared_key_is_one_platform_row_read_under_each_name() {
+        let c = catalog();
+        // The events server's file names the signing key its own way: it
+        // goes to the shared name, where the admin's file already put one.
+        let admin = parse_document(
+            "[api.session]\nsigning_key = \"a-signing-key-of-thirty-two-chars-or-more\"\n\
+             [api.provisioning]\npublic_url = \"https://pbx.example.com\"\n",
+        )
+        .unwrap();
+        let events = parse_document(
+            "[auth]\nsession_signing_key = \"another-key-of-thirty-two-characters!!\"\n\
+             [voicemail_email]\npublic_url = \"https://pbx.example.com\"\n",
+        )
+        .unwrap();
+        let p = plan(
+            &c,
+            &[
+                Unit {
+                    kind: "admin",
+                    node: Some("admin-1"),
+                    doc: &admin,
+                    source: "admin".into(),
+                    shared_row: false,
+                },
+                Unit {
+                    kind: "events",
+                    node: Some("events-1"),
+                    doc: &events,
+                    source: "events".into(),
+                    shared_row: false,
+                },
+            ],
+            &[],
+        );
+        let written: Vec<String> = p.writes.iter().map(|w| w.address.label()).collect();
+        assert!(
+            written.contains(&SettingAddress::platform("api.session.signing_key").label()),
+            "{written:?}"
+        );
+        assert!(
+            written.contains(&SettingAddress::platform("api.sso.public_url").label()),
+            "{written:?}"
+        );
+        assert!(!written
+            .iter()
+            .any(|w| w.contains("auth.session_signing_key")));
+        // The events server's key disagrees: a conflict, its value unshown.
+        assert_eq!(p.conflicts.len(), 1, "{:?}", p.conflicts);
+        assert_eq!(p.conflicts[0].address.key, "api.session.signing_key");
+        assert!(p.conflicts[0].secret && p.conflicts[0].seen.is_none());
+        // The same URL from both files is unchanged, not a conflict.
+        assert!(p.unchanged.iter().any(|a| a.key == "api.sso.public_url"));
+        // Each service reads the one row under its own name.
+        let rows = [Row {
+            address: SettingAddress::platform("api.sso.public_url"),
+            value: serde_json::json!("https://pbx.example.com"),
+        }];
+        let (events_service, events_keys) = c.service("events").unwrap();
+        let r = store::resolve(events_service, events_keys, &rows, Some("events-1"));
+        assert_eq!(
+            value_at(&r.config, "voicemail_email.public_url"),
+            Some(&serde_json::json!("https://pbx.example.com"))
+        );
+        let (admin_service, admin_keys) = c.service("admin").unwrap();
+        let r = store::resolve(admin_service, admin_keys, &rows, Some("admin-1"));
+        assert_eq!(
+            value_at(&r.config, "api.provisioning.public_url"),
+            value_at(&r.config, "api.sso.public_url")
+        );
+        // The other names are refused at the platform, naming the shared one.
+        let err = c
+            .resolve_address(&SettingAddress::platform("auth.session_signing_key"))
+            .unwrap_err();
+        assert!(err.contains("api.session.signing_key"), "{err}");
+        // A change to the shared key is checked as the events server too.
+        let applies: Vec<(&str, &str)> = c
+            .resolve_address(&SettingAddress::platform("api.session.signing_key"))
+            .unwrap()
+            .iter()
+            .map(|(s, k)| (s.kind, k.key.as_str()))
+            .collect();
+        assert!(applies.contains(&("events", "auth.session_signing_key")));
+        assert!(applies.contains(&("admin", "api.session.signing_key")));
     }
 }

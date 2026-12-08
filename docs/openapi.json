@@ -57050,6 +57050,13 @@
             "type": "boolean",
             "description": "One of the admin's own listener and access keys (§2.8): a change\nneeds the value typed back in `confirm` (a removal, the key)."
           },
+          "stored_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The platform setting it is, when that is shared and named otherwise\n(§2.10): set at the platform under this name."
+          },
           "schema": {
             "description": "Its JSON Schema, with `$ref`s into the service's `defs`."
           }

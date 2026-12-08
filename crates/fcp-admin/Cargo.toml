@@ -65,6 +65,8 @@ sha2 = "0.10"
 rand = "0.8"
 base64 = "0.22"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
+# The API served through a router rebuilt when its settings change (C8b).
+tower = { version = "0.5", features = ["util"] }
 serde_json = { workspace = true }
 # The OpenAPI contract (docs/DEVELOPER_SURFACE.md §3, phase 3)
 utoipa = { version = "6", features = ["preserve_order", "preserve_path_order"] }
@@ -105,3 +107,4 @@ tower = { version = "0.5", features = ["util"] }
 # config_settings rows written as a node of the release before would have
 # (tests/settings_cli.rs).
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
+tempfile = "3"

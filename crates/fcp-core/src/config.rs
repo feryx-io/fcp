@@ -1048,12 +1048,18 @@ pub struct PstnConfig {
     /// (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the
     /// proxy in front of the call managers (§3.3). No connection is made
     /// without it.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup"
+    )]
     #[serde(default)]
     pub edge_uris: Vec<String>,
     /// TLS and SRTP to providers. Unset, on when every edge URI asks for TLS
     /// (Q4); an account's own `tls` overrides either.
-    #[setting(platform, live)]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup"
+    )]
     #[serde(default)]
     pub tls: Option<bool>,
     /// The providers' signalling ranges (`[pstn.ranges]`), in place of the
@@ -1071,12 +1077,20 @@ pub struct PstnConfig {
 pub struct PstnRangesConfig {
     /// Where Twilio's calls come from, as CIDRs or addresses; unset, the
     /// built-in list.
-    #[setting(platform, live, format = "cidr")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "cidr"
+    )]
     #[serde(default)]
     pub twilio: Option<Vec<String>>,
     /// Where Telnyx's calls come from, as CIDRs or addresses; unset, the
     /// built-in list.
-    #[setting(platform, live, format = "cidr")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "cidr"
+    )]
     #[serde(default)]
     pub telnyx: Option<Vec<String>>,
 }
@@ -1130,19 +1144,35 @@ impl PstnConfig {
 pub struct PstnProvidersConfig {
     /// Twilio's 2010-04-01 API (accounts, numbers, addresses, credential
     /// lists).
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "url"
+    )]
     #[serde(default = "default_twilio_api_url")]
     pub twilio_api_url: String,
     /// Twilio's Elastic SIP Trunking API.
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "url"
+    )]
     #[serde(default = "default_twilio_trunking_url")]
     pub twilio_trunking_url: String,
     /// Twilio's Pricing API.
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "url"
+    )]
     #[serde(default = "default_twilio_pricing_url")]
     pub twilio_pricing_url: String,
     /// Telnyx's API (requests go to `/v2/…` under it).
-    #[setting(platform, live, format = "url")]
+    #[setting(
+        platform,
+        restart = "the provider connections and their sweeps are made at startup",
+        format = "url"
+    )]
     #[serde(default = "default_telnyx_api_url")]
     pub telnyx_api_url: String,
 }
@@ -1250,9 +1280,9 @@ pub struct ApiProvisioningConfig {
     pub ntp_server: Option<String>,
     /// Where phones reach this admin, e.g. `https://pbx.example.com`, for the
     /// `provisioning_url` a template can hand them. Unset, `[api.sso]
-    /// public_url`, then the address the request came to; the same address as
-    /// `[api.sso] public_url` and the events server's `[voicemail_email]
-    /// public_url`.
+    /// public_url`, then the address the request came to. In the settings
+    /// store it is `api.sso.public_url`, the platform's one public URL
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.10).
     #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub public_url: Option<String>,
@@ -1335,9 +1365,10 @@ pub struct ApiSsoConfig {
     /// Where browsers reach this admin, e.g. `https://pbx.example.com`: a
     /// provider sends them back to `<public_url>/api/v1/auth/sso/callback`, the
     /// address registered with it. Unset, nobody signs in through a provider
-    /// (they can still be configured). The same address is `[api.provisioning]
-    /// public_url` and the events server's `[voicemail_email] public_url`, each
-    /// read on its own.
+    /// (they can still be configured). The platform's public URL: in the
+    /// settings store one setting, read as `[api.provisioning] public_url` too
+    /// and as the events server's and the link's `[voicemail_email] public_url`
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.10).
     #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub public_url: Option<String>,
@@ -1376,18 +1407,28 @@ impl ApiSsoConfig {
 #[serde(deny_unknown_fields)]
 pub struct ApiSessionConfig {
     /// The key access tokens are signed with, 32 characters or more and not
-    /// `api.auth_token`; `FCP_ADMIN_SESSION_SIGNING_KEY` wins. The events
-    /// server's `[auth] session_signing_key` must say the same, or it refuses
-    /// signed-in browsers; this one is the key tokens are signed with. Unset,
-    /// it is derived from `api.auth_token`, and changing that token signs
-    /// everyone out.
-    #[setting(platform, live, secret)]
+    /// `api.auth_token`; `FCP_ADMIN_SESSION_SIGNING_KEY` wins. In the settings
+    /// store one sealed platform secret, read by the events server as `[auth]
+    /// session_signing_key` (`docs/CONFIGURATION_IN_DATABASE.md` §2.10); from
+    /// files, the events server's must say the same, or it refuses signed-in
+    /// browsers. Unset, it is derived from `api.auth_token`, and changing that
+    /// token signs everyone out. A lifeline: taken at the admin's restart.
+    #[setting(
+        platform,
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use",
+        secret
+    )]
     #[serde(default)]
     pub signing_key: Option<String>,
     /// Keys a rotation replaced: tokens they signed are still accepted until
-    /// they expire, so a rotation signs nobody out. The events server's `[auth]
-    /// previous_session_signing_keys` must list the same.
-    #[setting(platform, live, secret)]
+    /// they expire, so a rotation signs nobody out. In the settings store one
+    /// platform secret, read by the events server as `[auth]
+    /// previous_session_signing_keys`; from files, it must list the same.
+    #[setting(
+        platform,
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use",
+        secret
+    )]
     #[serde(default)]
     pub previous_signing_keys: Vec<String>,
     /// Seconds a session lasts, however often it is refreshed: at least
