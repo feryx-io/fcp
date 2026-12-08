@@ -676,6 +676,13 @@ Changes that need something of a configuration the operator keeps:
   wrong authorization code counts toward the caller's PIN lockout. Emergency
   calls are never asked.
 
+- **v0.25.770: header rules are the platform's** (`docs/CONFIGURATION_IN_DATABASE.md`
+  C9d1). The SBC's `[core.header_manipulation] rules` and the call
+  manager's `[header_manipulation] rules` move at each node's first start to
+  one table every node reads. Nodes that kept different rules under one name
+  now all run the first moved; the others' differences are named in their
+  import reports. Check System › Header Rules after the upgrade.
+
 ### 5.5 Proved
 
 - `crates/fcp-storage-postgres/tests/upgrade.rs`: this release opens an

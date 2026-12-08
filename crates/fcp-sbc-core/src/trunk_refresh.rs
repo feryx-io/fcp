@@ -28,6 +28,11 @@ pub const LCR_ROUTE_ENTITY: &str = "lcr_route";
 /// when a rule is created, changed or deleted.
 pub const ROUTING_RULE_ENTITY: &str = "routing_rule";
 
+/// The `entity_type` the header rules API puts on `system.config_changed`
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9d): the rules are read with the
+/// trunks that name them.
+pub const HEADER_RULE_ENTITY: &str = "header_rule";
+
 /// How often a node re-reads the tenants' trunks by default, when nothing
 /// told it to. The event is the fast path; this is the backstop.
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
@@ -76,7 +81,7 @@ where
     );
     watch_config_changes(
         "Trunk refresh",
-        &[TRUNK_ENTITY, LCR_ROUTE_ENTITY],
+        &[TRUNK_ENTITY, LCR_ROUTE_ENTITY, HEADER_RULE_ENTITY],
         events,
         backstop,
         move || {

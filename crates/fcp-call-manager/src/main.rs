@@ -1547,7 +1547,7 @@ async fn run() -> Result<()> {
     // The header manipulation rules a trunk may name
     // (`docs/TENANT_TRUNKS.md` §6). The rules are this node's; which of
     // them run on a call is the trunk's to say.
-    let header_rules = build_header_rules(&config);
+    let header_rules = build_header_rules(&config, &trunk_set.header_rules());
     let call_signer = build_call_signer(&config);
 
     // The publisher's keys, for waking phone apps (docs/PUSH.md §2.3).
@@ -1974,6 +1974,7 @@ async fn run() -> Result<()> {
             edge_guard: Arc::clone(&edge_guard),
             drain: Arc::clone(&drain),
             storage: Arc::clone(&dyn_storage),
+            trunk_set: Arc::clone(&trunk_set),
             exemptions,
         },
     );
@@ -2517,20 +2518,20 @@ async fn build_push_sender(
 }
 
 /// The header manipulation rules a trunk may name
-/// (`docs/TENANT_TRUNKS.md` §6). The rules are this node's; which of them
-/// run on a call is the trunk's to say. Made again when
-/// `header_manipulation.enabled` changes (`docs/CONFIGURATION_IN_DATABASE.md` C5).
+/// (`docs/TENANT_TRUNKS.md` §6): the platform's stored rules (`stored`,
+/// `docs/CONFIGURATION_IN_DATABASE.md` C9d) and the file's of other names;
+/// which of them run on a call is the trunk's to say. Made again when
+/// `header_manipulation` or the stored rules change (C5).
 pub(crate) fn build_header_rules(
     config: &CallManagerConfig,
+    stored: &[fcp_sbc_core::hmr::HmrRule],
 ) -> Option<Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>> {
     if config.header_manipulation.enabled {
-        match fcp_sbc_core::HeaderManipulationEngine::new(
-            &config.header_manipulation,
-            &config.trunks,
-        ) {
+        let rules = config.header_manipulation.with_stored(stored);
+        match fcp_sbc_core::HeaderManipulationEngine::new(&rules, &config.trunks) {
             Ok(engine) => {
                 info!(
-                    rules = config.header_manipulation.rules.len(),
+                    rules = rules.rules.len(),
                     "Header manipulation rules loaded"
                 );
                 Some(Arc::new(engine) as Arc<dyn fcp_sip::trunk_egress::TrunkHeaderRules>)

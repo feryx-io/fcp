@@ -660,6 +660,7 @@ and routing rules did:
 | | As built (C9c2): `account_code_policies`, `client_matter_codes`, `authorization_codes` (sealed), and asked for on calls for the first time — see C9c2 in §7 |
 | `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
 | `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
+| | As built (C9d1): the platform's `header_rules`, for the SBC and the call manager alike — see C9d1 in §7 |
 | `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
 | `[core.siprec] servers`, `rules` | a `siprec` table |
 | `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
@@ -1863,6 +1864,54 @@ them means deciding first where they are enforced.
   `a_tenants_authorization_codes_are_sealed_and_its_own` (the column
   sealed at rest), and units in `fcp-core`, `fcp-pbx`, `fcp-sip` and
   `fcp-api-core`.
+
+**As built (C9d1, v0.25.770): header rules.** C9d is split: C9d1 moves
+the header rules; C9d2 the signalling address lists into sign-in
+security's rules; C9d3 SIPREC.
+- **Platform rows.** The rules are the platform's, as the trunks that name
+  them are: one table, `header_rules` (migration 191; id, name unique as a
+  trunk matches it, priority, enabled, the whole rule as JSON), not
+  journaled — a site keeps its own. The rule types moved from
+  `fcp_sbc_core::hmr` to `fcp_core::header_rules` (re-exported), with
+  `HmrRule::validate`; the store is on `TrunkStore`
+  (`list_header_rules`, `get_header_rule`, `put_header_rule`,
+  `delete_header_rule`).
+- **Both nodes, one table.** The SBC's `[core.header_manipulation] rules`
+  and the call manager's `[header_manipulation] rules` move to it
+  (`Table::HeaderRules`), once per node, all or none: every rule is checked
+  as a node compiles it (its patterns included) and two of one file with
+  one name refuse the key's move. A rule of that name already there stands,
+  its differences named. Only `enabled` stays each node's, as a setting.
+- **Read with the trunks.** `TrunkSet::refresh` reads the rules with the
+  trunks that name them (`TrunkSet::header_rules`, a change told to the
+  trunk set's watchers); a node runs the stored rules and, of its file's,
+  those whose names none has (`HeaderManipulationConfig::with_stored`) — the
+  file's until they move, none after. The SBC's trunk watch and the call
+  manager's (`live::spawn`) make the engine again when they change: on the
+  call manager at once on `system.config_changed` (`header_rule`) or within
+  `[trunk_routing] refresh_secs`, on the SBC within its 15 s trunk refresh.
+  The SBC answers `GET /admin/header-rules` with the rules it runs.
+- **What changes.** Each node ran its own file's rules; now every node runs
+  the table's. Two nodes whose files had different rules under one name run
+  the first node's to move (the second's difference is in its import
+  report): settle it at System › Header Rules
+  (`docs/BACKUP_AND_RESTORE.md` §5.4.1).
+- **API and page.** `/api/v1/system/header-rules` (list by priority, create,
+  get, `PUT` replacing whole, delete) for platform administrators, each
+  rule listing the stored trunks that name it; 409 for a taken name, for
+  renaming or deleting a rule a trunk names; 400 for a failed check,
+  patterns compiled; each change published as `system.config_changed`.
+  System › Header Rules edits conditions and actions row by row.
+- **Shipped files.** None had header rules.
+- **Proved** by `fcp-sbc/tests/settings.rs` (the SBC's rule moved, its file's
+  drift, the rule run, a rule added at the admin run live),
+  `fcp-call-manager/tests/settings.rs` (the call manager's moved with its
+  groups) and `trunks.rs` (`a_stored_header_rule_runs_and_changes_live`: a
+  stored rule a trunk names on its INVITE, one of a file rule's name in its
+  place, an edit on the next call), `api_postgres`'s
+  `header_rules_are_the_platforms_and_move_once` (every route, the checks,
+  the trunks' hold, a tenant administrator refused, the move), and units in
+  `fcp-core`, `fcp-sbc-core` and `fcp-api-core`.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

@@ -13,107 +13,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Direction when this rule applies.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HmrDirection {
-    /// Apply only to inbound (received) messages.
-    Ingress,
-    /// Apply only to outbound (sent) messages.
-    Egress,
-    /// Apply to both inbound and outbound messages.
-    #[default]
-    Both,
-}
-
-/// Which message types this rule applies to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HmrMessageType {
-    /// Apply only to SIP requests.
-    Request,
-    /// Apply only to SIP responses.
-    Response,
-    /// Apply to both requests and responses.
-    #[default]
-    Any,
-}
-
-/// Condition that must match for a rule to fire (all conditions are ANDed).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HmrCondition {
-    /// Header to check. Special values: `$request-uri`, `$method`, `$status-code`.
-    pub header_name: String,
-    /// Regex pattern to match against the header value.
-    pub pattern: String,
-    /// If true, the condition passes when the pattern does NOT match.
-    #[serde(default)]
-    pub negate: bool,
-}
-
-/// Type of manipulation action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HmrActionType {
-    /// Add a header (appends even if header already exists).
-    Add,
-    /// Remove all instances of the named header.
-    Remove,
-    /// Replace the first instance of the named header's value.
-    Replace,
-    /// Regex find/replace within the header value (requires `pattern` + `value`).
-    Modify,
-}
-
-/// A single manipulation action within a rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HmrAction {
-    /// The type of manipulation to perform.
-    pub action_type: HmrActionType,
-    /// Target header name. Special values: `$request-uri`.
-    pub header_name: String,
-    /// New value (for Add/Replace) or replacement string (for Modify, supports `$1` captures).
-    #[serde(default)]
-    pub value: Option<String>,
-    /// Regex pattern for Modify action (find portion).
-    #[serde(default)]
-    pub pattern: Option<String>,
-}
-
-fn default_priority() -> u32 {
-    100
-}
-
-fn default_enabled() -> bool {
-    true
-}
-
-/// A named header manipulation rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HmrRule {
-    /// Unique rule name.
-    pub name: String,
-    /// Lower priority = runs first. Default: 100.
-    #[serde(default = "default_priority")]
-    pub priority: u32,
-    /// Whether this rule is active. Default: true.
-    #[serde(default = "default_enabled")]
-    pub enabled: bool,
-    /// Direction filter.
-    #[serde(default)]
-    pub direction: HmrDirection,
-    /// Message type filter.
-    #[serde(default)]
-    pub message_type: HmrMessageType,
-    /// SIP methods this rule applies to (empty = all). E.g. `["INVITE", "REGISTER"]`.
-    #[serde(default)]
-    pub methods: Vec<String>,
-    /// All conditions must match for the rule to fire (AND logic).
-    #[serde(default)]
-    pub conditions: Vec<HmrCondition>,
-    /// Actions executed in order when the rule fires.
-    pub actions: Vec<HmrAction>,
-}
+pub use fcp_core::header_rules::{
+    HmrAction, HmrActionType, HmrCondition, HmrDirection, HmrMessageType, HmrRule,
+};
 
 /// Top-level header manipulation configuration.
 #[fcp_settings_macros::section]
@@ -126,7 +28,9 @@ pub struct HeaderManipulationConfig {
     pub enabled: bool,
     /// The rules: which messages each matches, and what it adds, replaces,
     /// rewrites or removes.
-    #[setting(content = "a `header_rules` table named by trunks (§2.9, C9)")]
+    #[setting(
+        content = "the platform's `header_rules` table, named by trunks: moved there at the node's first start (C9d)"
+    )]
     #[serde(default)]
     pub rules: Vec<HmrRule>,
 }
@@ -142,105 +46,33 @@ impl HeaderManipulationConfig {
     /// - At least one action per rule
     pub fn validate(&self) -> Result<(), String> {
         let mut seen_names = HashSet::new();
-
         for (i, rule) in self.rules.iter().enumerate() {
-            // Rule name validation
-            if rule.name.is_empty() {
-                return Err(format!(
-                    "header_manipulation.rules[{i}]: name must not be empty"
-                ));
-            }
-            if rule.name.contains('\r') || rule.name.contains('\n') {
-                return Err(format!(
-                    "header_manipulation.rules[{i}]: name {:?} must not contain CR/LF",
-                    rule.name
-                ));
-            }
+            rule.validate(&format!("header_manipulation.rules[{i}]"))?;
             if !seen_names.insert(&rule.name) {
                 return Err(format!(
                     "header_manipulation.rules[{i}]: duplicate rule name {:?}",
                     rule.name
                 ));
             }
+        }
+        Ok(())
+    }
 
-            // Priority
-            if rule.priority > 10000 {
-                return Err(format!(
-                    "header_manipulation.rules[{i}] {:?}: priority must not exceed 10000",
-                    rule.name
-                ));
-            }
-
-            // Must have at least one action
-            if rule.actions.is_empty() {
-                return Err(format!(
-                    "header_manipulation.rules[{i}] {:?}: must have at least one action",
-                    rule.name
-                ));
-            }
-
-            // Validate each action
-            for (j, action) in rule.actions.iter().enumerate() {
-                if action.header_name.is_empty() {
-                    return Err(format!(
-                        "header_manipulation.rules[{i}] {:?} actions[{j}]: header_name must not be empty",
-                        rule.name
-                    ));
-                }
-                if action.header_name.contains('\r') || action.header_name.contains('\n') {
-                    return Err(format!(
-                        "header_manipulation.rules[{i}] {:?} actions[{j}]: header_name must not contain CR/LF",
-                        rule.name
-                    ));
-                }
-
-                match action.action_type {
-                    HmrActionType::Add | HmrActionType::Replace => {
-                        if action.value.is_none() {
-                            return Err(format!(
-                                "header_manipulation.rules[{i}] {:?} actions[{j}]: {:?} requires value",
-                                rule.name, action.action_type
-                            ));
-                        }
-                    }
-                    HmrActionType::Modify => {
-                        if action.pattern.is_none() {
-                            return Err(format!(
-                                "header_manipulation.rules[{i}] {:?} actions[{j}]: Modify requires pattern",
-                                rule.name
-                            ));
-                        }
-                        if action.value.is_none() {
-                            return Err(format!(
-                                "header_manipulation.rules[{i}] {:?} actions[{j}]: Modify requires value",
-                                rule.name
-                            ));
-                        }
-                    }
-                    HmrActionType::Remove => {
-                        // Remove doesn't require value or pattern
-                    }
-                }
-            }
-
-            // Validate conditions
-            for (j, cond) in rule.conditions.iter().enumerate() {
-                if cond.header_name.is_empty() {
-                    return Err(format!(
-                        "header_manipulation.rules[{i}] {:?} conditions[{j}]: header_name must not be empty",
-                        rule.name
-                    ));
-                }
-                if cond.pattern.is_empty() {
-                    return Err(format!(
-                        "header_manipulation.rules[{i}] {:?} conditions[{j}]: pattern must not be empty",
-                        rule.name
-                    ));
-                }
+    /// These settings with the platform's stored rules
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d): every stored rule, and of
+    /// the file's those whose names no stored rule has — the file's until
+    /// they move, none once the import has taken them.
+    pub fn with_stored(&self, stored: &[HmrRule]) -> Self {
+        let mut rules = stored.to_vec();
+        for rule in &self.rules {
+            if !stored.iter().any(|s| s.name == rule.name) {
+                rules.push(rule.clone());
             }
         }
-
-        Ok(())
+        Self {
+            enabled: self.enabled,
+            rules,
+        }
     }
 }
 
@@ -278,6 +110,24 @@ mod tests {
         let cfg = HeaderManipulationConfig::default();
         assert!(!cfg.enabled);
         assert!(cfg.rules.is_empty());
+    }
+
+    #[test]
+    fn the_stored_rules_take_the_place_of_the_files_of_their_name() {
+        let mut stored = valid_rule();
+        stored.priority = 5;
+        let mut other = valid_rule();
+        other.name = "file-only".into();
+        let cfg = HeaderManipulationConfig {
+            enabled: true,
+            rules: vec![valid_rule(), other],
+        };
+        let merged = cfg.with_stored(&[stored.clone()]);
+        assert!(merged.enabled);
+        assert_eq!(merged.rules.len(), 2);
+        assert_eq!(merged.rules[0], stored);
+        assert_eq!(merged.rules[1].name, "file-only");
+        assert!(merged.validate().is_ok());
     }
 
     #[test]

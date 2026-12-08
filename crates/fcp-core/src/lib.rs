@@ -34,6 +34,7 @@ pub mod firmware;
 pub mod flow_trace;
 pub mod geographic;
 pub mod group;
+pub mod header_rules;
 pub mod hoteling;
 pub mod identifiers;
 pub mod identity;

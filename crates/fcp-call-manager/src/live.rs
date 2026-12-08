@@ -31,6 +31,9 @@ pub struct Parts {
     pub edge_guard: Arc<fcp_sip::edge::EdgeGuard>,
     pub drain: Arc<fcp_sip::drain::Drain>,
     pub storage: Arc<fcp_core::DynStorage>,
+    /// The trunks and the platform's stored header rules (C9d), which the
+    /// header rules' engine is made with.
+    pub trunk_set: Arc<fcp_sbc_core::TrunkSet>,
     /// The per-source limit's exemptions installed again from the
     /// settings (`[sip] trusted_sources`, `[e911] trusted_edges`).
     pub exemptions: Box<dyn Fn(&CallManagerConfig) + Send + Sync>,
@@ -49,6 +52,26 @@ fn push_keys(c: &CallManagerConfig) -> Option<(Option<u32>, String)> {
 
 /// Apply each change to what holds it, until the client is gone.
 pub fn spawn(mut settings: watch::Receiver<Arc<CallManagerConfig>>, parts: Parts) {
+    // The stored header rules (C9d), read with the trunks: the engine made
+    // again with the settings as they are when they change.
+    {
+        let mut changes = parts.trunk_set.subscribe();
+        let trunk_set = Arc::clone(&parts.trunk_set);
+        let handler = Arc::clone(&parts.handler);
+        let settings = settings.clone();
+        tokio::spawn(async move {
+            let mut was = trunk_set.header_rules();
+            while changes.changed().await.is_ok() {
+                changes.borrow_and_update();
+                let now = trunk_set.header_rules();
+                if now != was {
+                    let config = settings.borrow().clone();
+                    handler.set_header_rules(crate::build_header_rules(&config, &now));
+                    was = now;
+                }
+            }
+        });
+    }
     tokio::spawn(async move {
         let mut was = settings.borrow_and_update().clone();
         while settings.changed().await.is_ok() {
@@ -204,9 +227,10 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
 
     // [header_manipulation] and [stir_shaken]: made again.
     if !same(&was.header_manipulation, &now.header_manipulation) {
-        parts
-            .handler
-            .set_header_rules(crate::build_header_rules(now));
+        parts.handler.set_header_rules(crate::build_header_rules(
+            now,
+            &parts.trunk_set.header_rules(),
+        ));
     }
     if !same(&was.stir_shaken, &now.stir_shaken) {
         parts.handler.set_call_signer(crate::build_call_signer(now));

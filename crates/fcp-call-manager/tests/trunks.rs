@@ -772,6 +772,99 @@ async fn a_trunk_runs_the_header_rules_it_names_and_no_others() {
     stack.finish().await;
 }
 
+/// The platform's stored header rules (`docs/CONFIGURATION_IN_DATABASE.md`
+/// C9d): one a trunk names runs on its calls, a stored rule of a file
+/// rule's name takes its place, and a change to one applies to the next
+/// call without a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_header_rule_runs_and_changes_live() {
+    use fcp_core::header_rules::{
+        HmrAction, HmrActionType, HmrDirection, HmrMessageType, HmrRule, StoredHeaderRule,
+    };
+    use fcp_core::storage::TrunkStore;
+    let carrier = Carrier::new("stored-hmr-carrier").await;
+    let mut stack = stack_or_skip!(&[]);
+
+    let acme = stack.seed.tenant_id;
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    stack
+        .seed
+        .trunk_with(acme, "stored-hmr-carrier", carrier.port(), |trunk| {
+            trunk.header_rules = vec!["carrier-account".to_string(), "stored-only".to_string()];
+        })
+        .await;
+    let add = |name: &str, header: &str, value: &str| HmrRule {
+        name: name.into(),
+        priority: 50,
+        enabled: true,
+        direction: HmrDirection::Egress,
+        message_type: HmrMessageType::Request,
+        methods: vec!["INVITE".into()],
+        conditions: vec![],
+        actions: vec![HmrAction {
+            action_type: HmrActionType::Add,
+            header_name: header.into(),
+            value: Some(value.into()),
+            pattern: None,
+        }],
+    };
+    // The file has a `carrier-account`; the stored one of that name stands
+    // in its place.
+    let mut account = StoredHeaderRule::new(add(
+        "carrier-account",
+        "P-Charge-Info",
+        "<sip:stored@carrier.example>",
+    ));
+    let only = StoredHeaderRule::new(add("stored-only", "X-Stored", "one"));
+    {
+        let storage = stack.seed.storage();
+        storage.put_header_rule(&account).await.unwrap();
+        storage.put_header_rule(&only).await.unwrap();
+    }
+    tokio::time::sleep(REFRESHED).await;
+
+    let alice_phone = stack.phone(&alice).await;
+    let alice_caller = Caller::new(acme, "alice");
+    let place = async |stack: &mut Stack| {
+        let call = alice_phone
+            .call_with_headers("+15125559999", &alice_caller.headers())
+            .await
+            .unwrap();
+        let Some(incoming) = carrier.phone.incoming(SOON).await else {
+            let why = format!("the carrier never rang; the call is {:?}", call.phase());
+            stack.fail(&why).await;
+        };
+        let seen = (
+            incoming.header("P-Charge-Info"),
+            incoming.header("X-Stored"),
+        );
+        let leg = incoming.answer().await.unwrap();
+        call.answered(SOON).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(call.hangup().await.unwrap(), 200);
+        assert!(leg.ended(SOON).await);
+        seen
+    };
+
+    let (charge, stored) = place(&mut stack).await;
+    assert_eq!(charge.as_deref(), Some("<sip:stored@carrier.example>"));
+    assert_eq!(stored.as_deref(), Some("one"));
+
+    // Changed in the table: the next call carries the change.
+    account.rule.actions[0].value = Some("<sip:changed@carrier.example>".into());
+    stack
+        .seed
+        .storage()
+        .put_header_rule(&account)
+        .await
+        .unwrap();
+    tokio::time::sleep(REFRESHED).await;
+    let (charge, _) = place(&mut stack).await;
+    assert_eq!(charge.as_deref(), Some("<sip:changed@carrier.example>"));
+
+    stack.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trunk_that_asks_for_stir_shaken_gets_a_signed_call() {
     let carrier = Carrier::new("signed-carrier").await;

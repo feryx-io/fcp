@@ -54,15 +54,17 @@ pub struct Parts {
 }
 
 /// The header rules' engine while `[core.header_manipulation]` is on, each
-/// of `trunks` running the rules it names.
+/// of `trunks` running the rules it names: the platform's stored rules
+/// (`stored`, C9d) and the file's of other names.
 pub fn header_engine(
     core: &SbcConfig,
     trunks: &[fcp_sbc_core::TrunkConfig],
+    stored: &[fcp_sbc_core::hmr::HmrRule],
 ) -> Result<Option<Arc<HeaderManipulationEngine>>, String> {
     if !core.header_manipulation.enabled {
         return Ok(None);
     }
-    HeaderManipulationEngine::new(&core.header_manipulation, trunks)
+    HeaderManipulationEngine::new(&core.header_manipulation.with_stored(stored), trunks)
         .map(|engine| Some(Arc::new(engine)))
         .map_err(|e| format!("Failed to compile HMR rules: {e}"))
 }
@@ -206,7 +208,11 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
     // [core.header_manipulation]: the engine made again with the platform's
     // trunks as they are, shared by ingress and egress.
     if !same(&was.header_manipulation, &now.header_manipulation) {
-        match header_engine(now, &parts.trunk_set.platform_trunks()) {
+        match header_engine(
+            now,
+            &parts.trunk_set.platform_trunks(),
+            &parts.trunk_set.header_rules(),
+        ) {
             Ok(engine) => {
                 info!(enabled = engine.is_some(), "Header manipulation changed");
                 parts.hmr.set(engine);
@@ -246,9 +252,10 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
     }
 }
 
-/// Make again what is built from the platform's trunks each time they
-/// change (C9a): the peer map, the header rules' engine with the settings
-/// as they are then, and the quality tracker's trunks.
+/// Make again what is built from the platform's trunks each time they or
+/// the stored header rules change (C9a, C9d): the peer map, the header
+/// rules' engine with the settings as they are then, and the quality
+/// tracker's trunks.
 pub fn spawn_trunk_watch(
     trunk_set: Arc<fcp_sbc_core::TrunkSet>,
     settings: watch::Receiver<Arc<SbcDeployConfig>>,
@@ -287,7 +294,7 @@ async fn rebuild(
         Err(e) => warn!(error = %e, "The trunks' peer addresses were not made again"),
     }
     let core = settings.borrow().core.clone();
-    match header_engine(&core, &trunks) {
+    match header_engine(&core, &trunks, &trunk_set.header_rules()) {
         Ok(engine) => hmr.set(engine),
         Err(e) => warn!(error = %e, "[core.header_manipulation] not made again for the trunks"),
     }

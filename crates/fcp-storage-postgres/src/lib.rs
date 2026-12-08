@@ -47,6 +47,7 @@ pub mod emergency;
 pub mod encryption;
 pub mod flow_trace;
 mod group;
+mod header_rules;
 mod holds;
 mod identity;
 mod line_label;
@@ -5980,6 +5981,25 @@ impl TrunkStore for PostgresStorage {
             .execute(self.writes())
             .await?;
         Ok(())
+    }
+
+    async fn list_header_rules(&self) -> Result<Vec<fcp_core::header_rules::StoredHeaderRule>> {
+        self.header_rules_list().await
+    }
+
+    async fn get_header_rule(
+        &self,
+        id: &str,
+    ) -> Result<Option<fcp_core::header_rules::StoredHeaderRule>> {
+        self.header_rule_get(id).await
+    }
+
+    async fn put_header_rule(&self, rule: &fcp_core::header_rules::StoredHeaderRule) -> Result<()> {
+        self.header_rule_put(rule).await
+    }
+
+    async fn delete_header_rule(&self, id: &str) -> Result<bool> {
+        self.header_rule_delete(id).await
     }
 
     async fn get_trunk_stats(

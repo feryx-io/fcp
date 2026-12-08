@@ -34,6 +34,7 @@ pub mod firmware;
 pub mod flow_traces;
 pub mod flows;
 pub mod groups;
+pub mod header_rules;
 pub mod hoteling;
 pub mod join_tokens;
 pub mod lcr_routes;
@@ -1598,6 +1599,17 @@ pub fn router() -> Router<ApiState> {
             get(trunks::get_platform_trunk)
                 .patch(trunks::update_platform_trunk)
                 .delete(trunks::delete_platform_trunk),
+        )
+        // The platform's header rules, named by trunks (C9d).
+        .route(
+            "/system/header-rules",
+            get(header_rules::list_header_rules).post(header_rules::create_header_rule),
+        )
+        .route(
+            "/system/header-rules/:id",
+            get(header_rules::get_header_rule)
+                .put(header_rules::update_header_rule)
+                .delete(header_rules::delete_header_rule),
         )
         // Conference / Meetings
         .route(

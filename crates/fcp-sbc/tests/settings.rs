@@ -80,6 +80,17 @@ max_cps = 40
 [core.security]
 max_message_size = 65535
 
+[core.header_manipulation]
+enabled = true
+
+[[core.header_manipulation.rules]]
+name = "strip-server"
+direction = "Egress"
+
+[[core.header_manipulation.rules.actions]]
+action_type = "Remove"
+header_name = "Server"
+
 [core.storage]
 enabled = true
 database_url = "{db}"
@@ -328,6 +339,41 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
         lists(&b["settings"], "drift").contains(&"core.trunks".to_string()),
         "{b}"
     );
+
+    // Its header rules moved to the platform's table (C9d), the file's
+    // drift, and the SBC runs the table's.
+    let rules = get(
+        &loopback(admin_http, "/api/v1/system/header-rules"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(rules["data"][0]["name"], "strip-server", "{rules}");
+    assert_eq!(rules["data"][0]["direction"], "Egress", "{rules}");
+    until_beacon(&redis, "the file's header rules are drift", |s| {
+        lists(s, "drift")
+            .iter()
+            .any(|k| k == "core.header_manipulation.rules")
+    })
+    .await;
+    let running = loopback(http, "/admin/header-rules");
+    assert_eq!(get(&running, None).await["rules"], json!(["strip-server"]));
+    // Live: a rule added at the admin is run, read with the trunks.
+    let res = reqwest::Client::new()
+        .post(loopback(admin_http, "/api/v1/system/header-rules"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({
+            "name": "mark-egress", "priority": 5, "direction": "Egress",
+            "actions": [{"action_type": "Add", "header_name": "X-Edge", "value": "sbc"}],
+        }))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
+    eventually("the added header rule run", async || {
+        get(&running, None).await["rules"] == json!(["mark-egress", "strip-server"])
+    })
+    .await;
 
     // Live: a platform trunk for the SBC is routed by, one for the call
     // manager is not (C9a).

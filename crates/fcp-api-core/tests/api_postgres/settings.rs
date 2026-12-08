@@ -1753,3 +1753,160 @@ async fn a_nodes_account_codes_move_to_their_tables_once() {
     assert!(stored.iter().any(|c| c.name == "fac-3" && c.code == "9999"));
     app.finish().await;
 }
+
+/// The platform's header rules (C9d): kept, checked, named by trunks, and a
+/// platform administrator's alone; a node's file rules move once.
+#[tokio::test]
+async fn header_rules_are_the_platforms_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let rule = |name: &str| {
+        json!({"name": name, "direction": "Egress", "methods": ["invite"],
+               "actions": [{"action_type": "Add", "header_name": "X-Mark", "value": name}]})
+    };
+
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/header-rules",
+            Some(rule("mark")),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["methods"], json!(["INVITE"]));
+    assert_eq!(made.json["priority"], 100);
+    let path = format!(
+        "/api/v1/system/header-rules/{}",
+        made.json["id"].as_str().unwrap()
+    );
+    for (body, code) in [
+        (rule("mark"), StatusCode::CONFLICT),
+        (
+            json!({"name": "bad", "conditions": [{"header_name": "From", "pattern": "("}],
+                   "actions": [{"action_type": "Remove", "header_name": "Server"}]}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "none", "actions": []}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app
+            .admin(
+                Method::POST,
+                "/api/v1/system/header-rules",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+
+    // A trunk names it: listed beside it, kept from renaming and deletion.
+    let trunk = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/trunks",
+            Some(json!({"name": "hmr-carrier", "hosts": ["10.0.0.9"], "header_rules": "mark"})),
+        )
+        .await;
+    assert_eq!(trunk.status, StatusCode::CREATED, "{}", trunk.text);
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["trunks"], json!(["hmr-carrier"]), "{}", read.text);
+    let renamed = app.admin(Method::PUT, &path, Some(rule("other"))).await;
+    assert_eq!(renamed.status, StatusCode::CONFLICT, "{}", renamed.text);
+    let kept = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"name": "mark", "priority": 7, "enabled": false,
+                        "actions": [{"action_type": "Remove", "header_name": "Server"}]})),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert_eq!(kept.json["priority"], 7);
+    assert_eq!(kept.json["enabled"], false);
+    assert_eq!(kept.json["direction"], "Both", "replaced whole");
+    let held = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(held.status, StatusCode::CONFLICT, "{}", held.text);
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("hmr-ta", "tenant_admin").await;
+    let jwt = app.login("hmr-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, "/api/v1/system/header-rules".to_string()),
+        (Method::GET, path.clone()),
+        (Method::DELETE, path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // A node's file: a rule failing its check refuses the move whole; then
+    // the rules move once, one of an existing name standing.
+    let request = |node: &str, rules: Value| ImportRequest {
+        node: node.into(),
+        service: "sbc".into(),
+        toml: String::new(),
+        content: [("core.header_manipulation.rules".to_string(), rules)].into(),
+    };
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-h",
+            json!([rule("from-file"), {"name": "broken", "actions": [
+                {"action_type": "Modify", "header_name": "To", "pattern": "[", "value": "x"}]}]),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let file = json!([rule("from-file"), rule("mark")]);
+    let moved = move_node_content(&app.state, store, &request("sbc-h", file.clone()))
+        .await
+        .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("\"from-file\": moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("\"mark\": one was there; it stands") && l.contains("enabled")),
+        "{moved:?}"
+    );
+    let again = move_node_content(&app.state, store, &request("sbc-h", file))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/header-rules", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let names: Vec<&str> = listed
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["mark", "from-file"], "by priority: {}", listed.text);
+
+    // Once no trunk names it, it goes.
+    let gone = app
+        .admin(
+            Method::DELETE,
+            "/api/v1/system/trunks/platform:hmr-carrier",
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let gone = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    app.finish().await;
+}

@@ -2205,6 +2205,32 @@ pub trait TrunkStore: Send + Sync {
         let _ = id;
         Err(anyhow::anyhow!("this store keeps no least-cost routes"))
     }
+
+    /// The platform's header manipulation rules
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d), by priority then name.
+    async fn list_header_rules(&self) -> Result<Vec<crate::header_rules::StoredHeaderRule>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_header_rule(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::header_rules::StoredHeaderRule>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Create or replace a rule by id.
+    async fn put_header_rule(&self, rule: &crate::header_rules::StoredHeaderRule) -> Result<()> {
+        let _ = rule;
+        Err(anyhow::anyhow!("this store keeps no header rules"))
+    }
+
+    /// `false` when there was none.
+    async fn delete_header_rule(&self, id: &str) -> Result<bool> {
+        let _ = id;
+        Err(anyhow::anyhow!("this store keeps no header rules"))
+    }
 }
 
 /// Routing rule storage operations.
@@ -5398,6 +5424,25 @@ impl TrunkStore for DynStorage {
 
     async fn delete_lcr_route(&self, id: &crate::LcrRouteId) -> Result<()> {
         self.trunk_store.delete_lcr_route(id).await
+    }
+
+    async fn list_header_rules(&self) -> Result<Vec<crate::header_rules::StoredHeaderRule>> {
+        self.trunk_store.list_header_rules().await
+    }
+
+    async fn get_header_rule(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::header_rules::StoredHeaderRule>> {
+        self.trunk_store.get_header_rule(id).await
+    }
+
+    async fn put_header_rule(&self, rule: &crate::header_rules::StoredHeaderRule) -> Result<()> {
+        self.trunk_store.put_header_rule(rule).await
+    }
+
+    async fn delete_header_rule(&self, id: &str) -> Result<bool> {
+        self.trunk_store.delete_header_rule(id).await
     }
 }
 

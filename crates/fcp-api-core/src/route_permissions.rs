@@ -811,6 +811,11 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (GET, "/system/trunks/:id", Needs(SystemConfig)),
     (PATCH, "/system/trunks/:id", Needs(SystemConfig)),
     (DELETE, "/system/trunks/:id", Needs(SystemConfig)),
+    (GET, "/system/header-rules", Needs(SystemConfig)),
+    (POST, "/system/header-rules", Needs(SystemConfig)),
+    (GET, "/system/header-rules/:id", Needs(SystemConfig)),
+    (PUT, "/system/header-rules/:id", Needs(SystemConfig)),
+    (DELETE, "/system/header-rules/:id", Needs(SystemConfig)),
     // Cloud PSTN providers (docs/CLOUD_PSTN_PROVIDERS.md §4).
     (GET, "/system/pstn/accounts", Needs(SystemConfig)),
     (POST, "/system/pstn/accounts", Needs(SystemConfig)),

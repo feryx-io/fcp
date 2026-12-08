@@ -217,6 +217,7 @@ pub fn admin_router() -> Router<Arc<HealthState>> {
         .route("/quality/:trunk_name", get(get_trunk_quality))
         .route("/lcr/routes", get(list_lcr_routes))
         .route("/stir-shaken", get(get_stir_shaken_status))
+        .route("/header-rules", get(get_header_rules))
         .route(
             "/stir-shaken/cache/clear",
             axum::routing::post(clear_stir_cache),
@@ -879,6 +880,15 @@ pub struct StirShakenStatus {
     pub cert_cache_entries: Option<usize>,
 }
 
+/// The header rules this SBC runs (`docs/CONFIGURATION_IN_DATABASE.md`
+/// C9d): none while `[core.header_manipulation]` is off.
+async fn get_header_rules(State(state): State<Arc<HealthState>>) -> Json<serde_json::Value> {
+    Json(match state.hmr.get() {
+        Some(engine) => serde_json::json!({"enabled": true, "rules": engine.rule_names()}),
+        None => serde_json::json!({"enabled": false, "rules": []}),
+    })
+}
+
 async fn get_stir_shaken_status(State(state): State<Arc<HealthState>>) -> Json<StirShakenStatus> {
     match (&state.stir_metrics, state.stir_verifier.get()) {
         (Some(metrics), Some(verifier)) => Json(StirShakenStatus {
@@ -956,6 +966,7 @@ mod tests {
             lcr_routes: vec![],
             stir_metrics: None,
             stir_verifier: Default::default(),
+            hmr: Default::default(),
             link_peers: None,
         })
     }

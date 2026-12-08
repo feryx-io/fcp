@@ -983,6 +983,19 @@ ring_timeout = 10
 
 [pbx.pickup_groups.floor1]
 members = ["{alice}", "{bob}"]
+
+[header_manipulation]
+enabled = true
+
+[[header_manipulation.rules]]
+name = "carrier-account"
+direction = "Egress"
+methods = ["INVITE"]
+
+[[header_manipulation.rules.actions]]
+action_type = "Add"
+header_name = "P-Charge-Info"
+value = "<sip:acct@carrier.example>"
 "#,
         bob = bob.username,
         alice = alice.username,
@@ -1002,11 +1015,20 @@ members = ["{alice}", "{bob}"]
     );
     let pickup = admin_get(admin_http, "/api/v1/pickup-groups").await;
     assert_eq!(pickup["data"][0]["name"], "floor1", "{pickup}");
-    until_beacon(&redis, "the file's groups are drift", |s| {
-        let drift = lists(s, "drift");
-        drift.iter().any(|k| k == "pbx.hunt_groups")
-            && drift.iter().any(|k| k == "pbx.pickup_groups")
-    })
+    // Its header rules moved to the platform's table too (C9d).
+    let rules = admin_get(admin_http, "/api/v1/system/header-rules").await;
+    assert_eq!(rules["data"][0]["name"], "carrier-account", "{rules}");
+    assert_eq!(rules["data"][0]["methods"], json!(["INVITE"]), "{rules}");
+    until_beacon(
+        &redis,
+        "the file's groups and header rules are drift",
+        |s| {
+            let drift = lists(s, "drift");
+            drift.iter().any(|k| k == "pbx.hunt_groups")
+                && drift.iter().any(|k| k == "pbx.pickup_groups")
+                && drift.iter().any(|k| k == "header_manipulation.rules")
+        },
+    )
     .await;
 
     let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));

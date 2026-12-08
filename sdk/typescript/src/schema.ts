@@ -7681,6 +7681,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/header-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/header-rules — by priority, then name. */
+        get: operations["header_rules_list"];
+        put?: never;
+        /** POST /api/v1/system/header-rules — 409 when the name is taken. */
+        post: operations["header_rules_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/header-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/header-rules/{id} */
+        get: operations["header_rules_get"];
+        /**
+         * PUT /api/v1/system/header-rules/{id} — replaces it whole. A rule a trunk
+         *     names keeps its name (409): rename it once no trunk names it.
+         */
+        put: operations["header_rules_update"];
+        post?: never;
+        /** DELETE /api/v1/system/header-rules/{id} — 409 while a trunk names it. */
+        delete: operations["header_rules_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account-codes/policy": {
         parameters: {
             query?: never;
@@ -12285,6 +12325,47 @@ export interface components {
             /** @description Any role but `super_admin`, which no tenant's provider grants. */
             role: string;
         };
+        /** @description A header rule, whole: a `PUT` replaces it. */
+        HeaderRuleRequest: {
+            name: string;
+            /**
+             * Format: int32
+             * @description Lower runs first, 0 to 10,000. Default 100.
+             */
+            priority?: number | null;
+            /** @description Default true. */
+            enabled?: boolean | null;
+            direction?: components["schemas"]["HmrDirection"];
+            message_type?: components["schemas"]["HmrMessageType"];
+            methods?: string[];
+            conditions?: components["schemas"]["HmrCondition"][];
+            actions: components["schemas"]["HmrAction"][];
+        };
+        /** @description A header rule as the API shows it: the rule, the trunks that name it. */
+        HeaderRuleResponse: {
+            id: string;
+            name: string;
+            /**
+             * Format: int32
+             * @description Lower runs first.
+             */
+            priority: number;
+            enabled: boolean;
+            direction: components["schemas"]["HmrDirection"];
+            message_type: components["schemas"]["HmrMessageType"];
+            /** @description SIP methods it applies to; empty is every one. */
+            methods: string[];
+            /** @description All must match for the rule to fire. */
+            conditions: components["schemas"]["HmrCondition"][];
+            /** @description Run in order when it fires. */
+            actions: components["schemas"]["HmrAction"][];
+            /** @description The stored trunks (any tenant's or the platform's) that name it. */
+            trunks: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description What a recognition heard. */
         Heard: {
             text: string;
@@ -12319,6 +12400,41 @@ export interface components {
              */
             rings_elsewhere?: string | null;
         };
+        /** @description A single manipulation action within a rule. */
+        HmrAction: {
+            /** @description The type of manipulation to perform. */
+            action_type: components["schemas"]["HmrActionType"];
+            /** @description Target header name. Special values: `$request-uri`. */
+            header_name: string;
+            /** @description New value (for Add/Replace) or replacement string (for Modify, supports `$1` captures). */
+            value?: string | null;
+            /** @description Regex pattern for Modify action (find portion). */
+            pattern?: string | null;
+        };
+        /**
+         * @description Type of manipulation action.
+         * @enum {string}
+         */
+        HmrActionType: "Add" | "Remove" | "Replace" | "Modify";
+        /** @description Condition that must match for a rule to fire (all conditions are ANDed). */
+        HmrCondition: {
+            /** @description Header to check. Special values: `$request-uri`, `$method`, `$status-code`. */
+            header_name: string;
+            /** @description Regex pattern to match against the header value. */
+            pattern: string;
+            /** @description If true, the condition passes when the pattern does NOT match. */
+            negate?: boolean;
+        };
+        /**
+         * @description Direction when this rule applies.
+         * @enum {string}
+         */
+        HmrDirection: "Ingress" | "Egress" | "Both";
+        /**
+         * @description Which message types this rule applies to.
+         * @enum {string}
+         */
+        HmrMessageType: "Request" | "Response" | "Any";
         /** @description Who is put on hold. */
         HoldRequest: {
             /**
@@ -14569,6 +14685,40 @@ export interface components {
                 /** @description The group of this name at the tenant's identity providers. */
                 idp_group?: string | null;
                 member_count: number;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_HeaderRuleResponse: {
+            data: {
+                id: string;
+                name: string;
+                /**
+                 * Format: int32
+                 * @description Lower runs first.
+                 */
+                priority: number;
+                enabled: boolean;
+                direction: components["schemas"]["HmrDirection"];
+                message_type: components["schemas"]["HmrMessageType"];
+                /** @description SIP methods it applies to; empty is every one. */
+                methods: string[];
+                /** @description All must match for the rule to fire. */
+                conditions: components["schemas"]["HmrCondition"][];
+                /** @description Run in order when it fires. */
+                actions: components["schemas"]["HmrAction"][];
+                /** @description The stored trunks (any tenant's or the platform's) that name it. */
+                trunks: string[];
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -39888,6 +40038,166 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    header_rules_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_HeaderRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    header_rules_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeaderRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    header_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    header_rules_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeaderRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    header_rules_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
             204: {
                 headers: {
                     [name: string]: unknown;
