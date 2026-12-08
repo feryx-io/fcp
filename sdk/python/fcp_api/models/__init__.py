@@ -584,6 +584,12 @@ from .push_test_response import PushTestResponse
 from .put_redirection_account_request import PutRedirectionAccountRequest
 from .question_status import QuestionStatus
 from .queue_config_response import QueueConfigResponse
+from .queue_hours import QueueHours
+from .queue_options import QueueOptions
+from .queue_options_agent_priorities import QueueOptionsAgentPriorities
+from .queue_options_agent_skills import QueueOptionsAgentSkills
+from .queue_options_agent_weights import QueueOptionsAgentWeights
+from .queue_options_dtmf_exit_options import QueueOptionsDtmfExitOptions
 from .queue_response import QueueResponse
 from .queue_stats_response import QueueStatsResponse
 from .rate_limit_info import RateLimitInfo
@@ -1442,6 +1448,12 @@ __all__ = (
     "PutRedirectionAccountRequest",
     "QuestionStatus",
     "QueueConfigResponse",
+    "QueueHours",
+    "QueueOptions",
+    "QueueOptionsAgentPriorities",
+    "QueueOptionsAgentSkills",
+    "QueueOptionsAgentWeights",
+    "QueueOptionsDtmfExitOptions",
     "QueueResponse",
     "QueueStatsResponse",
     "RateLimitInfo",

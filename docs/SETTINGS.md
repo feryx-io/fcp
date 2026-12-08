@@ -1126,7 +1126,7 @@ One platform setting each, stored under its first name and read by each service 
 | `queue.max_ring_time_secs` | integer | `20` | service | live | Seconds an agent's phone rings before the next agent is tried. |
 | `queue.max_wrap_up_extensions` | integer | `3` | service | live | Times an agent may extend their wrap-up after one call. |
 | `queue.queue_audio_dir` | string or none (path) |  | node | restart: the queue announcements and music are loaded at startup | Where the queues' audio prompts are (WAV, 8 kHz mono 16-bit). Unset, no position is announced, whatever a queue's `announce_position` says. |
-| `queue.queues` | records | `{}` |  | content: queues, the `queue_configs` table (§2.9, C9) | Queues kept in the file, by name, beside those made on the admin API. |
+| `queue.queues` | records | `{}` |  | content: the `queue_configs` table, in the node's default tenant: moved there at the node's first start (C9b) | Queues kept in the file, by name, beside those made on the admin API. |
 | `queue.recording_dir` | string or none (path) |  | node | live | Where the calls of a queue that records them are written. Unset, no queue call is recorded. |
 | `queue.service_level_threshold_secs` | integer | `20` | service | live | Seconds within which an answered call counts as within the service level, for the `service_level_pct` statistic. |
 | `queue.stats_publish_interval_secs` | integer | `5` | service | live | Seconds between the queue statistics published on the event bus. Zero publishes none. Default: 5. |

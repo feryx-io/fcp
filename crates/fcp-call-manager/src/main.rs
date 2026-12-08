@@ -229,6 +229,10 @@ async fn run() -> Result<()> {
         config::validate_config,
     )
     .await?;
+    // A node on its file alone reads its queues from it again on a reload;
+    // one taking its settings from the admin runs the table's
+    // (`docs/CONFIGURATION_IN_DATABASE.md` C9b).
+    let queues_from_file = settings.mode() != fcp_settings::client::Mode::Delivered;
     // What this process starts on. Live settings reach the components that
     // read them through `settings` (`live::apply`); restart-only ones stay
     // as they are here until the next start.
@@ -1243,6 +1247,7 @@ async fn run() -> Result<()> {
                 let base = queue_runtime_config::with_file_queues(
                     &queue_settings.get(),
                     queue_file.as_deref(),
+                    queues_from_file,
                 );
                 if let Err(e) = queue_runtime_config::sync_from_store(
                     &qm,
@@ -2014,6 +2019,7 @@ async fn run() -> Result<()> {
         event_bus: Arc::clone(&event_bus),
         start_time: Instant::now(),
         config_path: config_path.clone(),
+        queues_from_file,
         queue_settings: settings.section(|c: &CallManagerConfig| c.queue.clone()),
         api_token: settings.section(|c: &CallManagerConfig| c.http.api_token.clone()),
         pbx_handler: pbx_handler.clone(),
@@ -2355,6 +2361,7 @@ async fn run() -> Result<()> {
                 let queue = queue_runtime_config::with_file_queues(
                     &settings.current().queue,
                     config_path.as_deref(),
+                    queues_from_file,
                 );
                 if let Some(ref qm) = queue_manager {
                     match queue_runtime_config::sync_from_store(

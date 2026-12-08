@@ -6259,6 +6259,9 @@ fn row_to_queue_config(row: sqlx::postgres::PgRow) -> Result<QueueConfigRecord> 
             .try_get::<String, _>("timezone")
             .unwrap_or_else(|_| "UTC".to_string()),
         enabled: row.try_get("enabled").unwrap_or(true),
+        options: serde_json::from_value(row.try_get::<serde_json::Value, _>("options")?).map_err(
+            |e| fcp_core::error::StorageError::Serialization(format!("queue_configs.options: {e}")),
+        )?,
         created_at: datetime_to_system_time(created_at),
         updated_at: datetime_to_system_time(updated_at),
     })
@@ -6297,8 +6300,9 @@ impl QueueConfigStore for PostgresStorage {
                     moh_class, announce_position, announce_interval_secs,
                     retry_on_no_answer, agents, priority, required_skills,
                     record_calls, callback_enabled, timezone, enabled,
-                    created_at, updated_at, schedule_id, closed_target, agent_group_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                    created_at, updated_at, schedule_id, closed_target, agent_group_id,
+                    options)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
              ON CONFLICT (id) DO UPDATE SET
                 name = EXCLUDED.name, extension = EXCLUDED.extension,
                 strategy = EXCLUDED.strategy,
@@ -6319,6 +6323,7 @@ impl QueueConfigStore for PostgresStorage {
                 schedule_id = EXCLUDED.schedule_id,
                 closed_target = EXCLUDED.closed_target,
                 agent_group_id = EXCLUDED.agent_group_id,
+                options = EXCLUDED.options,
                 updated_at = EXCLUDED.updated_at",
         )
         .bind(config.id.to_string())
@@ -6345,6 +6350,10 @@ impl QueueConfigStore for PostgresStorage {
         .bind(config.schedule_id.map(|id| id.to_string()))
         .bind(config.closed_target.as_ref().map(|t| t.to_string()))
         .bind(config.agent_group_id.map(|id| id.to_string()))
+        .bind(
+            serde_json::to_value(&config.options)
+                .map_err(|e| fcp_core::error::StorageError::Serialization(format!("queue options: {e}")))?,
+        )
         .execute(self.writes())
         .await?;
         Ok(())

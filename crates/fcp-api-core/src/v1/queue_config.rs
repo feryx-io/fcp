@@ -91,6 +91,10 @@ fn check_queue_config(config: &QueueConfigRecord) -> Result<(), ApiError> {
             STRATEGIES.join(", ")
         )));
     }
+    let problems = config.options.problems();
+    if !problems.is_empty() {
+        return Err(ApiError::BadRequest(problems.join("; ")));
+    }
     Ok(())
 }
 
@@ -131,6 +135,9 @@ pub struct QueueConfigResponse {
     /// A group whose members may log in to the queue besides `agents`.
     pub agent_group_id: Option<String>,
     pub enabled: bool,
+    /// Everything else the queue does: what a node's `[queue.queues.*]`
+    /// set (docs/CONFIGURATION_IN_DATABASE.md C9b).
+    pub options: fcp_core::QueueOptions,
     #[serde(with = "crate::time::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: SystemTime,
@@ -164,6 +171,7 @@ impl From<QueueConfigRecord> for QueueConfigResponse {
             closed_target: c.closed_target.map(|t| t.to_string()),
             agent_group_id: c.agent_group_id.map(|id| id.to_string()),
             enabled: c.enabled,
+            options: c.options,
             created_at: c.created_at,
             updated_at: c.updated_at,
         }
@@ -209,6 +217,9 @@ pub struct CreateQueueConfigRequest {
     pub agent_group_id: Option<String>,
     #[serde(default)]
     pub enabled: Option<bool>,
+    /// Everything else the queue does; unset, the file's defaults.
+    #[serde(default)]
+    pub options: Option<fcp_core::QueueOptions>,
 }
 
 /// Update queue config request.
@@ -238,6 +249,10 @@ pub struct UpdateQueueConfigRequest {
     #[serde(default)]
     pub agent_group_id: Option<String>,
     pub enabled: Option<bool>,
+    /// Everything else the queue does, replaced whole; a field left out
+    /// is its default.
+    #[serde(default)]
+    pub options: Option<fcp_core::QueueOptions>,
 }
 
 /// List queue configs.
@@ -381,6 +396,9 @@ pub async fn create_queue_config(
     if let Some(v) = req.enabled {
         config.enabled = v;
     }
+    if let Some(options) = req.options {
+        config.options = options;
+    }
     check_queue_config(&config)?;
 
     info!(queue_name = %config.name, queue_id = %config.id, "Creating queue config");
@@ -484,6 +502,9 @@ pub async fn update_queue_config(
     }
     if let Some(v) = req.enabled {
         config.enabled = v;
+    }
+    if let Some(options) = req.options {
+        config.options = options;
     }
 
     config.updated_at = SystemTime::now();

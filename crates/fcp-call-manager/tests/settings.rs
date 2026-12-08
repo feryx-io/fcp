@@ -12,7 +12,11 @@
 //! - a pin from the environment wins over the store;
 //! - its `[[trunks]]` move to the trunks table at its first start, and it
 //!   routes by the table from then: a trunk edited in the admin carries
-//!   the next call, the file's copy drift (C9a).
+//!   the next call, the file's copy drift (C9a);
+//! - its `[queue.queues.*]` move to `queue_configs` in its default tenant,
+//!   with every field the file had, and it runs the table's from then: a
+//!   queue renamed in the admin is answered by its new name and the file's
+//!   is not run again, even after a restart (C9b).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -725,6 +729,172 @@ async fn the_call_managers_trunks_move_to_the_table_and_follow_it() {
     assert_eq!(trunks["data"].as_array().map(Vec::len), Some(1), "{trunks}");
 
     drop(phone);
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// The queue names the node runs for its default tenant.
+async fn running_queues(http: u16) -> Vec<String> {
+    let (_, body) = smoke::http_request(
+        "GET",
+        &loopback(http, "/queues"),
+        &[("Authorization", "Bearer file-token")],
+        None,
+    )
+    .await
+    .unwrap_or_default();
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let mut names: Vec<String> = v["queues"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|q| q["queue_name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_queues_move_to_the_table_and_follow_it() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let _seed = Seed::new(db.url(), REALM).await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + r#"
+[queue]
+enabled = true
+store_sync_secs = 1
+
+[queue.queues.sales]
+name = "Sales Line"
+extension = "6100"
+strategy = "weighted"
+agents = ["1001", "1002"]
+agent_weights = { "1001" = 40, "1002" = 20 }
+dtmf_exit_options = { "1" = "voicemail:6100" }
+callback_enabled = true
+callback_digit = "2"
+timezone = "Europe/London"
+closed_destination = "voicemail:6100"
+recording_format = "opus"
+overflow_destinations = ["queue:support"]
+
+[[queue.queues.sales.schedule]]
+days = [0, 1, 2, 3, 4]
+start_time = "09:00"
+end_time = "17:00"
+"#;
+    let health = loopback(http, "/health");
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    // The first start moved the queue, every field with it, into the
+    // node's default tenant, named by its file key.
+    let listed = admin_get(admin_http, "/api/v1/queue-configs").await;
+    let queues = listed["data"].as_array().cloned().unwrap_or_default();
+    assert_eq!(queues.len(), 1, "{listed}");
+    let q = &queues[0];
+    assert_eq!(q["name"], "sales", "{q}");
+    assert_eq!(q["extension"], "6100");
+    assert_eq!(q["strategy"], "weighted");
+    assert_eq!(q["timezone"], "Europe/London");
+    assert_eq!(q["tenant_id"], fcp_core::TenantId::nil().to_string());
+    let o = &q["options"];
+    assert_eq!(o["display_name"], "Sales Line", "{q}");
+    assert_eq!(o["agent_weights"], json!({"1001": 40, "1002": 20}));
+    assert_eq!(o["dtmf_exit_options"], json!({"1": "voicemail:6100"}));
+    assert_eq!(o["callback_digit"], "2");
+    assert_eq!(o["recording_format"], "opus");
+    assert_eq!(o["closed_destination"], "voicemail:6100");
+    assert_eq!(o["overflow_destinations"], json!(["queue:support"]));
+    assert_eq!(
+        o["hours"],
+        json!([{"days": [0, 1, 2, 3, 4], "opens": "09:00", "closes": "17:00"}])
+    );
+    let b = until_beacon(&redis, "the file's queues are drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "queue.queues")
+    })
+    .await;
+    assert!(lists(&b["settings"], "pending_restart").is_empty(), "{b}");
+    eventually("the moved queue is run", || async {
+        let names = running_queues(http).await;
+        (names == ["sales"])
+            .then_some(())
+            .ok_or(format!("{names:?}"))
+    })
+    .await;
+
+    // Renamed in the admin: run by its new name, and the file's copy is
+    // not run beside it.
+    let id = q["id"].as_str().unwrap().to_string();
+    let res = reqwest::Client::new()
+        .patch(loopback(admin_http, &format!("/api/v1/queue-configs/{id}")))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({ "name": "sales-east" }))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 200, "{}", res.text().await.unwrap_or_default());
+    eventually("the renamed queue is run, the file's not", || async {
+        let names = running_queues(http).await;
+        (names == ["sales-east"])
+            .then_some(())
+            .ok_or(format!("{names:?}"))
+    })
+    .await;
+
+    // A restart moves nothing again, and the file's queue stays drift.
+    cm.stop().await;
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    eventually("after a restart, the table's queue alone", || async {
+        let names = running_queues(http).await;
+        (names == ["sales-east"])
+            .then_some(())
+            .ok_or(format!("{names:?}"))
+    })
+    .await;
+    let listed = admin_get(admin_http, "/api/v1/queue-configs").await;
+    assert_eq!(listed["data"].as_array().map(Vec::len), Some(1), "{listed}");
+
     cm.stop().await;
     admin.stop().await;
     db.drop_db().await;

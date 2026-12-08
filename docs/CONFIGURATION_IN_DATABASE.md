@@ -653,6 +653,7 @@ and routing rules did:
 | `[[trunks]]` (call manager, SBC, conference, IVR, voicemail) | `trunks`: platform trunks (`tenant_id` NULL) exist since P2a; the import moves them, and every component then builds from the table, header rules, STIR, credentials and health checks included |
 | | As built (C9a): so it does — see C9a in §7 |
 | `[queue.queues.*]` | `queue_configs`, gaining the 22 fields it lacks (schedules, DTMF exits, weights, prompts, campaigns, overflow list) |
+| | As built (C9b): in one `options` column — see C9b in §7 |
 | `[pbx.hunt_groups]`, `[pbx.pickup_groups]` | tables per tenant, with pages |
 | `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
 | `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
@@ -1634,6 +1635,70 @@ are platform trunks in the `trunks` table (`tenant_id` NULL), which P2a's
   (once per node, a second kind's copy of a name, a refused move, the
   routes), and the units in `fcp-settings` (compose, pending moves),
   `fcp-sbc-core` (the set by kind, credentials following the set).
+
+**As built (C9b, v0.25.766): queues.** A call manager's `[queue.queues.*]`
+are rows of `queue_configs`, moved by C9a's mechanism
+(`fcp_settings::content`'s `Table::Queues`).
+- **The fields.** What the file sets beyond the table's columns is one
+  JSONB column, `queue_configs.options` (migration 188,
+  `fcp_core::QueueOptions`): the display name, the overflow list,
+  `announce_eta`, agents' skills, priorities and weights, the DTMF exits,
+  the callback key, attempts and delay, priority escalation, the inline
+  hours (`hours`: days 0–6, `opens` and `closes` as `HH:MM`; not `start_time`, since an API key ending `_time` is an RFC 3339 instant) with `closed_destination`,
+  the entry and connect prompts, the recording format, the SLA warning,
+  the announcement language and the campaign's switch, ratio and wait.
+  Every field has the file's default, so `{}` (every queue made before) is
+  a queue as it always ran; one fix falls out: a stored queue's campaign
+  waited 15 s for an agent where the file's default is 30. The record and
+  the runtime queue convert both ways in `fcp_queue::record`
+  (`QueueConfig::to_record`/`from_record`), so a queue moved and read back
+  runs as the file's did. `QueueOptions::problems` checks the days, times,
+  keys (one of 0–9, `*`, `#`; the callback key not also an exit), format,
+  percentages and ratio. Sites get it with the row, as they get every
+  column (the record's JSON).
+- **Whose.** A file queue ran in the node's default tenant
+  (`service.default_tenant_id`, the nil tenant when unset), so that is
+  where it moves. The admin cannot read the node's value, so a moved key
+  may name context keys (`Moved.context`) the node sends with its records
+  (`NodeFile::moved_content`); the admin takes that, else the store's value
+  for the node, else the nil tenant.
+- **Names.** The row's `name` is the file key, which `queue:<name>`
+  targets, agents' `*50` log-ins and statistics name the queue by; the
+  file's `name`, when it differs, is `options.display_name`. Names and
+  extensions stay unique per tenant (TENANT_SCOPE 4b).
+- **Clashes,** all or none as C9a's: a queue of that name already in the
+  tenant (case aside) is the same queue, moved by another call manager of
+  the deployment: it stands, and the fields this node's copy differs in are
+  named in the move's report. A new queue whose number is taken in the
+  tenant (another queue, an extension, a parking lot or a meeting room,
+  `numbers::ensure_free`), two of the file's on one number, a queue without
+  a name or number, or options that fail their check refuse the whole
+  move (400/409, nothing written); the node runs on its file and asks again
+  at each poll until it is fixed. The move is recorded once per node and
+  group, apart from the trunks'.
+- **What is left in the file** is drift from then. The call manager's
+  `with_file_queues` reads its file's queues again (at each sync, SIGHUP
+  and `/queues/reload`) only on its file alone (`FileOnly`,
+  `BootstrapOnly`); under delivered settings it runs what the composed
+  settings hold — the file's until the move is recorded, none after.
+- **Live.** The queue sync already reads every tenant's rows every
+  `[queue] store_sync_secs` and on a settings change, so an edit (a rename
+  included) is run within that.
+- **API and page.** `QueueConfigResponse.options`; create and update take
+  `options`, replaced whole (a field left out is its default) and checked
+  (400). The Queues page has a "More" section with every option (hours as
+  `days HH:MM-HH:MM` lines, maps as `key=value` lines).
+- **Shipped files.** No shipped, site or single-node file had queues.
+- **Proved** by `fcp-call-manager/tests/settings.rs`
+  (`the_call_managers_queues_move_to_the_table_and_follow_it`: moved into
+  the default tenant with every field, drift on the beacon, renamed in the
+  admin and run by its new name with the file's not run beside it, nothing
+  moved again at a restart), `api_postgres`'s
+  `a_nodes_queues_move_to_the_table_once_in_its_tenant` (the tenant from
+  the node, a taken number and a doubled one refused with nothing written,
+  once per node, a second node's copy standing with its difference named)
+  and `a_queues_options_are_kept_and_checked`, and the units in
+  `fcp-queue` (the round trip) and `fcp-api-core` (differences).
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

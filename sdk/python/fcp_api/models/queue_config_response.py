@@ -12,6 +12,8 @@ from ..types import UNSET, Unset
 from typing import cast
 import datetime
 
+if TYPE_CHECKING:
+  from ..models.queue_options import QueueOptions
 
 
 
@@ -43,6 +45,10 @@ class QueueConfigResponse:
             callback_enabled (bool):
             timezone (str):
             enabled (bool):
+            options (QueueOptions): What a queue does beyond its name, number, strategy and agents: the
+                fields a node's `[queue.queues.*]` always had, kept with the queue in
+                the table since C9b (`docs/CONFIGURATION_IN_DATABASE.md`). Every field
+                has the file's default, so `{}` is a queue as it always ran.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
             overflow_destination (None | str | Unset):
@@ -69,6 +75,7 @@ class QueueConfigResponse:
     callback_enabled: bool
     timezone: str
     enabled: bool
+    options: QueueOptions
     created_at: datetime.datetime
     updated_at: datetime.datetime
     overflow_destination: None | str | Unset = UNSET
@@ -83,6 +90,7 @@ class QueueConfigResponse:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.queue_options import QueueOptions # noqa: PLC0415
         id = self.id
 
         tenant_id = self.tenant_id
@@ -120,6 +128,8 @@ class QueueConfigResponse:
         timezone = self.timezone
 
         enabled = self.enabled
+
+        options = self.options.to_dict()
 
         created_at = self.created_at.isoformat()
 
@@ -176,6 +186,7 @@ class QueueConfigResponse:
             "callback_enabled": callback_enabled,
             "timezone": timezone,
             "enabled": enabled,
+            "options": options,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -196,6 +207,7 @@ class QueueConfigResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.queue_options import QueueOptions # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -232,6 +244,11 @@ class QueueConfigResponse:
         timezone = d.pop("timezone")
 
         enabled = d.pop("enabled")
+
+        options = QueueOptions.from_dict(d.pop("options"))
+
+
+
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
@@ -311,6 +328,7 @@ class QueueConfigResponse:
             callback_enabled=callback_enabled,
             timezone=timezone,
             enabled=enabled,
+            options=options,
             created_at=created_at,
             updated_at=updated_at,
             overflow_destination=overflow_destination,

@@ -216,7 +216,7 @@ pub use crate::porting::{
     PortingStore,
 };
 pub use crate::prompt::{Prompt, PromptCategory, PromptService, PromptSourceType, PromptStore};
-pub use crate::queue_config::{QueueConfigId, QueueConfigRecord};
+pub use crate::queue_config::{QueueConfigId, QueueConfigRecord, QueueHours, QueueOptions};
 pub use crate::recording::{
     CallRecording, CallRecordingSource, CallRecordingStore, Recording, RecordingConsent,
     RecordingFilter, RecordingFormat, RecordingKind, RecordingParticipant, RecordingStore,

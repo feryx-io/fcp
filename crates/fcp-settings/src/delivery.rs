@@ -302,6 +302,15 @@ impl NodeFile {
                 get_at(&self.value, m.key).or_else(|| seed.as_ref().and_then(|s| get_at(s, m.key)));
             if let Some(v) = found {
                 out.insert(m.key.to_string(), v.clone());
+                // What the admin places the records by, as this node
+                // reads it.
+                for key in m.context {
+                    let found = get_at(&self.value, key)
+                        .or_else(|| seed.as_ref().and_then(|s| get_at(s, key)));
+                    if let Some(v) = found {
+                        out.insert(key.to_string(), v.clone());
+                    }
+                }
             }
         }
         Ok(out)

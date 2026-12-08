@@ -21,6 +21,7 @@ pub mod config;
 pub mod distribution;
 pub mod events;
 pub mod queue_manager;
+pub mod record;
 pub mod types;
 
 // Re-exports
