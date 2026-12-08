@@ -291,6 +291,11 @@ there was a policy — so nothing changes for a deployment that sets
 nothing. A typo in a CIDR is a startup error rather than a node that
 quietly refuses everyone.
 
+Since v0.25.771 the address lists are **access rules** in `sip_source_rules`
+(`docs/CONFIGURATION_IN_DATABASE.md` C9d2): moved there from each node's
+file at its first start, edited at System › Sign-in security, read before
+the port opens and kept current; the file's list is drift after the move.
+
 The ACL types are the SBC's, moved down into the shared handler so there
 is one implementation rather than two; `fcp-sbc-core` re-exports them
 under the names its configuration has always used. The SBC keeps its own

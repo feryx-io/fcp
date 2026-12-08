@@ -309,6 +309,35 @@ async fn challenge_realm(sip: u16) -> Option<String> {
     None
 }
 
+/// Whether the node answers anything (an OPTIONS) from loopback address
+/// `from`.
+async fn answers_from(from: &str, sip: u16) -> bool {
+    let socket = tokio::net::UdpSocket::bind((from, 0)).await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let branch = format!("z9hG4bK{}", uuid::Uuid::new_v4().simple());
+    let call_id = uuid::Uuid::new_v4().simple().to_string();
+    let request = format!(
+        "OPTIONS sip:127.0.0.1:{sip} SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {local};branch={branch};rport\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:probe@{from}>;tag=p1\r\n\
+         To: <sip:127.0.0.1:{sip}>\r\n\
+         Call-ID: {call_id}\r\n\
+         CSeq: 1 OPTIONS\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    socket
+        .send_to(request.as_bytes(), ("127.0.0.1", sip))
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 4096];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    matches!(
+        tokio::time::timeout_at(deadline, socket.recv_from(&mut buf)).await,
+        Ok(Ok(_))
+    )
+}
+
 /// Whether `user` is in do not disturb, as the store has it.
 async fn dnd(seed: &Seed, username: &str) -> bool {
     let user = fcp_core::storage::CredentialStore::get_user_in_tenant(
@@ -984,6 +1013,13 @@ ring_timeout = 10
 [pbx.pickup_groups.floor1]
 members = ["{alice}", "{bob}"]
 
+[[security.acl.rules]]
+cidr = "127.0.0.9/32"
+action = "Deny"
+
+[trunk_routing]
+refresh_secs = 1
+
 [header_manipulation]
 enabled = true
 
@@ -1021,14 +1057,51 @@ value = "<sip:acct@carrier.example>"
     assert_eq!(rules["data"][0]["methods"], json!(["INVITE"]), "{rules}");
     until_beacon(
         &redis,
-        "the file's groups and header rules are drift",
+        "the file's groups, header rules and address list are drift",
         |s| {
             let drift = lists(s, "drift");
             drift.iter().any(|k| k == "pbx.hunt_groups")
                 && drift.iter().any(|k| k == "pbx.pickup_groups")
                 && drift.iter().any(|k| k == "header_manipulation.rules")
+                && drift.iter().any(|k| k == "security.acl")
         },
     )
+    .await;
+    // And its address list, as access rules for call managers (C9d2):
+    // enforced, saved beside its settings file, and changed live.
+    let listed = admin_get(admin_http, "/api/v1/system/sign-in-security/rules").await;
+    let access: Vec<&Value> = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["service"] == "call-manager")
+        .collect();
+    assert_eq!(access.len(), 1, "{listed}");
+    assert_eq!(access[0]["network"], "127.0.0.9/32");
+    assert!(dir
+        .path()
+        .join(format!("{NODE}.access-rules.json"))
+        .exists());
+    assert!(!answers_from("127.0.0.9", sip).await, "the moved deny");
+    assert!(answers_from("127.0.0.6", sip).await);
+    let res = reqwest::Client::new()
+        .post(loopback(
+            admin_http,
+            "/api/v1/system/sign-in-security/rules",
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"network": "127.0.0.6/32", "action": "deny", "service": "call-manager"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 201);
+    eventually("the added access rule refusing", || async {
+        if answers_from("127.0.0.6", sip).await {
+            Err("still answered".to_string())
+        } else {
+            Ok(())
+        }
+    })
     .await;
 
     let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));

@@ -682,6 +682,18 @@ Changes that need something of a configuration the operator keeps:
   one table every node reads. Nodes that kept different rules under one name
   now all run the first moved; the others' differences are named in their
   import reports. Check System › Header Rules after the upgrade.
+- **v0.25.771: address lists are access rules** (`docs/CONFIGURATION_IN_DATABASE.md`
+  C9d2). The SBC's `[core.security] signaling_acl` and the call manager's
+  `[security] acl` move at each node's first start to `sip_source_rules`
+  as access rules naming the service, translated to the same decisions. Every
+  node of a kind now runs the first moved list, so a node whose file had none
+  refuses what it refuses; a node whose list differed keeps refusing what its
+  file's list refuses until the list is removed from its file, and its import
+  report names the difference. The nodes read the table before their SIP
+  port opens and keep a copy as `<node>.access-rules.json` beside their
+  settings file (back it up with it); one that can read neither does not
+  start. Check System › Sign-in security › Access rules after the upgrade,
+  then remove the lists from the files.
 
 ### 5.5 Proved
 

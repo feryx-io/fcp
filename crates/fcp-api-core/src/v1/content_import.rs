@@ -51,6 +51,18 @@
 //! already there stands (the same rule another node moved), its differences
 //! named. A rule failing its check (a pattern that does not compile
 //! included) or two of the file's with one name refuse the key's move whole.
+//!
+//! **Access rules (C9d2).** An SBC's `[core.security] signaling_acl` and a
+//! call manager's `[security] acl` become rows of `sip_source_rules` naming
+//! the node's kind as their `service`, translated from the file's ordered
+//! list ([`fcp_sip::access_rules::from_acl`]): an entry an earlier one
+//! contains is dropped, and a `Deny` default becomes a deny of `0.0.0.0/0`
+//! and `::/0`. The first node of a kind to move writes its list, all or
+//! none; a later node's list, where it differs from the table's, has its
+//! differences named for an administrator to settle at System › Sign-in
+//! security; that node goes on refusing what its file's list refuses while
+//! the list stays there ([`fcp_sip::access_rules::AccessRules::with_file`]).
+//! A list that does not read or check refuses the move.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -90,6 +102,9 @@ pub async fn move_node_content(
                 move_account_codes(state, store, input, m.table, m.key, records).await?
             }
             Table::HeaderRules => move_header_rules(state, m.kind, m.key, records).await?,
+            Table::AccessRules => {
+                move_access_rules(state, &input.node, m.kind, m.key, records).await?
+            }
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -845,4 +860,137 @@ async fn move_header_rules(
         lines.push(format!("{what}: moved to header_rules"));
     }
     Ok(lines)
+}
+
+async fn move_access_rules(
+    state: &ApiState,
+    node: &str,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::sign_in_security::{RuleAction, SourceRule, StoredRule};
+    use fcp_sip::access_rules::{from_acl, AccessRule};
+    use fcp_sip::edge::{AclAction, IpAcl};
+    let store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.sign_in_security_store())
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable(
+                "access rules are kept in the database, which is not here".into(),
+            )
+        })?;
+    let acl: IpAcl = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    acl.validate(&format!("{kind}'s {key}"))
+        .map_err(ApiError::BadRequest)?;
+    let mine = from_acl(&acl);
+    let have: Vec<AccessRule> = store
+        .list_source_rules()
+        .await
+        .map_err(|e| ApiError::Internal(format!("access rules: {e}")))?
+        .into_iter()
+        .filter(|r| r.service.as_deref() == Some(kind))
+        .map(|r| AccessRule {
+            network: r.rule.network,
+            action: match r.rule.action {
+                RuleAction::Allow => AclAction::Allow,
+                RuleAction::Deny => AclAction::Deny,
+            },
+        })
+        .collect();
+    let what = format!("access rules for {kind}");
+    if !have.is_empty() {
+        let show = |r: &AccessRule| {
+            format!(
+                "{} {}",
+                match r.action {
+                    AclAction::Allow => "allow",
+                    AclAction::Deny => "deny",
+                },
+                r.network
+            )
+        };
+        let only_here: Vec<String> = mine
+            .iter()
+            .filter(|r| !have.contains(r))
+            .map(show)
+            .collect();
+        let only_there: Vec<String> = have
+            .iter()
+            .filter(|r| !mine.contains(r))
+            .map(show)
+            .collect();
+        if only_here.is_empty() && only_there.is_empty() {
+            return Ok(vec![format!("{what}: the same list was there; it stands")]);
+        }
+        let mut line = format!("{what}: a list was there; it stands, and this node's differs");
+        if !only_here.is_empty() {
+            line.push_str(&format!(" — only in its file: {}", only_here.join(", ")));
+        }
+        if !only_there.is_empty() {
+            line.push_str(&format!(" — only in the table: {}", only_there.join(", ")));
+        }
+        line.push_str(
+            " (the node still refuses what its file's list refuses while the list stays in its \
+             file; settle it at System › Sign-in security, then remove the list)",
+        );
+        return Ok(vec![line]);
+    }
+    if mine.is_empty() {
+        return Ok(vec![format!(
+            "{what}: the file's list refuses nobody; nothing to move"
+        )]);
+    }
+    let now = fcp_core::sign_in_security::unix(std::time::SystemTime::now());
+    // Each entry's description, where the translation kept it as written.
+    let described = |rule: &AccessRule| {
+        acl.rules
+            .iter()
+            .find(|e| {
+                e.cidr.parse::<ipnetwork::IpNetwork>().is_ok_and(|n| {
+                    n.network() == rule.network.network() && n.prefix() == rule.network.prefix()
+                }) && e.action == rule.action
+            })
+            .and_then(|e| e.description.clone())
+    };
+    let rows: Vec<StoredRule> = mine
+        .iter()
+        .map(|r| StoredRule {
+            id: uuid::Uuid::new_v4(),
+            rule: SourceRule {
+                network: r.network,
+                action: match r.action {
+                    AclAction::Allow => RuleAction::Allow,
+                    AclAction::Deny => RuleAction::Deny,
+                },
+                expires_at: None,
+            },
+            note: Some(
+                described(r)
+                    .unwrap_or_else(|| format!("Moved from {node}'s {key}"))
+                    .chars()
+                    .take(500)
+                    .collect(),
+            ),
+            created_by: Some(format!("node {node}")),
+            created_at: now,
+            service: Some(kind.to_string()),
+        })
+        .collect();
+    store
+        .add_source_rules(&rows)
+        .await
+        .map_err(|e| ApiError::Internal(format!("access rules: {e}")))?;
+    crate::v1::sign_in_security::announce_access_rules(state, kind).await;
+    Ok(vec![format!(
+        "{what}: {} moved to sip_source_rules{}",
+        rows.len(),
+        if acl.default_action == AclAction::Deny {
+            " (the default deny as a deny of 0.0.0.0/0 and ::/0)"
+        } else {
+            ""
+        }
+    )])
 }

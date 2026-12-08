@@ -30,12 +30,17 @@ class RuleRequest:
             action (RuleAction): What an allow or deny rule does.
             note (None | str | Unset):
             expires_at (None | str | Unset): RFC 3339; none is permanent.
+            service (None | str | Unset): `sbc` or `call-manager` for an access rule at that service's SIP
+                port: a deny refuses the address there, an allow only admits it.
+                None (the default) is a sign-in rule: a deny blocks, an allow
+                exempts from blocking, at every node.
      """
 
     network: str
     action: RuleAction
     note: None | str | Unset = UNSET
     expires_at: None | str | Unset = UNSET
+    service: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -59,6 +64,12 @@ class RuleRequest:
         else:
             expires_at = self.expires_at
 
+        service: None | str | Unset
+        if isinstance(self.service, Unset):
+            service = UNSET
+        else:
+            service = self.service
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -70,6 +81,8 @@ class RuleRequest:
             field_dict["note"] = note
         if expires_at is not UNSET:
             field_dict["expires_at"] = expires_at
+        if service is not UNSET:
+            field_dict["service"] = service
 
         return field_dict
 
@@ -105,11 +118,22 @@ class RuleRequest:
         expires_at = _parse_expires_at(d.pop("expires_at", UNSET))
 
 
+        def _parse_service(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        service = _parse_service(d.pop("service", UNSET))
+
+
         rule_request = cls(
             network=network,
             action=action,
             note=note,
             expires_at=expires_at,
+            service=service,
         )
 
 

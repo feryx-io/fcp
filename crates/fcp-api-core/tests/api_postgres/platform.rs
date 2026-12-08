@@ -1914,3 +1914,223 @@ async fn sign_in_security_is_kept_and_reaches_every_node() {
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
     app.finish().await;
 }
+
+/// `docs/CONFIGURATION_IN_DATABASE.md` C9d2: access rules are rows of
+/// `sip_source_rules` naming a service — kept apart from the sign-in rules
+/// the nodes block and exempt by, announced to the nodes as a
+/// configuration change, and moved from a node's file once, the first
+/// list written and a later node's differences named.
+#[tokio::test]
+async fn access_rules_name_a_service_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_core::settings::SettingsStore;
+    use fcp_core::sign_in_security::SignInSecurityStore;
+    use fcp_settings::delivery::ImportRequest;
+    let Some(mut app) = App::build(DeploymentMode::default(), None).await else {
+        return;
+    };
+    let hub = Arc::new(HubSeen::default());
+    app.state = app.state.clone().with_sign_in_hub(
+        Arc::clone(&hub) as Arc<dyn fcp_api_core::v1::sign_in_security::SignInSecurityHub>
+    );
+    app.router = create_router(app.state.clone(), &test_api_config());
+    let mut events = fcp_events::EventSubscriber::subscribe(
+        app.event_bus.as_ref(),
+        fcp_events::EventFilter::new(),
+    )
+    .await
+    .expect("subscribe");
+    let announced = |events: &mut fcp_events::EventStream| {
+        let mut n = 0;
+        while let Some(event) = events.try_next() {
+            if let fcp_events::PlatformEvent::System(fcp_events::SystemEvent::ConfigChanged {
+                entity_type,
+                ..
+            }) = event
+            {
+                if entity_type == "sip_source_rule" {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let rules_path = "/api/v1/system/sign-in-security/rules";
+
+    // A service no node has is refused.
+    let bad = app
+        .admin(
+            Method::POST,
+            rules_path,
+            Some(json!({"network": "10.0.0.0/8", "action": "deny", "service": "ivr"})),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+
+    // An access rule: kept with its service, announced, never handed to
+    // the nodes' sign-in checks.
+    let published = hub.rules.lock().unwrap().len();
+    let made = app
+        .admin(
+            Method::POST,
+            rules_path,
+            Some(json!({"network": "198.51.100.0/24", "action": "deny", "service": "sbc"})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["service"], "sbc");
+    assert_eq!(
+        hub.rules.lock().unwrap().len(),
+        published,
+        "not a sign-in rule"
+    );
+    assert_eq!(announced(&mut events), 1);
+    let path = format!("{rules_path}/{}", made.json["id"].as_str().unwrap());
+    let changed = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(
+                json!({"network": "198.51.100.0/25", "action": "deny", "service": "call-manager"}),
+            ),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["service"], "call-manager");
+    assert_eq!(announced(&mut events), 1);
+    // A sign-in rule beside it is handed to the nodes without it.
+    let sign_in = app
+        .admin(
+            Method::POST,
+            rules_path,
+            Some(json!({"network": "203.0.113.0/24", "action": "allow"})),
+        )
+        .await;
+    assert_eq!(sign_in.status, StatusCode::CREATED, "{}", sign_in.text);
+    assert!(sign_in.json["service"].is_null());
+    let handed = hub.rules.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(handed.len(), 1, "{handed:?}");
+    assert_eq!(handed[0].network.to_string(), "203.0.113.0/24");
+    let listed = app.admin(Method::GET, rules_path, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(listed.json.as_array().unwrap().len(), 2, "{}", listed.text);
+    for p in [
+        path.clone(),
+        format!("{rules_path}/{}", sign_in.json["id"].as_str().unwrap()),
+    ] {
+        let gone = app.admin(Method::DELETE, &p, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    }
+    assert_eq!(announced(&mut events), 1, "the access rule's delete alone");
+
+    // A node's file: a default-deny list moves translated, all at once.
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let rules: &dyn SignInSecurityStore = app.storage.as_ref();
+    let request = |node: &str, acl: Value| ImportRequest {
+        node: node.into(),
+        service: "sbc".into(),
+        toml: String::new(),
+        content: [("core.security.signaling_acl".to_string(), acl)].into(),
+    };
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-a",
+            json!({"rules": [{"cidr": "not-a-network", "action": "Deny"}]}),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let first = json!({
+        "rules": [
+            {"cidr": "10.1.0.0/16", "action": "Deny", "description": "lab"},
+            {"cidr": "10.0.0.0/8", "action": "Allow"},
+            {"cidr": "10.1.2.0/24", "action": "Allow"}
+        ],
+        "default_action": "Deny"
+    });
+    let moved = move_node_content(&app.state, store, &request("sbc-a", first.clone()))
+        .await
+        .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("4 moved to sip_source_rules")),
+        "the shadowed /24 dropped, a deny for each family added: {moved:?}"
+    );
+    let mut kept: Vec<(String, String, Option<String>)> = rules
+        .list_source_rules()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.service.as_deref() == Some("sbc"))
+        .map(|r| {
+            (
+                r.rule.network.to_string(),
+                format!("{:?}", r.rule.action),
+                r.note,
+            )
+        })
+        .collect();
+    kept.sort();
+    assert_eq!(
+        kept.iter()
+            .map(|(n, a, _)| format!("{a} {n}"))
+            .collect::<Vec<_>>(),
+        [
+            "Deny 0.0.0.0/0",
+            "Allow 10.0.0.0/8",
+            "Deny 10.1.0.0/16",
+            "Deny ::/0"
+        ],
+    );
+    assert!(kept
+        .iter()
+        .any(|(_, _, note)| note.as_deref() == Some("lab")));
+    assert_eq!(announced(&mut events), 1);
+    // Once per node.
+    let again = move_node_content(&app.state, store, &request("sbc-a", first.clone()))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    // The same list from another node stands; a different one is named.
+    let same = move_node_content(&app.state, store, &request("sbc-b", first))
+        .await
+        .unwrap();
+    assert!(
+        same.iter().any(|l| l.contains("the same list was there")),
+        "{same:?}"
+    );
+    let other = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-c",
+            json!({"rules": [{"cidr": "192.0.2.0/24", "action": "Deny"}]}),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        other
+            .iter()
+            .any(|l| l.contains("only in its file: deny 192.0.2.0/24")
+                && l.contains("only in the table: ")),
+        "{other:?}"
+    );
+    let count = rules
+        .list_source_rules()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.service.is_some())
+        .count();
+    assert_eq!(count, 4, "the table's list stands");
+    // A site's sign-in rules from its cloud leave its own access rules.
+    rules.replace_source_rules(&[]).await.unwrap();
+    let left = rules.list_source_rules().await.unwrap();
+    assert_eq!(left.len(), 4, "{left:?}");
+    assert!(left.iter().all(|r| r.service.as_deref() == Some("sbc")));
+    app.finish().await;
+}

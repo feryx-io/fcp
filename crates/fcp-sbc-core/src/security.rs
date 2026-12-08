@@ -35,7 +35,9 @@ pub enum MalformedSipPolicy {
 pub struct SecurityConfig {
     /// Addresses and ranges allowed or denied at the SIP ports, first match
     /// wins, and the action when none matches.
-    #[setting(content = "`sip_source_rules`, sign-in security's allow and deny rules (§2.9, C9)")]
+    #[setting(
+        content = "access rules for the SBC in `sip_source_rules`, at System › Sign-in security: moved there at the node's first start (C9d2)"
+    )]
     pub signaling_acl: IpAcl,
 
     /// A separate address list for media.

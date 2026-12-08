@@ -51279,6 +51279,13 @@
                 "active": {
                   "type": "boolean",
                   "description": "Whether it applies now."
+                },
+                "service": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The service whose SIP port it is an access rule for (`sbc`,\n`call-manager`); none is a sign-in rule."
                 }
               }
             }
@@ -58693,6 +58700,13 @@
               "null"
             ],
             "description": "RFC 3339; none is permanent."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sbc` or `call-manager` for an access rule at that service's SIP\nport: a deny refuses the address there, an allow only admits it.\nNone (the default) is a sign-in rule: a deny blocks, an allow\nexempts from blocking, at every node."
           }
         }
       },
@@ -58743,6 +58757,13 @@
           "active": {
             "type": "boolean",
             "description": "Whether it applies now."
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service whose SIP port it is an access rule for (`sbc`,\n`call-manager`); none is a sign-in rule."
           }
         }
       },

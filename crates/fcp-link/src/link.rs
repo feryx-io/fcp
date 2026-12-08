@@ -830,7 +830,15 @@ impl Link {
             store.get_sign_in_security().await,
             store.list_source_rules().await,
         ) {
-            (Ok(settings), Ok(rules)) => (settings, rules),
+            // The site's own access rules (C9d2) are not the cloud's to
+            // replace.
+            (Ok(settings), Ok(rules)) => (
+                settings,
+                rules
+                    .into_iter()
+                    .filter(|r| r.is_sign_in())
+                    .collect::<Vec<_>>(),
+            ),
             (Err(e), _) | (_, Err(e)) => {
                 warn!(error = %e, "Could not read the site's sign-in security");
                 return;

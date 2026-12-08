@@ -204,6 +204,8 @@ struct State {
     /// Content the file sets whose move to its table is not recorded yet
     /// (an upgrade, or a move the admin refused): asked for again.
     moves_pending: bool,
+    /// The content keys whose move the admin has recorded for this node.
+    moved: Vec<String>,
 }
 
 struct Inner<T> {
@@ -449,6 +451,10 @@ where
                 seen: None,
                 degraded,
                 moves_pending,
+                moved: delivered
+                    .as_ref()
+                    .map(|d| d.moved.clone())
+                    .unwrap_or_default(),
             }),
             tx,
             wake: Notify::new(),
@@ -557,6 +563,24 @@ where
     /// What it runs on, as its beacon reports it; none on its file alone.
     pub fn status(&self) -> Option<SettingsStatus> {
         self.inner.status()
+    }
+
+    /// Whether the admin has recorded this node's move of content `key` to
+    /// its table ([`crate::content`]): from then the file's records are
+    /// drift and the node runs on the table's.
+    pub fn moved(&self, key: &str) -> bool {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .moved
+            .iter()
+            .any(|k| k == key)
+    }
+
+    /// Where this node keeps its last-known-good settings file.
+    pub fn cache_file(&self) -> &Path {
+        &self.inner.cache
     }
 
     /// For the service beacon (`ServiceBeacon::settings`).
@@ -915,6 +939,7 @@ where
         .file
         .pending_moves(inner.options.kind, &d)
         .is_empty();
+    s.moved = d.moved.clone();
     s.degraded = import_error.is_some();
     s.status.error = import_error;
     drop(s);

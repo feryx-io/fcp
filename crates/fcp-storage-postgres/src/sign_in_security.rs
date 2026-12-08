@@ -60,7 +60,7 @@ impl SignInSecurityStore for PostgresStorage {
 
     async fn list_source_rules(&self) -> anyhow::Result<Vec<StoredRule>> {
         let rows = sqlx::query(
-            "SELECT id, network, action, note, created_by, created_at, expires_at
+            "SELECT id, network, action, note, created_by, created_at, expires_at, service
                FROM sip_source_rules ORDER BY created_at, id",
         )
         .fetch_all(self.reads())
@@ -84,31 +84,22 @@ impl SignInSecurityStore for PostgresStorage {
                     note: row.try_get("note")?,
                     created_by: row.try_get("created_by")?,
                     created_at: secs(row.try_get("created_at")?),
+                    service: row.try_get("service")?,
                 })
             })
             .collect()
     }
 
     async fn put_source_rule(&self, rule: &StoredRule) -> anyhow::Result<()> {
-        sqlx::query(
-            "INSERT INTO sip_source_rules (id, network, action, note, created_by, created_at, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (id) DO UPDATE SET
-                 network = EXCLUDED.network, action = EXCLUDED.action,
-                 note = EXCLUDED.note, expires_at = EXCLUDED.expires_at",
-        )
-        .bind(rule.id)
-        .bind(rule.rule.network.to_string())
-        .bind(match rule.rule.action {
-            RuleAction::Allow => "allow",
-            RuleAction::Deny => "deny",
-        })
-        .bind(&rule.note)
-        .bind(&rule.created_by)
-        .bind(at(rule.created_at))
-        .bind(rule.rule.expires_at.map(at))
-        .execute(self.writes())
-        .await?;
+        put_rule(self.writes(), rule).await
+    }
+
+    async fn add_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()> {
+        let mut tx = self.writes().begin().await?;
+        for rule in rules {
+            put_rule(&mut *tx, rule).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -401,26 +392,12 @@ impl SignInSecurityStore for PostgresStorage {
 
     async fn replace_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()> {
         let mut tx = self.writes().begin().await?;
-        sqlx::query("DELETE FROM sip_source_rules")
+        // The site's own access rules stand: only sign-in rules come down.
+        sqlx::query("DELETE FROM sip_source_rules WHERE service IS NULL")
             .execute(&mut *tx)
             .await?;
-        for rule in rules {
-            sqlx::query(
-                "INSERT INTO sip_source_rules (id, network, action, note, created_by, created_at, expires_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
-            )
-            .bind(rule.id)
-            .bind(rule.rule.network.to_string())
-            .bind(match rule.rule.action {
-                RuleAction::Allow => "allow",
-                RuleAction::Deny => "deny",
-            })
-            .bind(&rule.note)
-            .bind(&rule.created_by)
-            .bind(at(rule.created_at))
-            .bind(rule.rule.expires_at.map(at))
-            .execute(&mut *tx)
-            .await?;
+        for rule in rules.iter().filter(|r| r.is_sign_in()) {
+            put_rule(&mut *tx, rule).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -544,4 +521,33 @@ fn lockout_from_row(row: &sqlx::postgres::PgRow) -> anyhow::Result<RecordedLocko
         unlocked_by: row.try_get("unlocked_by")?,
         site_id: row.try_get("site_id")?,
     })
+}
+
+/// Write one rule, made or changed.
+async fn put_rule<'e, E>(db: E, rule: &StoredRule) -> anyhow::Result<()>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query(
+        "INSERT INTO sip_source_rules (id, network, action, note, created_by, created_at, expires_at, service)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO UPDATE SET
+             network = EXCLUDED.network, action = EXCLUDED.action,
+             note = EXCLUDED.note, expires_at = EXCLUDED.expires_at,
+             service = EXCLUDED.service",
+    )
+    .bind(rule.id)
+    .bind(rule.rule.network.to_string())
+    .bind(match rule.rule.action {
+        RuleAction::Allow => "allow",
+        RuleAction::Deny => "deny",
+    })
+    .bind(&rule.note)
+    .bind(&rule.created_by)
+    .bind(at(rule.created_at))
+    .bind(rule.rule.expires_at.map(at))
+    .bind(&rule.service)
+    .execute(db)
+    .await?;
+    Ok(())
 }

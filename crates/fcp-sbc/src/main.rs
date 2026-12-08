@@ -121,6 +121,9 @@ async fn run() -> Result<()> {
     // 4. Logging is bootstrap: the flags', before settings arrive.
     init_tracing(&cli.log_level, &cli.log_format);
 
+    // The file's address list as it is, still checked once it has moved
+    // to the table on a node taking its settings from the admin (C9d2).
+    let file_acl = access_file_list(&options, "sbc", ACL_KEY);
     let settings = fcp_settings::client::SettingsClient::<config::SbcDeployConfig>::start(
         options,
         accept_config,
@@ -165,9 +168,13 @@ async fn run() -> Result<()> {
         // Dial plans, so an extension served at a site goes down its
         // link (docs/LOCATION_DIAL_PLANS.md L4).
         let storage = Arc::new(
-            fcp_core::DynStorage::from_all_in_one(pg_storage.clone()).with_dial_plan_store(
-                pg_storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>,
-            ),
+            fcp_core::DynStorage::from_all_in_one(pg_storage.clone())
+                .with_dial_plan_store(
+                    pg_storage.clone() as Arc<dyn fcp_core::dial_plan::DialPlanStore>
+                )
+                .with_sign_in_security_store(
+                    pg_storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
+                ),
         );
         info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
         (
@@ -177,6 +184,38 @@ async fn run() -> Result<()> {
     } else {
         (None, fcp_storage_postgres::ReplicaHealth::none())
     };
+
+    // 4b. The SBC's access rules (docs/CONFIGURATION_IN_DATABASE.md C9d2),
+    // read before any port opens: the table, else the copy saved beside the
+    // settings file; neither, and the SBC does not start.
+    let access_rules = fcp_sip::access_rules::AccessRules::start(
+        "sbc",
+        dyn_storage
+            .as_ref()
+            .and_then(|s| s.sign_in_security_store().cloned())
+            .map(|store| {
+                Arc::new(fcp_sip::access_rules::StoredAccessRules(store))
+                    as Arc<dyn fcp_sip::access_rules::AccessRuleSource>
+            }),
+        Some(fcp_sip::access_rules::saved_path(
+            settings.cache_file(),
+            &deploy_config.service.node_id,
+        )),
+        settings.moved(ACL_KEY),
+    )
+    .await?
+    .with_file(
+        (settings.mode() == fcp_settings::client::Mode::Delivered)
+            .then_some(file_acl)
+            .flatten(),
+    );
+    if dyn_storage.is_some() {
+        fcp_sbc_core::spawn_access_rule_refresh(
+            Arc::clone(&access_rules),
+            None,
+            Duration::from_secs(15),
+        );
+    }
 
     // 4c. Warn about unsupported media feature flags
     if sbc_config.nat.enable_srtp {
@@ -579,7 +618,8 @@ async fn run() -> Result<()> {
             stir_metrics.clone(),
         )
         .with_hmr_slot(hmr_engine.clone())
-        .with_stir_verifier_slot(stir_verifier.clone()),
+        .with_stir_verifier_slot(stir_verifier.clone())
+        .with_access_rules(Arc::clone(&access_rules)),
     );
 
     // 20. The TLS and WebSocket listeners: the settings', which the flags
@@ -818,6 +858,12 @@ async fn run() -> Result<()> {
         .draining(move || leaving.is_draining())
         // The store's version each tick, and what this node applied.
         .settings(settings.beacon());
+        // Failing while the SBC runs on its saved access rules (C9d2).
+        let access = Arc::clone(&access_rules);
+        beacon = beacon.check(fcp_cluster::Check::new("access_rules", false, move || {
+            let access = Arc::clone(&access);
+            async move { access.check() }
+        }));
         if let Some(storage) = &dyn_storage {
             beacon = beacon.check(fcp_cluster::Check::tenants(
                 Arc::clone(storage) as Arc<dyn fcp_core::storage::TenantStore>
@@ -1004,6 +1050,20 @@ async fn run() -> Result<()> {
 }
 
 /// Initialize tracing subscriber.
+/// The SBC's address list key, moved to `sip_source_rules` (C9d2).
+const ACL_KEY: &str = "core.security.signaling_acl";
+
+/// A node's file's address list under `key`, as its file (or import file)
+/// sets it.
+pub(crate) fn access_file_list(
+    options: &fcp_settings::client::Options,
+    kind: &str,
+    key: &str,
+) -> Option<fcp_sip::edge::IpAcl> {
+    let content = options.file.moved_content(kind).ok()?;
+    serde_json::from_value(content.get(key)?.clone()).ok()
+}
+
 fn init_tracing(level: &str, format: &str) {
     // One setup for every binary, its lines shipped to Redis once the
     // service beacon starts (`docs/LOG_VIEWER.md`).

@@ -16,8 +16,9 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use fcp_core::sign_in_security::{
     unix, BlockReason, LockoutKind, RuleAction, SignInSecuritySettings, SignInSecurityStore,
-    SipBlockSettings, SourceRule, StoredRule, WebLockoutSettings,
+    SipBlockSettings, SourceRule, StoredRule, WebLockoutSettings, ACCESS_RULE_SERVICES,
 };
+use fcp_events::{PlatformEvent, SystemEvent};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -89,6 +90,7 @@ async fn rules_in_force(state: &ApiState) -> Result<Vec<SourceRule>, ApiError> {
         .await
         .map_err(internal)?
         .into_iter()
+        .filter(StoredRule::is_sign_in)
         .map(|r| r.rule)
         .filter(|r| r.expires_at.is_none_or(|end| unix(now) < end))
         .collect())
@@ -142,7 +144,11 @@ pub async fn deny_if_repeated(
     }
     let now = SystemTime::now();
     let rules = store.list_source_rules().await?;
-    if rules.iter().any(|r| r.rule.matches(block.source, now)) {
+    if rules
+        .iter()
+        .filter(|r| r.is_sign_in())
+        .any(|r| r.rule.matches(block.source, now))
+    {
         // Denied already, or allowed by someone who meant it.
         return Ok(None);
     }
@@ -170,6 +176,7 @@ pub async fn deny_if_repeated(
         ),
         created_by: Some(fcp_core::sign_in_security::AUTOMATIC_RULE_MAKER.to_string()),
         created_at: made,
+        service: None,
     };
     store.put_source_rule(&rule).await?;
     Ok(Some((rule, blocks)))
@@ -294,7 +301,13 @@ fn cover(rules: &[StoredRule], source: &str, now: SystemTime) -> Option<RuleCove
 
 /// Fill in each view's covering rule.
 async fn with_rules(state: &ApiState, views: &mut [BlockView]) -> Result<(), ApiError> {
-    let rules = store(state)?.list_source_rules().await.map_err(internal)?;
+    let rules: Vec<StoredRule> = store(state)?
+        .list_source_rules()
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .filter(StoredRule::is_sign_in)
+        .collect();
     let now = SystemTime::now();
     for v in views {
         v.rule = cover(&rules, &v.source, now);
@@ -697,6 +710,9 @@ pub struct RuleView {
     pub expires_at: Option<String>,
     /// Whether it applies now.
     pub active: bool,
+    /// The service whose SIP port it is an access rule for (`sbc`,
+    /// `call-manager`); none is a sign-in rule.
+    pub service: Option<String>,
 }
 
 /// A rule as made or changed.
@@ -709,6 +725,12 @@ pub struct RuleRequest {
     /// RFC 3339; none is permanent.
     #[serde(default)]
     pub expires_at: Option<String>,
+    /// `sbc` or `call-manager` for an access rule at that service's SIP
+    /// port: a deny refuses the address there, an allow only admits it.
+    /// None (the default) is a sign-in rule: a deny blocks, an allow
+    /// exempts from blocking, at every node.
+    #[serde(default)]
+    pub service: Option<String>,
 }
 
 fn rule_view(r: StoredRule) -> RuleView {
@@ -722,6 +744,7 @@ fn rule_view(r: StoredRule) -> RuleView {
         created_at: rfc3339(r.created_at),
         expires_at: r.rule.expires_at.map(rfc3339),
         active: r.rule.expires_at.is_none_or(|end| now < end),
+        service: r.service,
     }
 }
 
@@ -730,6 +753,32 @@ fn rule_id(id: &str) -> Result<uuid::Uuid, ApiError> {
         .unwrap_or(id)
         .parse()
         .map_err(|_| ApiError::NotFound(format!("Rule {id} not found")))
+}
+
+/// The service a request names, checked.
+fn service_from(service: Option<&str>) -> Result<Option<String>, ApiError> {
+    match service.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if ACCESS_RULE_SERVICES.contains(&s) => Ok(Some(s.to_string())),
+        Some(s) => Err(ApiError::BadRequest(format!(
+            "service {s:?} is not one with access rules ({})",
+            ACCESS_RULE_SERVICES.join(", ")
+        ))),
+    }
+}
+
+/// Tell the nodes their access rules changed
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2).
+pub async fn announce_access_rules(state: &ApiState, id: &str) {
+    let _ = state
+        .event_bus
+        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+            entity_type: fcp_sip::access_rules::ENTITY.to_string(),
+            entity_id: id.to_string(),
+            tenant_id: fcp_core::TenantId::nil(),
+            timestamp: SystemTime::now(),
+        }))
+        .await;
 }
 
 fn rule_from(req: RuleRequest) -> Result<(SourceRule, Option<String>), ApiError> {
@@ -824,6 +873,7 @@ pub async fn create_rule(
     Json(req): Json<RuleRequest>,
 ) -> Result<(StatusCode, Json<RuleView>), ApiError> {
     require_platform(&identity)?;
+    let service = service_from(req.service.as_deref())?;
     let (rule, note) = rule_from(req)?;
     let stored = StoredRule {
         id: uuid::Uuid::new_v4(),
@@ -831,12 +881,17 @@ pub async fn create_rule(
         note,
         created_by: Some(identity.actor()),
         created_at: unix(SystemTime::now()),
+        service,
     };
     store(&state)?
         .put_source_rule(&stored)
         .await
         .map_err(internal)?;
-    republish_rules(&state).await?;
+    if stored.service.is_some() {
+        announce_access_rules(&state, &format!("siprule-{}", stored.id)).await;
+    } else {
+        republish_rules(&state).await?;
+    }
     Ok((StatusCode::CREATED, Json(rule_view(stored))))
 }
 
@@ -868,17 +923,25 @@ pub async fn update_rule(
         .into_iter()
         .find(|r| r.id == id)
         .ok_or_else(|| ApiError::NotFound(format!("Rule siprule-{id} not found")))?;
+    let service = service_from(req.service.as_deref())?;
     let (rule, note) = rule_from(req)?;
+    let was_access = existing.service.is_some();
     let stored = StoredRule {
         rule,
         note,
+        service,
         ..existing
     };
     store(&state)?
         .put_source_rule(&stored)
         .await
         .map_err(internal)?;
-    republish_rules(&state).await?;
+    if was_access || stored.service.is_some() {
+        announce_access_rules(&state, &format!("siprule-{}", stored.id)).await;
+    }
+    if !was_access || stored.service.is_none() {
+        republish_rules(&state).await?;
+    }
     Ok(Json(rule_view(stored)))
 }
 
@@ -901,6 +964,12 @@ pub async fn delete_rule(
 ) -> Result<StatusCode, ApiError> {
     require_platform(&identity)?;
     let id = rule_id(&id)?;
+    let access = store(&state)?
+        .list_source_rules()
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .any(|r| r.id == id && r.service.is_some());
     if !store(&state)?
         .delete_source_rule(&id)
         .await
@@ -908,7 +977,11 @@ pub async fn delete_rule(
     {
         return Err(ApiError::NotFound(format!("Rule siprule-{id} not found")));
     }
-    republish_rules(&state).await?;
+    if access {
+        announce_access_rules(&state, &format!("siprule-{id}")).await;
+    } else {
+        republish_rules(&state).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

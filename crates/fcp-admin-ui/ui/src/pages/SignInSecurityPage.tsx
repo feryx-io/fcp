@@ -223,10 +223,22 @@ function BlockedCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'
   )
 }
 
-function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
+/** The services with access rules (docs/CONFIGURATION_IN_DATABASE.md C9d2). */
+const ACCESS_SERVICES: { service: string; label: string }[] = [
+  { service: 'sbc', label: 'SBC' },
+  { service: 'call-manager', label: 'Call manager' },
+]
+
+/**
+ * Rules of one kind: sign-in rules (`service` null), which every node blocks
+ * and exempts by, or one service's access rules at its SIP port.
+ */
+function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | null; service?: string | null; label?: string }) {
   const queryClient = useQueryClient()
   const networkInput = useRef<HTMLInputElement>(null)
-  const rules = useQuery({ queryKey: ['sign-in-security', 'rules'], queryFn: signInSecurity.rules })
+  const all = useQuery({ queryKey: ['sign-in-security', 'rules'], queryFn: signInSecurity.rules })
+  const rules = { data: (all.data ?? []).filter((r) => (r.service ?? null) === service) }
+  const idp = service ? `access-${service}-` : "rule-"
   const [network, setNetwork] = useState('')
   const [action, setAction] = useState<'allow' | 'deny'>('allow')
   const [note, setNote] = useState('')
@@ -237,7 +249,7 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
   const clear = () => { setEditing(null); setNetwork(''); setAction('allow'); setNote(''); setExpires(''); setError(null) }
   // A rule's Edit: its values in the form; an expiry cleared is for ever.
   const edit = (r: SourceRuleView) => {
-    setEditing(r.id); setNetwork(r.network); setAction(r.action); setNote(r.note ?? '')
+    setEditing(r.id); setNetwork(r.network); setAction(r.action as 'allow' | 'deny'); setNote(r.note ?? '')
     setExpires(r.expires_at ? localInput(r.expires_at) : ''); setError(null)
     networkInput.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     networkInput.current?.focus()
@@ -257,6 +269,7 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
       const body = {
         network, action, note: note || null,
         expires_at: expires ? new Date(expires).toISOString() : null,
+        service,
       }
       return editing ? signInSecurity.updateRule(editing, body) : signInSecurity.createRule(body)
     },
@@ -267,22 +280,35 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><ShieldAlert className="h-5 w-5" /> Allow and deny</CardTitle>
-        <CardDescription>
-          An allowed address or network is never counted or blocked (an office's NAT address); a denied one is never
-          read. Rules apply on every node.
-        </CardDescription>
+        {service ? (
+          <>
+            <CardTitle className="flex items-center gap-2"><ShieldAlert className="h-5 w-5" /> {label} SIP port</CardTitle>
+            <CardDescription>
+              Which addresses every {label?.toLowerCase()} answers at all. The most specific rule matching an address
+              decides, a deny before an allow of the same network; an address none matches is answered. An allow here
+              only admits: it does not exempt the address from blocking.
+            </CardDescription>
+          </>
+        ) : (
+          <>
+            <CardTitle className="flex items-center gap-2"><ShieldAlert className="h-5 w-5" /> Allow and deny</CardTitle>
+            <CardDescription>
+              An allowed address or network is never counted or blocked (an office's NAT address); a denied one is never
+              read. Rules apply on every node.
+            </CardDescription>
+          </>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid gap-2 sm:grid-cols-[2fr_1fr_2fr_1.5fr_auto] sm:items-end">
           <div className="space-y-1">
-            <Label htmlFor="rule-network">Address or network</Label>
-            <Input id="rule-network" ref={networkInput} className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
+            <Label htmlFor={`${idp}network`}>Address or network</Label>
+            <Input id={`${idp}network`} ref={networkInput} className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="rule-action">Action</Label>
+            <Label htmlFor={`${idp}action`}>Action</Label>
             <Select value={action} onValueChange={(v) => setAction(v as 'allow' | 'deny')}>
-              <SelectTrigger id="rule-action"><SelectValue /></SelectTrigger>
+              <SelectTrigger id={`${idp}action`}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="allow">Allow</SelectItem>
                 <SelectItem value="deny">Deny</SelectItem>
@@ -290,12 +316,12 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
             </Select>
           </div>
           <div className="space-y-1">
-            <Label htmlFor="rule-note">Note</Label>
-            <Input id="rule-note" value={note} onChange={(e) => setNote(e.target.value)} />
+            <Label htmlFor={`${idp}note`}>Note</Label>
+            <Input id={`${idp}note`} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="rule-expires">Expires (empty: never)</Label>
-            <Input id="rule-expires" type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
+            <Label htmlFor={`${idp}expires`}>Expires (empty: never)</Label>
+            <Input id={`${idp}expires`} type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
           </div>
           <div className="flex gap-2">
             <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1">
@@ -330,10 +356,10 @@ function RulesCard({ prefill }: { prefill: RuleDraft | null }) {
                     <TableCell>{r.expires_at ? formatDateTime(r.expires_at) : 'Never'}</TableCell>
                     <TableCell>{r.created_by ?? ''}</TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <Button size="icon" variant="ghost" aria-label={`Edit the rule for ${r.network}`} onClick={() => edit(r)}>
+                      <Button size="icon" variant="ghost" aria-label={`Edit the ${service ? label + ' access ' : ''}rule for ${r.network}`} onClick={() => edit(r)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button size="icon" variant="ghost" aria-label={`Remove the rule for ${r.network}`}
+                      <Button size="icon" variant="ghost" aria-label={`Remove the ${service ? label + ' access ' : ''}rule for ${r.network}`}
                         onClick={() => { if (editing === r.id) clear(); remove.mutate(r.id) }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -673,6 +699,8 @@ export function SignInSecurityPage() {
       <h2 className="text-xl font-semibold">SIP</h2>
       <BlockedCard onCreateRule={createRule} />
       <RulesCard prefill={prefill} />
+      <h2 className="text-xl font-semibold">Access rules</h2>
+      {ACCESS_SERVICES.map((a) => <RulesCard key={a.service} service={a.service} label={a.label} />)}
       <HistoryCard onCreateRule={createRule} />
       <h2 className="text-xl font-semibold">Web sign-in</h2>
       <LockedCard />

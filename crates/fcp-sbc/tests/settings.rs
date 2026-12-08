@@ -80,6 +80,11 @@ max_cps = 40
 [core.security]
 max_message_size = 65535
 
+[[core.security.signaling_acl.rules]]
+cidr = "127.0.0.9/32"
+action = "Deny"
+description = "a test source"
+
 [core.header_manipulation]
 enabled = true
 
@@ -200,7 +205,12 @@ fn node_setting<'a>(node: &'a Value, key: &str) -> &'a Value {
 /// An OPTIONS of about `size` bytes over UDP: the status it is answered
 /// with, if any.
 async fn options_status(sip: u16, size: usize) -> Option<u16> {
-    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    options_status_from("127.0.0.1", sip, size).await
+}
+
+/// An OPTIONS from loopback address `from`.
+async fn options_status_from(from: &str, sip: u16, size: usize) -> Option<u16> {
+    let socket = tokio::net::UdpSocket::bind((from, 0)).await.unwrap();
     let local = socket.local_addr().unwrap();
     let branch = format!("z9hG4bK{}", uuid::Uuid::new_v4().simple());
     let call_id = uuid::Uuid::new_v4().simple().to_string();
@@ -374,6 +384,76 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
         get(&running, None).await["rules"] == json!(["mark-egress", "strip-server"])
     })
     .await;
+
+    // Its address list moved to sip_source_rules as access rules for the
+    // SBC (C9d2), saved beside its settings file, the file's drift and
+    // still refusing while it stays there.
+    let listed = get(
+        &loopback(admin_http, "/api/v1/system/sign-in-security/rules"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    let access: Vec<&Value> = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["service"] == "sbc")
+        .collect();
+    assert_eq!(access.len(), 1, "{listed}");
+    assert_eq!(access[0]["network"], "127.0.0.9/32");
+    assert_eq!(access[0]["action"], "deny");
+    assert_eq!(access[0]["note"], "a test source");
+    until_beacon(&redis, "the file's address list is drift", |s| {
+        lists(s, "drift")
+            .iter()
+            .any(|k| k == "core.security.signaling_acl")
+    })
+    .await;
+    assert!(dir
+        .path()
+        .join(format!("{NODE}.access-rules.json"))
+        .exists());
+    assert_eq!(options_status_from("127.0.0.9", sip, 400).await, Some(403));
+    assert_eq!(options_status_from("127.0.0.7", sip, 400).await, Some(200));
+    let b = beacon(&redis, NODE).await;
+    let check = b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "access_rules"))
+        .unwrap_or_else(|| panic!("the access rules' check: {b}"));
+    assert_eq!(check["ok"], true, "{b}");
+    // Live: the moved rule removed and a deny added at the admin; once the
+    // deny refuses, the removal has been read too, and the file's list
+    // still refuses (drift, applied until it is removed).
+    let res = reqwest::Client::new()
+        .delete(loopback(
+            admin_http,
+            &format!(
+                "/api/v1/system/sign-in-security/rules/{}",
+                access[0]["id"].as_str().unwrap()
+            ),
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 204);
+    let res = reqwest::Client::new()
+        .post(loopback(
+            admin_http,
+            "/api/v1/system/sign-in-security/rules",
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"network": "127.0.0.7/32", "action": "deny", "service": "sbc"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 201);
+    eventually("the added access rule refusing", async || {
+        options_status_from("127.0.0.7", sip, 400).await == Some(403)
+    })
+    .await;
+    assert_eq!(options_status_from("127.0.0.9", sip, 400).await, Some(403));
+    assert_eq!(options_status(sip, 400).await, Some(200));
 
     // Live: a platform trunk for the SBC is routed by, one for the call
     // manager is not (C9a).

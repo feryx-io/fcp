@@ -157,7 +157,9 @@ fn unmap(ip: IpAddr) -> IpAddr {
 pub struct EdgeConfig {
     /// Addresses this node answers at all. Empty rules with an `Allow`
     /// default — which is the default — refuse nobody.
-    #[setting(content = "sign-in security's allow and deny rules, `sip_source_rules` (§2.9, C9)")]
+    #[setting(
+        content = "access rules for the call manager in `sip_source_rules`, at System › Sign-in security: moved there at the node's first start (C9d2)"
+    )]
     pub acl: IpAcl,
 
     /// The largest SIP message this node will look at. A datagram larger
@@ -233,6 +235,10 @@ pub struct EdgeGuard {
     state: std::sync::RwLock<Arc<(EdgeConfig, crate::emergency::TrustedEdges)>>,
     /// Calls started this second, per source address.
     invites: PerSecond,
+    /// The service's access rules from `sip_source_rules`, checked beside
+    /// the file's list: either refusing an address refuses it
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2).
+    access: Option<Arc<crate::access_rules::AccessRules>>,
 }
 
 impl EdgeGuard {
@@ -240,7 +246,14 @@ impl EdgeGuard {
         Self {
             state: std::sync::RwLock::new(Arc::new((config, trusted_edges))),
             invites: PerSecond::default(),
+            access: None,
         }
+    }
+
+    /// Check the table's access rules too.
+    pub fn with_access_rules(mut self, rules: Arc<crate::access_rules::AccessRules>) -> Self {
+        self.access = Some(rules);
+        self
     }
 
     /// What this node accepts, for a caller that wants to report it.
@@ -265,7 +278,9 @@ impl EdgeGuard {
     pub fn admit_bytes(&self, peer: IpAddr, payload: &[u8]) -> EdgeVerdict {
         let state = self.state();
         let config = &state.0;
-        if config.acl.evaluate(peer) == AclAction::Deny {
+        if config.acl.evaluate(peer) == AclAction::Deny
+            || self.access.as_ref().is_some_and(|a| a.denies(peer))
+        {
             debug!(peer = %peer, "Dropping a message from an address this node does not answer");
             return EdgeVerdict::Drop("acl");
         }

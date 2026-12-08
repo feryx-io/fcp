@@ -73,6 +73,9 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 #[cfg(feature = "dhat-heap")]
 static PROFILER: std::sync::Mutex<Option<dhat::Profiler>> = std::sync::Mutex::new(None);
 
+/// The call manager's address list key, moved to `sip_source_rules` (C9d2).
+const ACL_KEY: &str = "security.acl";
+
 fn write_heap_profile() {
     #[cfg(feature = "dhat-heap")]
     drop(PROFILER.lock().map(|mut p| p.take()));
@@ -225,6 +228,14 @@ async fn run() -> Result<()> {
         init_tracing(&logging);
     }
 
+    // The file's address list as it is, still checked once it has moved
+    // to the table on a node taking its settings from the admin (C9d2).
+    let file_acl: Option<fcp_sip::edge::IpAcl> = options
+        .file
+        .moved_content("call-manager")
+        .ok()
+        .and_then(|c| c.get(ACL_KEY).cloned())
+        .and_then(|v| serde_json::from_value(v).ok());
     let settings = fcp_settings::client::SettingsClient::<CallManagerConfig>::start(
         options,
         config::validate_config,
@@ -327,6 +338,28 @@ async fn run() -> Result<()> {
         storage::apply_cached_stores(dyn_storage, cache_ttl);
     let dyn_storage = cached_storage;
 
+    // 4b3. The call manager's access rules (docs/CONFIGURATION_IN_DATABASE.md
+    // C9d2), read before any port opens: the table, else the copy saved
+    // beside the settings file; neither, and the node does not start.
+    let access_rules = fcp_sip::access_rules::AccessRules::start(
+        "call-manager",
+        dyn_storage.sign_in_security_store().cloned().map(|store| {
+            Arc::new(fcp_sip::access_rules::StoredAccessRules(store))
+                as Arc<dyn fcp_sip::access_rules::AccessRuleSource>
+        }),
+        Some(fcp_sip::access_rules::saved_path(
+            settings.cache_file(),
+            &config.service.node_id,
+        )),
+        settings.moved(ACL_KEY),
+    )
+    .await?
+    .with_file(
+        (settings.mode() == fcp_settings::client::Mode::Delivered)
+            .then_some(file_acl)
+            .flatten(),
+    );
+
     // The sizes of this node's recordings made before they were kept
     // (docs/STORAGE_MONITORING.md T3): this node can see the files.
     if let Some(usage) = dyn_storage.storage_usage_store().cloned() {
@@ -345,6 +378,13 @@ async fn run() -> Result<()> {
 
     // 4b3. Create event bus early (needed by cluster membership and registrar)
     let event_bus = Arc::new(InMemoryEventBus::new());
+    if dyn_storage.sign_in_security_store().is_some() {
+        fcp_sbc_core::spawn_access_rule_refresh(
+            Arc::clone(&access_rules),
+            Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
+            Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+        );
+    }
 
     // 4c. Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
@@ -1558,10 +1598,13 @@ async fn run() -> Result<()> {
 
     // What reaches this node's SIP port (`docs/EDGE_SECURITY.md` §2.4),
     // kept to be told of a change (C5).
-    let edge_guard = Arc::new(fcp_sip::edge::EdgeGuard::new(
-        config.security.clone(),
-        fcp_sip::emergency::TrustedEdges::parse(&config.e911.trusted_edges)?,
-    ));
+    let edge_guard = Arc::new(
+        fcp_sip::edge::EdgeGuard::new(
+            config.security.clone(),
+            fcp_sip::emergency::TrustedEdges::parse(&config.e911.trusted_edges)?,
+        )
+        .with_access_rules(Arc::clone(&access_rules)),
+    );
     let mut handler = SipMessageHandler::new(
         Arc::clone(&transaction_manager_ref),
         Arc::clone(&dialog_manager_ref),
@@ -1836,6 +1879,12 @@ async fn run() -> Result<()> {
         // The store's version each tick, and what this node applied
         // (`docs/CONFIGURATION_IN_DATABASE.md` §2.5).
         .settings(settings.beacon());
+        // Failing while the node runs on its saved access rules (C9d2).
+        let access = Arc::clone(&access_rules);
+        beacon = beacon.check(fcp_cluster::Check::new("access_rules", false, move || {
+            let access = Arc::clone(&access);
+            async move { access.check() }
+        }));
         if let Some(events) = &config.events.server_url {
             beacon = beacon.check(fcp_cluster::Check::health("events", events));
         }
