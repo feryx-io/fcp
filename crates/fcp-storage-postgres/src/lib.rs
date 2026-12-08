@@ -27,6 +27,7 @@
 //! }
 //! ```
 
+mod account_codes;
 pub mod api_token;
 mod backup;
 mod branding;

@@ -159,6 +159,13 @@ pub(crate) const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "credentials",
         json_field: None,
     },
+    // A tenant's forced authorization code (docs/CONFIGURATION_IN_DATABASE.md
+    // C9c2).
+    SealedColumn {
+        table: "authorization_codes",
+        column: "code",
+        json_field: None,
+    },
     // A secret setting's value, its JSON text
     // (docs/CONFIGURATION_IN_DATABASE.md §2.4).
     SealedColumn {

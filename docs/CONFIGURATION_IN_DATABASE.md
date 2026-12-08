@@ -657,6 +657,7 @@ and routing rules did:
 | `[pbx.hunt_groups]`, `[pbx.pickup_groups]` | tables per tenant, with pages |
 | | As built (C9c1): `hunt_groups` and `pickup_groups` — see C9c1 in §7 |
 | `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
+| | As built (C9c2): `account_code_policies`, `client_matter_codes`, `authorization_codes` (sealed), and asked for on calls for the first time — see C9c2 in §7 |
 | `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
 | `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
 | `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
@@ -1763,6 +1764,104 @@ them means deciding first where they are enforced.
   `a_nodes_hunt_and_pickup_groups_move_to_their_tables_once` and
   `hunt_and_pickup_groups_are_kept_and_checked`, the route matrix (both
   resources cross-tenant), and units in `fcp-core`, `fcp-pbx` and
+  `fcp-api-core`.
+
+**As built (C9c2, v0.25.769): account codes — moved, and enforced.**
+
+> **Upgrade: codes in a file start blocking calls.** Until this release a
+> call manager's `[pbx.cmc]` and `[pbx.fac]` were read and never acted on:
+> no call was ever asked for a code. At its first start on this release a
+> node moves them into its default tenant, and from then a call to a
+> number they name is answered and asked for its codes, and **a wrong or
+> missing code ends the call unplaced**. `[pbx.fac] enabled = true` with
+> no `valid_codes` now refuses every call it names. Before upgrading,
+> check every call manager's file: remove `[pbx.cmc]`/`[pbx.fac]` you do
+> not mean, or set `enabled = false`; after it, Operations › Account
+> Codes is where they are kept. (`docs/BACKUP_AND_RESTORE.md` §5.4.1.)
+
+- **Three tables, journaled for sites** (migration 190):
+  `account_code_policies` (a row per tenant: a `cmc` and a `fac` rule —
+  enabled, the dialed-number patterns that ask, the code's digits),
+  `client_matter_codes` (unique per tenant and code) and
+  `authorization_codes` (unique per tenant and name, case aside). An
+  authorization code is a credential: its `code` is sealed by the field
+  cipher (it is in `SEALED_COLUMNS`, so the re-encrypt pass rewraps it),
+  never returned by the API, and synced to a site opened over the link's
+  mutual TLS and sealed again with the site's key, as identity providers'
+  secrets are. It is sealed rather than hashed because a call checks the
+  digits typed against every code of the tenant and the API refuses two
+  codes with the same digits: a bcrypt hash per code (cost 12) would make
+  both a linear walk of quarter-second checks. `fcp_core::account_codes`
+  (`AccountCodePolicy`, `CodeRule`, `Required`, `ClientMatterCode`,
+  `AuthorizationCode`, `authorizes` comparing in constant time,
+  `AccountCodeStore`, `DynStorage::account_code_store`). The patterns are
+  the file's: a number exactly, a prefix ending in `*`, or `_` with
+  digits, `X` and `N`, now checked when written.
+- **The move** (`Table::MatterCodes` for `pbx.cmc`,
+  `Table::AuthorizationCodes` for `pbx.fac`), once per node and key, into
+  the node's default tenant, all or none per key: every code is checked
+  before anything is written. A rule the tenant has set already (on, or
+  naming numbers) stands, its differences named; an unset one (the row the
+  other key's move made) takes the file's. A matter code already there
+  stands; an authorization code whose digits one of the tenant's has
+  stands, and the others are named `fac-1`, `fac-2`, … (the next free), as
+  the file named none. The digits are never in a refusal, a report line or
+  a log. Whatever is left in the file is drift.
+- **Where they are asked for.** The B2BUA, after feature codes, parking
+  and the dial plan and before conferences, queues, flows and routing,
+  reads the caller's tenant's policy for the dialed number: not for an
+  emergency call, a carrier's, a site's, a relayed leg, or a leg the node
+  placed to itself (a forward, which the class of service also spares). A
+  policy that cannot be read refuses the call (503); an authorization code
+  asked for when the tenant has none enabled refuses it (403). Otherwise an
+  inline flow answers the call and its new `AccountCodes` node asks for
+  the authorization code, then the matter code, each up to its digits or
+  `#`, with the tenant's PIN policy's `attempts_per_call`; the codes never
+  enter the flow's variables, which traces keep. Right codes authorize a
+  one-time ticket (`fcp_sip::account_codes`, in process, ten minutes) and
+  the flow's `Dial` places the call back into the node as
+  `codes~<ticket>` from the caller's address; the node redeems the ticket
+  at ingress (with its own-leg token), puts the number dialed back in the
+  Request-URI and `To`, and routes it as the caller's call — class of
+  service, trunks, caller ID — without asking again. Wrong codes end the
+  call unplaced. A matter code is checked against the tenant's list, or,
+  with none listed, taken at the rule's length.
+- **Wrong guesses.** A wrong authorization code counts against the calling
+  user as a wrong hoteling PIN does (`user_pin_locks`, the tenant's PIN
+  policy's `max_failed_attempts` and `lockout_secs`); a locked user is told
+  so and the call ends, and `/users/{username}/pin/unlock` lifts it. A
+  right code clears the count. A caller who is no user of the tenant is
+  limited to the attempts of a call.
+- **On the record.** The leg to the number dialed is the record that is
+  rated, and carries `custom_data.cmc` and
+  `custom_data.authorization_code` (the code's name, never its digits);
+  the caller's answered leg carries the same and names the ticket in its
+  `to_uri`, which is not a number, so it is not rated twice.
+- **`fcp-pbx`.** `PbxHandler::check_authorization_required`,
+  `validate_fac`, `validate_cmc` and `AuthorizationRequirement` — never
+  called — are gone; `codes.rs` converts the file's sections to records.
+- **API and page.** `/api/v1/account-codes/policy` (get, `PUT`),
+  `/api/v1/account-codes/matter-codes` and
+  `/api/v1/account-codes/authorization-codes` (list, create, get, `PUT`,
+  delete; an authorization code's `code` write-only and kept by a `PUT`
+  that leaves it out) under `routing_rule_read`/`routing_rule_manage`;
+  409 for a code or name taken (an authorization code's clash never names
+  the digits), 400 for a failed check; each change published as
+  `system.config_changed`. A site's admin refuses them (`managed`).
+  Operations › Account Codes holds the policy, the authorization codes
+  (shown as dots) and the matter codes.
+- **Shipped files.** None set either section.
+- **Proved** by `fcp-call-manager/tests/trunks.rs`
+  (`a_call_the_policy_names_is_placed_only_with_its_codes`: a number not
+  named goes straight to the carrier; a named one is answered, the right
+  codes place it to the carrier with the record carrying the matter code
+  and the code's name; a wrong code ends it unplaced and is counted; no
+  code ends it unplaced), `api_postgres`'s
+  `account_codes_are_kept_checked_and_never_shown` (every route) and
+  `a_nodes_account_codes_move_to_their_tables_once`, the route matrix
+  (both code resources cross-tenant), `fcp-storage-postgres`'s
+  `a_tenants_authorization_codes_are_sealed_and_its_own` (the column
+  sealed at rest), and units in `fcp-core`, `fcp-pbx`, `fcp-sip` and
   `fcp-api-core`.
 
 **C10 — Sites, D8 and the documents:**

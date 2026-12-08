@@ -336,6 +336,9 @@ impl App {
                     .with_pbx_group_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>
                     )
+                    .with_account_code_store(
+                        Arc::clone(&storage) as Arc<dyn fcp_core::account_codes::AccountCodeStore>
+                    )
                     .with_line_label_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::line_label::LineLabelStore>
                     )

@@ -54,6 +54,8 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // Hunt and pickup groups (C9c).
     "hunt-groups",
     "pickup-groups",
+    // Account codes (C9c2).
+    "account-codes",
     // The tenant's speech and its own accounts (docs/TENANT_SPEECH.md S5);
     // a preview or an account's test is the site's own.
     "speech/settings",

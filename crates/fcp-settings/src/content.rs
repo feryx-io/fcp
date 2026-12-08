@@ -27,6 +27,14 @@ pub enum Table {
     /// `[pbx.pickup_groups]` → `pickup_groups`, in the node's default
     /// tenant (C9c).
     PickupGroups,
+    /// `[pbx.cmc]` → the `cmc` rule of `account_code_policies` and its
+    /// codes in `client_matter_codes`, in the node's default tenant
+    /// (C9c2).
+    MatterCodes,
+    /// `[pbx.fac]` → the `fac` rule of `account_code_policies` and its
+    /// codes in `authorization_codes`, sealed, in the node's default tenant
+    /// (C9c2).
+    AuthorizationCodes,
 }
 
 impl Table {
@@ -36,6 +44,8 @@ impl Table {
             Table::Queues => "queue_configs",
             Table::HuntGroups => "hunt_groups",
             Table::PickupGroups => "pickup_groups",
+            Table::MatterCodes => "client_matter_codes",
+            Table::AuthorizationCodes => "authorization_codes",
         }
     }
 }
@@ -100,6 +110,18 @@ pub const MOVED: &[Moved] = &[
         kind: "call-manager",
         key: "pbx.pickup_groups",
         table: Table::PickupGroups,
+        context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "pbx.cmc",
+        table: Table::MatterCodes,
+        context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "pbx.fac",
+        table: Table::AuthorizationCodes,
         context: &["service.default_tenant_id"],
     },
 ];

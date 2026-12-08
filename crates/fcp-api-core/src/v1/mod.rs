@@ -1,5 +1,6 @@
 //! API v1 routes.
 
+pub mod account_codes;
 pub mod api_tokens;
 pub mod app_auth;
 pub mod auth_session;
@@ -1510,6 +1511,31 @@ pub fn router() -> Router<ApiState> {
             get(pbx_groups::get_pickup_group)
                 .put(pbx_groups::update_pickup_group)
                 .delete(pbx_groups::delete_pickup_group),
+        )
+        .route(
+            "/account-codes/policy",
+            get(account_codes::get_policy).put(account_codes::put_policy),
+        )
+        .route(
+            "/account-codes/matter-codes",
+            get(account_codes::list_matter_codes).post(account_codes::create_matter_code),
+        )
+        .route(
+            "/account-codes/matter-codes/:id",
+            get(account_codes::get_matter_code)
+                .put(account_codes::update_matter_code)
+                .delete(account_codes::delete_matter_code),
+        )
+        .route(
+            "/account-codes/authorization-codes",
+            get(account_codes::list_authorization_codes)
+                .post(account_codes::create_authorization_code),
+        )
+        .route(
+            "/account-codes/authorization-codes/:id",
+            get(account_codes::get_authorization_code)
+                .put(account_codes::update_authorization_code)
+                .delete(account_codes::delete_authorization_code),
         )
         .route(
             "/parking/lots",

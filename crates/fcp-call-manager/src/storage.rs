@@ -90,6 +90,9 @@ pub async fn initialize_storage(config: &StorageSection) -> Result<StorageResult
         // The lots a call parks in (docs/PARKING.md).
         .with_parking_lot_store(storage.clone() as Arc<dyn fcp_core::parking::ParkingLotStore>)
         .with_pbx_group_store(storage.clone() as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>)
+        .with_account_code_store(
+            storage.clone() as Arc<dyn fcp_core::account_codes::AccountCodeStore>
+        )
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)
         // A watched person's chosen status, read when nobody has announced
         // it since the node started (docs/PRESENCE.md §3).

@@ -459,6 +459,26 @@ pub enum NodeType {
         holiday: Option<String>,
     },
 
+    /// Ask for a call's account codes (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// C9c2): its authorization code, then its matter code, as the
+    /// tenant's policy asks, by DTMF. Run by the call manager for a call
+    /// its policy names; `account_codes_status` is `ok` or `failed`.
+    AccountCodes {
+        /// The ticket the call manager issued for the call.
+        ticket: String,
+
+        /// Attempts at each code before giving up.
+        #[serde(default = "default_pin_attempts")]
+        max_attempts: u32,
+
+        /// Node once the codes are right.
+        next: String,
+
+        /// Node when they never were; `next` when unset.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on_failure: Option<String>,
+    },
+
     /// Log a user in on a hoteling host (`docs/ENTERPRISE_CALLING.md`
     /// §3.8): their extension then their PIN, by DTMF. Run by the call
     /// manager for `*88`; `hoteling_login_status` is `ok` or `failed`.

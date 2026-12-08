@@ -1636,3 +1636,120 @@ async fn a_nodes_hunt_and_pickup_groups_move_to_their_tables_once() {
     assert_eq!(pickups[0]["members"], json!(["1001", "1002"]));
     app.finish().await;
 }
+
+/// A call manager's `[pbx.cmc]` and `[pbx.fac]` move into its default
+/// tenant's account code tables once per node (C9c2), all or none; a rule
+/// the tenant has set stands.
+#[tokio::test]
+async fn a_nodes_account_codes_move_to_their_tables_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let tenant = app.tenant_a.to_string();
+    let request = |node: &str, key: &str, value: Value| ImportRequest {
+        node: node.into(),
+        service: "call-manager".into(),
+        toml: String::new(),
+        content: [
+            (key.to_string(), value),
+            ("service.default_tenant_id".to_string(), json!(tenant)),
+        ]
+        .into(),
+    };
+    let codes = app
+        .state
+        .storage
+        .as_ref()
+        .unwrap()
+        .account_code_store()
+        .unwrap()
+        .clone();
+
+    // A code that is no code refuses the key's move whole.
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-c",
+            "pbx.fac",
+            json!({"enabled": true, "required_for": ["011*"], "valid_codes": ["1234", "12x4"]}),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(codes
+        .list_authorization_codes(&app.tenant_a)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(codes
+        .get_account_code_policy(&app.tenant_a)
+        .await
+        .unwrap()
+        .is_none());
+
+    let fac = json!({"enabled": true, "required_for": ["011*"], "valid_codes": ["1234", "5678"]});
+    let moved = move_node_content(&app.state, store, &request("cm-c", "pbx.fac", fac.clone()))
+        .await
+        .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("the fac rule: moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved.iter().all(|l| !l.contains("1234")),
+        "the digits are not reported: {moved:?}"
+    );
+    let stored = codes.list_authorization_codes(&app.tenant_a).await.unwrap();
+    assert_eq!(
+        stored
+            .iter()
+            .map(|c| (c.name.as_str(), c.code.as_str()))
+            .collect::<Vec<_>>(),
+        [("fac-1", "1234"), ("fac-2", "5678")]
+    );
+    // Once per node.
+    let again = move_node_content(&app.state, store, &request("cm-c", "pbx.fac", fac.clone()))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    // The matter codes take their rule beside the fac rule moved first.
+    let cmc = json!({"enabled": true, "required_for": ["_1NXXNXXXXXX"], "valid_codes": ["100200"]});
+    let moved = move_node_content(&app.state, store, &request("cm-c", "pbx.cmc", cmc))
+        .await
+        .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("the cmc rule: moved")),
+        "{moved:?}"
+    );
+    let policy = codes
+        .get_account_code_policy(&app.tenant_a)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(policy.fac.enabled && policy.cmc.enabled);
+    assert_eq!(policy.cmc.digits, 6, "the file's default");
+    assert_eq!(
+        codes.list_client_matter_codes(&app.tenant_a).await.unwrap()[0].code,
+        "100200"
+    );
+
+    // Another node's copy: its rule stands with its difference named, the
+    // code it shares stands, and its new code is added under a free name.
+    let other = json!({"enabled": true, "required_for": ["00*"], "valid_codes": ["5678", "9999"]});
+    let second = move_node_content(&app.state, store, &request("cm-c2", "pbx.fac", other))
+        .await
+        .unwrap();
+    assert!(
+        second
+            .iter()
+            .any(|l| l.contains("the fac rule") && l.contains("required_for")),
+        "{second:?}"
+    );
+    let stored = codes.list_authorization_codes(&app.tenant_a).await.unwrap();
+    assert_eq!(stored.len(), 3, "{stored:?}");
+    assert!(stored.iter().any(|c| c.name == "fac-3" && c.code == "9999"));
+    app.finish().await;
+}

@@ -10,6 +10,8 @@ import type {
   DeliveryView, DeliveryStatus, DeliveryKind,
   ParkingLot, ParkingLotRequest, ParkedCall,
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
+  AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
+  AuthorizationCode, AuthorizationCodeRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
   IdentityProvider,
@@ -843,6 +845,31 @@ export const pickupGroups = {
   update: (id: string, data: PickupGroupRequest) =>
     apiClient.put<PickupGroup>(`/pickup-groups/${encodeURIComponent(id)}`, data),
   delete: (id: string) => apiClient.delete<void>(`/pickup-groups/${encodeURIComponent(id)}`),
+}
+
+// A tenant's account codes (C9c2): an authorization code's digits are sent
+// and never returned.
+export const accountCodes = {
+  policy: () => apiClient.get<AccountCodePolicy>('/account-codes/policy'),
+  setPolicy: (data: AccountCodePolicyRequest) =>
+    apiClient.put<AccountCodePolicy>('/account-codes/policy', data),
+  matter: {
+    list: () => apiClient.getAll<ClientMatterCode>('/account-codes/matter-codes'),
+    create: (data: ClientMatterCodeRequest) =>
+      apiClient.post<ClientMatterCode>('/account-codes/matter-codes', data),
+    update: (id: string, data: ClientMatterCodeRequest) =>
+      apiClient.put<ClientMatterCode>(`/account-codes/matter-codes/${encodeURIComponent(id)}`, data),
+    delete: (id: string) => apiClient.delete<void>(`/account-codes/matter-codes/${encodeURIComponent(id)}`),
+  },
+  authorization: {
+    list: () => apiClient.getAll<AuthorizationCode>('/account-codes/authorization-codes'),
+    create: (data: AuthorizationCodeRequest) =>
+      apiClient.post<AuthorizationCode>('/account-codes/authorization-codes', data),
+    update: (id: string, data: AuthorizationCodeRequest) =>
+      apiClient.put<AuthorizationCode>(`/account-codes/authorization-codes/${encodeURIComponent(id)}`, data),
+    delete: (id: string) =>
+      apiClient.delete<void>(`/account-codes/authorization-codes/${encodeURIComponent(id)}`),
+  },
 }
 
 export const parking = {

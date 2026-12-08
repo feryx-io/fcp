@@ -588,3 +588,180 @@ async fn hunt_and_pickup_groups_are_kept_and_checked() {
     }
     app.finish().await;
 }
+
+/// A tenant's account codes (C9c2): the policy, matter codes and
+/// authorization codes, each route called; an authorization code's digits
+/// taken and never shown.
+#[tokio::test]
+async fn account_codes_are_kept_checked_and_never_shown() {
+    let app = require_app!();
+    let t = app.tenant_a;
+
+    let none = app
+        .admin_in(t, Method::GET, "/api/v1/account-codes/policy", None)
+        .await;
+    assert_eq!(none.status, StatusCode::OK, "{}", none.text);
+    assert_eq!(none.json["fac"]["enabled"], false, "{}", none.text);
+    assert_eq!(none.json["cmc"]["digits"], 6, "{}", none.text);
+    let bad = app
+        .admin_in(
+            t,
+            Method::PUT,
+            "/api/v1/account-codes/policy",
+            Some(json!({"cmc": {"digits": 6}, "fac": {"enabled": true, "required_for": ["01a"], "digits": 4}})),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+    let set = app
+        .admin_in(
+            t,
+            Method::PUT,
+            "/api/v1/account-codes/policy",
+            Some(
+                json!({"cmc": {"enabled": true, "required_for": ["_1NXXNXXXXXX"], "digits": 3},
+                        "fac": {"enabled": true, "required_for": ["011*", " "], "digits": 4}}),
+            ),
+        )
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    assert_eq!(set.json["fac"]["required_for"], json!(["011*"]));
+
+    // Matter codes.
+    let m = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/account-codes/matter-codes",
+            Some(json!({"code": "100", "description": "Acme v. Globex"})),
+        )
+        .await;
+    assert_eq!(m.status, StatusCode::CREATED, "{}", m.text);
+    let again = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/account-codes/matter-codes",
+            Some(json!({"code": "100"})),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    let m_path = format!(
+        "/api/v1/account-codes/matter-codes/{}",
+        m.json["id"].as_str().unwrap()
+    );
+    let m2 = app
+        .admin_in(t, Method::PUT, &m_path, Some(json!({"code": "101"})))
+        .await;
+    assert_eq!(m2.status, StatusCode::OK, "{}", m2.text);
+    assert_eq!(m2.json["description"], Value::Null, "replaced whole");
+    let read = app.admin_in(t, Method::GET, &m_path, None).await;
+    assert_eq!(read.json["code"], "101", "{}", read.text);
+    let listed = app
+        .admin_in(t, Method::GET, "/api/v1/account-codes/matter-codes", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert!(listed.text.contains("\"101\""), "{}", listed.text);
+
+    // Authorization codes: the digits go in and never come out.
+    let f = app
+        .admin_in(
+            t,
+            Method::POST,
+            "/api/v1/account-codes/authorization-codes",
+            Some(json!({"name": "Alice", "code": "86753"})),
+        )
+        .await;
+    assert_eq!(f.status, StatusCode::CREATED, "{}", f.text);
+    assert!(!f.text.contains("86753"), "{}", f.text);
+    for (body, code) in [
+        (json!({"name": "Bob"}), StatusCode::BAD_REQUEST),
+        (
+            json!({"name": "Bob", "code": "12a"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "alice", "code": "11111"}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"name": "Bob", "code": "86753"}),
+            StatusCode::CONFLICT,
+        ),
+    ] {
+        let res = app
+            .admin_in(
+                t,
+                Method::POST,
+                "/api/v1/account-codes/authorization-codes",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+        assert!(!res.text.contains("86753"), "{}", res.text);
+    }
+    let f_path = format!(
+        "/api/v1/account-codes/authorization-codes/{}",
+        f.json["id"].as_str().unwrap()
+    );
+    // A rename keeps the digits.
+    let renamed = app
+        .admin_in(
+            t,
+            Method::PUT,
+            &f_path,
+            Some(json!({"name": "Alice Smith", "enabled": false})),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    assert_eq!(renamed.json["enabled"], false);
+    let kept = app
+        .state
+        .storage
+        .as_ref()
+        .unwrap()
+        .account_code_store()
+        .unwrap()
+        .get_authorization_code(&t, f.json["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (kept.name.as_str(), kept.code.as_str()),
+        ("Alice Smith", "86753")
+    );
+    let read = app.admin_in(t, Method::GET, &f_path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert!(!read.text.contains("86753"), "{}", read.text);
+    let listed = app
+        .admin_in(
+            t,
+            Method::GET,
+            "/api/v1/account-codes/authorization-codes",
+            None,
+        )
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert!(listed.text.contains("Alice Smith"), "{}", listed.text);
+    assert!(!listed.text.contains("86753"), "{}", listed.text);
+
+    // Another tenant sees none of it.
+    for p in [&m_path, &f_path] {
+        let theirs = app.admin_in(app.tenant_b, Method::GET, p, None).await;
+        assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
+    }
+    let theirs = app
+        .admin_in(
+            app.tenant_b,
+            Method::GET,
+            "/api/v1/account-codes/policy",
+            None,
+        )
+        .await;
+    assert_eq!(theirs.json["fac"]["enabled"], false, "{}", theirs.text);
+
+    for p in [&m_path, &f_path] {
+        let gone = app.admin_in(t, Method::DELETE, p, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    }
+    app.finish().await;
+}

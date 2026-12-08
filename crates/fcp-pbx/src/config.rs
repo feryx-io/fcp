@@ -40,13 +40,17 @@ pub struct PbxConfig {
     pub pickup_groups: HashMap<String, PickupGroupConfig>,
 
     /// Client matter codes: which calls ask for one, and which are valid.
-    #[setting(content = "client matter codes, a table per tenant with a page (§2.9, C9)")]
+    #[setting(
+        content = "the `cmc` rule of `account_code_policies` and the `client_matter_codes` table, in the node's default tenant: moved there at the node's first start (C9c2)"
+    )]
     #[serde(default)]
     pub cmc: CmcConfig,
 
     /// Forced authorization codes: which calls need one, and which are
     /// valid.
-    #[setting(content = "forced authorization codes, a table per tenant with a page (§2.9, C9)")]
+    #[setting(
+        content = "the `fac` rule of `account_code_policies` and the `authorization_codes` table (codes sealed), in the node's default tenant: moved there at the node's first start (C9c2)"
+    )]
     #[serde(default)]
     pub fac: FacConfig,
 

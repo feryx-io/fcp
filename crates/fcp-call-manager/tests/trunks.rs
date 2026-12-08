@@ -3138,3 +3138,178 @@ async fn a_provider_connections_trunk_carries_calls_both_ways() {
 
     stack.finish().await;
 }
+
+/// Key `digits` into a call once the node is listening for them.
+async fn key(call: &fcp_testkit::Call, digits: &str) {
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    for digit in digits.chars() {
+        call.media().send_dtmf(digit);
+    }
+}
+
+/// A tenant's account codes (`docs/CONFIGURATION_IN_DATABASE.md` C9c2): a
+/// call to a number its policy names is answered, asked for an
+/// authorization code and a matter code, and placed only when both are
+/// right; one to any other number goes straight out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_the_policy_names_is_placed_only_with_its_codes() {
+    use fcp_core::account_codes::{
+        AccountCodePolicy, AccountCodeStore, AuthorizationCode, ClientMatterCode, CodeRule,
+    };
+    use fcp_core::storage::{CredentialStore, VoicemailStore};
+    let carrier = Carrier::new("codes-carrier").await;
+    let mut stack = stack_or_skip!(&[]);
+
+    let acme = stack.seed.tenant_id;
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    stack
+        .seed
+        .trunk(acme, "codes-carrier", carrier.port())
+        .await;
+    {
+        let storage = stack.seed.storage();
+        // One try a call, so a wrong or missing code ends it at once.
+        let pins = fcp_core::voicemail_pin::VoicemailPinPolicy {
+            attempts_per_call: 1,
+            ..Default::default()
+        };
+        storage
+            .put_platform_voicemail_pin_policy(&pins, None)
+            .await
+            .unwrap();
+        let mut policy = AccountCodePolicy::off(acme);
+        policy.fac = CodeRule {
+            enabled: true,
+            required_for: vec!["+1512555*".into()],
+            digits: 4,
+        };
+        policy.cmc = CodeRule {
+            enabled: true,
+            required_for: vec!["+1512555*".into()],
+            digits: 3,
+        };
+        storage.put_account_code_policy(&policy).await.unwrap();
+        storage
+            .put_authorization_code(&AuthorizationCode::new(acme, "Alice's code", "4321"))
+            .await
+            .unwrap();
+        storage
+            .put_client_matter_code(&ClientMatterCode::new(acme, "777"))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(REFRESHED).await;
+
+    let alice_phone = stack.phone(&alice).await;
+    let alice_caller = Caller::new(acme, "alice");
+
+    // Not asked: a number the policy does not name rings the carrier, and
+    // nothing answers the caller first.
+    let call = alice_phone
+        .call_with_headers("+14155550000", &alice_caller.headers())
+        .await
+        .unwrap();
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        let why = format!(
+            "an unnamed number never rang; the call is {:?}",
+            call.phase()
+        );
+        stack.fail(&why).await;
+    };
+    let to = incoming.header("To").unwrap_or_default();
+    assert!(to.contains("+14155550000"), "To: {to}");
+    let leg = incoming.answer().await.unwrap();
+    call.answered(SOON).await.unwrap();
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    assert!(leg.ended(SOON).await);
+
+    // Asked, and given: the node answers, takes the codes, then the
+    // carrier rings for the number dialed, from Alice.
+    let call = alice_phone
+        .call_with_headers("+15125559999", &alice_caller.headers())
+        .await
+        .unwrap();
+    if let Err(e) = call.answered(SOON).await {
+        stack
+            .fail(&format!("the node did not answer to ask for codes: {e}"))
+            .await;
+    }
+    assert!(
+        carrier.phone.incoming(NEVER).await.is_none(),
+        "the carrier rang before the codes were given"
+    );
+    key(&call, "4321").await;
+    key(&call, "777").await;
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        let why = format!(
+            "the right codes placed no call; the call is {:?}",
+            call.phase()
+        );
+        stack.fail(&why).await;
+    };
+    let to = incoming.header("To").unwrap_or_default();
+    assert!(to.contains("+15125559999"), "To: {to}");
+    let leg = incoming.answer().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    assert!(
+        leg.ended(SOON).await,
+        "the carrier's leg ends with the call"
+    );
+
+    // The leg to the carrier is the record that is rated, and keeps the
+    // matter code and the authorization code's name, never its digits.
+    let records = stack.seed.cdrs(None, 3, SOON).await;
+    let placed = records
+        .iter()
+        .find(|r| r.to_uri.contains("+15125559999") && r.trunk_name.is_some())
+        .unwrap_or_else(|| panic!("a record of the placed call: {records:#?}"));
+    let data = placed.custom_data.clone().unwrap_or_default();
+    assert_eq!(data["cmc"], "777", "{data}");
+    assert_eq!(data["authorization_code"], "Alice's code", "{data}");
+    assert!(!data.to_string().contains("4321"), "{data}");
+
+    // Asked, and wrong: answered, refused, and never placed; the wrong
+    // code is counted against Alice as a wrong PIN is.
+    let call = alice_phone
+        .call_with_headers("+15125558888", &alice_caller.headers())
+        .await
+        .unwrap();
+    call.answered(SOON).await.unwrap();
+    key(&call, "0000").await;
+    assert!(call.ended(SOON).await, "a wrong code ends the call");
+    assert!(
+        carrier.phone.incoming(NEVER).await.is_none(),
+        "a wrong code placed the call"
+    );
+    let storage = stack.seed.storage();
+    let alice_id = storage
+        .get_user_in_tenant("alice", &acme)
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+        .to_string();
+    let lock = storage.user_pin_lock(&alice_id).await.unwrap();
+    assert!(
+        lock.is_some_and(|l| l.failed_attempts >= 1),
+        "the wrong code was not counted"
+    );
+
+    // Asked, and missing: nothing keyed, the call is ended unplaced.
+    let call = alice_phone
+        .call_with_headers("+15125557777", &alice_caller.headers())
+        .await
+        .unwrap();
+    call.answered(SOON).await.unwrap();
+    assert!(
+        call.ended(Duration::from_secs(20)).await,
+        "a call with no code is ended"
+    );
+    assert!(
+        carrier.phone.incoming(NEVER).await.is_none(),
+        "a call with no code was placed"
+    );
+
+    stack.finish().await;
+}

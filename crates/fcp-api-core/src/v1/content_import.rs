@@ -35,6 +35,15 @@
 //! stands, its differences named. A new hunt group whose number is taken,
 //! a new pickup group sharing a member with another of the tenant's, or a
 //! group failing its check refuses that key's move whole.
+//!
+//! **Account codes (C9c2).** A call manager's `[pbx.cmc]` and `[pbx.fac]`
+//! each become their rule of the default tenant's `account_code_policies`
+//! and their codes: matter codes in `client_matter_codes`, authorization
+//! codes in `authorization_codes` (sealed, named `fac-1`, `fac-2`, … by
+//! their place in the file). A rule the tenant has set already (on, or
+//! naming numbers) stands, its differences named; a code already there
+//! stands. A code failing its check refuses that key's move whole. Codes in
+//! a file were never asked for; once moved, they are (§2.9).
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -70,6 +79,9 @@ pub async fn move_node_content(
             Table::Queues => move_queues(state, store, input, m.key, records).await?,
             Table::HuntGroups => move_hunt_groups(state, store, input, m.key, records).await?,
             Table::PickupGroups => move_pickup_groups(state, store, input, m.key, records).await?,
+            Table::MatterCodes | Table::AuthorizationCodes => {
+                move_account_codes(state, store, input, m.table, m.key, records).await?
+            }
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -363,6 +375,176 @@ async fn move_pickup_groups(
             .map_err(|e| ApiError::Internal(format!("pickup groups: {e}")))?;
         lines.push(format!(
             "{what}: moved to pickup_groups, in tenant {tenant}"
+        ));
+    }
+    Ok(lines)
+}
+
+/// Whether a stored rule was ever set: on, or naming numbers. One that
+/// was not is the policy row another kind's move made, and the file's
+/// takes its place.
+fn rule_set(rule: &fcp_core::account_codes::CodeRule) -> bool {
+    rule.enabled || !rule.required_for.is_empty()
+}
+
+async fn move_account_codes(
+    state: &ApiState,
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+    table: Table,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::account_codes::AccountCodePolicy;
+    let kind = input.service.as_str();
+    let codes_store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.account_code_store())
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable(
+                "account codes are kept in the database, which is not here".into(),
+            )
+        })?;
+    let storage_error = |e: anyhow::Error| ApiError::Internal(format!("account codes: {e}"));
+    let tenant = node_tenant(store, input).await?;
+    let (rule, which) = match table {
+        Table::MatterCodes => {
+            let file: fcp_pbx::config::CmcConfig = serde_json::from_value(records.clone())
+                .map_err(|e| {
+                    ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}"))
+                })?;
+            let (rule, codes) = file.to_records(tenant);
+            (rule, Ok(codes))
+        }
+        _ => {
+            let file: fcp_pbx::config::FacConfig = serde_json::from_value(records.clone())
+                .map_err(|e| {
+                    ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}"))
+                })?;
+            let (rule, codes) = file.to_records(tenant);
+            (rule, Err(codes))
+        }
+    };
+    let label = if matches!(table, Table::MatterCodes) {
+        "cmc"
+    } else {
+        "fac"
+    };
+    rule.validate(label)
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}`: {e}")))?;
+
+    // Every code checked before anything is written: the key moves whole
+    // or not at all.
+    let mut lines = Vec::new();
+    let mut fresh_matter = Vec::new();
+    let mut fresh_fac = Vec::new();
+    match which {
+        Ok(codes) => {
+            let stored = codes_store
+                .list_client_matter_codes(&tenant)
+                .await
+                .map_err(storage_error)?;
+            for code in codes {
+                code.validate().map_err(|e| {
+                    ApiError::BadRequest(format!("{kind}'s matter code {:?}: {e}", code.code))
+                })?;
+                if stored
+                    .iter()
+                    .chain(&fresh_matter)
+                    .any(|c| c.code == code.code)
+                {
+                    lines.push(format!(
+                        "matter code {}: one was in the tenant; it stands",
+                        code.code
+                    ));
+                } else {
+                    fresh_matter.push(code);
+                }
+            }
+        }
+        Err(codes) => {
+            let stored = codes_store
+                .list_authorization_codes(&tenant)
+                .await
+                .map_err(storage_error)?;
+            let mut next = 1;
+            for mut code in codes {
+                // The digits are a secret: a refusal names the code's place.
+                code.validate().map_err(|e| {
+                    ApiError::BadRequest(format!("{kind}'s authorization code {}: {e}", code.name))
+                })?;
+                if stored.iter().chain(&fresh_fac).any(|c| {
+                    fcp_core::secret::constant_time_eq(c.code.as_bytes(), code.code.as_bytes())
+                }) {
+                    lines.push(format!(
+                        "authorization code {}: one with its digits was in the tenant; it stands",
+                        code.name
+                    ));
+                    continue;
+                }
+                // A name free in the tenant.
+                while stored
+                    .iter()
+                    .chain(&fresh_fac)
+                    .any(|c| c.name.eq_ignore_ascii_case(&format!("fac-{next}")))
+                {
+                    next += 1;
+                }
+                code.name = format!("fac-{next}");
+                next += 1;
+                fresh_fac.push(code);
+            }
+        }
+    }
+
+    let mut policy = codes_store
+        .get_account_code_policy(&tenant)
+        .await
+        .map_err(storage_error)?;
+    let have = policy.as_ref().map(|p| match table {
+        Table::MatterCodes => &p.cmc,
+        _ => &p.fac,
+    });
+    match have {
+        Some(have) if rule_set(have) => {
+            let differs = record_differences(have, &rule);
+            lines.push(stands(&format!("the {label} rule"), differs));
+        }
+        _ => {
+            let p = policy.get_or_insert_with(|| AccountCodePolicy::off(tenant));
+            match table {
+                Table::MatterCodes => p.cmc = rule,
+                _ => p.fac = rule,
+            }
+            p.updated_at = std::time::SystemTime::now();
+            codes_store
+                .put_account_code_policy(p)
+                .await
+                .map_err(storage_error)?;
+            lines.push(format!(
+                "the {label} rule: moved to account_code_policies, in tenant {tenant}"
+            ));
+        }
+    }
+    for code in fresh_matter {
+        codes_store
+            .put_client_matter_code(&code)
+            .await
+            .map_err(storage_error)?;
+        lines.push(format!(
+            "matter code {}: moved to client_matter_codes, in tenant {tenant}",
+            code.code
+        ));
+    }
+    for code in fresh_fac {
+        codes_store
+            .put_authorization_code(&code)
+            .await
+            .map_err(storage_error)?;
+        lines.push(format!(
+            "authorization code {}: moved to authorization_codes, in tenant {tenant}",
+            code.name
         ));
     }
     Ok(lines)

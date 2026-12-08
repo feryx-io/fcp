@@ -3756,6 +3756,31 @@ impl SipMessageHandler {
         .strip(request);
         let request = unclaimed.as_ref().unwrap_or(request);
 
+        // A leg this node placed after its caller gave the account codes
+        // the tenant asks for (C9c2): it dials `codes~<ticket>`, which
+        // names the number dialed and redeems once. The leg goes on to that
+        // number as the caller's call would have, and is not asked again.
+        let codes_leg = if crate::own_leg::proves(request) {
+            crate::account_codes::redeem(crate::class_of_service::uri_user(
+                &request.uri().to_string(),
+            ))
+            .and_then(|(pending, given)| {
+                let uri = with_uri_user(&request.uri().to_string(), &pending.destination);
+                let uri = sip_core::SipUri::parse(&uri).ok()?;
+                let mut routed = request.clone();
+                routed.set_uri(uri.clone());
+                routed.headers_mut().remove("To");
+                let _ = routed.headers_mut().push(
+                    SmolStr::new("To"),
+                    SmolStr::new(format!("<{}>", uri.as_str())),
+                );
+                Some((routed, given))
+            })
+        } else {
+            None
+        };
+        let request = codes_leg.as_ref().map(|(r, _)| r).unwrap_or(request);
+
         // The store is away: only an emergency call from a caller this node
         // remembers goes on, and nothing below reads the store (#326).
         let offline = self.offline_memory().cloned();
@@ -4317,6 +4342,9 @@ impl SipMessageHandler {
         call.max_duration = billing_max_duration;
         call.emergency = emergency.clone();
         call.trunk_target = trunk_target;
+        if let Some((_, given)) = &codes_leg {
+            call.custom_data = Some(serde_json::Value::Object(given.record()));
+        }
         // The record names the trunk an inbound call arrived on.
         if let Some(trunk) = &inbound_trunk {
             call.trunk_name = Some(trunk.name.clone());
@@ -4692,6 +4720,34 @@ impl SipMessageHandler {
             Box::pin(self.dial_plan_step(request, handle, &call_id, tenant_id)).await
         {
             return done;
+        }
+
+        // The tenant's account codes (C9c2): a call to a number its policy
+        // names is answered and asked for them before it is placed. Not an
+        // emergency call, a carrier's, a site's, nor a leg this node placed
+        // to itself (a forward, or this call's own leg once its codes were
+        // given). Boxed and apart, as parking is.
+        if emergency.is_none()
+            && inbound_trunk.is_none()
+            && !forwarded_leg
+            && codes_leg.is_none()
+            && flow_relay.is_none()
+            && !edge_caller.as_ref().is_some_and(|e| e.is_site())
+        {
+            let caller = edge_caller
+                .as_ref()
+                .and_then(|e| e.username.clone())
+                .or_else(|| {
+                    extract_from_uri(request)
+                        .ok()
+                        .and_then(|u| u.user().map(str::to_string))
+                });
+            if let Some(done) =
+                Box::pin(self.ask_for_account_codes(request, handle, &call_id, tenant_id, caller))
+                    .await
+            {
+                return done;
+            }
         }
 
         // Check if a conference handler wants this call (before flow routing)
@@ -14219,6 +14275,188 @@ impl SipMessageHandler {
                 Box::pin(self.handle_call_on_behalf(request, handle, call_id, &target)).await
             }
         }
+    }
+
+    /// A call its tenant's account code policy names (C9c2): answered by
+    /// an inline flow that asks for the codes and, once they are right,
+    /// places the call back into this node as `codes~<ticket>`. `None` when
+    /// the policy asks nothing of this call.
+    async fn ask_for_account_codes(
+        &self,
+        request: &sip_core::Request,
+        handle: &ServerTransactionHandle,
+        call_id: &fcp_b2bua_core::CallId,
+        tenant_id: fcp_core::TenantId,
+        caller: Option<String>,
+    ) -> Option<Result<()>> {
+        let storage = self.storage.as_ref()?;
+        let store = storage.account_code_store()?;
+        let dialed = request.uri().to_string();
+        let dialed_user = crate::class_of_service::uri_user(&dialed).to_string();
+        let refuse = |status: u16, reason: &'static str, detail: String| async move {
+            let response = self.create_simple_response(request, status, reason);
+            handle.send_final(response).await;
+            let _ = self.call_manager.terminate_call_with(
+                call_id,
+                fcp_cdr::TerminationReason::Failed {
+                    status: Some(status),
+                    detail,
+                },
+            );
+            Ok(())
+        };
+        // Unknown is refused: a policy that could not be read may be one
+        // that asks.
+        let policy = match store.get_account_code_policy(&tenant_id).await {
+            Ok(policy) => policy?,
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "Account codes: the policy could not be read");
+                return Some(
+                    refuse(
+                        503,
+                        "Service Unavailable",
+                        "the account code policy could not be read".into(),
+                    )
+                    .await,
+                );
+            }
+        };
+        let required = policy.required(&dialed_user);
+        if !required.any() {
+            return None;
+        }
+        if required.fac.is_some() {
+            let any = store
+                .list_authorization_codes(&tenant_id)
+                .await
+                .map(|codes| codes.iter().any(|c| c.enabled))
+                .unwrap_or(false);
+            if !any {
+                info!(call_id = %call_id, tenant_id = %tenant_id, dialed = %dialed_user, "Refusing INVITE: an authorization code is asked for and the tenant has none");
+                return Some(
+                    refuse(
+                        403,
+                        "Forbidden",
+                        "an authorization code is required and none is set".into(),
+                    )
+                    .await,
+                );
+            }
+        }
+        let Some(flow_handler) = self.flow_handler.as_ref().map(Arc::clone) else {
+            warn!(call_id = %call_id, "Account codes are asked for, and this node runs no flows");
+            return Some(
+                refuse(
+                    503,
+                    "Service Unavailable",
+                    "account codes cannot be asked for here".into(),
+                )
+                .await,
+            );
+        };
+        let caller_user = match &caller {
+            Some(name) => crate::hoteling::caller_user(storage, &tenant_id, name)
+                .await
+                .map(|u| u.to_string()),
+            None => None,
+        };
+        info!(
+            call_id = %call_id,
+            tenant_id = %tenant_id,
+            caller = ?caller,
+            dialed = %dialed_user,
+            authorization = required.fac.is_some(),
+            matter = required.cmc.is_some(),
+            "Asking for account codes before placing the call"
+        );
+        let ticket = crate::account_codes::issue(
+            tenant_id,
+            caller_user,
+            caller.unwrap_or_default(),
+            dialed_user,
+            required,
+        );
+        let local = &self.uas.local_uri;
+        let host = match local.port() {
+            Some(port) => format!("{}:{port}", local.host()),
+            None => local.host().to_string(),
+        };
+        let caller_id = extract_from_uri(request)
+            .ok()
+            .map(|u| u.as_str().to_string());
+        let flow_def = {
+            use fcp_flow::{FlowDefinition, FlowNode, NodeType};
+            let node = |id: &str, node_type: NodeType| {
+                (
+                    id.to_string(),
+                    FlowNode {
+                        id: id.to_string(),
+                        name: None,
+                        node_type,
+                    },
+                )
+            };
+            let nodes = std::collections::HashMap::from([
+                node(
+                    "answer",
+                    NodeType::Answer {
+                        next: "codes".to_string(),
+                        on_error: None,
+                    },
+                ),
+                node(
+                    "codes",
+                    NodeType::AccountCodes {
+                        ticket: ticket.clone(),
+                        max_attempts: 3,
+                        next: "dial".to_string(),
+                        on_failure: Some("hangup".to_string()),
+                    },
+                ),
+                node(
+                    "dial",
+                    NodeType::Dial {
+                        destination: format!("sip:{ticket}@{host}"),
+                        timeout: 60,
+                        caller_id,
+                        max_duration: 0,
+                        next: "hangup".to_string(),
+                        on_busy: None,
+                        on_no_answer: None,
+                        on_error: None,
+                    },
+                ),
+                node("hangup", NodeType::Hangup { reason: None }),
+            ]);
+            FlowDefinition {
+                id: format!("account-codes-{call_id}"),
+                name: "Account codes".to_string(),
+                description: Some(
+                    "Inline flow asking for a call's account codes before placing it".to_string(),
+                ),
+                version: 1,
+                initial_node: "answer".to_string(),
+                nodes,
+                variables: std::collections::HashMap::new(),
+                tenant_id: Some(tenant_id.to_string()),
+                enabled: true,
+                created_at: None,
+                updated_at: None,
+            }
+        };
+        Some(
+            self.start_inline_flow(
+                request,
+                handle,
+                call_id,
+                &flow_handler,
+                flow_def,
+                HashMap::new(),
+                Vec::new(),
+                "account codes",
+            )
+            .await,
+        )
     }
 
     /// `*88` and `*89` from a host phone (`docs/ENTERPRISE_CALLING.md`

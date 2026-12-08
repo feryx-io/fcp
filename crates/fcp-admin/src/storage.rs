@@ -133,6 +133,9 @@ pub async fn initialize_storage(config: &StorageConfig) -> Result<StorageResult>
         .with_contact_store(storage.clone() as Arc<dyn fcp_core::contact::ContactStore>)
         .with_parking_lot_store(storage.clone() as Arc<dyn fcp_core::parking::ParkingLotStore>)
         .with_pbx_group_store(storage.clone() as Arc<dyn fcp_core::pbx_groups::PbxGroupStore>)
+        .with_account_code_store(
+            storage.clone() as Arc<dyn fcp_core::account_codes::AccountCodeStore>
+        )
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)
         .with_call_quality_store(
             storage.clone() as Arc<dyn fcp_core::call_quality::CallQualityStore>
