@@ -325,13 +325,30 @@ where
                     source: source.as_ref(),
                     options: &options,
                 };
-                if !cached.as_ref().is_some_and(|c| c.imported) {
+                let trusted_cache = cached.as_ref().is_some_and(|c| c.imported);
+                if !trusted_cache {
                     if let Err(e) = probe.import().await {
                         warn!(error = %e, "Settings: this node's file was not imported; tried again later");
                         status.error = Some(format!("import: {e}"));
                     }
                 }
-                match probe.fetch(None).await {
+                let mut fetched = probe.fetch(None).await;
+                // A last-known-good file that says the file was imported,
+                // where the store says it was not (another database: a
+                // restore, a reused path), is not believed: imported now,
+                // before the node runs, rather than by the next poll after
+                // other nodes have fetched — which would leave them behind
+                // until the version is told again.
+                if trusted_cache && matches!(&fetched, Ok(Some(d)) if !d.imported) {
+                    match probe.import().await {
+                        Ok(_) => fetched = probe.fetch(None).await,
+                        Err(e) => {
+                            warn!(error = %e, "Settings: this node's file was not imported; tried again later");
+                            status.error = Some(format!("import: {e}"));
+                        }
+                    }
+                }
+                match fetched {
                     Ok(Some(d)) => {
                         status.source = "admin".into();
                         (Some(d), false)

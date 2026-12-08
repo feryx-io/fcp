@@ -1539,6 +1539,12 @@ beacon. Without a `node_token` it runs on its file alone, as before;
   `api_postgres`'s `shared_keys_written_under_each_name_are_folded_into_one`
   proves the fold and its conflict, and `import.rs`'s
   `the_shipped_c8b_admin_seeds_import_whole` proves the three admin seeds.
+- **Fixed after (v0.25.764).** A last-known-good file that says a node's
+  file was imported is no longer believed where the store says it was not
+  (a file from another database: a restore, or test admins sharing a path):
+  the node imports before it runs. The admin had skipped its import at
+  start and made it on its next poll, after other nodes had fetched, which
+  left them behind until the version was told again (#557's CI failure).
 
 **C9 — Content out of files** (§2.9): imports, tables and pages, one group per
 PR. Trunks first; then queues; then hunt groups, pickup groups and account

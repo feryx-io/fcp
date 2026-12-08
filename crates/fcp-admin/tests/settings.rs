@@ -597,3 +597,45 @@ format = "compact"
     admin.stop().await;
     rig.db.drop_db().await;
 }
+
+/// A last-known-good file that says the admin's file was imported, from
+/// another database (a restore, a path two stacks share), does not stop
+/// the import: it is done before the admin serves, not by a later poll
+/// after nodes have fetched — which left them behind (#557's CI failure).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_last_known_good_file_from_another_database_does_not_skip_the_import() {
+    let Some(before) = Rig::new().await else {
+        return;
+    };
+    let node = "admin-store-stale-cache";
+    let http = free_port();
+    let admin = before.admin(node, http, &[]).await;
+    admin.stop().await;
+    let stale = before.dir.path().join(format!("{node}.settings.json"));
+    assert!(stale.exists());
+
+    let Some(rig) = Rig::new().await else { return };
+    std::fs::copy(&stale, rig.dir.path().join(format!("{node}.settings.json"))).unwrap();
+    before.db.drop_db().await;
+    let http = free_port();
+    let admin = rig.admin(node, http, &[]).await;
+    // At once: the import is in the store by the time it answers.
+    let (_, stored) = get(
+        http,
+        &format!("/api/v1/system/settings/nodes/{node}?service=admin"),
+        ADMIN_TOKEN,
+    )
+    .await;
+    assert_eq!(
+        setting(&stored, "api.bind_address")["source"]["layer"],
+        "node",
+        "{stored}"
+    );
+    assert_eq!(
+        setting(&stored, "security.max_failed_attempts")["value"],
+        7,
+        "{stored}"
+    );
+    admin.stop().await;
+    rig.db.drop_db().await;
+}
