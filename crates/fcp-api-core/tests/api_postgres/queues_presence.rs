@@ -574,6 +574,14 @@ async fn hunt_and_pickup_groups_are_kept_and_checked() {
         )
         .await;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text);
+    let read = app.admin_in(t, Method::GET, &pickup_path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["name"], "first floor", "{}", read.text);
+    assert_eq!(read.json["members"], json!(["1001"]), "{}", read.text);
+    let theirs = app
+        .admin_in(app.tenant_b, Method::GET, &pickup_path, None)
+        .await;
+    assert_eq!(theirs.status, StatusCode::NOT_FOUND, "{}", theirs.text);
     for p in [&path, &pickup_path] {
         let gone = app.admin_in(t, Method::DELETE, p, None).await;
         assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
