@@ -290,7 +290,8 @@ fn admin_err_detail(status: StatusCode, msg: &str, detail: &str) -> (StatusCode,
 
 async fn list_trunks(State(state): State<Arc<HealthState>>) -> Json<Vec<TrunkSummary>> {
     let summaries = state
-        .trunk_configs
+        .trunk_set
+        .platform()
         .iter()
         .map(|tc| {
             let status = state
@@ -350,8 +351,9 @@ async fn get_trunk(
     Path(name): Path<String>,
 ) -> Result<Json<TrunkDetail>, (StatusCode, Json<AdminError>)> {
     let tc = state
-        .trunk_configs
-        .iter()
+        .trunk_set
+        .platform()
+        .into_iter()
         .find(|t| t.name == name)
         .ok_or_else(|| admin_err(StatusCode::NOT_FOUND, "trunk not found"))?;
 
@@ -944,7 +946,7 @@ mod tests {
             metrics,
             call_manager,
             drain,
-            trunk_configs: trunks,
+            trunk_set: Arc::new(fcp_sbc_core::TrunkSet::platform_only(trunks)),
             trunk_registrar: None,
             api_token: None,
             uac: None,

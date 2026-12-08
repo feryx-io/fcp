@@ -791,7 +791,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.tls_cert` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | PEM certificate chain the TLS and WSS listeners present. `--tls-cert` wins over it. |
 | `core.tls_key` | string or none (path) |  | node | restart: the listener's TLS identity is loaded at startup | PEM private key for `tls_cert`. `--tls-key` wins over it. |
 | `core.transports` | list of one of Udp, Tcp, Tls, Ws, Wss | `["Udp","Tcp"]` |  | never read: UDP and TCP are always served on `--bind`; TLS, WS and WSS by their own binds | Transports the SBC was to enable. Only checked to be non-empty. |
-| `core.trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | The carriers' trunks this SBC routes to and takes calls from. |
+| `core.trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | The carriers' trunks this SBC routes to and takes calls from. |
 | `core.ws_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Address SIP over WebSocket listens on, e.g. `0.0.0.0:5080`. Unset, no WS listener. `--ws-bind` wins over it. |
 | `core.wss_bind` | string or none (address) |  | node | restart: the socket is bound at startup | Address SIP over secure WebSocket listens on, e.g. `0.0.0.0:5081`; needs `tls_cert` and `tls_key`. Unset, no WSS listener. `--wss-bind` wins over it. |
 
@@ -1245,7 +1245,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | Platform trunks kept in the file. With trunks here and `[registrar] enabled = false`, the node runs as a session manager. |
+| `trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | Platform trunks kept in the file. With trunks here and `[registrar] enabled = false`, the node runs as a session manager. |
 
 ## conference
 
@@ -1576,7 +1576,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | Platform trunks kept in the file, for dial-outs from a room. |
+| `trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | Platform trunks kept in the file, for dial-outs from a room. |
 
 ### `[tts]`
 
@@ -1792,7 +1792,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | Platform trunks kept in the file, for a flow's Dial node to call out through. |
+| `trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | Platform trunks kept in the file, for a flow's Dial node to call out through. |
 
 ## voicemail
 
@@ -1987,7 +1987,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `trunks` | records | `[]` |  | content: platform trunks, the `trunks` table (§2.9, C9) | Platform trunks kept in the file, for calls this node places. |
+| `trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | Platform trunks kept in the file, for calls this node places. |
 
 ### `[voicemail]`
 

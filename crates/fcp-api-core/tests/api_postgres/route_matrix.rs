@@ -848,6 +848,9 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
             "the platform's settings (docs/CONFIGURATION_IN_DATABASE.md): nodes, keys and changes, no tenant's",
         );
     }
+    if path.starts_with("/system/trunks/") {
+        return Some("the platform's trunks (docs/CONFIGURATION_IN_DATABASE.md C9a): no tenant's");
+    }
     if path.starts_with("/system/speech/caps/") {
         return Some("a platform provider's default cap, by the provider's name: no tenant's");
     }

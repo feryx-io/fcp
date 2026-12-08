@@ -141,7 +141,9 @@ pub struct SbcConfig {
     pub security: SecurityConfig,
 
     /// The carriers' trunks this SBC routes to and takes calls from.
-    #[setting(content = "platform trunks, the `trunks` table (§2.9, C9)")]
+    #[setting(
+        content = "the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a)"
+    )]
     pub trunks: Vec<TrunkConfig>,
 
     /// Media relay and NAT: the RTP port range, the public address written into

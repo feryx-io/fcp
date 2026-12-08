@@ -52,6 +52,9 @@ class TrunkResponse:
             codec_prefs (list[str]):
             strip_digits (int):
             send_e164 (bool): Numbers go to this trunk in E.164, before its digit plan.
+            used_by (list[str]): The kinds of node that route by this platform trunk (`call-manager`,
+                `sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A
+                tenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
             cps_limit (int):
             srtp_mode (str):
             dtmf_mode (str):
@@ -110,6 +113,7 @@ class TrunkResponse:
     codec_prefs: list[str]
     strip_digits: int
     send_e164: bool
+    used_by: list[str]
     cps_limit: int
     srtp_mode: str
     dtmf_mode: str
@@ -196,6 +200,10 @@ class TrunkResponse:
         strip_digits = self.strip_digits
 
         send_e164 = self.send_e164
+
+        used_by = self.used_by
+
+
 
         cps_limit = self.cps_limit
 
@@ -334,6 +342,7 @@ class TrunkResponse:
             "codec_prefs": codec_prefs,
             "strip_digits": strip_digits,
             "send_e164": send_e164,
+            "used_by": used_by,
             "cps_limit": cps_limit,
             "srtp_mode": srtp_mode,
             "dtmf_mode": dtmf_mode,
@@ -435,6 +444,9 @@ class TrunkResponse:
         strip_digits = d.pop("strip_digits")
 
         send_e164 = d.pop("send_e164")
+
+        used_by = cast(list[str], d.pop("used_by"))
+
 
         cps_limit = d.pop("cps_limit")
 
@@ -631,6 +643,7 @@ class TrunkResponse:
             codec_prefs=codec_prefs,
             strip_digits=strip_digits,
             send_e164=send_e164,
+            used_by=used_by,
             cps_limit=cps_limit,
             srtp_mode=srtp_mode,
             dtmf_mode=dtmf_mode,

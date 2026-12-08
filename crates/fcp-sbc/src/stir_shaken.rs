@@ -8,12 +8,10 @@ use fcp_sbc_core::stir_shaken::{
     self, AttestationLevel, CertificateCache, ParsedIdentity, StirError, StirShakenConfig,
     TrunkStirShakenConfig,
 };
-use fcp_sbc_core::TrunkConfig;
 #[cfg(test)]
 use p256::ecdsa::SigningKey;
 use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
 use sip_transaction::{TransportContext, TransportDispatcher};
-use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -271,10 +269,9 @@ pub struct StirTransportDispatcher {
     /// Made again when `[core.stir_shaken]` changes; none while signing is
     /// off, and then nothing is signed.
     signer: crate::slot::Slot<Option<Arc<StirSigner>>>,
-    /// Maps peer IP to trunk name.
-    peer_trunk_map: HashMap<IpAddr, String>,
-    /// Maps trunk name to per-trunk STIR/SHAKEN config.
-    trunk_configs: HashMap<String, TrunkStirShakenConfig>,
+    /// Which trunk each peer is, with its STIR/SHAKEN modes; made again
+    /// when the platform's trunks change.
+    peers: crate::peer_trunks::PeerSlot,
     metrics: Arc<StirMetrics>,
 }
 
@@ -283,30 +280,24 @@ impl StirTransportDispatcher {
     pub fn new(
         inner: Arc<dyn TransportDispatcher>,
         signer: crate::slot::Slot<Option<Arc<StirSigner>>>,
-        trunks: &[TrunkConfig],
+        peers: crate::peer_trunks::PeerSlot,
         metrics: Arc<StirMetrics>,
     ) -> Self {
-        let peer_trunk_map = crate::hmr_dispatcher::build_peer_trunk_map(trunks);
-        let trunk_configs: HashMap<String, TrunkStirShakenConfig> = trunks
-            .iter()
-            .map(|t| (t.name.clone(), t.stir_shaken.clone()))
-            .collect();
-
         Self {
             inner,
             signer,
-            peer_trunk_map,
-            trunk_configs,
+            peers,
             metrics,
         }
     }
 
     /// Check if the trunk for this peer has signing enabled.
-    fn should_sign(&self, peer_ip: IpAddr) -> Option<(&str, &TrunkStirShakenConfig)> {
-        let trunk_name = self.peer_trunk_map.get(&peer_ip)?;
-        let config = self.trunk_configs.get(trunk_name)?;
+    fn should_sign(&self, peer_ip: IpAddr) -> Option<(String, TrunkStirShakenConfig)> {
+        let peers = self.peers.get();
+        let trunk_name = peers.trunk(peer_ip)?;
+        let config = peers.stir.get(trunk_name)?;
         if config.sign_mode == fcp_sbc_core::StirSignMode::Enabled {
-            Some((trunk_name.as_str(), config))
+            Some((trunk_name.to_string(), config.clone()))
         } else {
             None
         }
@@ -709,8 +700,7 @@ mod tests {
         let dispatcher = StirTransportDispatcher {
             inner: mock.clone(),
             signer: crate::slot::Slot::new(Some(signer)),
-            peer_trunk_map: HashMap::new(),
-            trunk_configs: HashMap::new(),
+            peers: crate::slot::Slot::default(),
             metrics,
         };
 

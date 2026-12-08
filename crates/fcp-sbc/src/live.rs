@@ -9,6 +9,11 @@
 //! the header rules, STIR/SHAKEN's verifier and signer, the trunk router's
 //! LCR policy and the drain's wait. A part that cannot be made from the new
 //! values is not applied, said, and the one before stays.
+//!
+//! The platform's trunks are the database's (C9a): when they change, what
+//! is built from them is made again ([`spawn_trunk_watch`]) — the peer map
+//! the header rules and STIR/SHAKEN go by, the header rules' engine, and
+//! the quality tracker's trunks.
 
 use std::sync::Arc;
 
@@ -43,14 +48,21 @@ pub struct Parts {
     pub quality: Option<Arc<TrunkQualityTracker>>,
     pub drain: Arc<fcp_sip::drain::Drain>,
     pub exemptions: InstallExemptions,
+    /// What the SBC routes by: the header rules are made with its
+    /// platform trunks.
+    pub trunk_set: Arc<fcp_sbc_core::TrunkSet>,
 }
 
-/// The header rules' engine while `[core.header_manipulation]` is on.
-pub fn header_engine(core: &SbcConfig) -> Result<Option<Arc<HeaderManipulationEngine>>, String> {
+/// The header rules' engine while `[core.header_manipulation]` is on, each
+/// of `trunks` running the rules it names.
+pub fn header_engine(
+    core: &SbcConfig,
+    trunks: &[fcp_sbc_core::TrunkConfig],
+) -> Result<Option<Arc<HeaderManipulationEngine>>, String> {
     if !core.header_manipulation.enabled {
         return Ok(None);
     }
-    HeaderManipulationEngine::new(&core.header_manipulation, &core.trunks)
+    HeaderManipulationEngine::new(&core.header_manipulation, trunks)
         .map(|engine| Some(Arc::new(engine)))
         .map_err(|e| format!("Failed to compile HMR rules: {e}"))
 }
@@ -191,10 +203,10 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
         }
     }
 
-    // [core.header_manipulation]: the engine made again (its rules are the
-    // node's file's), shared by ingress and egress.
+    // [core.header_manipulation]: the engine made again with the platform's
+    // trunks as they are, shared by ingress and egress.
     if !same(&was.header_manipulation, &now.header_manipulation) {
-        match header_engine(now) {
+        match header_engine(now, &parts.trunk_set.platform_trunks()) {
             Ok(engine) => {
                 info!(enabled = engine.is_some(), "Header manipulation changed");
                 parts.hmr.set(engine);
@@ -232,4 +244,55 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
             .set_lcr(now.lcr.clone(), parts.quality.clone());
         info!(enabled = now.lcr.enabled, "LCR changed");
     }
+}
+
+/// Make again what is built from the platform's trunks each time they
+/// change (C9a): the peer map, the header rules' engine with the settings
+/// as they are then, and the quality tracker's trunks.
+pub fn spawn_trunk_watch(
+    trunk_set: Arc<fcp_sbc_core::TrunkSet>,
+    settings: watch::Receiver<Arc<SbcDeployConfig>>,
+    peers: crate::peer_trunks::PeerSlot,
+    hmr: Slot<Option<Arc<HeaderManipulationEngine>>>,
+    quality: Option<Arc<TrunkQualityTracker>>,
+) {
+    let mut changes = trunk_set.subscribe();
+    tokio::spawn(async move {
+        // What changed before this started is made here once.
+        changes.borrow_and_update();
+        rebuild(&trunk_set, &settings, &peers, &hmr, quality.as_deref()).await;
+        while changes.changed().await.is_ok() {
+            changes.borrow_and_update();
+            rebuild(&trunk_set, &settings, &peers, &hmr, quality.as_deref()).await;
+        }
+    });
+}
+
+async fn rebuild(
+    trunk_set: &fcp_sbc_core::TrunkSet,
+    settings: &watch::Receiver<Arc<SbcDeployConfig>>,
+    peers: &crate::peer_trunks::PeerSlot,
+    hmr: &Slot<Option<Arc<HeaderManipulationEngine>>>,
+    quality: Option<&TrunkQualityTracker>,
+) {
+    let trunks = trunk_set.platform_trunks();
+    let names: Vec<String> = trunks.iter().map(|t| t.name.clone()).collect();
+    // Hosts given by name are resolved, which blocks.
+    let made = {
+        let trunks = trunks.clone();
+        tokio::task::spawn_blocking(move || crate::peer_trunks::PeerTrunks::of(&trunks)).await
+    };
+    match made {
+        Ok(map) => peers.set(Arc::new(map)),
+        Err(e) => warn!(error = %e, "The trunks' peer addresses were not made again"),
+    }
+    let core = settings.borrow().core.clone();
+    match header_engine(&core, &trunks) {
+        Ok(engine) => hmr.set(engine),
+        Err(e) => warn!(error = %e, "[core.header_manipulation] not made again for the trunks"),
+    }
+    if let Some(quality) = quality {
+        quality.track(&names);
+    }
+    info!(trunks = ?names, "The platform's trunks changed; what is built from them is made again");
 }

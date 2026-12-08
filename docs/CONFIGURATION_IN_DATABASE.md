@@ -651,6 +651,7 @@ and routing rules did:
 | in files today | goes to |
 |---|---|
 | `[[trunks]]` (call manager, SBC, conference, IVR, voicemail) | `trunks`: platform trunks (`tenant_id` NULL) exist since P2a; the import moves them, and every component then builds from the table, header rules, STIR, credentials and health checks included |
+| | As built (C9a): so it does — see C9a in §7 |
 | `[queue.queues.*]` | `queue_configs`, gaining the 22 fields it lacks (schedules, DTMF exits, weights, prompts, campaigns, overflow list) |
 | `[pbx.hunt_groups]`, `[pbx.pickup_groups]` | tables per tenant, with pages |
 | `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
@@ -1550,6 +1551,89 @@ beacon. Without a `node_token` it runs on its file alone, as before;
 PR. Trunks first; then queues; then hunt groups, pickup groups and account
 codes; then header rules, ACLs and SIPREC; then push apps and speech
 providers; then webhooks and DID routes.
+
+**As built (C9a, v0.25.765): trunks.** The `[[trunks]]` of the call manager,
+conference server, IVR and voicemail server and the SBC's `[[core.trunks]]`
+are platform trunks in the `trunks` table (`tenant_id` NULL), which P2a's
+`TrunkSet` already loaded beside the file's.
+- **Whose.** A platform trunk is shared, but a node's file trunk was that
+  node's: the SBC's `call-manager` trunk is the PBX behind it, not a carrier
+  for the call manager. So a trunk names the kinds of node that route by it,
+  `trunks.used_by` (migration 187: `call-manager`, `sbc`, `conference`,
+  `ivr`, `voicemail`; empty is every one, as P2a's provider trunks are).
+  `TrunkSet::for_node_kind` keeps the stored platform trunks of the node's
+  kind. A tenant's trunk names none (400).
+- **The move** (`fcp_settings::content`, `fcp_api_core::v1::content_import`).
+  The node's first-start import (`POST /internal/v1/settings/import`)
+  carries its records beside its file: the file's, else its import file's,
+  as the node reads them, `${NAME}` and secret references resolved, since
+  the admin cannot read the node's environment. The admin moves them before
+  it imports the settings, all or none: a trunk naming a tenant, a site or
+  a link, or failing `Trunk::validate`, refuses the whole import (400,
+  nothing written), and the node runs on its file, asking again at each
+  poll, until the file is fixed. Each trunk keeps its file key
+  (`platform:<name>`), so health, leases, registrations and records go on
+  naming it, and is used by the node's kind. A platform trunk of that name
+  already there (case aside) is the same carrier: it stands, the kind is
+  added to its users, and the fields this node's copy differs in are named
+  in the move's report for an administrator to settle. The move is
+  recorded once per node and group, as an import with source `content`
+  and `once = node-content:<kind>:<node>:<key>`; a node that keeps no
+  records records nothing, so trunks first written into its file later move
+  at its next start. An upgraded node, its settings imported before C9a,
+  moves at its next start: the delivery names the groups moved for it
+  (`Delivery.moved`), and a node whose file sets one not named imports
+  again (`NodeFile::pending_moves`).
+- **What is left in the file** is drift from then, as a store key is
+  (§2.7): reported on the beacon and in the log ("records moved to their
+  tables"), never applied. A node on its file alone (no `[settings]`) or
+  started `FCP_SETTINGS=bootstrap-only` still routes by its file's trunks,
+  and so does a node whose move has not been recorded; where a file trunk
+  and a stored one share a key, the file's wins until the move is recorded
+  and the node restarts. `POST /system/settings/import` and
+  `--import-settings` do not move records: they report them, as before.
+- **Live.** Every component builds from the set as it is, not from the
+  file:
+  - credentials: `TrunkCredentialProvider::following` reads the set's
+    platform trunks at each challenge (and P2b's per-INVITE accounts
+    already did);
+  - health checks and trunk registrations already followed `set.all()`;
+  - the SBC's peer map (which trunk a source is), each trunk's STIR/SHAKEN
+    modes and its header rules' engine are made again whenever the stored
+    platform trunks change (`TrunkSet::subscribe`,
+    `fcp_sbc::live::spawn_trunk_watch`, names resolved off the runtime), and
+    the quality tracker tracks a new trunk; the egress dispatchers and the
+    enforcement handler share them through a `Slot`. The SBC's `/admin/trunks`
+    lists the set's.
+  - the call manager applies a trunk's header rules by its name, so it
+    needs nothing more.
+  A change reaches a node as tenants' trunks always did: on
+  `system.config_changed` (entity `trunk`) where the node hears it, else at
+  the backstop (the call manager's `[trunk_routing] refresh_secs`, the
+  SBC's 15 s, 60 s elsewhere). What a trunk is made of at the start (the
+  transport it listens on, `[core.header_manipulation]`'s rule set) is
+  unchanged.
+- **API and page.** `GET/POST /api/v1/system/trunks`,
+  `GET/PATCH/DELETE /api/v1/system/trunks/{id}` for platform administrators
+  (`system_config`): ids `platform:<name>`, names unique among platform
+  trunks (409), no site, `used_by` checked, sorted and deduplicated, a
+  provider connection's trunk changed only through its account. System ›
+  Platform Trunks is the Trunks page over them, with "Used by". A site's
+  admin edits its own platform trunks: they are not journaled (no tenant).
+- **Shipped files.** The compose SBC's one trunk, the call manager behind
+  it, is in its seed (`configs/settings/fcp-sbc.toml`) and moves at the
+  first start; its file is bootstrap alone. No other shipped, site or
+  single-node file had trunks.
+- **Proved** by `fcp-call-manager/tests/settings.rs`
+  (`the_call_managers_trunks_move_to_the_table_and_follow_it`: moved with
+  its key and kind, drift on the beacon, a call out on it, the port edited
+  in the admin carrying the next call, nothing moved again at a restart),
+  `fcp-sbc/tests/settings.rs` (moved, drift, a trunk saved for the SBC
+  routed by within seconds and one for the call manager not),
+  `api_postgres`'s `a_nodes_trunks_move_to_the_table_once_and_are_edited_there`
+  (once per node, a second kind's copy of a name, a refused move, the
+  routes), and the units in `fcp-settings` (compose, pending moves),
+  `fcp-sbc-core` (the set by kind, credentials following the set).
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

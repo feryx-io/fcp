@@ -25464,6 +25464,217 @@
         }
       }
     },
+    "/api/v1/system/trunks": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /system/trunks — the platform's trunks.",
+        "operationId": "trunks_list_platform_trunks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TrunkResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /system/trunks — a platform trunk.",
+        "operationId": "trunks_create_platform_trunk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTrunkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrunkResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/trunks/{id}": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /system/trunks/{id} — one platform trunk.",
+        "operationId": "trunks_get_platform_trunk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrunkResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "DELETE /system/trunks/{id} — remove a platform trunk.",
+        "operationId": "trunks_delete_platform_trunk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "PATCH /system/trunks/{id} — change a platform trunk.",
+        "operationId": "trunks_update_platform_trunk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTrunkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrunkResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/conferences/meetings": {
       "get": {
         "tags": [
@@ -34921,6 +35132,16 @@
               "string",
               "null"
             ]
+          },
+          "used_by": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "A platform trunk's users, the kinds of node that route by it\n(`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is\nevery one). Refused on a tenant's trunk."
           }
         }
       },
@@ -50959,6 +51180,7 @@
                 "codec_prefs",
                 "strip_digits",
                 "send_e164",
+                "used_by",
                 "cps_limit",
                 "srtp_mode",
                 "dtmf_mode",
@@ -51111,6 +51333,13 @@
                     "null"
                   ],
                   "description": "The provider account whose connection made this trunk\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by\nrepairing the connection."
+                },
+                "used_by": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The kinds of node that route by this platform trunk (`call-manager`,\n`sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A\ntenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a)."
                 },
                 "cps_limit": {
                   "type": "integer",
@@ -60820,6 +61049,7 @@
           "codec_prefs",
           "strip_digits",
           "send_e164",
+          "used_by",
           "cps_limit",
           "srtp_mode",
           "dtmf_mode",
@@ -60972,6 +61202,13 @@
               "null"
             ],
             "description": "The provider account whose connection made this trunk\n(`docs/CLOUD_PSTN_PROVIDERS.md` §3.2): read-only here, changed by\nrepairing the connection."
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of node that route by this platform trunk (`call-manager`,\n`sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A\ntenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a)."
           },
           "cps_limit": {
             "type": "integer",
@@ -63558,6 +63795,16 @@
               "string",
               "null"
             ]
+          },
+          "used_by": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "A platform trunk's users, the kinds of node that route by it\n(`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is\nevery one). Refused on a tenant's trunk."
           }
         }
       },

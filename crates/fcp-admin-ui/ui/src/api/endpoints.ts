@@ -737,6 +737,17 @@ export const trunks = {
   stats: (id: string) => apiClient.get<TrunkStatsResponse>(`/trunks/${encodeURIComponent(id)}/stats`),
 }
 
+/** The platform's trunks, for platform administrators
+ * (docs/CONFIGURATION_IN_DATABASE.md C9a). */
+export const platformTrunks = {
+  list: () => apiClient.getAll<SipTrunk>('/system/trunks'),
+  get: (id: string) => apiClient.get<SipTrunk>(`/system/trunks/${encodeURIComponent(id)}`),
+  create: (data: CreateTrunkRequest) => apiClient.post<SipTrunk>('/system/trunks', data),
+  update: (id: string, data: Partial<CreateTrunkRequest>) =>
+    apiClient.patch<SipTrunk>(`/system/trunks/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/trunks/${encodeURIComponent(id)}`),
+}
+
 // SIP Trunk live status (SBC admin API)
 const SBC_BASE = '/admin'
 export const trunkStatus = {

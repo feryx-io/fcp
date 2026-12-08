@@ -14,6 +14,7 @@
 
 pub mod catalog;
 pub mod client;
+pub mod content;
 pub mod delivery;
 pub mod import;
 pub mod markdown;

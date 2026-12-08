@@ -16,14 +16,13 @@ use crate::stir_shaken::{StirMetrics, StirVerifier, VerificationResult};
 use bytes::Bytes;
 use fcp_sbc_core::admission::AdmissionController;
 use fcp_sbc_core::security::{AclAction, MalformedSipPolicy, SecurityConfig};
-use fcp_sbc_core::stir_shaken::{StirVerifyMode, TrunkStirShakenConfig};
+use fcp_sbc_core::stir_shaken::StirVerifyMode;
 use fcp_sbc_core::HeaderManipulationEngine;
 use fcp_sip::listener::InboundMessageHandler;
 use fcp_sip::transport::RealTransportDispatcher;
 use sip_ratelimit::RateLimiterSet;
 use sip_transaction::{TransportContext, TransportDispatcher};
-use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -52,13 +51,12 @@ pub struct SbcEnforcementHandler {
     /// The header rules, shared with the egress dispatcher; none while
     /// `[core.header_manipulation]` is off.
     hmr_engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
-    /// Maps peer IP to trunk name for trunk identification on ingress.
-    peer_trunk_map: HashMap<IpAddr, String>,
+    /// Which trunk each peer is, with its STIR/SHAKEN modes; made again
+    /// when the platform's trunks change.
+    peers: crate::peer_trunks::PeerSlot,
     /// STIR/SHAKEN verifier for inbound calls; none while
     /// `[core.stir_shaken]` is off.
     stir_verifier: Slot<Option<Arc<StirVerifier>>>,
-    /// Per-trunk STIR/SHAKEN verification configuration.
-    trunk_stir_configs: HashMap<String, TrunkStirShakenConfig>,
     /// STIR/SHAKEN metrics.
     stir_metrics: Option<Arc<StirMetrics>>,
 }
@@ -73,9 +71,8 @@ impl SbcEnforcementHandler {
         metrics: Arc<SbcRuntimeMetrics>,
         dispatcher: Arc<RealTransportDispatcher>,
         hmr_engine: Option<Arc<HeaderManipulationEngine>>,
-        peer_trunk_map: HashMap<IpAddr, String>,
+        peers: crate::peer_trunks::PeerSlot,
         stir_verifier: Option<Arc<StirVerifier>>,
-        trunk_stir_configs: HashMap<String, TrunkStirShakenConfig>,
         stir_metrics: Option<Arc<StirMetrics>>,
     ) -> Self {
         Self {
@@ -86,9 +83,8 @@ impl SbcEnforcementHandler {
             metrics,
             dispatcher,
             hmr_engine: Slot::new(hmr_engine),
-            peer_trunk_map,
+            peers,
             stir_verifier: Slot::new(stir_verifier),
-            trunk_stir_configs,
             stir_metrics,
         }
     }
@@ -117,8 +113,8 @@ impl SbcEnforcementHandler {
     }
 
     /// Look up the trunk name for a given peer address.
-    fn identify_trunk_by_peer(&self, peer: SocketAddr) -> Option<&str> {
-        self.peer_trunk_map.get(&peer.ip()).map(|s| s.as_str())
+    fn identify_trunk_by_peer(&self, peer: SocketAddr) -> Option<String> {
+        self.peers.get().trunk(peer.ip()).map(str::to_string)
     }
 
     /// Send a SIP rejection response back to the peer.
@@ -170,7 +166,7 @@ impl InboundMessageHandler for SbcEnforcementHandler {
             let payload = if let Some(engine) = self.hmr_engine.get() {
                 let trunk = self.identify_trunk_by_peer(peer);
                 if let Some(mut resp) = sip_parse::parse_response(&payload) {
-                    engine.apply_response_ingress(&mut resp, trunk);
+                    engine.apply_response_ingress(&mut resp, trunk.as_deref());
                     sip_parse::serialize_response(&resp)
                 } else {
                     payload
@@ -330,10 +326,10 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         let payload = if let Some(engine) = self.hmr_engine.get() {
             let trunk = self.identify_trunk_by_peer(peer);
             if let Some(mut req) = sip_parse::parse_request(&payload) {
-                engine.apply_request_ingress(&mut req, trunk);
+                engine.apply_request_ingress(&mut req, trunk.as_deref());
                 sip_parse::serialize_request(&req)
             } else if let Some(mut resp) = sip_parse::parse_response(&payload) {
-                engine.apply_response_ingress(&mut resp, trunk);
+                engine.apply_response_ingress(&mut resp, trunk.as_deref());
                 sip_parse::serialize_response(&resp)
             } else {
                 payload // unparseable, pass through
@@ -346,9 +342,8 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         if let Some(verifier) = self.stir_verifier.get() {
             if let Some(method) = extract_method_from_payload(&payload) {
                 if method == "INVITE" {
-                    let trunk_name = self.identify_trunk_by_peer(peer);
-                    let trunk_config =
-                        trunk_name.and_then(|name| self.trunk_stir_configs.get(name));
+                    let peers = self.peers.get();
+                    let trunk_config = peers.trunk(peer.ip()).and_then(|name| peers.stir.get(name));
                     let verify_mode = trunk_config
                         .map(|c| c.verify_mode)
                         .unwrap_or(StirVerifyMode::Disabled);
@@ -895,9 +890,8 @@ mod tests {
             metrics,
             dispatcher,
             hmr_engine,
-            HashMap::new(),
+            Slot::default(),
             None,
-            HashMap::new(),
             None,
         )
     }

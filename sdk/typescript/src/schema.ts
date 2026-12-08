@@ -7861,6 +7861,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/trunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/trunks — the platform's trunks. */
+        get: operations["trunks_list_platform_trunks"];
+        put?: never;
+        /** POST /system/trunks — a platform trunk. */
+        post: operations["trunks_create_platform_trunk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/trunks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/trunks/{id} — one platform trunk. */
+        get: operations["trunks_get_platform_trunk"];
+        put?: never;
+        post?: never;
+        /** DELETE /system/trunks/{id} — remove a platform trunk. */
+        delete: operations["trunks_delete_platform_trunk"];
+        options?: never;
+        head?: never;
+        /** PATCH /system/trunks/{id} — change a platform trunk. */
+        patch: operations["trunks_update_platform_trunk"];
+        trace?: never;
+    };
     "/api/v1/conferences/meetings": {
         parameters: {
             query?: never;
@@ -10924,6 +10961,12 @@ export interface components {
             outbound_proxy?: string | null;
             trunk_group?: string | null;
             header_rules?: string | null;
+            /**
+             * @description A platform trunk's users, the kinds of node that route by it
+             *     (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is
+             *     every one). Refused on a tenant's trunk.
+             */
+            used_by?: string[] | null;
         };
         /** @description Create user request. */
         CreateUserRequest: {
@@ -16370,6 +16413,12 @@ export interface components {
                  *     repairing the connection.
                  */
                 pstn_account_id?: string | null;
+                /**
+                 * @description The kinds of node that route by this platform trunk (`call-manager`,
+                 *     `sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A
+                 *     tenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
+                 */
+                used_by: string[];
                 /** Format: int32 */
                 cps_limit: number;
                 description?: string | null;
@@ -20033,6 +20082,12 @@ export interface components {
              *     repairing the connection.
              */
             pstn_account_id?: string | null;
+            /**
+             * @description The kinds of node that route by this platform trunk (`call-manager`,
+             *     `sbc`, `conference`, `ivr`, `voicemail`); empty is every one. A
+             *     tenant's trunk has none (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
+             */
+            used_by: string[];
             /** Format: int32 */
             cps_limit: number;
             description?: string | null;
@@ -20711,6 +20766,12 @@ export interface components {
             outbound_proxy?: string | null;
             trunk_group?: string | null;
             header_rules?: string | null;
+            /**
+             * @description A platform trunk's users, the kinds of node that route by it
+             *     (`call-manager`, `sbc`, `conference`, `ivr`, `voicemail`; empty is
+             *     every one). Refused on a tenant's trunk.
+             */
+            used_by?: string[] | null;
         };
         /** @description Update user request. */
         UpdateUserRequest: {
@@ -39788,6 +39849,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrunkStats"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trunks_list_platform_trunks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TrunkResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trunks_create_platform_trunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTrunkRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrunkResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trunks_get_platform_trunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrunkResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trunks_delete_platform_trunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    trunks_update_platform_trunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTrunkRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrunkResponse"];
                 };
             };
             /** @description An error */

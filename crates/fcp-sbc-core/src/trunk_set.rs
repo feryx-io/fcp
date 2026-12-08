@@ -1,9 +1,12 @@
 //! What a node routes by: its own trunks, and every tenant's
 //! (`docs/TENANT_TRUNKS.md` §4).
 //!
-//! A node reads its `[[trunks]]` once, at startup — those are the
-//! platform's, shared by every tenant that has none of its own — and reads
-//! the tenants' trunks from the store, refreshing them when they change.
+//! The platform's trunks — shared by every tenant that has none of its
+//! own — are kept in the store with no tenant, each naming the kinds of
+//! node that use it (`docs/CONFIGURATION_IN_DATABASE.md` C9a). A node reads
+//! them with the tenants' trunks, refreshing them when they change. A node
+//! running on its file alone still has its `[[trunks]]`, read once at
+//! startup.
 //! Selection asks for one tenant's trunks and gets that tenant's first,
 //! then the platform's, unless the tenant has said its calls may not leave
 //! on a shared carrier.
@@ -95,6 +98,13 @@ pub struct TrunkSet {
     /// the cloud SBC, which routes by the platform's trunks alone (§13.8)
     /// and takes the sites' registrations.
     link_peers_only: bool,
+    /// The kind of node this is, by the settings catalog's names: of the
+    /// platform's stored trunks it keeps those for its kind
+    /// ([`Trunk::used_by`]). `None` keeps every one.
+    node_kind: Option<String>,
+    /// Told each time the platform's trunks change, for what is built from
+    /// them (the SBC's header rules, peer map and STIR/SHAKEN).
+    changes: tokio::sync::watch::Sender<u64>,
 }
 
 impl TrunkSet {
@@ -122,6 +132,8 @@ impl TrunkSet {
             call_limits: RwLock::new(HashMap::new()),
             site: RwLock::new(None),
             link_peers_only: false,
+            node_kind: None,
+            changes: tokio::sync::watch::channel(0).0,
         };
         set.rebuild_inbound();
         set
@@ -133,6 +145,24 @@ impl TrunkSet {
     pub fn link_peers_only(mut self) -> Self {
         self.link_peers_only = true;
         self
+    }
+
+    /// Keep, of the platform's stored trunks, those a node of `kind` uses
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9a).
+    pub fn for_node_kind(mut self, kind: &str) -> Self {
+        self.node_kind = Some(kind.to_string());
+        self
+    }
+
+    /// Told (with a count) each time the platform's trunks change.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// The platform's trunks as values, for what is built from a list of
+    /// them.
+    pub fn platform_trunks(&self) -> Vec<Trunk> {
+        self.platform().iter().map(|t| (**t).clone()).collect()
     }
 
     /// Which site this deployment is: the site of the link trunk it holds
@@ -387,8 +417,8 @@ impl TrunkSet {
         self.all().into_iter().find(|t| t.key() == key)
     }
 
-    /// The platform's trunks: this node's own `[[trunks]]`, then those
-    /// kept in the database.
+    /// The platform's trunks: this node's own `[[trunks]]` (a node on its
+    /// file alone), then those kept in the database for its kind.
     pub fn platform(&self) -> Vec<Arc<Trunk>> {
         let mut platform = self.platform.clone();
         if let Ok(stored) = self.stored_platform.read() {
@@ -492,8 +522,15 @@ impl TrunkSet {
         let mut stored_platform = Vec::new();
         for trunk in trunks {
             let Some(tenant) = trunk.tenant_id else {
-                // A platform trunk runs at the cloud, never at a site.
-                if trunk.site_id.is_none() && !trunk.is_link_peer() {
+                // A platform trunk runs at the cloud, never at a site, on
+                // the kinds of node it names. One this node also has in its
+                // file (a node whose file was moved while it ran) is the
+                // file's until the node restarts.
+                if trunk.site_id.is_none()
+                    && !trunk.is_link_peer()
+                    && trunk.used_by_node(self.node_kind.as_deref())
+                    && !self.platform.iter().any(|own| own.key() == trunk.key())
+                {
                     stored_platform.push(Arc::new(trunk));
                 }
                 continue;
@@ -520,7 +557,14 @@ impl TrunkSet {
             Err(e) => warn!(error = %e, "Trunk set lock poisoned; tenant trunks not refreshed"),
         }
         match self.stored_platform.write() {
-            Ok(mut held) => *held = stored_platform,
+            Ok(mut held) => {
+                let same = held.len() == stored_platform.len()
+                    && held.iter().zip(&stored_platform).all(|(a, b)| a == b);
+                *held = stored_platform;
+                if !same {
+                    self.changes.send_modify(|n| *n += 1);
+                }
+            }
             Err(e) => warn!(error = %e, "Trunk set lock poisoned; platform trunks not refreshed"),
         }
         self.rebuild_inbound();
@@ -675,6 +719,46 @@ mod tests {
         // A call with no tenant is the platform's own.
         assert_eq!(set.for_tenant(None).len(), 1);
         assert_eq!(set.all().len(), 3);
+    }
+
+    #[test]
+    fn a_node_keeps_the_stored_platform_trunks_of_its_kind() {
+        use fcp_core::TrunkId;
+        // A file's trunk has no id: its key is its name's.
+        let mut own = trunk("own", None);
+        own.id = TrunkId::from_string(String::new());
+        let set = TrunkSet::platform_only(vec![own]).for_node_kind("call-manager");
+        let mut changes = set.subscribe();
+        let mut for_sbc = trunk("pbx", None);
+        for_sbc.used_by = vec!["sbc".into()];
+        let mut for_us = trunk("carrier", None);
+        for_us.used_by = vec!["call-manager".into(), "ivr".into()];
+        let everyone = trunk("shared", None);
+        // The node's own file trunk, moved while it ran: the file's stands.
+        let mut moved = trunk("own", None);
+        moved.id = TrunkId::platform("own");
+        set.set_tenant_trunks(vec![for_sbc, for_us, everyone, moved], &HashMap::new());
+        let names: Vec<String> = set.platform().iter().map(|t| t.name.clone()).collect();
+        assert_eq!(names, vec!["own", "carrier", "shared"]);
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        // The same again changes nothing.
+        let mut for_us = trunk("carrier", None);
+        for_us.used_by = vec!["call-manager".into()];
+        let held = set.platform();
+        set.set_tenant_trunks(
+            vec![(*held[1]).clone(), (*held[2]).clone()],
+            &HashMap::new(),
+        );
+        assert!(!changes.has_changed().unwrap());
+        set.set_tenant_trunks(vec![for_us], &HashMap::new());
+        assert!(changes.has_changed().unwrap());
+        // A node that does not say keeps every one.
+        let any = TrunkSet::platform_only(Vec::new());
+        let mut for_sbc = trunk("pbx", None);
+        for_sbc.used_by = vec!["sbc".into()];
+        any.set_tenant_trunks(vec![for_sbc], &HashMap::new());
+        assert_eq!(any.platform().len(), 1);
     }
 
     #[test]

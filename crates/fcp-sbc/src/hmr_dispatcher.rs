@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use tracing::debug;
 
+use crate::peer_trunks::PeerSlot;
 use crate::slot::Slot;
 
 /// Transport dispatcher wrapper that applies egress HMR rules.
@@ -23,25 +24,23 @@ pub struct HmrTransportDispatcher {
     /// the settings change; none while header manipulation is off, and
     /// then messages pass unchanged.
     engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
-    /// Maps peer IP to trunk name for trunk identification on egress.
-    peer_trunk_map: HashMap<IpAddr, String>,
+    /// Which trunk each peer is, made again when the platform's trunks
+    /// change.
+    peers: PeerSlot,
 }
 
 impl HmrTransportDispatcher {
-    /// Create a new HMR egress dispatcher.
-    ///
-    /// Builds a peer-IP-to-trunk-name mapping from the trunk configurations
-    /// by resolving each trunk's host entries to IP addresses (best-effort).
+    /// Create a new HMR egress dispatcher, naming the trunk a message goes
+    /// to by its peer address in `peers`.
     pub fn new(
         inner: Arc<dyn TransportDispatcher>,
         engine: Slot<Option<Arc<HeaderManipulationEngine>>>,
-        trunks: &[TrunkConfig],
+        peers: PeerSlot,
     ) -> Self {
-        let peer_trunk_map = build_peer_trunk_map(trunks);
         Self {
             inner,
             engine,
-            peer_trunk_map,
+            peers,
         }
     }
 }
@@ -52,10 +51,8 @@ impl TransportDispatcher for HmrTransportDispatcher {
         let Some(engine) = self.engine.get() else {
             return self.inner.dispatch(ctx, payload).await;
         };
-        let trunk_name = self
-            .peer_trunk_map
-            .get(&ctx.peer().ip())
-            .map(|s| s.as_str());
+        let peers = self.peers.get();
+        let trunk_name = peers.trunk(ctx.peer().ip());
 
         // Try parse as request
         if let Some(mut req) = sip_parse::parse_request(&payload) {

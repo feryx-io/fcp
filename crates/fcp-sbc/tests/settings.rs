@@ -2,8 +2,11 @@
 //! (`docs/CONFIGURATION_IN_DATABASE.md` §2.3–§2.8, C6), against a real
 //! admin, Postgres and Redis:
 //! - at its first start the SBC imports its own file through the admin,
-//!   once, and runs on what the store resolves to for it; its trunks stay
-//!   in its file;
+//!   once, and runs on what the store resolves to for it; its trunks move
+//!   to the trunks table as platform trunks for the SBC (C9a), and are
+//!   drift in its file from then;
+//! - a platform trunk saved in the admin for the SBC is routed by within
+//!   seconds, one for another kind of node is not;
 //! - live keys changed in the admin are used within seconds (admission's
 //!   calls a second, STIR/SHAKEN on, the largest message accepted);
 //! - a restart key changed is pending on its beacon, not applied;
@@ -277,7 +280,7 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     let stir = loopback(http, "/admin/stir-shaken");
 
     // The first start imported its file: the node's keys at its own layer,
-    // the trunks left in the file (content, not settings).
+    // its trunks moved to the table (C9a).
     let node = get(
         &loopback(
             admin_http,
@@ -304,6 +307,59 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     assert_eq!(get(&admission, None).await["config"]["max_cps"], 40);
     let trunks = get(&loopback(http, "/admin/trunks"), None).await;
     assert!(trunks.to_string().contains("carrier"), "{trunks}");
+    let platform = get(
+        &loopback(admin_http, "/api/v1/system/trunks"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    let moved = platform["data"]
+        .as_array()
+        .and_then(|a| a.iter().find(|t| t["name"] == "carrier"))
+        .unwrap_or_else(|| panic!("the carrier moved: {platform}"))
+        .clone();
+    assert_eq!(moved["id"], "platform:carrier", "{moved}");
+    assert_eq!(moved["used_by"], json!(["sbc"]), "{moved}");
+    assert_eq!(moved["inbound_sources"], json!(["127.0.0.2/32"]), "{moved}");
+    let b = until_beacon(&redis, "the file's trunks are drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "core.trunks")
+    })
+    .await;
+    assert!(
+        lists(&b["settings"], "drift").contains(&"core.trunks".to_string()),
+        "{b}"
+    );
+
+    // Live: a platform trunk for the SBC is routed by, one for the call
+    // manager is not (C9a).
+    for (name, used_by) in [("second", "sbc"), ("elsewhere", "call-manager")] {
+        let res = reqwest::Client::new()
+            .post(loopback(admin_http, "/api/v1/system/trunks"))
+            .bearer_auth(ADMIN_TOKEN)
+            .json(&json!({
+                "name": name,
+                "hosts": ["127.0.0.1:5998"],
+                "used_by": [used_by],
+            }))
+            .send()
+            .await
+            .unwrap();
+        let code = res.status().as_u16();
+        assert_eq!(
+            code,
+            201,
+            "{name}: {}",
+            res.text().await.unwrap_or_default()
+        );
+    }
+    eventually("the second trunk routed by", async || {
+        get(&loopback(http, "/admin/trunks"), None)
+            .await
+            .to_string()
+            .contains("\"second\"")
+    })
+    .await;
+    let trunks = get(&loopback(http, "/admin/trunks"), None).await;
+    assert!(!trunks.to_string().contains("elsewhere"), "{trunks}");
 
     // Live: admission's calls a second, read per call.
     save(

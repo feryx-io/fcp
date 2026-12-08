@@ -805,6 +805,12 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (PUT, "/email/relay", Needs(TenantUpdate)),
     (DELETE, "/email/relay", Needs(TenantUpdate)),
     (POST, "/email/relay/test", Needs(TenantUpdate)),
+    // The platform's trunks (docs/CONFIGURATION_IN_DATABASE.md C9a).
+    (GET, "/system/trunks", Needs(SystemConfig)),
+    (POST, "/system/trunks", Needs(SystemConfig)),
+    (GET, "/system/trunks/:id", Needs(SystemConfig)),
+    (PATCH, "/system/trunks/:id", Needs(SystemConfig)),
+    (DELETE, "/system/trunks/:id", Needs(SystemConfig)),
     // Cloud PSTN providers (docs/CLOUD_PSTN_PROVIDERS.md §4).
     (GET, "/system/pstn/accounts", Needs(SystemConfig)),
     (POST, "/system/pstn/accounts", Needs(SystemConfig)),
