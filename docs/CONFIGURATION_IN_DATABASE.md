@@ -662,6 +662,7 @@ and routing rules did:
 | `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
 | | As built (C9d1): the platform's `header_rules`, for the SBC and the call manager alike — see C9d1 in §7 |
 | `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
+| | As built (C9d2): access rules — rows of `sip_source_rules` naming their service, apart from the sign-in rules — see C9d2 in §7 |
 | `[core.siprec] servers`, `rules` | a `siprec` table |
 | `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
 | `[push] apns`, `fcm`, `relay` | a `push_apps` table, keys sealed |
@@ -1912,6 +1913,84 @@ security's rules; C9d3 SIPREC.
   `header_rules_are_the_platforms_and_move_once` (every route, the checks,
   the trunks' hold, a tenant administrator refused, the move), and units in
   `fcp-core`, `fcp-sbc-core` and `fcp-api-core`.
+
+**As built (C9d2, v0.25.771): access rules.** The SBC's
+`[core.security] signaling_acl` and the call manager's `[security] acl`
+move to sign-in security's table as **access rules**.
+- **Not sign-in rules.** A sign-in rule is cluster-wide, any matching deny
+  wins, and an allow *exempts* an address from blocking; an ACL is one
+  service's, first match wins, and an allow only *admits*. Moving an ACL's
+  allow into the sign-in rules would have exempted it, and its denies would
+  have reached every service. So `sip_source_rules` gains a `service`
+  column (migration 192; `sbc`, `call-manager`, or null for a sign-in rule
+  as before). A rule naming a service is an access rule for that service's
+  SIP port: a deny refuses the address there, an allow admits it and does
+  nothing else. The admin hands the nodes' sign-in checks (through Redis)
+  only the rules naming none, an automatic deny looks only at those, a
+  block's covering rule is only one of those, and a site's sign-in rules
+  come down from the cloud without touching the site's own access rules
+  (`replace_source_rules` replaces `service IS NULL` alone).
+- **The translation** (`fcp_sip::access_rules`). The table has no order: an
+  address is decided by the most specific rule matching it, a deny before
+  an allow of the same network, and one no rule matches is admitted. A
+  file's list moves as `from_acl` makes it: an entry an earlier one
+  contains is dropped (it could never decide), and a `Deny` default becomes
+  a deny of `0.0.0.0/0` and `::/0` unless an entry covers the family
+  already. Networks only nest or stay apart, so of the entries left that
+  match an address each more specific one came first, and first match is
+  most specific: the same decision for every address, held by a randomized
+  test (3,000 lists of nesting networks in both families, 200 addresses
+  each, both defaults, and the round trip). A list that denied an address
+  still denies it; a default-deny list stays default-deny.
+- **The move** (`Table::AccessRules`), once per node, all or none
+  (`SignInSecurityStore::add_source_rules`, one transaction). The first
+  node of a kind writes its list (each entry's description as its note);
+  a later node's same list stands; a different one stands too, and the
+  import report names what is only in its file and only in the table.
+- **At the node.** `AccessRules::start` reads the service's rules from
+  Postgres before any SIP port opens (the SBC and the call manager now
+  carry the sign-in security store), keeps them, and saves them as
+  `<node>.access-rules.json` beside the last-known-good settings file. If
+  the table cannot be read at start, the node starts on that copy, logs it
+  and fails a not-required `access_rules` check on its beacon until a read
+  succeeds; with neither it refuses to start. A node with no database runs
+  on its saved copy if it has one, and refuses to start if its list has
+  moved and it has none — never on no list once the list has moved. The
+  rules are read again on `system.config_changed` (`sip_source_rule`) and on
+  a backstop: the call manager's `[trunk_routing] refresh_secs` with events
+  through Redis, the SBC's 15 s. A failed read keeps what is held. The SBC's
+  enforcement handler (403) and the call manager's `EdgeGuard` (a silent
+  drop before parsing) check both lists: an address either refuses is
+  refused.
+- **The file's list.** Until the move is recorded it is the configuration's
+  key, checked live as before. After it, the configuration drops the key
+  (drift, on the beacon and the page) but a node taking its settings from
+  the admin keeps the list its file held at start and goes on refusing what
+  it refuses until it is removed from the file (`AccessRules::with_file`).
+  That is the one exception to "drift is not applied", and it is what keeps
+  a second node whose list differed from the table's from admitting what it
+  refused. The `moved` state comes from the delivery
+  (`SettingsClient::moved`).
+- **What changes.** Every node of a kind runs one list: a node whose file
+  had none now refuses what the first node's list refuses (stricter, never
+  looser), and a table change reaches every node of the kind
+  (`docs/BACKUP_AND_RESTORE.md` §5.4.1).
+- **API and page.** `/api/v1/system/sign-in-security/rules` takes and shows
+  `service` (400 for one without access rules); an access rule's change is
+  published as `system.config_changed` and not handed to the nodes' sign-in
+  checks. System › Sign-in security shows the access rules under their
+  own heading, a card per service.
+- **Shipped files.** None set `signaling_acl` or `[security] acl`.
+- **Proved** by `fcp-sbc/tests/settings.rs` (the SBC's list moved, saved,
+  drift, a source it denies refused 403 and another answered, a deny added
+  at the admin refusing live, the moved rule deleted and the file's list
+  still refusing), `fcp-call-manager/tests/settings.rs` (the call manager's
+  moved, saved, drift, the denied source dropped, one added at the admin
+  dropped live), `api_postgres`'s `access_rules_name_a_service_and_move_once`
+  (the routes with `service`, the announcement, the sign-in rules handed
+  without them, the move translated with a default deny, once per node, the
+  same list standing and a different one named), and units in `fcp-sip`
+  (the translation, the saved copy at start, no list after a move).
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

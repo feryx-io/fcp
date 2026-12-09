@@ -39,6 +39,10 @@ pub enum Table {
     /// rules` (call manager) → the platform's `header_rules`, named by
     /// trunks (C9d).
     HeaderRules,
+    /// `[core.security] signaling_acl` (SBC) and `[security] acl` (call
+    /// manager) → the platform's `sip_source_rules`, as access rules naming
+    /// the node's kind (C9d2).
+    AccessRules,
 }
 
 impl Table {
@@ -51,6 +55,7 @@ impl Table {
             Table::MatterCodes => "client_matter_codes",
             Table::AuthorizationCodes => "authorization_codes",
             Table::HeaderRules => "header_rules",
+            Table::AccessRules => "sip_source_rules",
         }
     }
 }
@@ -139,6 +144,18 @@ pub const MOVED: &[Moved] = &[
         kind: "call-manager",
         key: "header_manipulation.rules",
         table: Table::HeaderRules,
+        context: &[],
+    },
+    Moved {
+        kind: "sbc",
+        key: "core.security.signaling_acl",
+        table: Table::AccessRules,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "security.acl",
+        table: Table::AccessRules,
         context: &[],
     },
 ];

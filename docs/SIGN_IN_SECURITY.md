@@ -256,6 +256,19 @@ manager alike.
   /lockouts/export` and `GET /history/export` save them as CSV or JSON Lines
   (`format=`). Both lists give their `total`.
 
+### 2.5 Access rules (v0.25.771)
+
+A rule may name a service (`sbc`, `call-manager`): it is then an **access
+rule** for that service's SIP port, what `[core.security] signaling_acl` and
+`[security] acl` held before they moved here
+(`docs/CONFIGURATION_IN_DATABASE.md` C9d2). The most specific access rule
+matching an address decides (a deny before an allow of the same network),
+and an address none matches is answered. An access rule's allow only
+admits: it never exempts from blocking, and access rules never reach the
+nodes' sign-in checks, an automatic deny's check, or a site from its cloud
+(a site keeps its own). The page shows them under Access rules, a card per
+service.
+
 ## 3. The API
 
 Under `/api/v1/system/sign-in-security`, platform administrators only (Q3):

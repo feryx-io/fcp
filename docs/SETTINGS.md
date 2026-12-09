@@ -735,7 +735,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.security.max_tracked_sources` | integer | `100000` |  | never read: range-checked, but nothing is sized by it | The most source addresses tracked for limits. |
 | `core.security.max_uri_length` | integer | `2048` |  | never read: range-checked, but no URI length is ever compared with it | The longest URI accepted, in bytes. |
 | `core.security.media_acl` | any |  |  | never read: checked, but no media is filtered by address | A separate address list for media. |
-| `core.security.signaling_acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: `sip_source_rules`, sign-in security's allow and deny rules (§2.9, C9) | Addresses and ranges allowed or denied at the SIP ports, first match wins, and the action when none matches. |
+| `core.security.signaling_acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: access rules for the SBC in `sip_source_rules`, at System › Sign-in security: moved there at the node's first start (C9d2) | Addresses and ranges allowed or denied at the SIP ports, first match wins, and the action when none matches. |
 | `core.security.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`. |
 | `core.security.validate_source_ip` | boolean | `true` |  | never read: the source address is never compared with Via or Contact | Check that a message's source address matches its Via and Contact. |
 
@@ -1163,7 +1163,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `security.acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: sign-in security's allow and deny rules, `sip_source_rules` (§2.9, C9) | Addresses this node answers at all. Empty rules with an `Allow` default — which is the default — refuse nobody. |
+| `security.acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: access rules for the call manager in `sip_source_rules`, at System › Sign-in security: moved there at the node's first start (C9d2) | Addresses this node answers at all. Empty rules with an `Allow` default — which is the default — refuse nobody. |
 | `security.malformed_policy` | one of drop, log_and_drop | `log_and_drop` | service | live | What to do with a message that is not SIP: `log_and_drop` — the default — or `drop`, which leaves the log out of it. |
 | `security.max_invite_cps_per_source` | integer | `20` | service | live | Calls per second one source address may start. Zero is no limit. The default bounds a flood without refusing anything a working deployment does: a busy office behind one NAT peaks at a few calls a second, and this is several times that. A carrier trunk that legitimately exceeds it is either listed in `[e911] trusted_edges`, which is exempt, or given a higher limit here. Every INVITE counts, before anything is checked of it: a call challenged under `[registrar] auth_invites` costs two, the challenged attempt and the retry with credentials. Not counting an INVITE that carries credentials would mean checking them first, a database read for every packet of a flood. Default: 20. |
 | `security.max_message_bytes` | integer | `65536` | service | live | The largest SIP message this node will look at. A datagram larger than this is dropped before it is parsed. In bytes, 1 to 1,048,576; default 65,536. |

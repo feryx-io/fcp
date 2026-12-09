@@ -485,8 +485,13 @@ async fn heartbeat(
             store.get_sign_in_security().await,
             store.list_source_rules().await,
         ) {
+            // Sign-in rules only: the cloud's access rules are its own
+            // nodes' (C9d2), and a site keeps its own.
             (Ok(Some(settings)), Ok(rules)) => {
-                Some(fcp_core::sign_in_security::SignInSecurityDown { settings, rules })
+                Some(fcp_core::sign_in_security::SignInSecurityDown {
+                    settings,
+                    rules: rules.into_iter().filter(|r| r.is_sign_in()).collect(),
+                })
             }
             (Ok(None), _) => None,
             (Err(e), _) | (_, Err(e)) => {

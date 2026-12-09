@@ -16222,6 +16222,11 @@ export interface components {
                 expires_at?: string | null;
                 /** @description Whether it applies now. */
                 active: boolean;
+                /**
+                 * @description The service whose SIP port it is an access rule for (`sbc`,
+                 *     `call-manager`); none is a sign-in rule.
+                 */
+                service?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -18876,6 +18881,13 @@ export interface components {
             note?: string | null;
             /** @description RFC 3339; none is permanent. */
             expires_at?: string | null;
+            /**
+             * @description `sbc` or `call-manager` for an access rule at that service's SIP
+             *     port: a deny refuses the address there, an allow only admits it.
+             *     None (the default) is a sign-in rule: a deny blocks, an allow
+             *     exempts from blocking, at every node.
+             */
+            service?: string | null;
         };
         /** @description An allow or deny rule. */
         RuleView: {
@@ -18891,6 +18903,11 @@ export interface components {
             expires_at?: string | null;
             /** @description Whether it applies now. */
             active: boolean;
+            /**
+             * @description The service whose SIP port it is an access rule for (`sbc`,
+             *     `call-manager`); none is a sign-in rule.
+             */
+            service?: string | null;
         };
         /** @description A run of a destination. */
         RunView: {

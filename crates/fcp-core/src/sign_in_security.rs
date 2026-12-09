@@ -524,6 +524,24 @@ pub struct StoredRule {
     pub created_by: Option<String>,
     /// Unix seconds.
     pub created_at: u64,
+    /// The service whose SIP port this is an access rule for (`sbc`,
+    /// `call-manager`); none is a sign-in rule
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2). An access rule's deny
+    /// refuses the address at that port; its allow only admits it — it
+    /// never exempts the address from blocking, and the nodes' sign-in
+    /// checks never see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+}
+
+/// The services an access rule may name (`StoredRule::service`).
+pub const ACCESS_RULE_SERVICES: &[&str] = &["sbc", "call-manager"];
+
+impl StoredRule {
+    /// A sign-in rule: the nodes' blocking and exemptions go by it.
+    pub fn is_sign_in(&self) -> bool {
+        self.service.is_none()
+    }
 }
 
 /// A block as the admin recorded it.
@@ -550,6 +568,13 @@ pub trait SignInSecurityStore: Send + Sync {
     async fn list_source_rules(&self) -> anyhow::Result<Vec<StoredRule>>;
     async fn put_source_rule(&self, rule: &StoredRule) -> anyhow::Result<()>;
     async fn delete_source_rule(&self, id: &uuid::Uuid) -> anyhow::Result<bool>;
+    /// Add `rules` all or none (a node's access rules moved, C9d2).
+    async fn add_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()> {
+        for rule in rules {
+            self.put_source_rule(rule).await?;
+        }
+        Ok(())
+    }
 
     /// Record a block from the stream, by its stream id: `false` when that
     /// entry was recorded already (by this admin or another).
@@ -610,7 +635,8 @@ pub trait SignInSecurityStore: Send + Sync {
     /// Forget lockouts made before `before` (unix seconds).
     async fn sweep_lockouts(&self, before: u64) -> anyhow::Result<u64>;
 
-    /// Replace every rule with these (a site, from its cloud).
+    /// Replace every sign-in rule with these (a site, from its cloud); the
+    /// site's own access rules (`service` set) stand.
     async fn replace_source_rules(&self, rules: &[StoredRule]) -> anyhow::Result<()>;
     /// This deployment's own blocks recorded since `after` (a `ship_seq`),
     /// oldest first, with their stream ids: what a site's link ships up.

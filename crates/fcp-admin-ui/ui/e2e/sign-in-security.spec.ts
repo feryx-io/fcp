@@ -40,8 +40,8 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   expect(saved.sip.unanswered_window_secs).toBe(300)
 
   // An allow rule for an office's NAT, and gone again.
-  await page.getByLabel('Address or network').fill('203.0.113.0/24')
-  await page.getByLabel('Note').fill('HQ NAT')
+  await page.getByLabel('Address or network', { exact: true }).fill('203.0.113.0/24')
+  await page.getByLabel('Note', { exact: true }).fill('HQ NAT')
   await page.getByRole('button', { name: 'Add rule' }).click()
   const rule = page.getByRole('row', { name: /203\.0\.113\.0\/24/ })
   await expect(rule).toContainText('allow')
@@ -49,15 +49,15 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
   // Edited in place: a new note and an expiry, then the expiry cleared
   // again (for ever) — the same rule each time.
   await page.getByRole('button', { name: 'Edit the rule for 203.0.113.0/24' }).click()
-  await expect(page.getByLabel('Address or network')).toHaveValue('203.0.113.0/24')
-  await expect(page.getByLabel('Note')).toHaveValue('HQ NAT')
-  await page.getByLabel('Note').fill('HQ NAT, second line')
-  await page.getByLabel('Expires (empty: never)').fill('2031-01-02T03:04')
+  await expect(page.getByLabel('Address or network', { exact: true })).toHaveValue('203.0.113.0/24')
+  await expect(page.getByLabel('Note', { exact: true })).toHaveValue('HQ NAT')
+  await page.getByLabel('Note', { exact: true }).fill('HQ NAT, second line')
+  await page.getByLabel('Expires (empty: never)', { exact: true }).fill('2031-01-02T03:04')
   await page.getByRole('button', { name: 'Save rule' }).click()
   await expect(rule).toContainText('HQ NAT, second line')
   await expect(rule).not.toContainText('Never')
   await page.getByRole('button', { name: 'Edit the rule for 203.0.113.0/24' }).click()
-  await page.getByLabel('Expires (empty: never)').fill('')
+  await page.getByLabel('Expires (empty: never)', { exact: true }).fill('')
   await page.getByRole('button', { name: 'Save rule' }).click()
   await expect(rule).toContainText('Never')
   await expect(page.getByRole('button', { name: 'Add rule' })).toBeVisible()
@@ -90,8 +90,8 @@ test('a platform administrator keeps sign-in security', async ({ page, api }) =>
 
   // A rule made from the block's row: its source in the form, denied.
   await page.getByRole('button', { name: 'Create a rule for 198.51.100.7' }).click()
-  await expect(page.getByLabel('Address or network')).toHaveValue('198.51.100.7')
-  await expect(page.getByLabel('Note')).toHaveValue(/From a block on cm-docker-01 \(tried admin, 100\)/)
+  await expect(page.getByLabel('Address or network', { exact: true })).toHaveValue('198.51.100.7')
+  await expect(page.getByLabel('Note', { exact: true })).toHaveValue(/From a block on cm-docker-01 \(tried admin, 100\)/)
   await page.getByRole('button', { name: 'Add rule' }).click()
   const denied = page.getByRole('row', { name: /198\.51\.100\.7\/32/ })
   await expect(denied).toContainText('deny')

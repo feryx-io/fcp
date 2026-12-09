@@ -59,6 +59,10 @@ pub struct SbcEnforcementHandler {
     stir_verifier: Slot<Option<Arc<StirVerifier>>>,
     /// STIR/SHAKEN metrics.
     stir_metrics: Option<Arc<StirMetrics>>,
+    /// The SBC's access rules from `sip_source_rules`, checked beside
+    /// `signaling_acl`: either refusing an address refuses it
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2).
+    access: Option<Arc<fcp_sip::access_rules::AccessRules>>,
 }
 
 impl SbcEnforcementHandler {
@@ -86,7 +90,14 @@ impl SbcEnforcementHandler {
             peers,
             stir_verifier: Slot::new(stir_verifier),
             stir_metrics,
+            access: None,
         }
+    }
+
+    /// Check the table's access rules too.
+    pub fn with_access_rules(mut self, rules: Arc<fcp_sip::access_rules::AccessRules>) -> Self {
+        self.access = Some(rules);
+        self
     }
 
     /// Share the header rules with the egress dispatcher, so one change
@@ -185,7 +196,9 @@ impl InboundMessageHandler for SbcEnforcementHandler {
         let rate_limiter = self.rate_limiter.get();
 
         // 1. IP ACL check
-        if security.signaling_acl.evaluate(peer_ip) == AclAction::Deny {
+        if security.signaling_acl.evaluate(peer_ip) == AclAction::Deny
+            || self.access.as_ref().is_some_and(|a| a.denies(peer_ip))
+        {
             warn!(%peer, "SBC: ACL denied");
             self.metrics.record_security_rejection();
             self.metrics.record_per_ip_security(peer_ip);

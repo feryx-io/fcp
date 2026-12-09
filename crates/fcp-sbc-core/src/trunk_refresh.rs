@@ -92,6 +92,26 @@ where
     )
 }
 
+/// Keep a node's access rules current: read again when the admin says
+/// they changed and on `backstop` (`docs/CONFIGURATION_IN_DATABASE.md`
+/// C9d2). The first read is [`fcp_sip::access_rules::AccessRules::start`]'s.
+pub fn spawn_access_rule_refresh(
+    rules: Arc<fcp_sip::access_rules::AccessRules>,
+    events: Option<Arc<dyn EventSubscriber>>,
+    backstop: Duration,
+) -> tokio::task::JoinHandle<()> {
+    watch_config_changes(
+        "Access rule refresh",
+        &[fcp_sip::access_rules::ENTITY],
+        events,
+        backstop,
+        move || {
+            let rules = Arc::clone(&rules);
+            async move { rules.refresh().await }
+        },
+    )
+}
+
 /// Read every tenant's routing rules into `rules`.
 pub async fn refresh_routing_rules<S>(rules: &TenantRuleSet, storage: &S)
 where
