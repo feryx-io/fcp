@@ -86,7 +86,7 @@ impl IdentityStore for PostgresStorage {
             "SELECT {PROVIDER_COLUMNS} FROM identity_providers WHERE tenant_id = $1 ORDER BY name, id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         let mut out = Vec::with_capacity(rows.len());
@@ -104,7 +104,7 @@ impl IdentityStore for PostgresStorage {
             "SELECT {PROVIDER_COLUMNS} FROM identity_providers WHERE id = $1"
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         match row {
@@ -135,7 +135,7 @@ impl IdentityStore for PostgresStorage {
         .bind(secret)
         .bind(at(p.created_at))
         .bind(at(p.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -144,7 +144,7 @@ impl IdentityStore for PostgresStorage {
     async fn delete_identity_provider(&self, id: &IdentityProviderId) -> fcp_core::Result<bool> {
         let done = sqlx::query("DELETE FROM identity_providers WHERE id = $1")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -160,7 +160,7 @@ impl IdentityStore for PostgresStorage {
         ))
         .bind(provider_id.to_string())
         .bind(subject)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         row.as_ref().map(identity_from).transpose()
@@ -181,7 +181,7 @@ impl IdentityStore for PostgresStorage {
         .bind(&i.email)
         .bind(at(i.created_at))
         .bind(i.last_sign_in_at.map(at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -192,7 +192,7 @@ impl IdentityStore for PostgresStorage {
             "SELECT {IDENTITY_COLUMNS} FROM user_identities WHERE user_id = $1 ORDER BY created_at"
         ))
         .bind(user_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         rows.iter().map(identity_from).collect()
@@ -207,7 +207,7 @@ impl IdentityStore for PostgresStorage {
              ORDER BY provider_id, subject"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         rows.iter().map(identity_from).collect()
@@ -222,7 +222,7 @@ impl IdentityStore for PostgresStorage {
             sqlx::query("DELETE FROM user_identities WHERE provider_id = $1 AND subject = $2")
                 .bind(provider_id.to_string())
                 .bind(subject)
-                .execute(&self.pool)
+                .execute(self.pool())
                 .await
                 .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -232,7 +232,7 @@ impl IdentityStore for PostgresStorage {
         // Sign-ins nobody finished are cleared as new ones begin.
         sqlx::query("DELETE FROM sso_logins WHERE created_at < $1")
             .bind(at(SystemTime::now() - SSO_LOGIN_TTL))
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         sqlx::query(
@@ -245,7 +245,7 @@ impl IdentityStore for PostgresStorage {
         .bind(&l.nonce)
         .bind(&l.code_verifier)
         .bind(at(l.created_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -261,7 +261,7 @@ impl IdentityStore for PostgresStorage {
              RETURNING state, provider_id, tenant_id, nonce, code_verifier, created_at",
         )
         .bind(state)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         let Some(row) = row else { return Ok(None) };
@@ -286,7 +286,7 @@ impl IdentityStore for PostgresStorage {
     async fn put_sso_handoff(&self, h: &SsoHandoff, now: SystemTime) -> fcp_core::Result<()> {
         sqlx::query("DELETE FROM sso_handoffs WHERE created_at < $1")
             .bind(at(now - SSO_HANDOFF_TTL))
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         sqlx::query(
@@ -300,7 +300,7 @@ impl IdentityStore for PostgresStorage {
         .bind(&h.idp_sid)
         .bind(at(now))
         .bind(&h.idp_logout_hint)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -313,7 +313,7 @@ impl IdentityStore for PostgresStorage {
         until: SystemTime,
     ) -> fcp_core::Result<bool> {
         sqlx::query("DELETE FROM saml_assertions WHERE expires_at < NOW()")
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         let done = sqlx::query(
@@ -323,7 +323,7 @@ impl IdentityStore for PostgresStorage {
         .bind(provider_id.to_string())
         .bind(assertion_id)
         .bind(at(until))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -340,7 +340,7 @@ impl IdentityStore for PostgresStorage {
         )
         .bind(code_hash)
         .bind(at(now - SSO_HANDOFF_TTL))
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         let Some(row) = row else { return Ok(None) };

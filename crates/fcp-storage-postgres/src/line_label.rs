@@ -14,7 +14,7 @@ impl LineLabelStore for PostgresStorage {
     async fn line_labels(&self, user: &UserId) -> anyhow::Result<HashMap<String, String>> {
         let rows = sqlx::query("SELECT line, label FROM user_line_labels WHERE user_id = $1")
             .bind(user.to_string())
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?;
         rows.iter()
             .map(|r| Ok((r.try_get("line")?, r.try_get("label")?)))
@@ -32,7 +32,7 @@ impl LineLabelStore for PostgresStorage {
             sqlx::query("DELETE FROM user_line_labels WHERE user_id = $1 AND line = $2")
                 .bind(user.to_string())
                 .bind(line)
-                .execute(&self.pool)
+                .execute(self.pool())
                 .await?;
             return Ok(());
         }
@@ -46,7 +46,7 @@ impl LineLabelStore for PostgresStorage {
         .bind(tenant.to_string())
         .bind(line)
         .bind(label.trim())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }

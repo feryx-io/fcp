@@ -58,7 +58,7 @@ impl PbxGroupStore for PostgresStorage {
              ORDER BY char_length(extension), extension, id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_hunt).collect()
     }
@@ -73,7 +73,7 @@ impl PbxGroupStore for PostgresStorage {
         ))
         .bind(tenant_id.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(row_to_hunt).transpose()
     }
@@ -107,7 +107,7 @@ impl PbxGroupStore for PostgresStorage {
         .bind(g.enabled)
         .bind(system_time_to_datetime(g.created_at))
         .bind(system_time_to_datetime(g.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -116,7 +116,7 @@ impl PbxGroupStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM hunt_groups WHERE tenant_id = $1 AND id = $2")
             .bind(tenant_id.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -129,7 +129,7 @@ impl PbxGroupStore for PostgresStorage {
             "SELECT {PICKUP} FROM pickup_groups WHERE tenant_id = $1 ORDER BY lower(name), id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_pickup).collect()
     }
@@ -144,7 +144,7 @@ impl PbxGroupStore for PostgresStorage {
         ))
         .bind(tenant_id.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(row_to_pickup).transpose()
     }
@@ -164,7 +164,7 @@ impl PbxGroupStore for PostgresStorage {
         .bind(serde_json::to_value(&g.members)?)
         .bind(system_time_to_datetime(g.created_at))
         .bind(system_time_to_datetime(g.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -173,7 +173,7 @@ impl PbxGroupStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM pickup_groups WHERE tenant_id = $1 AND id = $2")
             .bind(tenant_id.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }

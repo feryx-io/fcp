@@ -20,12 +20,16 @@ fn datetime_to_system_time(dt: DateTime<Utc>) -> SystemTime {
 /// PostgreSQL-backed prompt store.
 #[derive(Clone)]
 pub struct PostgresPromptStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresPromptStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_prompt(&self, row: sqlx::postgres::PgRow) -> anyhow::Result<Prompt> {
@@ -79,7 +83,7 @@ impl PromptStore for PostgresPromptStore {
             PROMPT_COLUMNS
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -106,7 +110,7 @@ impl PromptStore for PostgresPromptStore {
         .bind(tenant.map(|t| t.to_string()))
         .bind(name)
         .bind(language)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         row.map(|row| self.row_to_prompt(row)).transpose()
@@ -126,7 +130,7 @@ impl PromptStore for PostgresPromptStore {
         .bind(owner.map(|t| t.to_string()))
         .bind(name)
         .bind(language)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         row.map(|row| self.row_to_prompt(row)).transpose()
@@ -161,7 +165,7 @@ impl PromptStore for PostgresPromptStore {
             q = q.bind(lang);
         }
 
-        let rows = q.fetch_all(&self.pool).await?;
+        let rows = q.fetch_all(self.pool()).await?;
         let mut prompts = Vec::new();
         for row in rows {
             prompts.push(self.row_to_prompt(row)?);
@@ -218,7 +222,7 @@ impl PromptStore for PostgresPromptStore {
         .bind(prompt.tenant_id.is_none())
         .bind(created_at)
         .bind(now)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
 
         Ok(())
@@ -227,7 +231,7 @@ impl PromptStore for PostgresPromptStore {
     async fn delete_prompt(&self, id: &PromptId) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM prompts WHERE id = $1")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }

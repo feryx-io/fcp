@@ -39,7 +39,10 @@ pub async fn initialize_storage(config: &StorageSection) -> Result<StorageResult
         encryption: None,
     };
 
-    let storage = PostgresStorage::new(pg_config)
+    // Lazily: a database that cannot be reached at start does not stop the
+    // node, which runs on its last-known-good settings and saved access
+    // rules until it can (docs/CONFIGURATION_IN_DATABASE.md C9d2).
+    let storage = PostgresStorage::connect_lazy(pg_config)
         .await
         .context("Failed to initialize PostgreSQL storage")?;
 
@@ -47,28 +50,25 @@ pub async fn initialize_storage(config: &StorageSection) -> Result<StorageResult
 
     // Create SIP trace store backed by the same PostgreSQL pool
     let sip_trace_store = Arc::new(fcp_storage_postgres::sip_trace::PostgresSipTraceStore::new(
-        storage.pool().clone(),
+        storage.gate(),
     ));
 
     let prompt_store = Arc::new(fcp_storage_postgres::prompt::PostgresPromptStore::new(
-        storage.pool().clone(),
+        storage.gate(),
     ));
 
-    let flow_trace_store = Arc::new(
-        fcp_storage_postgres::flow_trace::PostgresFlowTraceStore::new(storage.pool().clone()),
-    );
+    let flow_trace_store =
+        Arc::new(fcp_storage_postgres::flow_trace::PostgresFlowTraceStore::new(storage.gate()));
 
-    let emergency_store = Arc::new(
-        fcp_storage_postgres::emergency::PostgresEmergencyStore::new(storage.pool().clone()),
-    );
-    let compliance_store = Arc::new(
-        fcp_storage_postgres::compliance::PostgresComplianceStore::new(storage.pool().clone()),
-    );
+    let emergency_store =
+        Arc::new(fcp_storage_postgres::emergency::PostgresEmergencyStore::new(storage.gate()));
+    let compliance_store =
+        Arc::new(fcp_storage_postgres::compliance::PostgresComplianceStore::new(storage.gate()));
     let dyn_st = DynStorage::from_all_in_one(storage.clone())
         .with_emergency_store(emergency_store as Arc<dyn fcp_core::e911::EmergencyStore>)
         .with_compliance_store(compliance_store as Arc<dyn fcp_core::compliance::ComplianceStore>)
         .with_call_recording_store(Arc::new(
-            fcp_storage_postgres::recording::PostgresRecordingStore::new(storage.pool().clone()),
+            fcp_storage_postgres::recording::PostgresRecordingStore::new(storage.gate()),
         )
             as Arc<dyn fcp_core::recording::CallRecordingStore>)
         .with_encryption_store(storage.clone() as Arc<dyn fcp_core::encryption::EncryptionStore>)
@@ -109,7 +109,7 @@ pub async fn initialize_storage(config: &StorageSection) -> Result<StorageResult
     );
     Ok(StorageResult {
         replica: fcp_storage_postgres::ReplicaHealth::of(storage.clone()),
-        primary: fcp_storage_postgres::primary_health::PrimaryHealth::watch(storage.pool().clone()),
+        primary: fcp_storage_postgres::primary_health::PrimaryHealth::watch(storage.gate()),
         dyn_storage: Arc::new(dyn_st),
         flow_store: storage as Arc<dyn fcp_flow::FlowStore>,
     })

@@ -694,6 +694,17 @@ Changes that need something of a configuration the operator keeps:
   settings file (back it up with it); one that can read neither does not
   start. Check System › Sign-in security › Access rules after the upgrade,
   then remove the lists from the files.
+- **v0.25.773: the SBC and the call manager start without their database**
+  (`docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store). A node whose
+  Postgres cannot be reached starts on its last-known-good settings and
+  saved access rules, its `database` check failing (`/ready` 503) until it
+  connects; its migrations run on that first connection, before anything
+  is served. Upgrade order is unchanged: a node of this release meeting a
+  schema from a later one (or a key ring under another KEK) at start still
+  exits naming it. Only when the database was unreachable at start and
+  refuses once reached does the node stay up and not ready, logging the
+  refusal at each try: watch `/ready` (or the Services page), not only the
+  process.
 
 ### 5.5 Proved
 

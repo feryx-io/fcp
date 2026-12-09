@@ -27,12 +27,16 @@ fn status_of(s: &str) -> QuestionStatus {
 
 #[derive(Clone)]
 pub struct PostgresQuestionStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresQuestionStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_question(row: sqlx::postgres::PgRow) -> anyhow::Result<Question> {
@@ -98,7 +102,7 @@ impl QuestionStore for PostgresQuestionStore {
         .bind(to_datetime(q.asked_at))
         .bind(to_datetime(q.updated_at))
         .bind(q.asker_address.as_deref())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -117,7 +121,7 @@ impl QuestionStore for PostgresQuestionStore {
         .bind(tenant.to_string())
         .bind(room_number)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_question).collect()
     }
@@ -136,7 +140,7 @@ impl QuestionStore for PostgresQuestionStore {
         .bind(tenant.to_string())
         .bind(session_id)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_question).collect()
     }

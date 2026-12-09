@@ -161,7 +161,10 @@ async fn run() -> Result<()> {
             connection_timeout: std::time::Duration::from_secs(30),
             encryption: None,
         };
-        let pg_storage = fcp_storage_postgres::PostgresStorage::new(pg_config)
+        // Lazily: a database that cannot be reached at start does not stop
+        // the SBC, which runs on its last-known-good settings and saved
+        // access rules until it can (docs/CONFIGURATION_IN_DATABASE.md C9d2).
+        let pg_storage = fcp_storage_postgres::PostgresStorage::connect_lazy(pg_config)
             .await
             .context("Failed to initialize PostgreSQL storage for CDR")?;
         let pg_storage = Arc::new(pg_storage);

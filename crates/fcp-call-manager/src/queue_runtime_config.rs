@@ -38,17 +38,7 @@ pub async fn build_effective_queue_runtime(
     storage: &Arc<DynStorage>,
     default_tenant_id: TenantId,
 ) -> Result<(QueueSystemConfig, Vec<TenantQueueDefinition>)> {
-    let mut definitions_by_key = HashMap::<QueueKey, TenantQueueDefinition>::new();
-
-    // Seed from the TOML file (always owned by the default tenant).
-    for (name, config) in &base_config.queues {
-        let definition = TenantQueueDefinition {
-            name: name.clone(),
-            tenant_id: default_tenant_id,
-            config: config.clone(),
-        };
-        definitions_by_key.insert(definition.key(), definition);
-    }
+    let mut definitions_by_key = file_definitions(base_config, default_tenant_id);
 
     // Collect tenant IDs: at minimum the default, plus every tenant in the
     // store. Using a HashSet avoids loading the default tenant twice if it
@@ -80,6 +70,36 @@ pub async fn build_effective_queue_runtime(
     }
 
     let definitions = validate_extension_uniqueness(definitions_by_key.into_values())?;
+    Ok((base_config.clone(), definitions))
+}
+
+/// The file's queues (always the default tenant's), keyed.
+fn file_definitions(
+    base_config: &QueueSystemConfig,
+    default_tenant_id: TenantId,
+) -> HashMap<QueueKey, TenantQueueDefinition> {
+    let mut definitions_by_key = HashMap::new();
+    for (name, config) in &base_config.queues {
+        let definition = TenantQueueDefinition {
+            name: name.clone(),
+            tenant_id: default_tenant_id,
+            config: config.clone(),
+        };
+        definitions_by_key.insert(definition.key(), definition);
+    }
+    definitions_by_key
+}
+
+/// The file's queues alone: what a node runs while its database cannot be
+/// read at start, until the next sync takes the database's
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store).
+pub fn file_queue_runtime(
+    base_config: &QueueSystemConfig,
+    default_tenant_id: TenantId,
+) -> Result<(QueueSystemConfig, Vec<TenantQueueDefinition>)> {
+    let definitions = validate_extension_uniqueness(
+        file_definitions(base_config, default_tenant_id).into_values(),
+    )?;
     Ok((base_config.clone(), definitions))
 }
 

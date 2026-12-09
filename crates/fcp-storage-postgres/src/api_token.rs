@@ -27,12 +27,16 @@ const TOKEN_COLUMNS: &str =
 /// PostgreSQL-backed API token store.
 #[derive(Clone)]
 pub struct PostgresApiTokenStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresApiTokenStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 }
 
@@ -56,7 +60,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
         .bind(expires_at)
         .bind(system_time_to_datetime(token.created_at))
         .bind(token.scope.as_str())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -69,7 +73,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
              ORDER BY created_at DESC"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         Ok(rows.iter().map(row_to_api_token).collect())
@@ -82,7 +86,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
              WHERE id = $1"
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         Ok(row.as_ref().map(row_to_api_token))
@@ -96,7 +100,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
                 OR (previous_token_hash = $1 AND previous_expires_at > NOW())"
         ))
         .bind(token_hash)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         Ok(row.as_ref().map(row_to_api_token))
@@ -105,7 +109,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
     async fn delete_api_token(&self, id: &ApiTokenId) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM api_tokens WHERE id = $1")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -118,7 +122,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
         )
         .bind(id.to_string())
         .bind(revoked_by)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -140,7 +144,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
         .bind(new_hash)
         .bind(new_prefix)
         .bind(system_time_to_datetime(previous_valid_until))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -148,7 +152,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
     async fn update_last_used(&self, id: &ApiTokenId) -> anyhow::Result<()> {
         sqlx::query("UPDATE api_tokens SET last_used_at = NOW() WHERE id = $1")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -161,7 +165,7 @@ impl ApiTokenStore for PostgresApiTokenStore {
         sqlx::query("UPDATE api_tokens SET user_id = $2 WHERE id = $1")
             .bind(id.to_string())
             .bind(maker.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }

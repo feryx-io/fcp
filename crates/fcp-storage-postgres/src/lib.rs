@@ -273,15 +273,86 @@ impl Default for PostgresConfig {
 /// PostgreSQL storage backend implementing all FCP storage traits.
 #[derive(Clone)]
 pub struct PostgresStorage {
-    pool: Pool<Postgres>,
-    /// Present when encryption at rest is enabled for this deployment.
-    encryption: Option<Arc<EncryptionState>>,
+    /// The primary, reached through [`pool`](Self::pool), which hands out
+    /// `closed` until the schema is checked.
+    primary: Pool<Postgres>,
+    /// A pool closed at birth: every query through it fails at once. What
+    /// [`pool`](Self::pool) gives while the store is not ready, so nothing
+    /// runs against a schema not checked since connecting.
+    closed: Pool<Postgres>,
+    /// Whether the migrations have run (and the key ring loaded) against
+    /// the primary since this process connected to it; set once.
+    ready: Arc<AtomicBool>,
+    /// Why the store is not ready yet, for its `database` check.
+    not_ready: Arc<std::sync::RwLock<String>>,
+    /// Whether encryption at rest is configured: then a secret is never
+    /// sealed or opened before the key ring is loaded.
+    encrypting: bool,
+    /// The key ring, once loaded, when encryption at rest is enabled.
+    encryption: Arc<std::sync::OnceLock<Arc<EncryptionState>>>,
     /// Present when a read replica is configured.
     replica: Option<Arc<ReplicaState>>,
     /// When this backend last wrote, as milliseconds since the Unix epoch
     /// (0 = never). Reads within `max_replica_lag` of it go to the primary.
     last_write_unix_ms: Arc<AtomicU64>,
 }
+
+/// A pool that is the primary once the store is ready and a closed pool
+/// before: what a store built beside [`PostgresStorage`] queries through,
+/// so it is gated as the storage is ([`PostgresStorage::gate`]). A plain
+/// pool converts into one that is always open.
+#[derive(Clone)]
+pub struct PoolGate {
+    primary: Pool<Postgres>,
+    closed: Pool<Postgres>,
+    ready: Arc<AtomicBool>,
+}
+
+impl PoolGate {
+    /// The primary when ready, else the closed pool.
+    pub fn pool(&self) -> &Pool<Postgres> {
+        if self.ready.load(Ordering::Acquire) {
+            &self.primary
+        } else {
+            &self.closed
+        }
+    }
+}
+
+impl From<Pool<Postgres>> for PoolGate {
+    fn from(pool: Pool<Postgres>) -> Self {
+        Self {
+            primary: pool.clone(),
+            closed: pool,
+            ready: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+
+/// Whether `e` is the database not being reached (no connection, a
+/// connection lost, none within the pool's wait), rather than one that
+/// answered and refused: what [`PostgresStorage::connect_lazy`] waits out.
+fn unreachable(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::Error>(),
+            Some(
+                sqlx::Error::PoolTimedOut
+                    | sqlx::Error::PoolClosed
+                    | sqlx::Error::Io(_)
+                    | sqlx::Error::Tls(_)
+            )
+        ) || cause.downcast_ref::<std::io::Error>().is_some()
+    })
+}
+
+/// The key encryption key, the one being moved from, and the provider's
+/// name: what a key ring is loaded with.
+type Keys = Option<(
+    Arc<dyn fcp_crypto::Kek>,
+    Option<Arc<dyn fcp_crypto::Kek>>,
+    &'static str,
+)>;
 
 /// A read replica and what the last probe found out about it.
 struct ReplicaState {
@@ -553,48 +624,94 @@ impl PostgresStorage {
     /// - Connection to PostgreSQL fails
     /// - Migrations fail to run
     pub async fn new(config: PostgresConfig) -> Result<Self> {
-        info!("Connecting to PostgreSQL at {}", config.connection_string);
+        let (storage, keys) = Self::build(&config).await?;
+        storage.prepare(&keys).await?;
+        storage.start_replica_probe().await;
+        Ok(storage)
+    }
 
-        // Parse connection options
+    /// As [`new`](Self::new), but a database that cannot be reached now
+    /// does not stop the process: the store is returned not ready, every
+    /// query through it failing at once, and connects, runs the migrations
+    /// and loads the key ring in the background, retrying until it can
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store). Nothing
+    /// is served against the schema before the migrations have run since
+    /// connecting. A database that answers and refuses at the first try (a
+    /// schema from a later release, an edited migration, a key ring another
+    /// KEK wraps) fails here as with `new`; one that refuses only once it is
+    /// reached in the background keeps the store not ready, said on every
+    /// try.
+    /// A connection string that does not parse, or an encryption setting
+    /// that does not resolve, still fails here.
+    pub async fn connect_lazy(config: PostgresConfig) -> Result<Self> {
+        let (storage, keys) = Self::build(&config).await?;
+        let attempt = Duration::from_secs(5).min(config.connection_timeout);
+        match tokio::time::timeout(attempt, storage.prepare(&keys)).await {
+            Ok(Ok(())) => {}
+            // The database answered and refused: a schema from a later
+            // release, an edited migration, a key ring another KEK wraps.
+            // That is no outage to wait out; it fails here as `new` does.
+            Ok(Err(e)) if !unreachable(&e) => return Err(e),
+            first => {
+                let why = match first {
+                    Ok(Err(e)) => format!("{e:#}"),
+                    _ => format!("not reached within {} s", attempt.as_secs()),
+                };
+                tracing::warn!(
+                    error = %why,
+                    "PostgreSQL is not ready; starting without it and connecting in the background"
+                );
+                *storage.not_ready.write().unwrap_or_else(|e| e.into_inner()) = why;
+                let retry = storage.clone();
+                tokio::spawn(async move {
+                    let mut wait = Duration::from_secs(1);
+                    loop {
+                        tokio::time::sleep(wait).await;
+                        match tokio::time::timeout(attempt, retry.prepare(&keys)).await {
+                            Ok(Ok(())) => {
+                                info!("PostgreSQL reached: the schema is checked and the store is ready");
+                                return;
+                            }
+                            outcome => {
+                                let why = match outcome {
+                                    Ok(Err(e)) => format!("{e:#}"),
+                                    _ => format!("not reached within {} s", attempt.as_secs()),
+                                };
+                                tracing::warn!(error = %why, "PostgreSQL is still not ready");
+                                *retry.not_ready.write().unwrap_or_else(|e| e.into_inner()) = why;
+                            }
+                        }
+                        wait = (wait * 2).min(Duration::from_secs(10));
+                    }
+                });
+            }
+        }
+        storage.start_replica_probe().await;
+        Ok(storage)
+    }
+
+    /// The pools (nothing connected yet) and the keys a key ring is loaded
+    /// with.
+    async fn build(config: &PostgresConfig) -> Result<(Self, Keys)> {
+        info!("Connecting to PostgreSQL at {}", config.connection_string);
         let options = PgConnectOptions::from_str(&config.connection_string)
             .context("Invalid PostgreSQL connection string")?;
-
-        // Create connection pool
-        let pool = PgPoolOptions::new()
+        let primary = PgPoolOptions::new()
             .max_connections(config.max_connections)
             .acquire_timeout(config.connection_timeout)
-            .connect_with(options)
-            .await
-            .context("Failed to connect to PostgreSQL")?;
+            .connect_lazy_with(options.clone());
+        let closed = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(options);
+        closed.close().await;
 
-        info!("PostgreSQL connection pool created");
-
-        // Run migrations
-        info!("Running PostgreSQL migrations...");
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .context("Failed to run PostgreSQL migrations")?;
-
-        info!("PostgreSQL migrations complete");
-
-        // The record table's coming months (docs/CDR_PIPELINE.md §8); the
-        // maintenance job keeps them coming. Not fatal: rows past the last
-        // partition land in the default one.
-        match cdr_volume::ensure_partitions(&pool).await {
-            Ok(created) if !created.is_empty() => {
-                info!(partitions = ?created, "Created CDR partitions")
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "Could not create CDR partitions"),
-        }
-
-        // Encryption at rest: resolve the provider and load the key ring.
-        let settings = match config.encryption {
+        // Encryption at rest: resolve the provider now (its configuration
+        // is the process's, not the database's).
+        let settings = match config.encryption.clone() {
             Some(settings) => settings,
             None => EncryptionSettings::from_env().context("Invalid encryption configuration")?,
         };
-        let encryption = match settings
+        let keys = match settings
             .kek()
             .await
             .context("Failed to initialize encryption key provider")?
@@ -610,11 +727,7 @@ impl PostgresStorage {
                         .context("Failed to initialize the previous encryption key provider")?,
                     None => None,
                 };
-                Some(Arc::new(
-                    EncryptionState::load(&pool, kek, previous, settings.provider_name())
-                        .await
-                        .context("Failed to load data encryption keys")?,
-                ))
+                Some((kek, previous, settings.provider_name()))
             }
             None => {
                 info!("Encryption at rest disabled (FCP_ENCRYPTION_PROVIDER not set)");
@@ -652,16 +765,65 @@ impl PostgresStorage {
             _ => None,
         };
 
-        let storage = Self {
-            pool,
-            encryption,
-            replica,
-            last_write_unix_ms: Arc::new(AtomicU64::new(0)),
-        };
-        if storage.replica.is_some() {
+        Ok((
+            Self {
+                primary,
+                closed,
+                ready: Arc::new(AtomicBool::new(false)),
+                not_ready: Arc::new(std::sync::RwLock::new("not connected yet".into())),
+                encrypting: keys.is_some(),
+                encryption: Arc::new(std::sync::OnceLock::new()),
+                replica,
+                last_write_unix_ms: Arc::new(AtomicU64::new(0)),
+            },
+            keys,
+        ))
+    }
+
+    /// Connect, run the migrations and load the key ring; then the store
+    /// is ready.
+    async fn prepare(&self, keys: &Keys) -> Result<()> {
+        // Run migrations
+        info!("Running PostgreSQL migrations...");
+        sqlx::migrate!("./migrations")
+            .run(&self.primary)
+            .await
+            .context("Failed to run PostgreSQL migrations")?;
+        info!("PostgreSQL migrations complete");
+
+        // The record table's coming months (docs/CDR_PIPELINE.md §8); the
+        // maintenance job keeps them coming. Not fatal: rows past the last
+        // partition land in the default one.
+        match cdr_volume::ensure_partitions(&self.primary).await {
+            Ok(created) if !created.is_empty() => {
+                info!(partitions = ?created, "Created CDR partitions")
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "Could not create CDR partitions"),
+        }
+
+        if let Some((kek, previous, provider)) = keys {
+            if self.encryption.get().is_none() {
+                let state = EncryptionState::load(
+                    &self.primary,
+                    Arc::clone(kek),
+                    previous.clone(),
+                    provider,
+                )
+                .await
+                .context("Failed to load data encryption keys")?;
+                let _ = self.encryption.set(Arc::new(state));
+            }
+        }
+        self.ready.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    async fn start_replica_probe(&self) {
+        if self.replica.is_some() {
             // First probe before serving, then in the background.
-            storage.probe_replica().await;
-            let probe = storage.clone();
+            self.probe_replica().await;
+            let probe = self.clone();
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(REPLICA_PROBE_INTERVAL);
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -671,7 +833,6 @@ impl PostgresStorage {
                 }
             });
         }
-        Ok(storage)
     }
 
     // ── Read replica routing ───────────────────────────────────────────
@@ -683,16 +844,19 @@ impl PostgresStorage {
     /// [`writes`](Self::writes).
     pub(crate) fn reads(&self) -> &Pool<Postgres> {
         let Some(replica) = &self.replica else {
-            return &self.pool;
+            return self.pool();
         };
+        if !self.is_ready() {
+            return self.pool();
+        }
         if !replica.healthy.load(Ordering::Relaxed) {
-            return &self.pool;
+            return self.pool();
         }
         let last_write = self.last_write_unix_ms.load(Ordering::Relaxed);
         if last_write != 0
             && unix_ms().saturating_sub(last_write) < replica.max_lag.as_millis() as u64
         {
-            return &self.pool;
+            return self.pool();
         }
         &replica.pool
     }
@@ -703,7 +867,7 @@ impl PostgresStorage {
         if self.replica.is_some() {
             self.last_write_unix_ms.store(unix_ms(), Ordering::Relaxed);
         }
-        &self.pool
+        self.pool()
     }
 
     /// Whether the next replica-eligible read would go to the replica.
@@ -741,7 +905,7 @@ impl PostgresStorage {
         let probe = async {
             let primary_lsn: Option<String> =
                 sqlx::query_scalar("SELECT pg_current_wal_lsn()::text")
-                    .fetch_one(&self.pool)
+                    .fetch_one(self.pool())
                     .await
                     .ok();
             let row = sqlx::query(
@@ -813,7 +977,7 @@ impl PostgresStorage {
 
     /// Seal a secret for storage (identity when encryption is disabled).
     fn seal_opt(&self, value: Option<&str>) -> Result<Option<String>> {
-        match (&self.encryption, value) {
+        match (self.key_ring()?, value) {
             (_, None) => Ok(None),
             (None, Some(v)) => Ok(Some(v.to_string())),
             (Some(enc), Some(v)) => Ok(Some(enc.seal(v)?)),
@@ -825,12 +989,12 @@ impl PostgresStorage {
     /// a silently wrong credential.
     async fn open_opt(&self, value: Option<String>) -> Result<Option<String>> {
         let Some(v) = value else { return Ok(None) };
-        match &self.encryption {
+        match self.key_ring()? {
             None if FieldCipher::is_sealed(&v) => {
                 Err(fcp_crypto::CryptoError::NotConfigured.into())
             }
             None => Ok(Some(v)),
-            Some(enc) => Ok(Some(enc.open(&self.pool, &v).await?)),
+            Some(enc) => Ok(Some(enc.open(self.pool(), &v).await?)),
         }
     }
 
@@ -909,15 +1073,57 @@ impl PostgresStorage {
     /// Get a reference to the underlying connection pool.
     ///
     /// This is useful for running custom queries not covered by the trait methods.
+    ///
+    /// Until the store is ready (the schema checked since connecting) this
+    /// is a closed pool: a query fails at once rather than running against
+    /// an unchecked schema or waiting out the connect timeout.
     pub fn pool(&self) -> &Pool<Postgres> {
-        &self.pool
+        if self.ready.load(Ordering::Acquire) {
+            &self.primary
+        } else {
+            &self.closed
+        }
+    }
+
+    /// The pool as a gate, for a store built beside this one.
+    pub fn gate(&self) -> PoolGate {
+        PoolGate {
+            primary: self.primary.clone(),
+            closed: self.closed.clone(),
+            ready: Arc::clone(&self.ready),
+        }
+    }
+
+    /// Whether the schema has been checked since connecting
+    /// ([`connect_lazy`](Self::connect_lazy)); always, for [`new`](Self::new).
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    /// The key ring: none without encryption at rest, an error while it is
+    /// configured and not loaded yet.
+    fn key_ring(&self) -> Result<Option<&Arc<EncryptionState>>> {
+        match (self.encryption.get(), self.encrypting) {
+            (Some(enc), _) => Ok(Some(enc)),
+            (None, true) => Err(anyhow::anyhow!(
+                "the database is not ready: {}",
+                self.not_ready.read().unwrap_or_else(|e| e.into_inner())
+            )),
+            (None, false) => Ok(None),
+        }
     }
 
     /// One trivial query on the primary: the service beacon's `database`
     /// check (`docs/SERVICES.md` §2).
     pub async fn ping(&self) -> Result<(), String> {
+        if !self.is_ready() {
+            return Err(format!(
+                "not ready: {}",
+                self.not_ready.read().unwrap_or_else(|e| e.into_inner())
+            ));
+        }
         sqlx::query("SELECT 1")
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -939,7 +1145,7 @@ impl PostgresStorage {
 
     /// Close the connection pool and wait for all connections to be released.
     pub async fn close(&self) {
-        self.pool.close().await;
+        self.pool().close().await;
         if let Some(replica) = &self.replica {
             replica.pool.close().await;
         }
@@ -957,7 +1163,7 @@ impl PostgresStorage {
              ORDER BY priority",
         )
         .bind(line_binding_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let bindings = rows
@@ -998,7 +1204,7 @@ impl PostgresStorage {
         .bind(binding.line_appearance as i32)
         .bind(binding.shared_line)
         .bind(binding.enabled)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
 
         Ok(())
@@ -1478,7 +1684,7 @@ impl RegistrationStore for PostgresStorage {
              ORDER BY q DESC NULLS LAST",
         )
         .bind(aor)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let registrations = rows
@@ -1503,7 +1709,7 @@ impl RegistrationStore for PostgresStorage {
         )
         .bind(tenant_id.to_string())
         .bind(aor)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let registrations = rows
@@ -1636,7 +1842,7 @@ impl RegistrationStore for PostgresStorage {
     async fn registration_count(&self) -> Result<usize> {
         let row =
             sqlx::query("SELECT COUNT(*) as count FROM registrations WHERE expires_at > NOW()")
-                .fetch_one(&self.pool)
+                .fetch_one(self.pool())
                 .await?;
         Ok(row.get::<i64, _>("count") as usize)
     }
@@ -1649,7 +1855,7 @@ impl RegistrationStore for PostgresStorage {
              WHERE expires_at > NOW()
              ORDER BY aor, q DESC NULLS LAST",
         )
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let registrations = rows
@@ -1672,7 +1878,7 @@ impl RegistrationStore for PostgresStorage {
              ORDER BY aor, q DESC NULLS LAST",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let registrations = rows
@@ -2082,7 +2288,7 @@ impl CdrStore for PostgresStorage {
              ORDER BY (kind = 'call') DESC, start_time DESC LIMIT 1",
         )
         .bind(call_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -2120,7 +2326,7 @@ impl CdrStore for PostgresStorage {
         }
 
         let rows = bind_cdr_filters(sqlx::query(&sql), binds)
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?;
 
         // A row that does not decode is an error, not a record quietly
@@ -2132,7 +2338,7 @@ impl CdrStore for PostgresStorage {
         // Same filter set as query_cdrs so paginated totals match the rows.
         let (sql, binds) = cdr_filter_sql("SELECT COUNT(*) AS count FROM cdrs", &query)?;
         let row = bind_cdr_filters(sqlx::query(&sql), binds)
-            .fetch_one(&self.pool)
+            .fetch_one(self.pool())
             .await?;
         let count: i64 = row.get("count");
         Ok(count as usize)
@@ -2195,7 +2401,7 @@ impl CdrStore for PostgresStorage {
         // the range, and the hours not yet rolled up, from the records
         // (docs/CDR_PIPELINE.md §9).
         let (from_dt, to_dt) = (system_time_to_datetime(from), system_time_to_datetime(to));
-        let Some((lo, hi)) = cdr_volume::rollup_span(&self.pool, from_dt, to_dt).await? else {
+        let Some((lo, hi)) = cdr_volume::rollup_span(self.pool(), from_dt, to_dt).await? else {
             return self.live_usage(tenant_id, from_dt, to_dt).await;
         };
         let mut total = self.rolled_up_usage(tenant_id, lo, hi).await?;
@@ -2220,7 +2426,7 @@ impl CdrStore for PostgresStorage {
         to: SystemTime,
     ) -> Result<Vec<NumberUsage>> {
         let (from_dt, to_dt) = (system_time_to_datetime(from), system_time_to_datetime(to));
-        let Some((lo, hi)) = cdr_volume::rollup_span(&self.pool, from_dt, to_dt).await? else {
+        let Some((lo, hi)) = cdr_volume::rollup_span(self.pool(), from_dt, to_dt).await? else {
             return self
                 .live_usage_by_number(tenant_id, from_dt, to_dt, None)
                 .await;
@@ -2261,7 +2467,7 @@ impl CdrStore for PostgresStorage {
 
     async fn count_cdrs_within(&self, query: CdrQuery, budget: Duration) -> Result<CdrCount> {
         let (sql, binds) = cdr_filter_sql("SELECT COUNT(*) AS count FROM cdrs", &query)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool().begin().await?;
         sqlx::query(&format!(
             "SET LOCAL statement_timeout = {}",
             budget.as_millis().max(1)
@@ -2289,7 +2495,7 @@ impl CdrStore for PostgresStorage {
                 let (explain, binds) =
                     cdr_filter_sql("EXPLAIN (FORMAT JSON) SELECT 1 FROM cdrs", &query)?;
                 let row = bind_cdr_filters(sqlx::query(&explain), binds)
-                    .fetch_one(&self.pool)
+                    .fetch_one(self.pool())
                     .await?;
                 let plan: serde_json::Value = row.try_get(0)?;
                 let estimate = plan[0]["Plan"]["Plan Rows"].as_f64().unwrap_or(0.0);
@@ -2339,7 +2545,7 @@ impl CdrStore for PostgresStorage {
     }
 
     async fn cdr_tenants_on(&self, day: chrono::NaiveDate) -> Result<Vec<fcp_core::TenantId>> {
-        cdr_archive::tenants_on(&self.pool, day).await
+        cdr_archive::tenants_on(self.pool(), day).await
     }
 
     async fn pending_cdr_archives(
@@ -2347,7 +2553,7 @@ impl CdrStore for PostgresStorage {
         before: chrono::NaiveDate,
         limit: usize,
     ) -> Result<Vec<(fcp_core::TenantId, chrono::NaiveDate)>> {
-        cdr_archive::pending(&self.pool, before, limit).await
+        cdr_archive::pending(self.pool(), before, limit).await
     }
 
     async fn begin_cdr_archive(
@@ -2365,7 +2571,7 @@ impl CdrStore for PostgresStorage {
         after: Option<fcp_core::storage::CdrCursor>,
         limit: usize,
     ) -> Result<Vec<CallDetailRecord>> {
-        cdr_archive::page(&self.pool, tenant_id, day, after, limit).await
+        cdr_archive::page(self.pool(), tenant_id, day, after, limit).await
     }
 
     async fn complete_cdr_archive(
@@ -2380,25 +2586,25 @@ impl CdrStore for PostgresStorage {
         tenant_id: &fcp_core::TenantId,
         day: chrono::NaiveDate,
     ) -> Result<Option<fcp_core::cdr_archive::CdrArchiveEntry>> {
-        cdr_archive::get(&self.pool, tenant_id, day).await
+        cdr_archive::get(self.pool(), tenant_id, day).await
     }
 
     async fn cdr_archive_frontier(
         &self,
         tenant_id: &fcp_core::TenantId,
     ) -> Result<Option<SystemTime>> {
-        cdr_archive::frontier(&self.pool, tenant_id).await
+        cdr_archive::frontier(self.pool(), tenant_id).await
     }
 
     async fn cdr_archive_status(&self) -> Result<fcp_core::cdr_archive::CdrArchiveStatus> {
-        cdr_archive::status(&self.pool).await
+        cdr_archive::status(self.pool()).await
     }
 
     async fn cdr_archive_lock_changes(
         &self,
         limit: usize,
     ) -> Result<Vec<(TenantId, chrono::NaiveDate, String, bool)>> {
-        cdr_archive::lock_changes(&self.pool, limit).await
+        cdr_archive::lock_changes(self.pool(), limit).await
     }
 
     async fn set_cdr_archive_locked(
@@ -2457,7 +2663,7 @@ impl PostgresStorage {
             .bind(&tenant_id_str)
             .bind(from_dt)
             .bind(to_dt)
-            .fetch_one(&self.pool)
+            .fetch_one(self.pool())
             .await?;
 
         Ok(UsageAggregation {
@@ -2542,7 +2748,7 @@ impl PostgresStorage {
             .bind(&tenant_id_str)
             .bind(from_dt)
             .bind(to_dt)
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?;
 
         let results = rows
@@ -2580,7 +2786,7 @@ impl PostgresStorage {
         .bind(tenant_id.to_string())
         .bind(lo)
         .bind(hi)
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
         Ok(UsageAggregation {
             total_calls: row.get::<i64, _>("total_calls") as u64,
@@ -2613,7 +2819,7 @@ impl PostgresStorage {
         .bind(tenant_id.to_string())
         .bind(lo)
         .bind(hi)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         Ok(rows
             .into_iter()
@@ -2674,7 +2880,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
         let row = sqlx::query("SELECT * FROM rate_plans WHERE id = $1 AND tenant_id = $2")
             .bind(plan_id.to_string())
             .bind(tenant_id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
         row.map(row_to_rate_plan).transpose()
     }
@@ -2685,7 +2891,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
     ) -> Result<Vec<fcp_core::billing::RatePlan>> {
         let rows = sqlx::query("SELECT * FROM rate_plans WHERE tenant_id = $1 ORDER BY name")
             .bind(tenant_id.to_string())
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?;
         rows.into_iter().map(row_to_rate_plan).collect()
     }
@@ -2794,7 +3000,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
         )
         .bind(plan_id.to_string())
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(row_to_rate).collect()
     }
@@ -2831,13 +3037,13 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
         let row =
             sqlx::query("SELECT * FROM rate_plans WHERE tenant_id = $1 AND is_default AND enabled")
                 .bind(tenant_id.to_string())
-                .fetch_optional(&self.pool)
+                .fetch_optional(self.pool())
                 .await?;
         let Some(row) = row else { return Ok(None) };
         let plan = row_to_rate_plan(row)?;
         let rates = sqlx::query("SELECT * FROM rates WHERE rate_plan_id = $1")
             .bind(plan.id.to_string())
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?
             .into_iter()
             .map(row_to_rate)
@@ -2851,7 +3057,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
     ) -> Result<Option<fcp_core::billing::TenantBalance>> {
         let row = sqlx::query("SELECT * FROM tenant_balances WHERE tenant_id = $1")
             .bind(tenant_id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
         row.map(row_to_tenant_balance).transpose()
     }
@@ -2973,7 +3179,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
         .bind(tenant_id.to_string())
         .bind(limit.min(1000) as i64)
         .bind(offset as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(row_to_balance_transaction).collect()
     }
@@ -2982,7 +3188,7 @@ impl fcp_core::billing::BillingStore for PostgresStorage {
 #[async_trait]
 impl EncryptionStore for PostgresStorage {
     async fn encryption_status(&self) -> Result<EncryptionStatus> {
-        Ok(match &self.encryption {
+        Ok(match self.key_ring()? {
             Some(enc) => enc.status_with_keys(self.writes()).await?,
             None => EncryptionStatus::disabled(),
         })
@@ -2990,32 +3196,28 @@ impl EncryptionStore for PostgresStorage {
 
     async fn rotate_encryption_key(&self) -> Result<EncryptionStatus> {
         let enc = self
-            .encryption
-            .as_ref()
+            .key_ring()?
             .context("encryption at rest is not enabled (set FCP_ENCRYPTION_PROVIDER)")?;
         enc.rotate(self.writes()).await
     }
 
     async fn reencrypt_secrets(&self) -> Result<ReencryptReport> {
         let enc = self
-            .encryption
-            .as_ref()
+            .key_ring()?
             .context("encryption at rest is not enabled (set FCP_ENCRYPTION_PROVIDER)")?;
         enc.reencrypt(self.writes()).await
     }
 
     async fn rewrap_encryption_keys(&self) -> Result<fcp_core::encryption::RewrapReport> {
         let enc = self
-            .encryption
-            .as_ref()
+            .key_ring()?
             .context("encryption at rest is not enabled (set FCP_ENCRYPTION_PROVIDER)")?;
         enc.rewrap(self.writes()).await
     }
 
     async fn seal_secret(&self, plaintext: &str) -> Result<String> {
         let enc = self
-            .encryption
-            .as_ref()
+            .key_ring()?
             .context("encryption at rest is not enabled (set FCP_ENCRYPTION_PROVIDER)")?;
         enc.seal(plaintext)
     }
@@ -6574,7 +6776,7 @@ impl QueueStore for PostgresStorage {
              ORDER BY agent_id",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut agents = Vec::with_capacity(rows.len());
@@ -6664,7 +6866,7 @@ impl PresenceStore for PostgresStorage {
         )
         .bind(tenant_id.to_string())
         .bind(now_epoch)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut subs = Vec::with_capacity(rows.len());
@@ -6753,7 +6955,7 @@ impl PresenceStore for PostgresStorage {
              FROM presence_presentities WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut result = Vec::with_capacity(rows.len());
@@ -6822,7 +7024,7 @@ impl PresenceStore for PostgresStorage {
              FROM presence_auth_policies WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut policies = Vec::with_capacity(rows.len());
@@ -6899,7 +7101,7 @@ impl PresenceHistoryStore for PostgresStorage {
         .bind(from_epoch.map(|value| value as i64))
         .bind(to_epoch.map(|value| value as i64))
         .bind(limit as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut history = Vec::with_capacity(rows.len());
@@ -6935,7 +7137,7 @@ impl PresenceHistoryStore for PostgresStorage {
         .bind(tenant_id.to_string())
         .bind(from_epoch.map(|value| value as i64))
         .bind(to_epoch.map(|value| value as i64))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut changes_by_aor: HashMap<String, Vec<StoredPresenceChange>> = HashMap::new();
@@ -7092,7 +7294,7 @@ impl WebhookStore for PostgresStorage {
     async fn get_endpoint(&self, id: &WebhookId) -> Result<Option<WebhookEndpoint>> {
         let row = sqlx::query("SELECT endpoint_json FROM webhook_endpoints WHERE id = $1")
             .bind(id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
 
         match row {
@@ -7112,7 +7314,7 @@ impl WebhookStore for PostgresStorage {
              ORDER BY updated_at DESC",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut endpoints = Vec::with_capacity(rows.len());
@@ -7199,7 +7401,7 @@ impl WebhookStore for PostgresStorage {
              LIMIT $1",
         )
         .bind(limit as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         rows.into_iter()
@@ -7239,7 +7441,7 @@ impl WebhookStore for PostgresStorage {
         )
         .bind(endpoint_id.to_string())
         .bind(limit as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         rows.into_iter()
@@ -7254,7 +7456,7 @@ impl WebhookStore for PostgresStorage {
              WHERE id = $1",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -7793,7 +7995,7 @@ impl PostgresStorage {
              FROM voicemail_greetings WHERE mailbox_id = $1",
         )
         .bind(&id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut greetings = Vec::new();
@@ -7913,7 +8115,7 @@ impl VoicemailStore for PostgresStorage {
              FROM voicemail_mailboxes WHERE id = $1",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -7937,7 +8139,7 @@ impl VoicemailStore for PostgresStorage {
              FROM voicemail_mailboxes WHERE line_binding_id = $1",
         )
         .bind(line_binding_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -7961,7 +8163,7 @@ impl VoicemailStore for PostgresStorage {
              FROM voicemail_mailboxes WHERE user_id = $1",
         )
         .bind(user_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -7987,7 +8189,7 @@ impl VoicemailStore for PostgresStorage {
         )
         .bind(tenant_id.to_string())
         .bind(extension)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -8011,7 +8213,7 @@ impl VoicemailStore for PostgresStorage {
              FROM voicemail_mailboxes WHERE tenant_id = $1 ORDER BY extension",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut mailboxes = Vec::new();
@@ -8291,7 +8493,7 @@ impl VoicemailStore for PostgresStorage {
              FROM voicemail_messages WHERE id = $1",
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
 
         match row {
@@ -8309,7 +8511,7 @@ impl VoicemailStore for PostgresStorage {
              ORDER BY created_at DESC",
         )
         .bind(mailbox_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut messages = Vec::new();
@@ -8479,7 +8681,7 @@ impl VoicemailStore for PostgresStorage {
         )
         .bind(mailbox_id)
         .bind(status.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         let mut messages = Vec::new();
@@ -8505,7 +8707,7 @@ impl VoicemailStore for PostgresStorage {
              WHERE mailbox_id = $1",
         )
         .bind(mailbox_id)
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
 
         let new_normal: i64 = row.try_get("new_normal")?;
@@ -8536,7 +8738,7 @@ impl VoicemailStore for PostgresStorage {
              WHERE mailbox_id = $1 AND status != 'deleted'",
         )
         .bind(mailbox_id)
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
 
         let total: i64 = row.try_get("total")?;
@@ -8699,7 +8901,7 @@ impl GeoRoutingStore for PostgresStorage {
 impl fcp_core::sync::SyncStore for PostgresStorage {
     async fn journal_head(&self) -> Result<i64> {
         let head: Option<i64> = sqlx::query_scalar("SELECT max(seq) FROM sync_journal")
-            .fetch_one(&self.pool)
+            .fetch_one(self.pool())
             .await?;
         Ok(head.unwrap_or(0))
     }
@@ -8720,7 +8922,7 @@ impl fcp_core::sync::SyncStore for PostgresStorage {
         .bind(tenant_id.to_string())
         .bind(since)
         .bind(limit.min(10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| {
@@ -9084,7 +9286,7 @@ impl fcp_core::site::SiteStore for PostgresStorage {
     async fn get_site(&self, id: &fcp_core::SiteId) -> Result<Option<fcp_core::Site>> {
         let row = sqlx::query("SELECT site_json FROM sites WHERE id = $1")
             .bind(id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
         row.map(|row| site_from_value(row.get("site_json")))
             .transpose()
@@ -9095,7 +9297,7 @@ impl fcp_core::site::SiteStore for PostgresStorage {
             "SELECT site_json FROM sites WHERE tenant_id = $1 ORDER BY created_at DESC",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| site_from_value(row.get("site_json")))
@@ -9104,7 +9306,7 @@ impl fcp_core::site::SiteStore for PostgresStorage {
 
     async fn list_all_sites(&self) -> Result<Vec<fcp_core::Site>> {
         let rows = sqlx::query("SELECT site_json FROM sites ORDER BY created_at DESC")
-            .fetch_all(&self.pool)
+            .fetch_all(self.pool())
             .await?;
         rows.into_iter()
             .map(|row| site_from_value(row.get("site_json")))
@@ -9194,7 +9396,7 @@ impl fcp_core::site::SiteStore for PostgresStorage {
     async fn get_site_by_secret_hash(&self, secret_hash: &str) -> Result<Option<fcp_core::Site>> {
         let row = sqlx::query("SELECT site_json FROM sites WHERE secret_hash = $1")
             .bind(secret_hash)
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
         row.map(|row| site_from_value(row.get("site_json")))
             .transpose()
@@ -9270,7 +9472,7 @@ impl PortingStore for PostgresStorage {
     ) -> Result<Option<fcp_core::PortRequest>> {
         let row = sqlx::query("SELECT request_json FROM port_requests WHERE id = $1")
             .bind(id.to_string())
-            .fetch_optional(&self.pool)
+            .fetch_optional(self.pool())
             .await?;
 
         row.map(|row| port_request_from_value(row.get("request_json")))
@@ -9288,7 +9490,7 @@ impl PortingStore for PostgresStorage {
              ORDER BY updated_at DESC",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         rows.into_iter()
@@ -9339,7 +9541,7 @@ impl PortingStore for PostgresStorage {
         )
         .bind(tenant_id.to_string())
         .bind(port_status_to_db(status))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         rows.into_iter()
@@ -9413,5 +9615,24 @@ mod replica_tests {
             "replica-eu.internal:5432"
         );
         assert_eq!(url_host("postgres://db/fcp"), "db");
+    }
+
+    #[test]
+    fn a_lazy_store_waits_out_only_an_unreachable_database() {
+        let timed_out = anyhow::Error::from(sqlx::migrate::MigrateError::Execute(
+            sqlx::Error::PoolTimedOut,
+        ))
+        .context("Failed to run PostgreSQL migrations");
+        assert!(unreachable(&timed_out));
+        let refused = anyhow::Error::from(sqlx::Error::Io(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        )));
+        assert!(unreachable(&refused));
+        let later = anyhow::Error::from(sqlx::migrate::MigrateError::VersionMissing(999_999))
+            .context("Failed to run PostgreSQL migrations");
+        assert!(!unreachable(&later));
+        let wrong_kek = anyhow::anyhow!("the key ring is wrapped by KEK a, configured with KEK b")
+            .context("Failed to load data encryption keys");
+        assert!(!unreachable(&wrong_kek));
     }
 }

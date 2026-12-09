@@ -1154,3 +1154,156 @@ value = "<sip:acct@carrier.example>"
     admin.stop().await;
     db.drop_db().await;
 }
+
+/// A check on the call manager's beacon, by name.
+async fn beacon_check(redis: &fcp_storage_redis::RedisStorage, name: &str) -> Value {
+    let b = beacon(redis, NODE).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == name).cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store: a call
+/// manager whose Postgres cannot be reached at start starts on its
+/// last-known-good settings and saved access rules, dropping what they
+/// refuse and saying the database is failing; once Postgres answers it
+/// converges without a restart. With its list moved and nothing saved, it
+/// does not start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_manager_starts_without_its_database_on_what_it_saved() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let start_admin = || {
+        Service::start_with(
+            "admin",
+            fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+            &admin_conf,
+            &admin_health,
+            ENV,
+        )
+    };
+    let admin = start_admin().await;
+
+    // The call manager reaches Postgres through a link the test can cut.
+    let (link, through) = fcp_testkit::cut::CutLink::for_url(db.url()).await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let saved = dir.path().join(format!("{NODE}.access-rules.json"));
+    let conf = call_manager_config(
+        sip,
+        http,
+        &through,
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + r#"
+[[security.acl.rules]]
+cidr = "127.0.0.9/32"
+action = "Deny"
+
+[trunk_routing]
+refresh_secs = 1
+"#;
+    let health = loopback(http, "/health");
+
+    // A first start with everything up: the list moved and saved, the
+    // settings' last-known-good file written.
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    until_beacon(&redis, "the file's address list is drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "security.acl")
+    })
+    .await;
+    assert!(saved.exists() && cache.exists());
+    cm.stop().await;
+
+    // Postgres and the admin gone: it starts on what it saved.
+    admin.stop().await;
+    link.cut();
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    assert!(!answers_from("127.0.0.9", sip).await, "the saved deny");
+    assert!(answers_from("127.0.0.6", sip).await);
+    eventually("the database check failing", || async {
+        match beacon_check(&redis, "database").await["ok"].as_bool() {
+            Some(false) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await;
+    assert_eq!(beacon_check(&redis, "access_rules").await["ok"], false);
+    let ready = reqwest::get(loopback(http, "/ready")).await.unwrap();
+    assert_eq!(
+        ready.status().as_u16(),
+        503,
+        "the database check is required"
+    );
+
+    // The admin back, a deny added; then Postgres: it converges.
+    let admin = start_admin().await;
+    let res = reqwest::Client::new()
+        .post(loopback(
+            admin_http,
+            "/api/v1/system/sign-in-security/rules",
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"network": "127.0.0.6/32", "action": "deny", "service": "call-manager"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 201);
+    link.restore().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while answers_from("127.0.0.6", sip).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the deny added while the database was away"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    eventually("the checks clear", || async {
+        let (d, a) = (
+            beacon_check(&redis, "database").await,
+            beacon_check(&redis, "access_rules").await,
+        );
+        if d["ok"] == true && a["ok"] == true {
+            Ok(())
+        } else {
+            Err(format!("{d} {a}"))
+        }
+    })
+    .await;
+    assert!(!answers_from("127.0.0.9", sip).await);
+    cm.stop().await;
+
+    // Its list moved, nothing saved, Postgres away: it does not start.
+    std::fs::remove_file(&saved).unwrap();
+    link.cut();
+    let refused = Service::launch_with("call-manager", BIN, &conf, &[]);
+    let (status, logs) = refused.exited(Duration::from_secs(45)).await;
+    assert!(!status.success(), "{logs}");
+    assert!(
+        logs.contains("moved to sip_source_rules") && logs.contains("no saved copy"),
+        "{logs}"
+    );
+
+    admin.stop().await;
+    db.drop_db().await;
+}

@@ -46,12 +46,16 @@ fn referenced_sql(path: &str) -> String {
 
 #[derive(Clone)]
 pub struct PostgresComplianceStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresComplianceStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_audit(row: sqlx::postgres::PgRow) -> anyhow::Result<AuditEvent> {
@@ -96,7 +100,7 @@ impl ComplianceStore for PostgresComplianceStore {
              FROM compliance_policies WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -190,7 +194,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(days(policy.conference_chat_retention_days))
         .bind(days(policy.webinar_question_retention_days))
         .bind(days(policy.webinar_registrant_retention_days))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -215,7 +219,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(to_datetime(event.occurred_at))
         .bind(event.actor_tenant_id.map(|t| t.to_string()))
         .bind(&event.api_request_id)
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
         Ok(id)
     }
@@ -280,7 +284,7 @@ impl ComplianceStore for PostgresComplianceStore {
         if let Some((at, id)) = query.before {
             q = q.bind(to_datetime(at)).bind(id);
         }
-        let rows = q.fetch_all(&self.pool).await?;
+        let rows = q.fetch_all(self.pool()).await?;
         rows.into_iter().map(Self::row_to_audit).collect()
     }
 
@@ -290,7 +294,7 @@ impl ComplianceStore for PostgresComplianceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM admin_audit_log
                  WHERE tenant_id = $1 AND occurred_at < $2
@@ -308,7 +312,7 @@ impl ComplianceStore for PostgresComplianceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM conference_chat
                  WHERE tenant_id = $1 AND sent_at < $2
@@ -327,7 +331,7 @@ impl ComplianceStore for PostgresComplianceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM webinar_questions
                  WHERE tenant_id = $1 AND asked_at < $2
@@ -346,7 +350,7 @@ impl ComplianceStore for PostgresComplianceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM webinar_registrants
                  WHERE tenant_id = $1 AND created_at < $2
@@ -383,7 +387,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(report.webinar_questions_deleted as i64)
         .bind(report.webinar_registrants_deleted as i64)
         .bind(report.email_deliveries_deleted as i64)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -448,7 +452,7 @@ impl ComplianceStore for PostgresComplianceStore {
             q = q.bind(to_datetime(at)).bind(id);
         }
         q = q.bind(query.limit.clamp(1, 1000) as i64);
-        q.fetch_all(&self.pool)
+        q.fetch_all(self.pool())
             .await?
             .into_iter()
             .map(|row| {
@@ -487,7 +491,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(&record.request_id)
         .bind(&record.api_request_id)
         .bind(&record.via)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -503,7 +507,7 @@ impl ComplianceStore for PostgresComplianceStore {
             REFERENCED = referenced_sql("p.path")
         ))
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| {
@@ -536,7 +540,7 @@ impl ComplianceStore for PostgresComplianceStore {
         )
         .bind(after)
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?
         .into_iter()
         .map(|row| {
@@ -562,7 +566,7 @@ impl ComplianceStore for PostgresComplianceStore {
     async fn file_deletion_done(&self, id: i64) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM pending_file_deletions WHERE id = $1")
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -582,7 +586,7 @@ impl ComplianceStore for PostgresComplianceStore {
         .bind(id)
         .bind(error)
         .bind(retry_in.as_secs_f64())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -596,7 +600,7 @@ impl ComplianceStore for PostgresComplianceStore {
             referenced_sql("p")
         ))
         .bind(paths)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?)
     }
 
@@ -604,7 +608,7 @@ impl ComplianceStore for PostgresComplianceStore {
         &self,
         request: &fcp_core::subject_request::SubjectRequest,
     ) -> anyhow::Result<()> {
-        crate::subject_requests::create(&self.pool, request).await
+        crate::subject_requests::create(self.pool(), request).await
     }
 
     async fn get_subject_request(
@@ -612,7 +616,7 @@ impl ComplianceStore for PostgresComplianceStore {
         tenant_id: &TenantId,
         id: &fcp_core::SubjectRequestId,
     ) -> anyhow::Result<Option<fcp_core::subject_request::SubjectRequest>> {
-        crate::subject_requests::get(&self.pool, tenant_id, id).await
+        crate::subject_requests::get(self.pool(), tenant_id, id).await
     }
 
     async fn list_subject_requests(
@@ -621,42 +625,42 @@ impl ComplianceStore for PostgresComplianceStore {
         status: Option<fcp_core::subject_request::SubjectRequestStatus>,
         limit: usize,
     ) -> anyhow::Result<Vec<fcp_core::subject_request::SubjectRequest>> {
-        crate::subject_requests::list(&self.pool, tenant_id, status, limit).await
+        crate::subject_requests::list(self.pool(), tenant_id, status, limit).await
     }
 
     async fn claim_subject_request(
         &self,
     ) -> anyhow::Result<Option<fcp_core::subject_request::SubjectRequest>> {
-        crate::subject_requests::claim(&self.pool).await
+        crate::subject_requests::claim(self.pool()).await
     }
 
     async fn update_subject_request(
         &self,
         request: &fcp_core::subject_request::SubjectRequest,
     ) -> anyhow::Result<()> {
-        crate::subject_requests::update(&self.pool, request).await
+        crate::subject_requests::update(self.pool(), request).await
     }
 
     async fn requeue_running_subject_requests(&self) -> anyhow::Result<u64> {
-        crate::subject_requests::requeue_running(&self.pool).await
+        crate::subject_requests::requeue_running(self.pool()).await
     }
 
     async fn expired_subject_bundles(
         &self,
         now: SystemTime,
     ) -> anyhow::Result<Vec<fcp_core::subject_request::SubjectRequest>> {
-        crate::subject_requests::expired_bundles(&self.pool, now).await
+        crate::subject_requests::expired_bundles(self.pool(), now).await
     }
 
     async fn subject_request_counts(
         &self,
         now: SystemTime,
     ) -> anyhow::Result<Vec<(String, u64, u64)>> {
-        crate::subject_requests::counts(&self.pool, now).await
+        crate::subject_requests::counts(self.pool(), now).await
     }
 
     async fn place_hold(&self, hold: &fcp_core::legal_hold::LegalHold) -> anyhow::Result<()> {
-        crate::holds::place(&self.pool, hold).await
+        crate::holds::place(self.pool(), hold).await
     }
 
     async fn get_hold(
@@ -664,7 +668,7 @@ impl ComplianceStore for PostgresComplianceStore {
         tenant_id: &TenantId,
         id: &fcp_core::LegalHoldId,
     ) -> anyhow::Result<Option<fcp_core::legal_hold::LegalHold>> {
-        crate::holds::get(&self.pool, tenant_id, id).await
+        crate::holds::get(self.pool(), tenant_id, id).await
     }
 
     async fn list_holds(
@@ -672,7 +676,7 @@ impl ComplianceStore for PostgresComplianceStore {
         tenant_id: &TenantId,
         include_released: bool,
     ) -> anyhow::Result<Vec<fcp_core::legal_hold::LegalHold>> {
-        crate::holds::list(&self.pool, tenant_id, include_released).await
+        crate::holds::list(self.pool(), tenant_id, include_released).await
     }
 
     async fn release_hold(
@@ -681,7 +685,7 @@ impl ComplianceStore for PostgresComplianceStore {
         id: &fcp_core::LegalHoldId,
         release: &fcp_core::legal_hold::HoldRelease,
     ) -> anyhow::Result<bool> {
-        crate::holds::release(&self.pool, tenant_id, id, release).await
+        crate::holds::release(self.pool(), tenant_id, id, release).await
     }
 
     async fn held_counts(
@@ -689,7 +693,7 @@ impl ComplianceStore for PostgresComplianceStore {
         tenant_id: &TenantId,
         id: &fcp_core::LegalHoldId,
     ) -> anyhow::Result<Vec<(fcp_core::legal_hold::DataClass, Option<u64>)>> {
-        crate::holds::counts(&self.pool, tenant_id, id).await
+        crate::holds::counts(self.pool(), tenant_id, id).await
     }
 
     async fn hold_on(
@@ -698,7 +702,7 @@ impl ComplianceStore for PostgresComplianceStore {
         class: fcp_core::legal_hold::DataClass,
         item: &str,
     ) -> anyhow::Result<Option<fcp_core::LegalHoldId>> {
-        crate::holds::hold_on(&self.pool, tenant_id, class, item).await
+        crate::holds::hold_on(self.pool(), tenant_id, class, item).await
     }
 
     async fn held_before(
@@ -707,7 +711,7 @@ impl ComplianceStore for PostgresComplianceStore {
         class: fcp_core::legal_hold::DataClass,
         before: SystemTime,
     ) -> anyhow::Result<u64> {
-        crate::holds::held_before(&self.pool, tenant_id, class, before).await
+        crate::holds::held_before(self.pool(), tenant_id, class, before).await
     }
 
     async fn list_retention_runs(
@@ -726,7 +730,7 @@ impl ComplianceStore for PostgresComplianceStore {
         )
         .bind(tenant_id.to_string())
         .bind(limit.clamp(1, 1000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| {
