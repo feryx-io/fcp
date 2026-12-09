@@ -12,6 +12,7 @@ import type {
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
   AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest,
+  SiprecServer, SiprecServerRequest, SiprecRule, SiprecRuleRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
   IdentityProvider,
@@ -742,6 +743,24 @@ export const trunks = {
 
 /** The platform's trunks, for platform administrators
  * (docs/CONFIGURATION_IN_DATABASE.md C9a). */
+// The platform's SIPREC recording servers and rules, for every SBC (C9d3).
+export const siprec = {
+  servers: {
+    list: () => apiClient.getAll<SiprecServer>('/system/siprec/servers'),
+    create: (data: SiprecServerRequest) => apiClient.post<SiprecServer>('/system/siprec/servers', data),
+    update: (id: string, data: SiprecServerRequest) =>
+      apiClient.put<SiprecServer>(`/system/siprec/servers/${encodeURIComponent(id)}`, data),
+    delete: (id: string) => apiClient.delete<void>(`/system/siprec/servers/${encodeURIComponent(id)}`),
+  },
+  rules: {
+    list: () => apiClient.getAll<SiprecRule>('/system/siprec/rules'),
+    create: (data: SiprecRuleRequest) => apiClient.post<SiprecRule>('/system/siprec/rules', data),
+    update: (id: string, data: SiprecRuleRequest) =>
+      apiClient.put<SiprecRule>(`/system/siprec/rules/${encodeURIComponent(id)}`, data),
+    delete: (id: string) => apiClient.delete<void>(`/system/siprec/rules/${encodeURIComponent(id)}`),
+  },
+}
+
 // The platform's header rules, named by trunks (C9d).
 export const headerRules = {
   list: () => apiClient.getAll<HeaderRule>('/system/header-rules'),

@@ -25000,6 +25000,428 @@
         }
       }
     },
+    "/api/v1/system/siprec/servers": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/siprec/servers — by priority, then name.",
+        "operationId": "siprec_servers_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/system/siprec/servers — 409 when the name is taken.",
+        "operationId": "siprec_servers_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/siprec/servers/{id}": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/siprec/servers/{id}",
+        "operationId": "siprec_servers_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "PUT /api/v1/system/siprec/servers/{id} — replaces it whole.",
+        "operationId": "siprec_servers_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecServerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecServerResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "DELETE /api/v1/system/siprec/servers/{id}",
+        "operationId": "siprec_servers_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/siprec/rules": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/siprec/rules — by name.",
+        "operationId": "siprec_rules_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SiprecRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "POST /api/v1/system/siprec/rules — 409 when the name is taken.",
+        "operationId": "siprec_rules_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/siprec/rules/{id}": {
+      "get": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "GET /api/v1/system/siprec/rules/{id}",
+        "operationId": "siprec_rules_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "PUT /api/v1/system/siprec/rules/{id} — replaces it whole.",
+        "operationId": "siprec_rules_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SiprecRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiprecRuleResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trunks"
+        ],
+        "summary": "DELETE /api/v1/system/siprec/rules/{id}",
+        "operationId": "siprec_rules_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account-codes/policy": {
       "get": {
         "tags": [
@@ -51928,6 +52350,168 @@
           }
         }
       },
+      "Page_SiprecRuleResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A selective recording rule as the API shows it. Under a `Selective`\npolicy a call is recorded when an enabled rule matches it: every filter\na rule sets must match, an unset one matches every call.",
+              "required": [
+                "id",
+                "name",
+                "enabled",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "caller_pattern": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A regular expression matched against the caller (From)."
+                },
+                "callee_pattern": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "A regular expression matched against the callee (To)."
+                },
+                "trunk_names": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The trunks whose calls it matches; unset is any call, with a trunk\nor not."
+                },
+                "direction": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SiprecDirection"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_SiprecServerResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A recording server as the API shows it.",
+              "required": [
+                "id",
+                "name",
+                "uri",
+                "enabled",
+                "priority",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "uri": {
+                  "type": "string",
+                  "description": "`sip:` or `sips:`."
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "priority": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Lower is tried first.",
+                  "minimum": 0
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SiteDatabaseView": {
         "type": "object",
         "description": "A page of a list.",
@@ -60288,6 +60872,205 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SiprecDirection": {
+        "type": "string",
+        "description": "Which calls a rule matches by direction.",
+        "enum": [
+          "inbound",
+          "outbound"
+        ]
+      },
+      "SiprecRuleRequest": {
+        "type": "object",
+        "description": "A selective recording rule, whole: a `PUT` replaces it.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default true."
+          },
+          "caller_pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "callee_pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trunk_names": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "direction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiprecDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SiprecRuleResponse": {
+        "type": "object",
+        "description": "A selective recording rule as the API shows it. Under a `Selective`\npolicy a call is recorded when an enabled rule matches it: every filter\na rule sets must match, an unset one matches every call.",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "caller_pattern": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A regular expression matched against the caller (From)."
+          },
+          "callee_pattern": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A regular expression matched against the callee (To)."
+          },
+          "trunk_names": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The trunks whose calls it matches; unset is any call, with a trunk\nor not."
+          },
+          "direction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiprecDirection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SiprecServerRequest": {
+        "type": "object",
+        "description": "A recording server, whole: a `PUT` replaces it.",
+        "required": [
+          "name",
+          "uri"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string",
+            "description": "`sip:` or `sips:`."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default true."
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Lower is tried first. Default 1.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "SiprecServerResponse": {
+        "type": "object",
+        "description": "A recording server as the API shows it.",
+        "required": [
+          "id",
+          "name",
+          "uri",
+          "enabled",
+          "priority",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string",
+            "description": "`sip:` or `sips:`."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Lower is tried first.",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },

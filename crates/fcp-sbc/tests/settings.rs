@@ -96,6 +96,19 @@ direction = "Egress"
 action_type = "Remove"
 header_name = "Server"
 
+[core.siprec]
+policy = "Selective"
+
+[[core.siprec.servers]]
+name = "recorder"
+uri = "sip:recorder@127.0.0.1:5998"
+enabled = true
+priority = 1
+
+[[core.siprec.rules]]
+name = "record-me"
+callee_pattern = "^sip:record-me@"
+
 [core.storage]
 enabled = true
 database_url = "{db}"
@@ -382,6 +395,63 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
     eventually("the added header rule run", async || {
         get(&running, None).await["rules"] == json!(["mark-egress", "strip-server"])
+    })
+    .await;
+
+    // Its SIPREC servers and rules moved to the platform's table (C9d3),
+    // the file's drift, and the SBC records by the table's.
+    let servers = get(
+        &loopback(admin_http, "/api/v1/system/siprec/servers"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(servers["data"][0]["name"], "recorder", "{servers}");
+    let rules = get(
+        &loopback(admin_http, "/api/v1/system/siprec/rules"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(
+        rules["data"][0]["callee_pattern"], "^sip:record-me@",
+        "{rules}"
+    );
+    until_beacon(
+        &redis,
+        "the file's SIPREC servers and rules are drift",
+        |s| {
+            let drift = lists(s, "drift");
+            ["core.siprec.servers", "core.siprec.rules"]
+                .iter()
+                .all(|k| drift.iter().any(|d| d == k))
+        },
+    )
+    .await;
+    let siprec = loopback(http, "/admin/siprec");
+    let names = async |what: &str| -> Vec<String> {
+        get(&siprec, None).await[what]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["name"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(get(&siprec, None).await["policy"], "Selective");
+    assert_eq!(names("servers").await, ["recorder"]);
+    assert_eq!(names("rules").await, ["record-me"]);
+    // Live: a server added at the admin is recorded to.
+    let res = reqwest::Client::new()
+        .post(loopback(admin_http, "/api/v1/system/siprec/servers"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"name": "backup", "uri": "sip:backup@127.0.0.1:5997", "priority": 0}))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
+    eventually("the added SIPREC server taken", async || {
+        names("servers").await == ["backup", "recorder"]
     })
     .await;
 

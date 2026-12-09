@@ -72,6 +72,7 @@ pub mod sign_in_security;
 pub mod sign_in_sources;
 pub mod signup;
 pub mod sip_trace;
+pub mod siprec;
 pub mod sites;
 pub mod softphone;
 pub mod speech;
@@ -1610,6 +1611,27 @@ pub fn router() -> Router<ApiState> {
             get(header_rules::get_header_rule)
                 .put(header_rules::update_header_rule)
                 .delete(header_rules::delete_header_rule),
+        )
+        // The platform's SIPREC servers and rules, for every SBC (C9d3).
+        .route(
+            "/system/siprec/servers",
+            get(siprec::list_servers).post(siprec::create_server),
+        )
+        .route(
+            "/system/siprec/servers/:id",
+            get(siprec::get_server)
+                .put(siprec::update_server)
+                .delete(siprec::delete_server),
+        )
+        .route(
+            "/system/siprec/rules",
+            get(siprec::list_rules).post(siprec::create_rule),
+        )
+        .route(
+            "/system/siprec/rules/:id",
+            get(siprec::get_rule)
+                .put(siprec::update_rule)
+                .delete(siprec::delete_rule),
         )
         // Conference / Meetings
         .route(

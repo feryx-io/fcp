@@ -218,6 +218,7 @@ pub fn admin_router() -> Router<Arc<HealthState>> {
         .route("/lcr/routes", get(list_lcr_routes))
         .route("/stir-shaken", get(get_stir_shaken_status))
         .route("/header-rules", get(get_header_rules))
+        .route("/siprec", get(get_siprec))
         .route(
             "/stir-shaken/cache/clear",
             axum::routing::post(clear_stir_cache),
@@ -889,6 +890,15 @@ async fn get_header_rules(State(state): State<Arc<HealthState>>) -> Json<serde_j
     })
 }
 
+/// The SIPREC policy, servers and rules this SBC runs
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9d3).
+async fn get_siprec(State(state): State<Arc<HealthState>>) -> Json<serde_json::Value> {
+    Json(match &state.siprec {
+        Some(targets) => targets.view(),
+        None => serde_json::json!({"policy": "None", "servers": [], "rules": []}),
+    })
+}
+
 async fn get_stir_shaken_status(State(state): State<Arc<HealthState>>) -> Json<StirShakenStatus> {
     match (&state.stir_metrics, state.stir_verifier.get()) {
         (Some(metrics), Some(verifier)) => Json(StirShakenStatus {
@@ -967,6 +977,7 @@ mod tests {
             stir_metrics: None,
             stir_verifier: Default::default(),
             hmr: Default::default(),
+            siprec: None,
             link_peers: None,
         })
     }

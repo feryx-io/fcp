@@ -76,6 +76,7 @@ pub mod settings;
 pub mod sign_in_security;
 pub mod sigv4;
 pub mod sip_trace;
+pub mod siprec;
 pub mod site;
 pub mod site_location;
 pub mod speech;

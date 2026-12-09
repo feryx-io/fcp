@@ -43,6 +43,8 @@ pub struct HealthState {
     /// made again when the settings, the trunks or the stored rules change
     /// (C9d).
     pub hmr: crate::slot::Slot<Option<Arc<fcp_sbc_core::HeaderManipulationEngine>>>,
+    /// The SIPREC servers and rules this SBC runs (C9d3).
+    pub siprec: Option<Arc<crate::siprec::Targets>>,
     pub api_token: Option<String>,
     /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     pub drain: Arc<fcp_sip::drain::Drain>,
@@ -413,6 +415,7 @@ mod tests {
             lcr_routes: vec![],
             stir_metrics: None,
             hmr: Default::default(),
+            siprec: None,
             stir_verifier: Default::default(),
             api_token: None,
             drain,

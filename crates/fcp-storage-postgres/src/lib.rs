@@ -68,6 +68,7 @@ mod service_registry;
 mod settings;
 mod sign_in_security;
 pub mod sip_trace;
+mod siprec;
 pub mod sittings;
 mod speech;
 mod storage_usage;
@@ -6202,6 +6203,22 @@ impl TrunkStore for PostgresStorage {
 
     async fn delete_header_rule(&self, id: &str) -> Result<bool> {
         self.header_rule_delete(id).await
+    }
+
+    async fn list_siprec(&self) -> Result<Vec<fcp_core::siprec::StoredSiprec>> {
+        self.siprec_list().await
+    }
+
+    async fn get_siprec(&self, id: &str) -> Result<Option<fcp_core::siprec::StoredSiprec>> {
+        self.siprec_get(id).await
+    }
+
+    async fn put_siprec(&self, entry: &fcp_core::siprec::StoredSiprec) -> Result<()> {
+        self.siprec_put(entry).await
+    }
+
+    async fn delete_siprec(&self, id: &str) -> Result<bool> {
+        self.siprec_delete(id).await
     }
 
     async fn get_trunk_stats(

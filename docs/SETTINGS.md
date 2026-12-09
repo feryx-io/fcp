@@ -748,8 +748,8 @@ One platform setting each, stored under its first name and read by each service 
 | `core.siprec.policy` | one of None, All, Selective | `None` | service | restart: the recorder and local capture are made at startup and handed to the call hooks | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
 | `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart: the recorder and local capture are made at startup and handed to the call hooks | Where local recordings are written. Default: `./recordings`. |
 | `core.siprec.recording_format` | string | `wav` | service | restart: the recorder and local capture are made at startup and handed to the call hooks | Format of local recordings: `wav` (the default) or `opus`. |
-| `core.siprec.rules` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
-| `core.siprec.servers` | records | `[]` |  | content: a `siprec` table (§2.9, C9) | The SIPREC recording servers calls are sent to, by priority. |
+| `core.siprec.rules` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
+| `core.siprec.servers` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | The SIPREC recording servers calls are sent to, by priority. |
 
 ### `[core.stir_shaken]`
 

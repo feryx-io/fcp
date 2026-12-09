@@ -7721,6 +7721,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/siprec/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/siprec/servers — by priority, then name. */
+        get: operations["siprec_servers_list"];
+        put?: never;
+        /** POST /api/v1/system/siprec/servers — 409 when the name is taken. */
+        post: operations["siprec_servers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/siprec/servers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/siprec/servers/{id} */
+        get: operations["siprec_servers_get"];
+        /** PUT /api/v1/system/siprec/servers/{id} — replaces it whole. */
+        put: operations["siprec_servers_update"];
+        post?: never;
+        /** DELETE /api/v1/system/siprec/servers/{id} */
+        delete: operations["siprec_servers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/siprec/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/siprec/rules — by name. */
+        get: operations["siprec_rules_list"];
+        put?: never;
+        /** POST /api/v1/system/siprec/rules — 409 when the name is taken. */
+        post: operations["siprec_rules_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/siprec/rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/siprec/rules/{id} */
+        get: operations["siprec_rules_get"];
+        /** PUT /api/v1/system/siprec/rules/{id} — replaces it whole. */
+        put: operations["siprec_rules_update"];
+        post?: never;
+        /** DELETE /api/v1/system/siprec/rules/{id} */
+        delete: operations["siprec_rules_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/account-codes/policy": {
         parameters: {
             query?: never;
@@ -16430,6 +16504,61 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SiprecRuleResponse: {
+            data: {
+                id: string;
+                name: string;
+                enabled: boolean;
+                /** @description A regular expression matched against the caller (From). */
+                caller_pattern?: string | null;
+                /** @description A regular expression matched against the callee (To). */
+                callee_pattern?: string | null;
+                /**
+                 * @description The trunks whose calls it matches; unset is any call, with a trunk
+                 *     or not.
+                 */
+                trunk_names?: string[] | null;
+                direction?: components["schemas"]["SiprecDirection"] | null;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SiprecServerResponse: {
+            data: {
+                id: string;
+                name: string;
+                /** @description `sip:` or `sips:`. */
+                uri: string;
+                enabled: boolean;
+                /**
+                 * Format: int32
+                 * @description Lower is tried first.
+                 */
+                priority: number;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SiteDatabaseView: {
             data: {
                 site_id: string;
@@ -19488,6 +19617,75 @@ export interface components {
             transport: string;
             raw_message: string;
             node_id?: string | null;
+        };
+        /**
+         * @description Which calls a rule matches by direction.
+         * @enum {string}
+         */
+        SiprecDirection: "inbound" | "outbound";
+        /** @description A selective recording rule, whole: a `PUT` replaces it. */
+        SiprecRuleRequest: {
+            name: string;
+            /** @description Default true. */
+            enabled?: boolean | null;
+            caller_pattern?: string | null;
+            callee_pattern?: string | null;
+            trunk_names?: string[] | null;
+            direction?: components["schemas"]["SiprecDirection"] | null;
+        };
+        /**
+         * @description A selective recording rule as the API shows it. Under a `Selective`
+         *     policy a call is recorded when an enabled rule matches it: every filter
+         *     a rule sets must match, an unset one matches every call.
+         */
+        SiprecRuleResponse: {
+            id: string;
+            name: string;
+            enabled: boolean;
+            /** @description A regular expression matched against the caller (From). */
+            caller_pattern?: string | null;
+            /** @description A regular expression matched against the callee (To). */
+            callee_pattern?: string | null;
+            /**
+             * @description The trunks whose calls it matches; unset is any call, with a trunk
+             *     or not.
+             */
+            trunk_names?: string[] | null;
+            direction?: components["schemas"]["SiprecDirection"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description A recording server, whole: a `PUT` replaces it. */
+        SiprecServerRequest: {
+            name: string;
+            /** @description `sip:` or `sips:`. */
+            uri: string;
+            /** @description Default true. */
+            enabled?: boolean | null;
+            /**
+             * Format: int32
+             * @description Lower is tried first. Default 1.
+             */
+            priority?: number | null;
+        };
+        /** @description A recording server as the API shows it. */
+        SiprecServerResponse: {
+            id: string;
+            name: string;
+            /** @description `sip:` or `sips:`. */
+            uri: string;
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description Lower is tried first.
+             */
+            priority: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description A site's database, as its link last said (T5). */
         SiteDatabaseView: {
@@ -40204,6 +40402,326 @@ export interface operations {
         };
     };
     header_rules_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecServerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecServerResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_servers_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_rules_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SiprecRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_rules_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_rules_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SiprecRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SiprecRuleResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    siprec_rules_delete: {
         parameters: {
             query?: never;
             header?: never;

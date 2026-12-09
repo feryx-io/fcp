@@ -1910,3 +1910,208 @@ async fn header_rules_are_the_platforms_and_move_once() {
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
     app.finish().await;
 }
+
+/// The platform's SIPREC servers and rules (C9d3): kept, checked, a
+/// platform administrator's alone; an SBC's file servers and rules move
+/// once, all or none.
+#[tokio::test]
+async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let server = |name: &str, priority: u32| json!({"name": name, "uri": format!("sip:{name}@rec.example.com"), "priority": priority});
+    let servers = "/api/v1/system/siprec/servers";
+    let rules = "/api/v1/system/siprec/rules";
+
+    // Servers: made, refused, read, replaced, deleted.
+    let made = app
+        .admin(Method::POST, servers, Some(server("rec-a", 5)))
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["enabled"], true);
+    let server_path = format!("{servers}/{}", made.json["id"].as_str().unwrap());
+    for (body, code) in [
+        (server("rec-a", 1), StatusCode::CONFLICT),
+        (
+            json!({"name": "bad", "uri": "http://rec.example.com"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": " ", "uri": "sip:x@y"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app.admin(Method::POST, servers, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    let read = app.admin(Method::GET, &server_path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["uri"], "sip:rec-a@rec.example.com");
+    let changed = app
+        .admin(
+            Method::PUT,
+            &server_path,
+            Some(json!({"name": "rec-a", "uri": "sips:rec-a@rec.example.com", "enabled": false})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["priority"], 1, "replaced whole");
+    assert_eq!(changed.json["enabled"], false);
+
+    // Rules: made, refused, read, replaced; a server's id is no rule's.
+    let made_rule = app
+        .admin(
+            Method::POST,
+            rules,
+            Some(json!({"name": "inbound", "direction": "inbound", "callee_pattern": "^sip:1"})),
+        )
+        .await;
+    assert_eq!(made_rule.status, StatusCode::CREATED, "{}", made_rule.text);
+    assert_eq!(made_rule.json["direction"], "inbound");
+    let rule_path = format!("{rules}/{}", made_rule.json["id"].as_str().unwrap());
+    for (body, code) in [
+        (json!({"name": "inbound"}), StatusCode::CONFLICT),
+        (
+            json!({"name": "bad", "caller_pattern": "("}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"name": "bad", "direction": "sideways"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let res = app.admin(Method::POST, rules, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    let read = app.admin(Method::GET, &rule_path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["callee_pattern"], "^sip:1");
+    let changed = app
+        .admin(
+            Method::PUT,
+            &rule_path,
+            Some(json!({"name": "inbound", "trunk_names": ["carrier"]})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["direction"], Value::Null, "replaced whole");
+    assert_eq!(changed.json["trunk_names"], json!(["carrier"]));
+    let crossed = app
+        .admin(
+            Method::GET,
+            &format!("{rules}/{}", made.json["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(crossed.status, StatusCode::NOT_FOUND, "{}", crossed.text);
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("siprec-ta", "tenant_admin").await;
+    let jwt = app.login("siprec-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, servers.to_string()),
+        (Method::GET, rules.to_string()),
+        (Method::DELETE, server_path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // An SBC's file: one failing its check refuses that key's move whole;
+    // then each moves once, one of an existing name standing.
+    let request = |node: &str, key: &str, records: Value| ImportRequest {
+        node: node.into(),
+        service: "sbc".into(),
+        toml: String::new(),
+        content: [(key.to_string(), records)].into(),
+    };
+    let file_server = |name: &str| json!({"name": name, "uri": format!("sip:{name}@file.example.com"), "enabled": true, "priority": 3});
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-s",
+            "core.siprec.rules",
+            json!([{"name": "ok"}, {"name": "broken", "callee_pattern": "["}]),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let twice = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-s",
+            "core.siprec.servers",
+            json!([file_server("dup"), file_server("dup")]),
+        ),
+    )
+    .await;
+    assert!(twice.is_err(), "{twice:?}");
+    let file = json!([file_server("rec-file"), file_server("rec-a")]);
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("sbc-s", "core.siprec.servers", file.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("\"rec-file\": moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("\"rec-a\": one was there; it stands") && l.contains("uri")),
+        "{moved:?}"
+    );
+    let again = move_node_content(
+        &app.state,
+        store,
+        &request("sbc-s", "core.siprec.servers", file),
+    )
+    .await
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-s",
+            "core.siprec.rules",
+            json!([{"name": "outbound", "direction": "outbound"}]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("\"outbound\": moved")),
+        "{moved:?}"
+    );
+    let listed = app.admin(Method::GET, servers, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let names: Vec<&str> = listed
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["rec-a", "rec-file"], "by priority: {}", listed.text);
+    let listed = app.admin(Method::GET, rules, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(listed.json.as_array().unwrap().len(), 2, "{}", listed.text);
+
+    let gone = app.admin(Method::DELETE, &server_path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let gone = app.admin(Method::DELETE, &rule_path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let gone = app.admin(Method::DELETE, &rule_path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    app.finish().await;
+}
