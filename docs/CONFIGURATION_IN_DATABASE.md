@@ -667,7 +667,9 @@ and routing rules did:
 | | As built (C9d3): the platform's `siprec` rows, servers and rules; the policy stays each SBC's — see C9d3 in §7 |
 | `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
 | `[push] apns`, `fcm`, `relay` | a `push_apps` table, keys sealed |
+| | As built (C9e): so it is, the key files read by the node for the move — see C9e in §7 |
 | `[[tts.providers]]`, `[stt.providers]` | `speech_accounts` as platform rows, the shape they already have |
+| | As built (C9e): rows without a tenant, a `purpose` each, read at the TTS server's start — see C9e in §7 |
 | `[flows] routes`, `[voicemail] routes` | numbers' destinations, which phone numbers already have |
 | the gateway's `[e911]` lists | the tenant's `emergency_configs` |
 
@@ -2097,6 +2099,94 @@ and `rules` move to one table of the platform's, `siprec`.
   move once with one standing), and units in `fcp-core`, `fcp-sbc-core`,
   `fcp-sbc` (the rows replacing the file's, rules recompiled) and
   `fcp-api-core`.
+
+**As built (C9e, v0.25.775): push apps and speech providers.**
+- **Push apps.** A call manager's or registrar's `[[push.apns]]`,
+  `[[push.fcm]]` and `[push.relay]` are rows of `push_apps` (migration 194):
+  an Apple team, a Firebase project, the one relay, each with its entry
+  (`fcp_core::push::PushAppEntry`) and its secret — the `.p8` key, the
+  service account's JSON, the link's token — sealed in `secret` and never
+  returned. The table is not journaled: a site keeps its own (its apps
+  without keys beside its relay), and the cloud's keys never leave it.
+- **The move** (`Table::PushApps`), once per node and key, all or none. The
+  node reads each `key_file` and `service_account_file` before it sends
+  its records (`fcp_settings::content::inlined_files`): the admin cannot
+  read a node's files, and the point is that the key ends in the database.
+  A file the node could not read, an entry that does not check, or two
+  entries for one team or project refuse that key's move. An app of that
+  team, project or relay already there stands; its differences are named,
+  a secret's as `secret`, never its value.
+- **At the node.** `fcp_core::push::PushApps` holds the stored apps;
+  `fcp_sbc_core::spawn_push_app_refresh` reads them in its own task — never
+  before startup goes on — retried every five seconds until the first read
+  lands, then on `system.config_changed` (`push_app`) and on a backstop
+  (the call manager's `[trunk_routing] refresh_secs`, with events; the
+  registrar's 15 s, which hears none). `[push]` as a node runs it is
+  `with_stored`: every stored app, and of the file's those no stored one
+  of its provider names (drift once moved, so none). A change makes the
+  call manager's sender and its registrar's push answer again
+  (`live::apply_push`) and the standalone registrar again; a sender that
+  cannot be made leaves the one before. A woken app's registration is
+  listened for on every call manager now, as an app may be stored at any
+  time.
+- **Lazy start (#564).** Nothing about push apps holds a node's start:
+  a node whose database does not answer yet starts on its file's `[push]`
+  (its sealed values waited for as #564 does) and takes the stored apps
+  when the database answers; a read failing later keeps the apps last
+  read.
+- **The checks** (`PushAppEntry::validate`, and the whole as a node would
+  run it through `PushConfig::validate`): an APNs app has topics and, with
+  a key, a key id; a relay's URL is HTTP; a relay and keyed apps are never
+  stored together (a site's apps are listed without keys beside its relay,
+  the cloud's each have their key).
+- **API and page.** `/api/v1/system/push-apps` (list, create, read,
+  replace, delete), platform administrators only (`system_config`): a
+  response says `has_secret`, a `PUT` without `secret` keeps it, an empty
+  one clears it; 409 for a second app of a team, project or relay.
+  System › Push Apps.
+- **Speech providers.** The TTS server's `[[tts.providers]]` and
+  `[stt.providers.<name>]` are rows of `speech_accounts` without a tenant
+  (migration 195: `tenant_id` nullable, a `purpose` of `tts` or `stt` for
+  exactly those rows, a name unique within its purpose), in the shape the
+  file gave them: the entry (`fcp_core::speech::PlatformSpeechProvider`,
+  its `type` the row's `kind`) in `settings`, its `api_key`,
+  `secret_access_key` and `auth_token` sealed together in `secret`. A row
+  without a tenant is in no site's journal, and no tenant's list or
+  account lookup sees it.
+- **The move** (`Table::SpeechProviders`): each entry read as the server
+  reads it (`ProviderEntry` with a known `type`, or `SttProviderConfig`);
+  one that does not read, or two of one name, refuse the key's move; a
+  provider of that purpose and name already there stands, its differences
+  named (`secrets`, never their values).
+- **At the TTS server.** Providers are made at startup, as they always
+  were: the server reads the stored rows once its database is open and
+  makes every stored provider, and of the file's those no stored one of
+  its purpose names (`config::with_stored`). A stored recognizer that
+  cannot be made is skipped with a warning; one of the file's still
+  refuses the start. A change at the admin is taken at the server's next
+  start (the page says so); providers made live are later work.
+  A server without `[storage] database_url` cannot read the rows, so it
+  makes its file's providers, moved or not, rather than none.
+- **API and page.** `/api/v1/system/speech/providers` (list, create, read,
+  replace, delete; ids `speech-<uuid>`), platform administrators only: a
+  response carries the entry without its secrets and `secrets_set`; a
+  `PUT` leaving a secret out keeps it, an empty string clears it. The
+  Speech page's Platform providers card, for platform administrators.
+- **Not moved here.** `[stt] provider` on a call manager or voicemail
+  server (a node's own recognizer, usually `remote` to the TTS server) is
+  not in §2.9's table and stays per node.
+- **Shipped files.** The compose stack's `fcp-tts-server.toml` names Piper;
+  it moves at that server's first start. No shipped file sets push apps.
+- **Proved** by `api_postgres`'s
+  `push_apps_are_the_platforms_their_keys_never_shown_and_move_once` and
+  `speech_providers_are_platform_rows_their_keys_never_shown_and_move_once`
+  (routes, checks, secrets kept and never shown, the moves once with
+  differences named), `fcp-call-manager/tests/settings.rs`'s
+  `the_call_managers_push_apps_move_to_the_table_and_follow_it` (a key
+  file moved and sealed, drift, a push sent with the stored key, the app
+  deleted and made again at the admin without a restart, a restart moving
+  nothing), and units in `fcp-core` (`with_stored`), `fcp-api-core` and
+  `fcp-tts-server` (`with_stored`).
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

@@ -2206,6 +2206,29 @@ pub trait TrunkStore: Send + Sync {
         Err(anyhow::anyhow!("this store keeps no least-cost routes"))
     }
 
+    /// The platform's push apps (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// C9e), their secrets opened: by provider, then app.
+    async fn list_push_apps(&self) -> Result<Vec<crate::push::PushApp>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_push_app(&self, id: &str) -> Result<Option<crate::push::PushApp>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Create or replace by id, the secret sealed.
+    async fn put_push_app(&self, app: &crate::push::PushApp) -> Result<()> {
+        let _ = app;
+        Err(anyhow::anyhow!("this store keeps no push apps"))
+    }
+
+    /// `false` when there was none.
+    async fn delete_push_app(&self, id: &str) -> Result<bool> {
+        let _ = id;
+        Err(anyhow::anyhow!("this store keeps no push apps"))
+    }
+
     /// The platform's header manipulation rules
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d), by priority then name.
     async fn list_header_rules(&self) -> Result<Vec<crate::header_rules::StoredHeaderRule>> {
@@ -5452,6 +5475,22 @@ impl TrunkStore for DynStorage {
 
     async fn delete_lcr_route(&self, id: &crate::LcrRouteId) -> Result<()> {
         self.trunk_store.delete_lcr_route(id).await
+    }
+
+    async fn list_push_apps(&self) -> Result<Vec<crate::push::PushApp>> {
+        self.trunk_store.list_push_apps().await
+    }
+
+    async fn get_push_app(&self, id: &str) -> Result<Option<crate::push::PushApp>> {
+        self.trunk_store.get_push_app(id).await
+    }
+
+    async fn put_push_app(&self, app: &crate::push::PushApp) -> Result<()> {
+        self.trunk_store.put_push_app(app).await
+    }
+
+    async fn delete_push_app(&self, id: &str) -> Result<bool> {
+        self.trunk_store.delete_push_app(id).await
     }
 
     async fn list_header_rules(&self) -> Result<Vec<crate::header_rules::StoredHeaderRule>> {

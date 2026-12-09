@@ -159,6 +159,67 @@ where
     )
 }
 
+/// The `entity_type` the push apps API puts on `system.config_changed`
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9e).
+pub const PUSH_APP_ENTITY: &str = "push_app";
+
+/// Keep a node's push apps current from the database
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9e): read in the task, never
+/// before this returns, so a node whose database does not answer yet starts
+/// with its file's `[push]` and takes the stored apps once the database
+/// answers (tried every five seconds until the first read lands), then on
+/// every change the API announces and on `backstop`. A read that fails
+/// later keeps the apps last read.
+pub fn spawn_push_app_refresh<S>(
+    apps: Arc<fcp_core::push::PushApps>,
+    storage: Arc<S>,
+    events: Option<Arc<dyn EventSubscriber>>,
+    backstop: Duration,
+) -> tokio::task::JoinHandle<()>
+where
+    S: TrunkStore + Send + Sync + 'static + ?Sized,
+{
+    tokio::spawn(async move {
+        let mut warned = false;
+        loop {
+            match storage.list_push_apps().await {
+                Ok(rows) => {
+                    info!(apps = rows.len(), "Push apps: read from the database");
+                    apps.set(rows);
+                    break;
+                }
+                Err(e) => {
+                    if !warned {
+                        warn!(error = %e, "Push apps: could not read them (the database not answering, or their keys not opening without the master key they were sealed under); pushing with the file's [push] until they are read");
+                        warned = true;
+                    }
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
+        }
+        let _ = watch_config_changes(
+            "Push app refresh",
+            &[PUSH_APP_ENTITY],
+            events,
+            backstop,
+            move || {
+                let (apps, storage) = (Arc::clone(&apps), Arc::clone(&storage));
+                async move {
+                    match storage.list_push_apps().await {
+                        Ok(rows) => {
+                            if apps.set(rows) {
+                                info!("Push apps changed; taken");
+                            }
+                        }
+                        Err(e) => warn!(error = %e, "Push apps: could not read; keeping those read before"),
+                    }
+                }
+            },
+        )
+        .await;
+    })
+}
+
 /// Read every tenant's routing rules into `rules`.
 pub async fn refresh_routing_rules<S>(rules: &TenantRuleSet, storage: &S)
 where

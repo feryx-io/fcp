@@ -61,6 +61,7 @@ pub mod primary_health;
 pub mod prompt;
 mod provisioning;
 mod pstn;
+mod push_apps;
 pub mod questions;
 pub mod recording;
 pub mod rtmp;
@@ -6184,6 +6185,22 @@ impl TrunkStore for PostgresStorage {
             .execute(self.writes())
             .await?;
         Ok(())
+    }
+
+    async fn list_push_apps(&self) -> Result<Vec<fcp_core::push::PushApp>> {
+        self.push_apps_list().await
+    }
+
+    async fn get_push_app(&self, id: &str) -> Result<Option<fcp_core::push::PushApp>> {
+        self.push_app_get(id).await
+    }
+
+    async fn put_push_app(&self, app: &fcp_core::push::PushApp) -> Result<()> {
+        self.push_app_put(app).await
+    }
+
+    async fn delete_push_app(&self, id: &str) -> Result<bool> {
+        self.push_app_delete(id).await
     }
 
     async fn list_header_rules(&self) -> Result<Vec<fcp_core::header_rules::StoredHeaderRule>> {

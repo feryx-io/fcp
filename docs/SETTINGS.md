@@ -72,11 +72,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `push.apns` | records | secret |  | content: push apps, a table of their own with keys sealed (§2.9, C9) | Apple's push service, one entry per team. |
-| `push.fcm` | records | secret |  | content: push apps, a table of their own with keys sealed (§2.9, C9) | Google's, one entry per project. |
+| `push.apns` | records | secret |  | content: the platform's `push_apps`, keys sealed, at System › Push Apps (C9e) | Apple's push service, one entry per team. |
+| `push.fcm` | records | secret |  | content: the platform's `push_apps`, keys sealed, at System › Push Apps (C9e) | Google's, one entry per project. |
 | `push.max_expires` | integer or none |  | platform | live | The longest a push binding is kept (seconds): its app re-registers when it runs, and is woken when a call needs it. Seven days unless set. |
 | `push.payload` | one of full, minimal | `full` | platform | live | What a call's push says about the caller: `full` (name and number) or `minimal` (only the call). |
-| `push.relay` | records | secret |  | content: push apps, a table of their own (§2.9, C9) | A site's: no keys here, each push sent up the site's link for the cloud to send. The apps above are listed without their keys. |
+| `push.relay` | records | secret |  | content: the platform's `push_apps`, its token sealed, at System › Push Apps (C9e) | A site's: no keys here, each push sent up the site's link for the cloud to send. The apps above are listed without their keys. |
 
 ### `[registrar]`
 
@@ -1109,11 +1109,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `push.apns` | records | secret |  | content: push apps, a table of their own with keys sealed (§2.9, C9) | Apple's push service, one entry per team. |
-| `push.fcm` | records | secret |  | content: push apps, a table of their own with keys sealed (§2.9, C9) | Google's, one entry per project. |
+| `push.apns` | records | secret |  | content: the platform's `push_apps`, keys sealed, at System › Push Apps (C9e) | Apple's push service, one entry per team. |
+| `push.fcm` | records | secret |  | content: the platform's `push_apps`, keys sealed, at System › Push Apps (C9e) | Google's, one entry per project. |
 | `push.max_expires` | integer or none |  | platform | live | The longest a push binding is kept (seconds): its app re-registers when it runs, and is woken when a call needs it. Seven days unless set. |
 | `push.payload` | one of full, minimal | `full` | platform | live | What a call's push says about the caller: `full` (name and number) or `minimal` (only the call). |
-| `push.relay` | records | secret |  | content: push apps, a table of their own (§2.9, C9) | A site's: no keys here, each push sent up the site's link for the cloud to send. The apps above are listed without their keys. |
+| `push.relay` | records | secret |  | content: the platform's `push_apps`, its token sealed, at System › Push Apps (C9e) | A site's: no keys here, each push sent up the site's link for the cloud to send. The apps above are listed without their keys. |
 
 ### `[queue]`
 
@@ -2321,7 +2321,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `stt.default_provider` | string or none |  | service | restart: the recognizers are made at startup | The recognizer (a key of `providers`) a request naming none is sent to, when the tenant has chosen none of its own. Needed when there are several; with one, that one. |
 | `stt.language` | string | `en-US` | service | restart: the recognizers are made at startup with it | The language (BCP 47) a request naming none is heard in. |
-| `stt.providers` | records | `{}` |  | content: platform rows of `speech_accounts`, keys sealed (§2.9, C9) | The platform's recognizers, by name: `[stt.providers.<name>]` with a `type` (`deepgram`, `openai`, `local`, `remote`) and that type's keys. |
+| `stt.providers` | records | `{}` |  | content: platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e) | The platform's recognizers, by name: `[stt.providers.<name>]` with a `type` (`deepgram`, `openai`, `local`, `remote`) and that type's keys. |
 
 ### `[tts]`
 
@@ -2332,7 +2332,7 @@ One platform setting each, stored under its first name and read by each service 
 | `tts.default_language` | string | `en-US` | service | restart: the providers are made at startup with it, and the server keeps it | The language (BCP 47, e.g. `en-US`) a request naming none is spoken in. |
 | `tts.default_provider` | string | `piper` | service | restart: the providers are made at startup and the default checked among them | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
 | `tts.default_voice` | string or none |  | service | restart: the providers are made at startup with it, and the server keeps it | The voice a request naming none is spoken in; unset, the provider's own default. |
-| `tts.providers` | records | `[]` |  | content: platform rows of `speech_accounts`, keys sealed (§2.9, C9) | The platform's speech providers, each `[[tts.providers]]` with a `name`, a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`, `elevenlabs`, `azure`, `aws_polly`) and that type's keys. |
+| `tts.providers` | records | `[]` |  | content: platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e) | The platform's speech providers, each `[[tts.providers]]` with a `name`, a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`, `elevenlabs`, `azure`, `aws_polly`) and that type's keys. |
 
 ## presence
 

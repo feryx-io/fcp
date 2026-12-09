@@ -694,6 +694,27 @@ Changes that need something of a configuration the operator keeps:
   settings file (back it up with it); one that can read neither does not
   start. Check System › Sign-in security › Access rules after the upgrade,
   then remove the lists from the files.
+- **v0.25.775: push apps and speech providers are the platform's**
+  (`docs/CONFIGURATION_IN_DATABASE.md` C9e). A call manager's or
+  registrar's `[[push.apns]]`, `[[push.fcm]]` and `[push.relay]` move at its
+  first start to `push_apps`, the node reading each `key_file` and
+  `service_account_file` so the key itself is sealed in the database: the
+  files need not stay on every node once moved, and an app whose file the
+  node cannot read refuses the move (put the file where the node reads it,
+  or add the app at System › Push Apps). Every call manager and registrar
+  then pushes with every stored app; a node whose file named a different key
+  for a team uses the first moved, and its import report names the
+  difference. A stored key is opened with the master key the admin sealed
+  it under, so a call manager or registrar that pushes needs encryption at
+  rest configured as the admin has it (the compose stack gives every
+  database service the same); one that cannot open them logs so and pushes
+  with its file's `[push]`. The TTS server's `[[tts.providers]]` and `[stt.providers]`
+  move to `speech_accounts` as rows without a tenant (Speech › Platform
+  providers); the server reads them at startup, so a change there is taken
+  at its next start. `--check-config` no longer requires a provider in the
+  file or an `[stt] default_provider` among the file's recognizers; the
+  server refuses to start only with no provider at all, stored or the
+  file's. Remove the moved tables from the files afterwards.
 - **v0.25.773: the SBC and the call manager start without their database**
   (`docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store). A node whose
   Postgres cannot be reached starts on its last-known-good settings and

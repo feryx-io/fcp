@@ -455,6 +455,9 @@ from .page_pickup_group_response import PagePickupGroupResponse
 from .page_pickup_group_response_data_item import PagePickupGroupResponseDataItem
 from .page_platform_speech_cap import PagePlatformSpeechCap
 from .page_platform_speech_cap_data_item import PagePlatformSpeechCapDataItem
+from .page_platform_speech_provider_response import PagePlatformSpeechProviderResponse
+from .page_platform_speech_provider_response_data_item import PagePlatformSpeechProviderResponseDataItem
+from .page_platform_speech_provider_response_data_item_entry import PagePlatformSpeechProviderResponseDataItemEntry
 from .page_presence_response import PagePresenceResponse
 from .page_presence_response_data_item import PagePresenceResponseDataItem
 from .page_prompt_response import PagePromptResponse
@@ -463,6 +466,8 @@ from .page_pstn_account_view import PagePstnAccountView
 from .page_pstn_account_view_data_item import PagePstnAccountViewDataItem
 from .page_pstn_offer_view import PagePstnOfferView
 from .page_pstn_offer_view_data_item import PagePstnOfferViewDataItem
+from .page_push_app_response import PagePushAppResponse
+from .page_push_app_response_data_item import PagePushAppResponseDataItem
 from .page_queue_config_response import PageQueueConfigResponse
 from .page_queue_config_response_data_item import PageQueueConfigResponseDataItem
 from .page_queue_response import PageQueueResponse
@@ -572,6 +577,10 @@ from .platform_relay import PlatformRelay
 from .platform_speech import PlatformSpeech
 from .platform_speech_cap import PlatformSpeechCap
 from .platform_speech_cap_request import PlatformSpeechCapRequest
+from .platform_speech_provider_request import PlatformSpeechProviderRequest
+from .platform_speech_provider_request_entry import PlatformSpeechProviderRequestEntry
+from .platform_speech_provider_response import PlatformSpeechProviderResponse
+from .platform_speech_provider_response_entry import PlatformSpeechProviderResponseEntry
 from .platform_speech_request import PlatformSpeechRequest
 from .platform_speech_request_minute_prices_type_0 import PlatformSpeechRequestMinutePricesType0
 from .platform_speech_request_prices_type_0 import PlatformSpeechRequestPricesType0
@@ -611,6 +620,9 @@ from .pstn_offer_view import PstnOfferView
 from .pstn_provider_kind import PstnProviderKind
 from .purge_report import PurgeReport
 from .purge_response import PurgeResponse
+from .push_app_request import PushAppRequest
+from .push_app_response import PushAppResponse
+from .push_provider import PushProvider
 from .push_result_response import PushResultResponse
 from .push_test_response import PushTestResponse
 from .put_redirection_account_request import PutRedirectionAccountRequest
@@ -751,6 +763,7 @@ from .speech_cap_request import SpeechCapRequest
 from .speech_cap_view import SpeechCapView
 from .speech_preview_request import SpeechPreviewRequest
 from .speech_provider import SpeechProvider
+from .speech_purpose import SpeechPurpose
 from .speech_settings_request import SpeechSettingsRequest
 from .speech_settings_request_voices import SpeechSettingsRequestVoices
 from .speech_settings_response import SpeechSettingsResponse
@@ -1356,6 +1369,9 @@ __all__ = (
     "PagePickupGroupResponseDataItem",
     "PagePlatformSpeechCap",
     "PagePlatformSpeechCapDataItem",
+    "PagePlatformSpeechProviderResponse",
+    "PagePlatformSpeechProviderResponseDataItem",
+    "PagePlatformSpeechProviderResponseDataItemEntry",
     "PagePresenceResponse",
     "PagePresenceResponseDataItem",
     "PagePromptResponse",
@@ -1364,6 +1380,8 @@ __all__ = (
     "PagePstnAccountViewDataItem",
     "PagePstnOfferView",
     "PagePstnOfferViewDataItem",
+    "PagePushAppResponse",
+    "PagePushAppResponseDataItem",
     "PageQueueConfigResponse",
     "PageQueueConfigResponseDataItem",
     "PageQueueResponse",
@@ -1473,6 +1491,10 @@ __all__ = (
     "PlatformSpeech",
     "PlatformSpeechCap",
     "PlatformSpeechCapRequest",
+    "PlatformSpeechProviderRequest",
+    "PlatformSpeechProviderRequestEntry",
+    "PlatformSpeechProviderResponse",
+    "PlatformSpeechProviderResponseEntry",
     "PlatformSpeechRequest",
     "PlatformSpeechRequestMinutePricesType0",
     "PlatformSpeechRequestPricesType0",
@@ -1512,6 +1534,9 @@ __all__ = (
     "PstnProviderKind",
     "PurgeReport",
     "PurgeResponse",
+    "PushAppRequest",
+    "PushAppResponse",
+    "PushProvider",
     "PushResultResponse",
     "PushTestResponse",
     "PutRedirectionAccountRequest",
@@ -1652,6 +1677,7 @@ __all__ = (
     "SpeechCapView",
     "SpeechPreviewRequest",
     "SpeechProvider",
+    "SpeechPurpose",
     "SpeechSettingsRequest",
     "SpeechSettingsRequestVoices",
     "SpeechSettingsResponse",

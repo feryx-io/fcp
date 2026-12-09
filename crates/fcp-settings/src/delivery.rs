@@ -167,6 +167,43 @@ impl Pins {
     }
 }
 
+/// Each record's file fields read into the field they fill (a file that
+/// does not read is left named, for the admin to refuse with its reason).
+fn inline_files(records: &mut Value, files: &[(&str, &str)]) {
+    if files.is_empty() {
+        return;
+    }
+    let each: Vec<&mut Value> = match records {
+        Value::Array(items) => items.iter_mut().collect(),
+        other => vec![other],
+    };
+    for record in each {
+        let Some(obj) = record.as_object_mut() else {
+            continue;
+        };
+        for (file_field, into) in files {
+            let Some(path) = obj
+                .get(*file_field)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            match std::fs::read_to_string(&path) {
+                Ok(contents) => {
+                    obj.remove(*file_field);
+                    obj.insert((*into).to_string(), Value::String(contents));
+                }
+                Err(e) => tracing::warn!(
+                    path,
+                    error = %e,
+                    "Settings: a file a record names could not be read"
+                ),
+            }
+        }
+    }
+}
+
 /// The value at the dotted `key`.
 pub fn get_at<'a>(doc: &'a Value, key: &str) -> Option<&'a Value> {
     key.split('.').try_fold(doc, |at, part| at.get(part))
@@ -301,7 +338,9 @@ impl NodeFile {
             let found =
                 get_at(&self.value, m.key).or_else(|| seed.as_ref().and_then(|s| get_at(s, m.key)));
             if let Some(v) = found {
-                out.insert(m.key.to_string(), v.clone());
+                let mut v = v.clone();
+                inline_files(&mut v, crate::content::inlined_files(m.key));
+                out.insert(m.key.to_string(), v);
                 // What the admin places the records by, as this node
                 // reads it.
                 for key in m.context {

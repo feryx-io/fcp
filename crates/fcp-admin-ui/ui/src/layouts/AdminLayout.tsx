@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import {
-  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock, SlidersHorizontal,
+  Archive, LayoutDashboard, Users, UsersRound, Phone, MonitorSmartphone, Link2, Building2, MapPin, Settings, LogOut, Moon, Sun, Monitor, Menu, ChevronLeft, PhoneCall, FileText, Headphones, Voicemail, Radio, Activity, Server, Shield, Workflow, Globe, Key, ScrollText, Scale, Search, X, FileAudio, Video, Disc, Siren, Coins, Cable, CalendarClock, ShieldCheck, BedDouble, Webhook, KeyRound, Palette, HeartPulse, CircleParking, Mic, FileSearch, Hash, HardDrive, ShieldAlert, Mail, Cloud, Lock, SlidersHorizontal, BellRing,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -85,6 +85,7 @@ const navItems: NavItem[] = [
   { label: 'Configuration', href: '/admin/configuration', icon: SlidersHorizontal, section: 'System', platformOnly: true },
   { label: 'Platform Trunks', href: '/admin/platform-trunks', icon: Server, section: 'System', platformOnly: true },
   { label: 'Header Rules', href: '/admin/header-rules', icon: FileText, section: 'System', platformOnly: true },
+  { label: 'Push Apps', href: '/admin/push-apps', icon: BellRing, section: 'System', platformOnly: true },
   { label: 'SIPREC', href: '/admin/siprec', icon: Disc, section: 'System', platformOnly: true },
   { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },
   { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System' },

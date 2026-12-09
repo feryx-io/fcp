@@ -84,21 +84,24 @@ pub struct PushConfig {
     pub payload: PushPayload,
     /// Apple's push service, one entry per team.
     #[setting(
-        content = "push apps, a table of their own with keys sealed (§2.9, C9)",
+        content = "the platform's `push_apps`, keys sealed, at System › Push Apps (C9e)",
         secret
     )]
     #[serde(default)]
     pub apns: Vec<ApnsConfig>,
     /// Google's, one entry per project.
     #[setting(
-        content = "push apps, a table of their own with keys sealed (§2.9, C9)",
+        content = "the platform's `push_apps`, keys sealed, at System › Push Apps (C9e)",
         secret
     )]
     #[serde(default)]
     pub fcm: Vec<FcmConfig>,
     /// A site's: no keys here, each push sent up the site's link for the
     /// cloud to send. The apps above are listed without their keys.
-    #[setting(content = "push apps, a table of their own (§2.9, C9)", secret)]
+    #[setting(
+        content = "the platform's `push_apps`, its token sealed, at System › Push Apps (C9e)",
+        secret
+    )]
     #[serde(default)]
     pub relay: Option<PushRelayConfig>,
 }
@@ -361,6 +364,237 @@ impl PushConfig {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Push apps kept in the database (`docs/CONFIGURATION_IN_DATABASE.md` C9e)
+// ---------------------------------------------------------------------------
+
+/// What a row of `push_apps` is: an Apple team's key, a Firebase project's
+/// service account, or a site's relay to its link. Its secret (the `.p8`
+/// key, the service account's JSON, the relay's token) is kept apart in
+/// [`PushApp::secret`], sealed at rest and never shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "provider", rename_all = "snake_case")]
+pub enum PushAppEntry {
+    Apns {
+        team_id: String,
+        /// Required with a key; a relaying site's has none.
+        #[serde(default)]
+        key_id: String,
+        topics: Vec<String>,
+        #[serde(default)]
+        sandbox: bool,
+        #[serde(default)]
+        endpoint: Option<String>,
+    },
+    Fcm {
+        project_id: String,
+        #[serde(default)]
+        endpoint: Option<String>,
+    },
+    /// A site's: its pushes sent to its link's `/push`.
+    Relay { url: String },
+}
+
+impl PushAppEntry {
+    /// `apns`, `fcm` or `relay`.
+    pub fn provider(&self) -> &'static str {
+        match self {
+            PushAppEntry::Apns { .. } => "apns",
+            PushAppEntry::Fcm { .. } => "fcm",
+            PushAppEntry::Relay { .. } => "relay",
+        }
+    }
+
+    /// What names it within its provider: the team, the project, or
+    /// `relay` (there is one).
+    pub fn app_id(&self) -> &str {
+        match self {
+            PushAppEntry::Apns { team_id, .. } => team_id,
+            PushAppEntry::Fcm { project_id, .. } => project_id,
+            PushAppEntry::Relay { .. } => "relay",
+        }
+    }
+
+    /// Check one entry; `keyed` is whether it comes with its secret.
+    pub fn validate(&self, keyed: bool) -> Result<(), String> {
+        let crlf = |s: &str| s.contains(['\r', '\n']);
+        match self {
+            PushAppEntry::Apns {
+                team_id,
+                key_id,
+                topics,
+                ..
+            } => {
+                if team_id.trim().is_empty() || crlf(team_id) {
+                    return Err("APNs: team_id is empty".into());
+                }
+                if topics.is_empty() || topics.iter().any(|t| t.trim().is_empty()) {
+                    return Err(format!("APNs team {team_id}: topics is empty"));
+                }
+                if keyed && key_id.trim().is_empty() {
+                    return Err(format!("APNs team {team_id}: key_id is empty"));
+                }
+            }
+            PushAppEntry::Fcm { project_id, .. } => {
+                if project_id.trim().is_empty() || crlf(project_id) {
+                    return Err("FCM: project_id is empty".into());
+                }
+            }
+            PushAppEntry::Relay { url } => {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err("relay: url must be http:// or https://".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A row of `push_apps`: the entry, its secret (opened as the store hands
+/// it out; `None` for an app a site lists without a key), its id and times.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushApp {
+    /// `push-<uuid>`.
+    pub id: String,
+    pub entry: PushAppEntry,
+    #[serde(default)]
+    pub secret: Option<String>,
+    pub created_at: std::time::SystemTime,
+    pub updated_at: std::time::SystemTime,
+}
+
+impl std::fmt::Debug for PushApp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PushApp")
+            .field("id", &self.id)
+            .field("entry", &self.entry)
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+impl PushApp {
+    pub fn new(entry: PushAppEntry, secret: Option<String>) -> Self {
+        let now = std::time::SystemTime::now();
+        Self {
+            id: format!("push-{}", uuid::Uuid::new_v4()),
+            entry,
+            secret,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+}
+
+/// `[push]` with the platform's stored apps: every stored one, and of the
+/// file's those no stored one of its provider names (the file's until they
+/// move, none once the import has taken them). A stored relay replaces the
+/// file's. Push is on when the file has `[push]` or any app is stored.
+pub fn with_stored(file: Option<&PushConfig>, apps: &[PushApp]) -> Option<PushConfig> {
+    if apps.is_empty() {
+        return file.cloned();
+    }
+    let mut push = file.cloned().unwrap_or_default();
+    let mut apns = Vec::new();
+    let mut fcm = Vec::new();
+    let mut relay = None;
+    for app in apps {
+        match &app.entry {
+            PushAppEntry::Apns {
+                team_id,
+                key_id,
+                topics,
+                sandbox,
+                endpoint,
+            } => apns.push(ApnsConfig {
+                team_id: team_id.clone(),
+                key_id: key_id.clone(),
+                key: app.secret.clone(),
+                key_file: None,
+                topics: topics.clone(),
+                sandbox: *sandbox,
+                endpoint: endpoint.clone(),
+            }),
+            PushAppEntry::Fcm {
+                project_id,
+                endpoint,
+            } => fcm.push(FcmConfig {
+                project_id: project_id.clone(),
+                service_account: app.secret.clone(),
+                service_account_file: None,
+                endpoint: endpoint.clone(),
+            }),
+            PushAppEntry::Relay { url } => {
+                relay = Some(PushRelayConfig {
+                    url: url.clone(),
+                    token: app.secret.clone(),
+                })
+            }
+        }
+    }
+    for a in push.apns.drain(..) {
+        if !apns.iter().any(|s| s.team_id == a.team_id) {
+            apns.push(a);
+        }
+    }
+    for f in push.fcm.drain(..) {
+        if !fcm.iter().any(|s| s.project_id == f.project_id) {
+            fcm.push(f);
+        }
+    }
+    push.apns = apns;
+    push.fcm = fcm;
+    if relay.is_some() {
+        push.relay = relay;
+    }
+    Some(push)
+}
+
+/// The platform's push apps as this node last read them, shared by what is
+/// made from them (the registrar's answer to a push address, the call
+/// manager's sender); those watching are told when they change.
+pub struct PushApps {
+    rows: std::sync::RwLock<Vec<PushApp>>,
+    changes: tokio::sync::watch::Sender<u64>,
+}
+
+impl Default for PushApps {
+    fn default() -> Self {
+        Self {
+            rows: std::sync::RwLock::new(Vec::new()),
+            changes: tokio::sync::watch::channel(0).0,
+        }
+    }
+}
+
+impl PushApps {
+    pub fn rows(&self) -> Vec<PushApp> {
+        self.rows.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Replace the rows; `true` when they differ (the watchers told).
+    pub fn set(&self, rows: Vec<PushApp>) -> bool {
+        {
+            let mut held = self.rows.write().unwrap_or_else(|e| e.into_inner());
+            if *held == rows {
+                return false;
+            }
+            *held = rows;
+        }
+        self.changes.send_modify(|n| *n += 1);
+        true
+    }
+
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// `[push]` as this node runs it: [`with_stored`] with the rows held.
+    pub fn effective(&self, file: Option<&PushConfig>) -> Option<PushConfig> {
+        with_stored(file, &self.rows())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +738,49 @@ mod tests {
         assert_eq!(a.shown_prid(), "dA1b2C…8I9j");
         assert!(!format!("{a:?}").contains("dA1b2C3d4E5f6G7h8I9j"));
         assert_eq!(shorten("short"), "…");
+    }
+
+    #[test]
+    fn stored_apps_stand_beside_the_files_of_other_names() {
+        let file = config();
+        let stored = vec![
+            PushApp::new(
+                PushAppEntry::Apns {
+                    team_id: "ABCDE12345".into(),
+                    key_id: "STORED".into(),
+                    topics: vec!["com.example.voip".into()],
+                    sandbox: true,
+                    endpoint: None,
+                },
+                Some("stored-key".into()),
+            ),
+            PushApp::new(
+                PushAppEntry::Fcm {
+                    project_id: "other".into(),
+                    endpoint: None,
+                },
+                Some("{}".into()),
+            ),
+        ];
+        let push = with_stored(Some(&file), &stored).unwrap();
+        assert_eq!(push.apns.len(), 1);
+        assert_eq!(push.apns[0].key_id, "STORED");
+        assert_eq!(push.apns[0].key.as_deref(), Some("stored-key"));
+        let projects: Vec<&str> = push.fcm.iter().map(|f| f.project_id.as_str()).collect();
+        assert_eq!(projects, ["other", "anvil-12345"]);
+        assert!(with_stored(None, &[]).is_none());
+        assert!(
+            with_stored(None, &stored).is_some(),
+            "stored apps turn push on"
+        );
+        assert!(!format!("{:?}", stored[0]).contains("stored-key"));
+        let apps = PushApps::default();
+        assert!(apps.set(stored.clone()));
+        assert!(!apps.set(stored));
+        assert!(PushAppEntry::Relay {
+            url: "ftp://x".into()
+        }
+        .validate(true)
+        .is_err());
     }
 }

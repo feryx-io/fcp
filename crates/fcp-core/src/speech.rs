@@ -238,6 +238,147 @@ pub trait SpeechAccountStore: Send + Sync {
         tenant_id: &TenantId,
         id: &uuid::Uuid,
     ) -> anyhow::Result<bool>;
+
+    /// The platform's providers (C9e), their secrets opened: by purpose,
+    /// then name.
+    async fn list_platform_speech_providers(&self) -> anyhow::Result<Vec<PlatformSpeechProvider>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_platform_speech_provider(
+        &self,
+        id: &uuid::Uuid,
+    ) -> anyhow::Result<Option<PlatformSpeechProvider>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Create or replace by id, its secrets sealed.
+    async fn put_platform_speech_provider(
+        &self,
+        provider: &PlatformSpeechProvider,
+    ) -> anyhow::Result<()> {
+        let _ = provider;
+        Err(anyhow::anyhow!(
+            "this store keeps no platform speech providers"
+        ))
+    }
+
+    /// Whether there was one.
+    async fn delete_platform_speech_provider(&self, id: &uuid::Uuid) -> anyhow::Result<bool> {
+        let _ = id;
+        Err(anyhow::anyhow!(
+            "this store keeps no platform speech providers"
+        ))
+    }
+}
+
+/// What a platform provider does: speak (`[[tts.providers]]`) or hear
+/// (`[stt.providers.<name>]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechPurpose {
+    Tts,
+    Stt,
+}
+
+impl SpeechPurpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tts => "tts",
+            Self::Stt => "stt",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "tts" => Some(Self::Tts),
+            "stt" => Some(Self::Stt),
+            _ => None,
+        }
+    }
+}
+
+/// The fields of a platform provider's entry that are secrets: sealed in
+/// the row apart from the rest, never shown.
+pub const PLATFORM_SECRET_FIELDS: &[&str] = &["api_key", "secret_access_key", "auth_token"];
+
+/// One of the platform's speech providers, kept as a row of
+/// `speech_accounts` without a tenant (`docs/CONFIGURATION_IN_DATABASE.md`
+/// C9e): the shape it had in the TTS server's file. `entry` is the file's
+/// table for it — `[[tts.providers]]`'s fields without `name`, or
+/// `[stt.providers.<name>]`'s — with its `type`; its secrets (the
+/// [`PLATFORM_SECRET_FIELDS`] it has) are in it as the store hands it out,
+/// sealed apart at rest.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlatformSpeechProvider {
+    pub id: uuid::Uuid,
+    pub purpose: SpeechPurpose,
+    /// How requests and tenants name it, unique within its purpose.
+    pub name: String,
+    pub entry: serde_json::Map<String, serde_json::Value>,
+    pub created_at: SystemTime,
+    pub updated_at: SystemTime,
+}
+
+impl std::fmt::Debug for PlatformSpeechProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlatformSpeechProvider")
+            .field("id", &self.id)
+            .field("purpose", &self.purpose)
+            .field("name", &self.name)
+            .field("entry", &self.public_entry())
+            .finish()
+    }
+}
+
+impl PlatformSpeechProvider {
+    pub fn new(
+        purpose: SpeechPurpose,
+        name: String,
+        entry: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let now = SystemTime::now();
+        Self {
+            id: uuid::Uuid::new_v4(),
+            purpose,
+            name,
+            entry,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// Its `type` (`piper`, `openai`, `deepgram`, …).
+    pub fn kind(&self) -> &str {
+        self.entry
+            .get("type")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+    }
+
+    /// The entry without its secrets.
+    pub fn public_entry(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut entry = self.entry.clone();
+        for field in PLATFORM_SECRET_FIELDS {
+            entry.remove(*field);
+        }
+        entry
+    }
+
+    /// The secrets it has set, by field.
+    pub fn secrets_set(&self) -> Vec<String> {
+        PLATFORM_SECRET_FIELDS
+            .iter()
+            .filter(|f| {
+                self.entry
+                    .get(**f)
+                    .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+            })
+            .map(|f| f.to_string())
+            .collect()
+    }
 }
 
 /// What a tenant's speech cost in one hour with one provider

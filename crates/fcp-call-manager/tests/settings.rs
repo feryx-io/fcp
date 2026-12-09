@@ -1307,3 +1307,182 @@ refresh_secs = 1
     admin.stop().await;
     db.drop_db().await;
 }
+
+/// A relayed push sent through this node (`POST /push`): the outcome it
+/// answers, or why not.
+async fn push_through(http: u16) -> String {
+    use fcp_testkit::push::{APNS_TEAM, APNS_TOPIC};
+    let res = reqwest::Client::new()
+        .post(loopback(http, "/push"))
+        .bearer_auth("file-token")
+        .json(&json!({
+            "to": {"provider": "apns", "param": format!("{APNS_TEAM}.{APNS_TOPIC}"), "prid": "c9e-token"},
+            "message": {"type": "test", "call": "c9e", "tenant": "tenant-00000000-0000-0000-0000-000000000000", "sent": 0},
+        }))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    let body: Value = res.json().await.unwrap_or(Value::Null);
+    match body["outcome"].as_str() {
+        Some(o) if code == 200 => o.to_string(),
+        _ => format!("{code} {body}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_push_apps_move_to_the_table_and_follow_it() {
+    use fcp_testkit::push::StandInApns;
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    Seed::new(db.url(), REALM).await;
+    let apns = StandInApns::start().await;
+    let file = apns.config();
+
+    let dir = smoke::temp_dir();
+    // The key in a file of its own, as a deployment has it: the node reads
+    // it for the move.
+    let key = dir.path().join("AuthKey.p8");
+    std::fs::write(&key, file.key.clone().unwrap()).unwrap();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + &format!(
+        r#"
+# No events server here: a change at the admin reaches the node on the
+# backstop, turned down as the trunk tests do.
+[trunk_routing]
+refresh_secs = 1
+
+[push]
+
+[[push.apns]]
+team_id = "{team}"
+key_id = "{key_id}"
+key_file = "{key}"
+topics = ["{topic}"]
+endpoint = "{url}"
+"#,
+        team = file.team_id,
+        key_id = file.key_id,
+        key = smoke::toml_path(&key),
+        topic = file.topics[0],
+        url = file.endpoint.clone().unwrap(),
+    );
+    // The node opens the app's key with the master key the admin sealed it
+    // under, as every database service in the stack has it.
+    let cm = Service::start_with("call-manager", BIN, &conf, &loopback(http, "/health"), ENV).await;
+
+    // The first start moved the app, its key read from its file and sealed:
+    // the admin shows that it has one, never what.
+    let apps = admin_get(admin_http, "/api/v1/system/push-apps").await;
+    let moved = apps["data"]
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["team_id"] == file.team_id.as_str()))
+        .unwrap_or_else(|| panic!("the app moved: {apps}"))
+        .clone();
+    assert_eq!(moved["has_secret"], true, "{moved}");
+    assert!(!apps.to_string().contains("PRIVATE KEY"), "{apps}");
+    until_beacon(&redis, "the file's apps are drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "push.apns")
+    })
+    .await;
+
+    // The node pushes with the stored app: the file's are drift.
+    eventually("a push goes out with the stored key", || async {
+        match push_through(http).await.as_str() {
+            "sent" => Ok(()),
+            other => Err(other.to_string()),
+        }
+    })
+    .await;
+    assert!(
+        apns.pushes().iter().any(|p| p.token == "c9e-token"),
+        "the stand-in had it"
+    );
+
+    // Deleted at the admin, the node has no key for the team; made again,
+    // it pushes again — each without a restart.
+    let path = format!("/api/v1/system/push-apps/{}", moved["id"].as_str().unwrap());
+    let res = reqwest::Client::new()
+        .delete(loopback(admin_http, &path))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 204);
+    eventually("no key once the app is gone", || async {
+        match push_through(http).await.as_str() {
+            "sent" => Err("still sent".to_string()),
+            _ => Ok(()),
+        }
+    })
+    .await;
+    let res = reqwest::Client::new()
+        .post(loopback(admin_http, "/api/v1/system/push-apps"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({
+            "provider": "apns", "team_id": file.team_id, "key_id": file.key_id,
+            "topics": file.topics, "endpoint": file.endpoint, "secret": file.key,
+        }))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
+    eventually("the app made at the admin pushes", || async {
+        match push_through(http).await.as_str() {
+            "sent" => Ok(()),
+            other => Err(other.to_string()),
+        }
+    })
+    .await;
+
+    // A restart moves nothing again.
+    cm.stop().await;
+    let cm = Service::start_with("call-manager", BIN, &conf, &loopback(http, "/health"), ENV).await;
+    let apps = admin_get(admin_http, "/api/v1/system/push-apps").await;
+    assert_eq!(apps["data"].as_array().map(Vec::len), Some(1), "{apps}");
+    eventually("pushing after a restart", || async {
+        match push_through(http).await.as_str() {
+            "sent" => Ok(()),
+            other => Err(other.to_string()),
+        }
+    })
+    .await;
+
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}

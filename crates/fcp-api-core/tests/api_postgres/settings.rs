@@ -2115,3 +2115,371 @@ async fn siprec_servers_and_rules_are_the_platforms_and_move_once() {
     assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
     app.finish().await;
 }
+
+#[tokio::test]
+async fn push_apps_are_the_platforms_their_keys_never_shown_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_core::storage::TrunkStore;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/push-apps",
+            Some(
+                json!({"provider": "apns", "team_id": "TEAM1", "key_id": "K1",
+                        "topics": ["com.example.voip"], "secret": "p8-secret"}),
+            ),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["has_secret"], true);
+    assert!(!made.text.contains("p8-secret"), "{}", made.text);
+    let path = format!(
+        "/api/v1/system/push-apps/{}",
+        made.json["id"].as_str().unwrap()
+    );
+    for (body, code) in [
+        // The team has one.
+        (
+            json!({"provider": "apns", "team_id": "TEAM1", "key_id": "K2",
+                   "topics": ["x.voip"], "secret": "k"}),
+            StatusCode::CONFLICT,
+        ),
+        // The cloud's apps each have their key.
+        (
+            json!({"provider": "fcm", "project_id": "keyless"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        // A relay beside keyed apps is a site's and a cloud's at once.
+        (
+            json!({"provider": "relay", "url": "http://link/push", "secret": "t"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"provider": "apns", "team_id": "T2", "key_id": "K", "topics": [],
+                   "secret": "k"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app
+            .admin(Method::POST, "/api/v1/system/push-apps", Some(body.clone()))
+            .await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+
+    // A PUT without a secret keeps the key; the store opens it for nodes.
+    let kept = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(
+                json!({"provider": "apns", "team_id": "TEAM1", "key_id": "K9",
+                        "topics": ["com.example.voip"], "sandbox": true}),
+            ),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert_eq!(kept.json["key_id"], "K9");
+    assert_eq!(kept.json["has_secret"], true);
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert!(!read.text.contains("p8-secret"), "{}", read.text);
+    let stored = app.storage.list_push_apps().await.unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].secret.as_deref(), Some("p8-secret"));
+    let switched = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"provider": "fcm", "project_id": "p", "secret": "{}"})),
+        )
+        .await;
+    assert_eq!(
+        switched.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        switched.text
+    );
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("push-ta", "tenant_admin").await;
+    let jwt = app.login("push-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, "/api/v1/system/push-apps".to_string()),
+        (Method::GET, path.clone()),
+        (Method::DELETE, path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // A node's file: an app whose key file the node could not read refuses
+    // the move whole; then they move once, the team there standing.
+    let request = |node: &str, key: &str, apps: Value| ImportRequest {
+        node: node.into(),
+        service: "call-manager".into(),
+        toml: String::new(),
+        content: [(key.to_string(), apps)].into(),
+    };
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "cm-push",
+            "push.fcm",
+            json!([{"project_id": "unread", "service_account_file": "/nowhere.json"}]),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let apns = json!([
+        {"team_id": "TEAM1", "key_id": "K1", "key": "file-key", "topics": ["com.example.voip"]},
+        {"team_id": "TEAM2", "key_id": "K2", "key": "file-key-2", "topics": ["com.other.voip"]}
+    ]);
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("cm-push", "push.apns", apns.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("\"TEAM2\": moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("\"TEAM1\": one was there; it stands")
+                && l.contains("secret")
+                && !l.contains("file-key")),
+        "{moved:?}"
+    );
+    let again = move_node_content(&app.state, store, &request("cm-push", "push.apns", apns))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/push-apps", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    assert_eq!(listed.json.as_array().unwrap().len(), 2, "{}", listed.text);
+    assert!(!listed.text.contains("file-key"), "{}", listed.text);
+
+    for app_row in listed.json.as_array().unwrap() {
+        let p = format!(
+            "/api/v1/system/push-apps/{}",
+            app_row["id"].as_str().unwrap()
+        );
+        let gone = app.admin(Method::DELETE, &p, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    }
+    let gone = app.admin(Method::GET, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn speech_providers_are_platform_rows_their_keys_never_shown_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/speech/providers",
+            Some(json!({"purpose": "tts", "name": "cloud",
+                        "entry": {"type": "openai", "api_key": "sk-secret", "model": "tts-1"}})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["type"], "openai");
+    assert_eq!(made.json["secrets_set"], json!(["api_key"]));
+    assert!(!made.text.contains("sk-secret"), "{}", made.text);
+    let path = format!(
+        "/api/v1/system/speech/providers/{}",
+        made.json["id"].as_str().unwrap()
+    );
+    for (body, code) in [
+        (
+            json!({"purpose": "tts", "name": "cloud", "entry": {"type": "piper"}}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"purpose": "tts", "name": "x", "entry": {"type": "nope"}}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"purpose": "stt", "name": "dg", "entry": {"type": "deepgram"}}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app
+            .admin(
+                Method::POST,
+                "/api/v1/system/speech/providers",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    // The same name hears too: a name is unique within its purpose.
+    let hears = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/speech/providers",
+            Some(json!({"purpose": "stt", "name": "cloud",
+                        "entry": {"type": "openai", "api_key": "sk-hear"}})),
+        )
+        .await;
+    assert_eq!(hears.status, StatusCode::CREATED, "{}", hears.text);
+
+    let kept = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"purpose": "tts", "name": "cloud",
+                        "entry": {"type": "openai", "model": "tts-1-hd"}})),
+        )
+        .await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.text);
+    assert_eq!(kept.json["entry"]["model"], "tts-1-hd");
+    assert_eq!(kept.json["secrets_set"], json!(["api_key"]));
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert!(!read.text.contains("sk-secret"), "{}", read.text);
+    let rows =
+        fcp_core::speech::SpeechAccountStore::list_platform_speech_providers(app.storage.as_ref())
+            .await
+            .unwrap();
+    let cloud = rows
+        .iter()
+        .find(|p| p.name == "cloud" && p.purpose == fcp_core::speech::SpeechPurpose::Tts)
+        .unwrap();
+    assert_eq!(cloud.entry["api_key"], "sk-secret");
+    // Never a tenant's: no tenant's list shows them.
+    let tenant_accounts = app
+        .admin(Method::GET, "/api/v1/speech/accounts", None)
+        .await;
+    assert_eq!(
+        tenant_accounts.status,
+        StatusCode::OK,
+        "{}",
+        tenant_accounts.text
+    );
+    assert!(
+        !tenant_accounts.text.contains("cloud"),
+        "{}",
+        tenant_accounts.text
+    );
+
+    app.create_user_with_role("speech-ta", "tenant_admin").await;
+    let jwt = app.login("speech-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, "/api/v1/system/speech/providers".to_string()),
+        (Method::GET, path.clone()),
+        (Method::DELETE, path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // The TTS server's file: an entry that does not read refuses the move
+    // whole; then both groups move once, the name there standing.
+    let request = |key: &str, records: Value| ImportRequest {
+        node: "tts-1".into(),
+        service: "tts".into(),
+        toml: String::new(),
+        content: [(key.to_string(), records)].into(),
+    };
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "tts.providers",
+            json!([{"name": "p", "type": "piper", "bogus": 1}]),
+        ),
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let tts = json!([
+        {"name": "piper", "type": "piper", "voices_dir": "/opt/piper-voices"},
+        {"name": "cloud", "type": "openai", "api_key": "file-key"}
+    ]);
+    let moved = move_node_content(&app.state, store, &request("tts.providers", tts.clone()))
+        .await
+        .unwrap();
+    assert!(
+        moved.iter().any(|l| l.contains("\"piper\": moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("\"cloud\": one was there; it stands")
+                && l.contains("secrets")
+                && !l.contains("file-key")),
+        "{moved:?}"
+    );
+    let stt = json!({"deepgram": {"type": "deepgram", "api_key": "dg-key"}});
+    let moved = move_node_content(&app.state, store, &request("stt.providers", stt))
+        .await
+        .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("stt provider \"deepgram\": moved")),
+        "{moved:?}"
+    );
+    let again = move_node_content(&app.state, store, &request("tts.providers", tts))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/speech/providers", None)
+        .await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let names: Vec<String> = listed
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            format!(
+                "{}:{}",
+                p["purpose"].as_str().unwrap(),
+                p["name"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        ["stt:cloud", "stt:deepgram", "tts:cloud", "tts:piper"],
+        "{}",
+        listed.text
+    );
+    assert!(!listed.text.contains("dg-key"), "{}", listed.text);
+
+    for row in listed.json.as_array().unwrap() {
+        let p = format!(
+            "/api/v1/system/speech/providers/{}",
+            row["id"].as_str().unwrap()
+        );
+        let gone = app.admin(Method::DELETE, &p, None).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    }
+    let gone = app.admin(Method::GET, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    app.finish().await;
+}

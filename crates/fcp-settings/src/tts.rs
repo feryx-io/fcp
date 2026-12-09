@@ -200,7 +200,9 @@ pub struct TtsSection {
     /// The platform's speech providers, each `[[tts.providers]]` with a `name`,
     /// a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`,
     /// `elevenlabs`, `azure`, `aws_polly`) and that type's keys.
-    #[setting(content = "platform rows of `speech_accounts`, keys sealed (§2.9, C9)")]
+    #[setting(
+        content = "platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e)"
+    )]
     #[serde(default)]
     pub providers: Vec<ProviderEntry>,
 }
@@ -325,7 +327,9 @@ pub struct SttSection {
 
     /// The platform's recognizers, by name: `[stt.providers.<name>]` with a
     /// `type` (`deepgram`, `openai`, `local`, `remote`) and that type's keys.
-    #[setting(content = "platform rows of `speech_accounts`, keys sealed (§2.9, C9)")]
+    #[setting(
+        content = "platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e)"
+    )]
     #[serde(default)]
     pub providers: std::collections::BTreeMap<String, fcp_media::stt::SttProviderConfig>,
 }
@@ -480,17 +484,16 @@ pub fn validate_runtime_config(config: &TtsServerConfig) -> anyhow::Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &TtsServerConfig) -> anyhow::Result<()> {
-    if config.tts.providers.is_empty() && config.stt.providers.is_empty() {
-        anyhow::bail!(
-            "At least one provider must be configured, under [tts].providers or [stt.providers]"
-        );
-    }
-
+    // That there is a provider at all is not this check's to say: the
+    // platform's providers may be stored (C9e), and a moved one is no longer
+    // here. The server refuses to start with none, stored or the file's.
     if config.stt.providers.len() > 1 && config.stt.default_provider.is_none() {
         anyhow::bail!("[stt] default_provider must name one of the [stt.providers]");
     }
+    // Named among the file's recognizers while it has them; once they have
+    // moved, the server checks the name against those it makes.
     if let Some(name) = &config.stt.default_provider {
-        if !config.stt.providers.contains_key(name) {
+        if !config.stt.providers.is_empty() && !config.stt.providers.contains_key(name) {
             anyhow::bail!("[stt] default_provider = \"{name}\" is not one of the [stt.providers]");
         }
     }
