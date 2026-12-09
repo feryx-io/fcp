@@ -10,7 +10,6 @@ use dashmap::DashMap;
 use fcp_core::CallId;
 use fcp_events::CallDirection;
 use fcp_sbc_core::siprec::{RecordingPolicy, SiprecConfig};
-use regex::Regex;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
@@ -22,23 +21,15 @@ struct PendingCallInfo {
     callee: String,
 }
 
-/// A pre-compiled selective recording rule for local capture matching.
-struct CompiledRecordingRule {
-    #[allow(dead_code)]
-    name: String,
-    caller_regex: Option<Regex>,
-    callee_regex: Option<Regex>,
-    trunk_names: Option<Vec<String>>,
-    direction: Option<CallDirection>,
-}
-
 /// Manages local call recording: policy evaluation, file capture, and metadata.
 pub struct LocalCaptureManager {
     config: SiprecConfig,
     media_manager: Arc<fcp_media::MediaManager>,
     store: Arc<RecordingStore>,
     pending_calls: DashMap<String, PendingCallInfo>,
-    compiled_rules: Vec<CompiledRecordingRule>,
+    /// The servers and rules as the SBC runs them (C9d3), shared with the
+    /// SIPREC recorder: local capture records what the rules select.
+    targets: Arc<crate::siprec::Targets>,
 }
 
 impl LocalCaptureManager {
@@ -48,6 +39,7 @@ impl LocalCaptureManager {
     /// Creates the recording directory at startup if it doesn't exist.
     pub fn new(
         config: SiprecConfig,
+        targets: Arc<crate::siprec::Targets>,
         media_manager: Arc<fcp_media::MediaManager>,
         store: Arc<RecordingStore>,
     ) -> Option<Self> {
@@ -67,59 +59,12 @@ impl LocalCaptureManager {
             );
         }
 
-        // Pre-compile selective recording rules (same logic as SiprecRecorder)
-        let compiled_rules: Vec<CompiledRecordingRule> = config
-            .rules
-            .iter()
-            .filter(|r| r.enabled)
-            .map(|r| {
-                let caller_regex = r.caller_pattern.as_ref().and_then(|p| {
-                    Regex::new(p)
-                        .map_err(|e| {
-                            warn!(
-                                rule = %r.name, pattern = %p, error = %e,
-                                "invalid caller_pattern regex in local capture"
-                            )
-                        })
-                        .ok()
-                });
-                let callee_regex = r.callee_pattern.as_ref().and_then(|p| {
-                    Regex::new(p)
-                        .map_err(|e| {
-                            warn!(
-                                rule = %r.name, pattern = %p, error = %e,
-                                "invalid callee_pattern regex in local capture"
-                            )
-                        })
-                        .ok()
-                });
-                let direction = r.direction.as_deref().and_then(|d| match d {
-                    "inbound" => Some(CallDirection::Inbound),
-                    "outbound" => Some(CallDirection::Outbound),
-                    _ => {
-                        warn!(
-                            rule = %r.name, direction = %d,
-                            "invalid direction in local capture rule"
-                        );
-                        None
-                    }
-                });
-                CompiledRecordingRule {
-                    name: r.name.clone(),
-                    caller_regex,
-                    callee_regex,
-                    trunk_names: r.trunk_names.clone(),
-                    direction,
-                }
-            })
-            .collect();
-
         Some(Self {
             config,
             media_manager,
             store,
             pending_calls: DashMap::new(),
-            compiled_rules,
+            targets,
         })
     }
 
@@ -131,14 +76,7 @@ impl LocalCaptureManager {
         direction: &CallDirection,
         trunk_name: Option<&str>,
     ) -> bool {
-        match self.config.policy {
-            RecordingPolicy::None => false,
-            RecordingPolicy::All => true,
-            RecordingPolicy::Selective => self
-                .compiled_rules
-                .iter()
-                .any(|rule| rule_matches(rule, from, to, direction, trunk_name)),
-        }
+        self.targets.should_record(from, to, direction, trunk_name)
     }
 
     /// Called when a new call is initiated. If the call matches recording
@@ -266,40 +204,4 @@ impl LocalCaptureManager {
     pub fn store(&self) -> &Arc<RecordingStore> {
         &self.store
     }
-}
-
-/// Check whether a compiled recording rule matches the given call parameters.
-fn rule_matches(
-    rule: &CompiledRecordingRule,
-    from: &str,
-    to: &str,
-    direction: &CallDirection,
-    trunk_name: Option<&str>,
-) -> bool {
-    if let Some(ref rule_dir) = rule.direction {
-        if rule_dir != direction {
-            return false;
-        }
-    }
-    if let Some(ref names) = rule.trunk_names {
-        match trunk_name {
-            Some(tn) => {
-                if !names.iter().any(|n| n == tn) {
-                    return false;
-                }
-            }
-            None => return false,
-        }
-    }
-    if let Some(ref re) = rule.caller_regex {
-        if !re.is_match(from) {
-            return false;
-        }
-    }
-    if let Some(ref re) = rule.callee_regex {
-        if !re.is_match(to) {
-            return false;
-        }
-    }
-    true
 }

@@ -503,6 +503,10 @@ from .page_settings_change_view import PageSettingsChangeView
 from .page_settings_change_view_data_item import PageSettingsChangeViewDataItem
 from .page_settings_conflict_view import PageSettingsConflictView
 from .page_settings_conflict_view_data_item import PageSettingsConflictViewDataItem
+from .page_siprec_rule_response import PageSiprecRuleResponse
+from .page_siprec_rule_response_data_item import PageSiprecRuleResponseDataItem
+from .page_siprec_server_response import PageSiprecServerResponse
+from .page_siprec_server_response_data_item import PageSiprecServerResponseDataItem
 from .page_site_database_view import PageSiteDatabaseView
 from .page_site_database_view_data_item import PageSiteDatabaseViewDataItem
 from .page_site_response import PageSiteResponse
@@ -714,6 +718,11 @@ from .signup_response import SignupResponse
 from .sip_block_settings import SipBlockSettings
 from .sip_trace_list_response import SipTraceListResponse
 from .sip_trace_response import SipTraceResponse
+from .siprec_direction import SiprecDirection
+from .siprec_rule_request import SiprecRuleRequest
+from .siprec_rule_response import SiprecRuleResponse
+from .siprec_server_request import SiprecServerRequest
+from .siprec_server_response import SiprecServerResponse
 from .site_database_view import SiteDatabaseView
 from .site_node import SiteNode
 from .site_registration_view import SiteRegistrationView
@@ -1395,6 +1404,10 @@ __all__ = (
     "PageSettingsChangeViewDataItem",
     "PageSettingsConflictView",
     "PageSettingsConflictViewDataItem",
+    "PageSiprecRuleResponse",
+    "PageSiprecRuleResponseDataItem",
+    "PageSiprecServerResponse",
+    "PageSiprecServerResponseDataItem",
     "PageSiteDatabaseView",
     "PageSiteDatabaseViewDataItem",
     "PageSiteResponse",
@@ -1604,6 +1617,11 @@ __all__ = (
     "SignupRequest",
     "SignupResponse",
     "SipBlockSettings",
+    "SiprecDirection",
+    "SiprecRuleRequest",
+    "SiprecRuleResponse",
+    "SiprecServerRequest",
+    "SiprecServerResponse",
     "SipTraceListResponse",
     "SipTraceResponse",
     "SiteDatabaseView",

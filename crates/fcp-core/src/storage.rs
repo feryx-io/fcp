@@ -2231,6 +2231,34 @@ pub trait TrunkStore: Send + Sync {
         let _ = id;
         Err(anyhow::anyhow!("this store keeps no header rules"))
     }
+
+    /// The platform's SIPREC recording servers and selective recording
+    /// rules (`docs/CONFIGURATION_IN_DATABASE.md` C9d3): servers by
+    /// priority, then rules, each by name.
+    async fn list_siprec(&self) -> Result<Vec<crate::siprec::StoredSiprec>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_siprec(&self, id: &str) -> Result<Option<crate::siprec::StoredSiprec>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Create or replace a server or rule by id.
+    async fn put_siprec(&self, entry: &crate::siprec::StoredSiprec) -> Result<()> {
+        let _ = entry;
+        Err(anyhow::anyhow!(
+            "this store keeps no SIPREC servers or rules"
+        ))
+    }
+
+    /// `false` when there was none.
+    async fn delete_siprec(&self, id: &str) -> Result<bool> {
+        let _ = id;
+        Err(anyhow::anyhow!(
+            "this store keeps no SIPREC servers or rules"
+        ))
+    }
 }
 
 /// Routing rule storage operations.
@@ -5443,6 +5471,22 @@ impl TrunkStore for DynStorage {
 
     async fn delete_header_rule(&self, id: &str) -> Result<bool> {
         self.trunk_store.delete_header_rule(id).await
+    }
+
+    async fn list_siprec(&self) -> Result<Vec<crate::siprec::StoredSiprec>> {
+        self.trunk_store.list_siprec().await
+    }
+
+    async fn get_siprec(&self, id: &str) -> Result<Option<crate::siprec::StoredSiprec>> {
+        self.trunk_store.get_siprec(id).await
+    }
+
+    async fn put_siprec(&self, entry: &crate::siprec::StoredSiprec) -> Result<()> {
+        self.trunk_store.put_siprec(entry).await
+    }
+
+    async fn delete_siprec(&self, id: &str) -> Result<bool> {
+        self.trunk_store.delete_siprec(id).await
     }
 }
 

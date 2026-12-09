@@ -705,6 +705,14 @@ Changes that need something of a configuration the operator keeps:
   refuses once reached does the node stay up and not ready, logging the
   refusal at each try: watch `/ready` (or the Services page), not only the
   process.
+- **v0.25.774: SIPREC servers and rules are the platform's**
+  (`docs/CONFIGURATION_IN_DATABASE.md` C9d3). An SBC's `[core.siprec]
+  servers` and `rules` move at its first start to the `siprec` table; every
+  SBC then records to the same servers by the same rules, its own `policy`
+  still saying whether it records. A server or rule another SBC moved
+  first stands, and the import report names the difference. `[core.siprec]`
+  no longer refuses a policy without a server. Check System › SIPREC after
+  the upgrade, then remove the servers and rules from the files.
 
 ### 5.5 Proved
 

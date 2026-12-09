@@ -112,6 +112,53 @@ pub fn spawn_access_rule_refresh(
     )
 }
 
+/// The `entity_type` the SIPREC API puts on `system.config_changed`
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9d3).
+pub const SIPREC_ENTITY: &str = "siprec";
+
+/// Read the platform's SIPREC servers and rules and hand them to `apply`;
+/// a table that cannot be read leaves what `apply` was last given.
+pub async fn refresh_siprec<S, F>(storage: &S, apply: &F)
+where
+    S: TrunkStore + ?Sized,
+    F: Fn(Vec<fcp_core::siprec::StoredSiprec>),
+{
+    match storage.list_siprec().await {
+        Ok(rows) => apply(rows),
+        Err(e) => {
+            warn!(error = %e, "Could not read the SIPREC servers and rules; keeping the last")
+        }
+    }
+}
+
+/// Keep the platform's SIPREC servers and rules current, as
+/// [`spawn_access_rule_refresh`] keeps the access rules: read before this
+/// returns, then on every change the API announces and on the backstop tick
+/// (C9d3).
+pub async fn spawn_siprec_refresh<S, F>(
+    storage: Arc<S>,
+    events: Option<Arc<dyn EventSubscriber>>,
+    backstop: Duration,
+    apply: F,
+) -> tokio::task::JoinHandle<()>
+where
+    S: TrunkStore + Send + Sync + 'static + ?Sized,
+    F: Fn(Vec<fcp_core::siprec::StoredSiprec>) + Send + Sync + 'static,
+{
+    refresh_siprec(storage.as_ref(), &apply).await;
+    let apply = Arc::new(apply);
+    watch_config_changes(
+        "SIPREC refresh",
+        &[SIPREC_ENTITY],
+        events,
+        backstop,
+        move || {
+            let (storage, apply) = (Arc::clone(&storage), Arc::clone(&apply));
+            async move { refresh_siprec(storage.as_ref(), apply.as_ref()).await }
+        },
+    )
+}
+
 /// Read every tenant's routing rules into `rules`.
 pub async fn refresh_routing_rules<S>(rules: &TenantRuleSet, storage: &S)
 where

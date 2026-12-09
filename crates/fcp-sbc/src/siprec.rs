@@ -7,7 +7,9 @@
 use dashmap::DashMap;
 use fcp_core::CallId;
 use fcp_events::CallDirection;
-use fcp_sbc_core::siprec::{RecordingPolicy, RecordingServer, SiprecConfig};
+use fcp_sbc_core::siprec::{
+    RecordingPolicy, RecordingServer, SelectiveRecordingRule, SiprecConfig,
+};
 use fcp_sip::uac::SipUserAgentClient;
 use regex::Regex;
 use std::sync::Arc;
@@ -31,7 +33,7 @@ struct RecordingSession {
 }
 
 /// A pre-compiled selective recording rule ready for matching.
-struct CompiledRecordingRule {
+pub(crate) struct CompiledRecordingRule {
     #[allow(dead_code)]
     name: String,
     caller_regex: Option<Regex>,
@@ -40,75 +42,67 @@ struct CompiledRecordingRule {
     direction: Option<CallDirection>,
 }
 
-/// SIPREC recording session manager.
-///
-/// Hooks into call lifecycle events to start/stop recording sessions
-/// on configured SIPREC recording servers.
-pub struct SiprecRecorder {
+/// The servers calls are recorded to and the rules that select them, as
+/// this SBC runs them (`docs/CONFIGURATION_IN_DATABASE.md` C9d3): the
+/// platform's `siprec` rows and, of the file's, those of names no row has —
+/// the file's until they move, none after. Replaced whole when the rows
+/// change, shared by the SIPREC recorder and local capture.
+pub struct Targets {
+    /// The settings the SBC started on: the policy, and the file's servers
+    /// and rules.
     config: SiprecConfig,
-    uac: Arc<SipUserAgentClient>,
-    pending_calls: DashMap<String, PendingCallInfo>,
-    sessions: DashMap<String, RecordingSession>,
-    compiled_rules: Vec<CompiledRecordingRule>,
+    current: std::sync::RwLock<Arc<Compiled>>,
 }
 
-impl SiprecRecorder {
-    /// Create a new recorder. Returns `None` if policy is `None` or no
-    /// enabled servers are configured.
-    pub fn new(config: SiprecConfig, uac: Arc<SipUserAgentClient>) -> Option<Self> {
-        if config.policy == RecordingPolicy::None {
-            return None;
-        }
-        if !config.servers.iter().any(|s| s.enabled) {
-            return None;
-        }
+struct Compiled {
+    servers: Vec<RecordingServer>,
+    rules: Vec<SelectiveRecordingRule>,
+    compiled: Vec<CompiledRecordingRule>,
+}
 
-        // Pre-compile selective recording rules
-        let compiled_rules: Vec<CompiledRecordingRule> = config
-            .rules
-            .iter()
-            .filter(|r| r.enabled)
-            .map(|r| {
-                let caller_regex = r.caller_pattern.as_ref().and_then(|p| {
-                    Regex::new(p)
-                        .map_err(|e| warn!(rule = %r.name, pattern = %p, error = %e, "invalid caller_pattern regex"))
-                        .ok()
-                });
-                let callee_regex = r.callee_pattern.as_ref().and_then(|p| {
-                    Regex::new(p)
-                        .map_err(|e| warn!(rule = %r.name, pattern = %p, error = %e, "invalid callee_pattern regex"))
-                        .ok()
-                });
-                let direction = r.direction.as_deref().and_then(|d| match d {
-                    "inbound" => Some(CallDirection::Inbound),
-                    "outbound" => Some(CallDirection::Outbound),
-                    _ => {
-                        warn!(rule = %r.name, direction = %d, "invalid direction in recording rule");
-                        None
-                    }
-                });
-                CompiledRecordingRule {
-                    name: r.name.clone(),
-                    caller_regex,
-                    callee_regex,
-                    trunk_names: r.trunk_names.clone(),
-                    direction,
-                }
-            })
-            .collect();
+impl Compiled {
+    fn new(config: &SiprecConfig) -> Self {
+        Self {
+            servers: config.servers.clone(),
+            rules: config.rules.clone(),
+            compiled: compile_rules(&config.rules),
+        }
+    }
+}
 
-        Some(Self {
+impl Targets {
+    /// The file's servers and rules alone, until the rows are read.
+    pub fn new(config: SiprecConfig) -> Self {
+        let current = Arc::new(Compiled::new(&config));
+        Self {
             config,
-            uac,
-            pending_calls: DashMap::new(),
-            sessions: DashMap::new(),
-            compiled_rules,
-        })
+            current: std::sync::RwLock::new(current),
+        }
     }
 
-    /// Check whether a call should be recorded based on the configured policy.
-    ///
-    /// Returns `true` for `All` policy, and checks compiled rules for `Selective`.
+    fn current(&self) -> Arc<Compiled> {
+        Arc::clone(&self.current.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Take the platform's rows as read; `true` when what runs changed.
+    pub fn set_stored(&self, rows: &[fcp_core::siprec::StoredSiprec]) -> bool {
+        let (servers, rules) = fcp_core::siprec::split(rows);
+        let merged = self.config.with_stored(&servers, &rules);
+        let mut held = self.current.write().unwrap_or_else(|e| e.into_inner());
+        if held.servers == merged.servers && held.rules == merged.rules {
+            return false;
+        }
+        *held = Arc::new(Compiled::new(&merged));
+        true
+    }
+
+    /// The policy, fixed at startup.
+    pub fn policy(&self) -> RecordingPolicy {
+        self.config.policy
+    }
+
+    /// Whether a call is to be recorded: every call under `All`, one an
+    /// enabled rule matches under `Selective`.
     pub fn should_record(
         &self,
         from: &str,
@@ -120,19 +114,109 @@ impl SiprecRecorder {
             RecordingPolicy::None => false,
             RecordingPolicy::All => true,
             RecordingPolicy::Selective => self
-                .compiled_rules
+                .current()
+                .compiled
                 .iter()
                 .any(|rule| rule_matches(rule, from, to, direction, trunk_name)),
         }
     }
 
-    /// Select the best recording server (lowest priority among enabled).
-    fn select_server(&self) -> Option<&RecordingServer> {
-        self.config
+    /// The enabled server of the lowest priority.
+    pub fn select_server(&self) -> Option<RecordingServer> {
+        self.current()
             .servers
             .iter()
             .filter(|s| s.enabled)
             .min_by_key(|s| s.priority)
+            .cloned()
+    }
+
+    /// The servers and rules as this SBC runs them, for its admin API.
+    pub fn view(&self) -> serde_json::Value {
+        let current = self.current();
+        serde_json::json!({
+            "policy": format!("{:?}", self.config.policy),
+            "servers": current.servers,
+            "rules": current.rules,
+        })
+    }
+}
+
+/// The enabled rules, their patterns compiled; a pattern that does not
+/// compile is left out of its rule (logged), as before.
+fn compile_rules(rules: &[SelectiveRecordingRule]) -> Vec<CompiledRecordingRule> {
+    rules
+        .iter()
+        .filter(|r| r.enabled)
+        .map(|r| {
+            let caller_regex = r.caller_pattern.as_ref().and_then(|p| {
+                Regex::new(p)
+                    .map_err(|e| warn!(rule = %r.name, pattern = %p, error = %e, "invalid caller_pattern regex"))
+                    .ok()
+            });
+            let callee_regex = r.callee_pattern.as_ref().and_then(|p| {
+                Regex::new(p)
+                    .map_err(|e| warn!(rule = %r.name, pattern = %p, error = %e, "invalid callee_pattern regex"))
+                    .ok()
+            });
+            let direction = r.direction.as_deref().and_then(|d| match d {
+                "inbound" => Some(CallDirection::Inbound),
+                "outbound" => Some(CallDirection::Outbound),
+                _ => {
+                    warn!(rule = %r.name, direction = %d, "invalid direction in recording rule");
+                    None
+                }
+            });
+            CompiledRecordingRule {
+                name: r.name.clone(),
+                caller_regex,
+                callee_regex,
+                trunk_names: r.trunk_names.clone(),
+                direction,
+            }
+        })
+        .collect()
+}
+
+/// SIPREC recording session manager.
+///
+/// Hooks into call lifecycle events to start/stop recording sessions
+/// on configured SIPREC recording servers.
+pub struct SiprecRecorder {
+    targets: Arc<Targets>,
+    uac: Arc<SipUserAgentClient>,
+    pending_calls: DashMap<String, PendingCallInfo>,
+    sessions: DashMap<String, RecordingSession>,
+}
+
+impl SiprecRecorder {
+    /// Create a new recorder. Returns `None` if the policy is `None`. The
+    /// servers may come later (the platform's rows, C9d3): a call answered
+    /// while there is none is logged and not recorded.
+    pub fn new(targets: Arc<Targets>, uac: Arc<SipUserAgentClient>) -> Option<Self> {
+        if targets.policy() == RecordingPolicy::None {
+            return None;
+        }
+        if targets.select_server().is_none() {
+            warn!("SIPREC policy set but no enabled recording server yet: calls are not recorded until one is (System › SIPREC)");
+        }
+        Some(Self {
+            targets,
+            uac,
+            pending_calls: DashMap::new(),
+            sessions: DashMap::new(),
+        })
+    }
+
+    /// Check whether a call should be recorded based on the configured policy.
+    pub fn should_record(
+        &self,
+        from: &str,
+        to: &str,
+        direction: &CallDirection,
+        trunk_name: Option<&str>,
+    ) -> bool {
+        self.targets.should_record(from, to, direction, trunk_name)
     }
 
     /// Called when a new call is initiated. Stores caller/callee info for
@@ -183,7 +267,7 @@ impl SiprecRecorder {
             }
         };
 
-        let server = match self.select_server() {
+        let server = match self.targets.select_server() {
             Some(s) => s,
             None => {
                 warn!("No enabled recording server available");
@@ -278,7 +362,7 @@ impl SiprecRecorder {
 ///
 /// All non-`None` fields must match (AND logic). Fields that are `None` are
 /// treated as wildcards (always match).
-fn rule_matches(
+pub(crate) fn rule_matches(
     rule: &CompiledRecordingRule,
     from: &str,
     to: &str,
@@ -434,7 +518,7 @@ pub(crate) fn build_multipart_body(boundary: &str, sdp: &str, metadata: &str) ->
 /// needing a UAC). Used for testing policy/server selection logic.
 #[allow(dead_code)]
 pub(crate) fn would_create_recorder(config: &SiprecConfig) -> bool {
-    config.policy != RecordingPolicy::None && config.servers.iter().any(|s| s.enabled)
+    config.policy != RecordingPolicy::None
 }
 
 /// Select recording server from config (standalone version for testing).
@@ -535,7 +619,50 @@ mod tests {
             rules: vec![],
             ..Default::default()
         };
-        assert!(!would_create_recorder(&config));
+        // A recorder still: the servers may come from the platform's rows
+        // later (C9d3); none is chosen until then.
+        assert!(would_create_recorder(&config));
+        assert!(select_server_from_config(&config).is_none());
+        assert!(Targets::new(config).select_server().is_none());
+    }
+
+    #[test]
+    fn the_rows_replace_the_files_of_their_names_and_rules_recompile() {
+        use fcp_core::siprec::{SiprecEntry, StoredSiprec};
+        let mut config = make_config(RecordingPolicy::Selective);
+        config.rules = vec![SelectiveRecordingRule {
+            name: "file".into(),
+            enabled: true,
+            caller_pattern: Some("^sip:1".into()),
+            callee_pattern: None,
+            trunk_names: None,
+            direction: None,
+        }];
+        let targets = Targets::new(config);
+        let inbound = CallDirection::Inbound;
+        assert!(targets.should_record("sip:100@x", "sip:b@x", &inbound, None));
+        assert!(!targets.should_record("sip:200@x", "sip:b@x", &inbound, None));
+        let rows = vec![
+            StoredSiprec::new(SiprecEntry::Server(RecordingServer {
+                name: "stored".into(),
+                uri: "sip:stored@example.com".into(),
+                enabled: true,
+                priority: 0,
+            })),
+            StoredSiprec::new(SiprecEntry::Rule(SelectiveRecordingRule {
+                name: "file".into(),
+                enabled: true,
+                caller_pattern: Some("^sip:2".into()),
+                callee_pattern: None,
+                trunk_names: None,
+                direction: None,
+            })),
+        ];
+        assert!(targets.set_stored(&rows));
+        assert!(!targets.set_stored(&rows), "the same rows change nothing");
+        assert!(targets.should_record("sip:200@x", "sip:b@x", &inbound, None));
+        assert!(!targets.should_record("sip:100@x", "sip:b@x", &inbound, None));
+        assert_eq!(targets.select_server().unwrap().name, "stored");
     }
 
     #[test]

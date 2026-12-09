@@ -1,0 +1,223 @@
+//! SIPREC recording servers and selective recording rules
+//! (`docs/CONFIGURATION_IN_DATABASE.md` C9d3): where the SBC sends the calls
+//! it records (RFC 7866) and, under a `Selective` policy, which calls those
+//! are. The platform's: kept in the `siprec` table, read by every SBC. The
+//! policy itself (`[core.siprec] policy`) stays each SBC's setting.
+//!
+//! The types were `fcp_sbc_core::siprec`'s, which re-exports them.
+
+use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
+
+/// A SIPREC recording server definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordingServer {
+    /// Server name (for display/logging).
+    pub name: String,
+
+    /// SIP URI of the recording server (e.g. "sip:recorder@example.com").
+    pub uri: String,
+
+    /// Whether this server is enabled.
+    pub enabled: bool,
+
+    /// Selection priority (lower = higher priority).
+    pub priority: u32,
+}
+
+/// A selective recording rule that matches calls by caller/callee pattern,
+/// trunk name, and/or call direction.
+///
+/// When policy is `Selective`, a call is recorded if it matches at least
+/// one enabled rule. All non-`None` fields must match (AND logic within
+/// a rule); any rule matching is sufficient (OR logic across rules).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectiveRecordingRule {
+    /// Rule name (for display/logging).
+    pub name: String,
+
+    /// Whether this rule is enabled.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+
+    /// Regex pattern matched against the caller URI (From).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_pattern: Option<String>,
+
+    /// Regex pattern matched against the callee URI (To).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callee_pattern: Option<String>,
+
+    /// Trunk names that this rule applies to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk_names: Option<Vec<String>>,
+
+    /// Call direction filter: "inbound" or "outbound".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn crlf(s: &str) -> bool {
+    s.contains(['\r', '\n'])
+}
+
+impl RecordingServer {
+    /// Check one server: a name, no CR/LF, a SIP URI.
+    pub fn validate(&self, context: &str) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err(format!("{context}: name must not be empty"));
+        }
+        if crlf(&self.name) || crlf(&self.uri) {
+            return Err(format!("{context}: must not contain CR/LF characters"));
+        }
+        if !self.uri.starts_with("sip:") && !self.uri.starts_with("sips:") {
+            return Err(format!(
+                "{context}: uri must start with \"sip:\" or \"sips:\""
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl SelectiveRecordingRule {
+    /// Check one rule (what does not need a regex engine: the patterns are
+    /// compiled by whoever keeps or runs it).
+    pub fn validate(&self, context: &str) -> Result<(), String> {
+        if self.name.trim().is_empty() {
+            return Err(format!("{context}: name must not be empty"));
+        }
+        if crlf(&self.name) {
+            return Err(format!("{context}: name must not contain CR/LF characters"));
+        }
+        if let Some(dir) = &self.direction {
+            if dir != "inbound" && dir != "outbound" {
+                return Err(format!(
+                    "{context}: direction must be \"inbound\" or \"outbound\", got \"{dir}\""
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a row of the `siprec` table is: a server or a rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SiprecEntry {
+    Server(RecordingServer),
+    Rule(SelectiveRecordingRule),
+}
+
+impl SiprecEntry {
+    /// `server` or `rule`, as the table's `kind` column has it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            SiprecEntry::Server(_) => "server",
+            SiprecEntry::Rule(_) => "rule",
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            SiprecEntry::Server(s) => &s.name,
+            SiprecEntry::Rule(r) => &r.name,
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        match self {
+            SiprecEntry::Server(s) => s.enabled,
+            SiprecEntry::Rule(r) => r.enabled,
+        }
+    }
+
+    /// A server's priority; 0 for a rule (rules have no order).
+    pub fn priority(&self) -> u32 {
+        match self {
+            SiprecEntry::Server(s) => s.priority,
+            SiprecEntry::Rule(_) => 0,
+        }
+    }
+}
+
+/// A row of the `siprec` table: a server or a rule, and its id and times.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredSiprec {
+    /// `srec-<uuid>`.
+    pub id: String,
+    pub entry: SiprecEntry,
+    pub created_at: SystemTime,
+    pub updated_at: SystemTime,
+}
+
+impl StoredSiprec {
+    pub fn new(entry: SiprecEntry) -> Self {
+        let now = SystemTime::now();
+        Self {
+            id: format!("srec-{}", uuid::Uuid::new_v4()),
+            entry,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+}
+
+/// The servers and the rules of a list of rows, each in the table's order.
+pub fn split(rows: &[StoredSiprec]) -> (Vec<RecordingServer>, Vec<SelectiveRecordingRule>) {
+    let mut servers = Vec::new();
+    let mut rules = Vec::new();
+    for row in rows {
+        match &row.entry {
+            SiprecEntry::Server(s) => servers.push(s.clone()),
+            SiprecEntry::Rule(r) => rules.push(r.clone()),
+        }
+    }
+    (servers, rules)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_are_checked_and_split() {
+        let server = RecordingServer {
+            name: "rec".into(),
+            uri: "sip:rec@example.com".into(),
+            enabled: true,
+            priority: 1,
+        };
+        assert!(server.validate("s").is_ok());
+        let mut bad = server.clone();
+        bad.uri = "http://x".into();
+        assert!(bad.validate("s").is_err());
+        let rule = SelectiveRecordingRule {
+            name: "in".into(),
+            enabled: true,
+            caller_pattern: None,
+            callee_pattern: None,
+            trunk_names: None,
+            direction: Some("sideways".into()),
+        };
+        assert!(rule.validate("r").unwrap_err().contains("direction"));
+        let rows = vec![
+            StoredSiprec::new(SiprecEntry::Rule(rule)),
+            StoredSiprec::new(SiprecEntry::Server(server)),
+        ];
+        let (s, r) = split(&rows);
+        assert_eq!((s.len(), r.len()), (1, 1));
+        assert_eq!(rows[1].entry.kind(), "server");
+        let json = serde_json::to_value(&rows[1].entry).unwrap();
+        assert_eq!(json["kind"], "server");
+        assert_eq!(
+            serde_json::from_value::<SiprecEntry>(json).unwrap(),
+            rows[1].entry
+        );
+    }
+}

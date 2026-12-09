@@ -664,6 +664,7 @@ and routing rules did:
 | `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
 | | As built (C9d2): access rules — rows of `sip_source_rules` naming their service, apart from the sign-in rules — see C9d2 in §7 |
 | `[core.siprec] servers`, `rules` | a `siprec` table |
+| | As built (C9d3): the platform's `siprec` rows, servers and rules; the policy stays each SBC's — see C9d3 in §7 |
 | `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
 | `[push] apns`, `fcm`, `relay` | a `push_apps` table, keys sealed |
 | `[[tts.providers]]`, `[stt.providers]` | `speech_accounts` as platform rows, the shape they already have |
@@ -2045,6 +2046,57 @@ move to sign-in security's table as **access rules**.
   deny added, Postgres restored, the new deny enforced and the checks
   clear without a restart; then, the saved copy removed and Postgres cut
   again, the node exits naming the moved list and the missing copy.
+
+**As built (C9d3, v0.25.774): SIPREC.** The SBC's `[core.siprec] servers`
+and `rules` move to one table of the platform's, `siprec`.
+- **Platform rows.** SIPREC is the SBC's own recording of the calls it
+  carries toward recording servers, configured only on the SBC, and its
+  rules match platform traffic (trunks by name, callers and callees by
+  pattern); per-tenant rows would have had no tenant to file most calls
+  under. So the rows are the platform's, as the header rules are, and not
+  journaled: a site's SBC keeps its own. One table (migration 193): `id`,
+  `kind` (`server` or `rule`), `name` (unique per kind), `enabled`,
+  `priority` (a server's; 0 for a rule), the whole entry as JSON. The types
+  moved from `fcp_sbc_core::siprec` to `fcp_core::siprec` (re-exported),
+  with `RecordingServer::validate` and `SelectiveRecordingRule::validate`;
+  the store is on `TrunkStore` (`list_siprec`, `get_siprec`, `put_siprec`,
+  `delete_siprec`).
+- **What stays a setting.** `policy` (`None`, `All`, `Selective`),
+  `local_capture_enabled`, `recording_dir` and `recording_format` are each
+  SBC's and restart keys as before. `[core.siprec]` no longer refuses a
+  policy with no enabled server or a `Selective` one with no enabled rule:
+  once they have moved the file has none. An SBC with a policy and no
+  server says so at start and records nothing until one exists.
+- **The move** (`Table::SiprecServers`, `Table::SiprecRules`), once per
+  node and key, all or none, as C9a: each entry checked (a SIP URI, a
+  direction, patterns compiled) and two of one name refused before any is
+  written; one of an existing name and kind stands, its differences named
+  ("settle it at System › SIPREC"); the file's are drift after.
+- **At the SBC.** `siprec::Targets` holds what it records to and by: the
+  rows and, of the file's, those of names no row of their kind has (the
+  file's until they move, none after; `SiprecConfig::with_stored`). It is
+  read before the recorder is made and again on `system.config_changed`
+  (`siprec`) and every 15 s (`fcp_sbc_core::spawn_siprec_refresh`); a
+  failed read keeps what is held. The SIPREC recorder and local capture
+  share it, so a server or rule changed at the admin is used for the next
+  call without a restart. The recorder is made whenever the policy is not
+  `None` (it used to need a server at start). `GET /admin/siprec` on the
+  SBC's health port shows the policy, servers and rules it runs.
+- **API and page.** `/api/v1/system/siprec/servers` and
+  `/api/v1/system/siprec/rules` (list, create, read, replace, delete;
+  platform administrators, `system_config`); a name taken within its kind
+  is 409, a server's id is no rule's (404). A change is announced as
+  `system.config_changed` (`siprec`). System › SIPREC shows the servers
+  and the rules in a card each.
+- **Shipped files.** None set `[core.siprec] servers` or `rules`.
+- **Proved** by `fcp-sbc/tests/settings.rs` (the SBC's server and rule
+  moved, drift, the SBC running the table's, a server added at the admin
+  taken live), `api_postgres`'s
+  `siprec_servers_and_rules_are_the_platforms_and_move_once` (every route,
+  the checks, a tenant administrator refused, a move refused whole, a
+  move once with one standing), and units in `fcp-core`, `fcp-sbc-core`,
+  `fcp-sbc` (the rows replacing the file's, rules recompiled) and
+  `fcp-api-core`.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

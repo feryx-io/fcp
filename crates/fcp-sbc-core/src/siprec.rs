@@ -1,8 +1,10 @@
 //! SIPREC recording configuration for the SBC.
 //!
-//! Provides a stub configuration for SIP-based media recording (RFC 7866).
-//! The v1 implementation supports policy selection and server definitions
-//! but does not contain recording runtime logic.
+//! The SBC's recording configuration (RFC 7866): the policy, local capture,
+//! and the servers and selective rules. The servers and rules are the
+//! platform's `siprec` table since C9d3
+//! (`docs/CONFIGURATION_IN_DATABASE.md`), moved there at the SBC's first
+//! start; their types are `fcp_core::siprec`'s, re-exported here.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,59 +24,7 @@ pub enum RecordingPolicy {
     Selective,
 }
 
-/// A selective recording rule that matches calls by caller/callee pattern,
-/// trunk name, and/or call direction.
-///
-/// When policy is `Selective`, a call is recorded if it matches at least
-/// one enabled rule. All non-`None` fields must match (AND logic within
-/// a rule); any rule matching is sufficient (OR logic across rules).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SelectiveRecordingRule {
-    /// Rule name (for display/logging).
-    pub name: String,
-
-    /// Whether this rule is enabled.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-
-    /// Regex pattern matched against the caller URI (From).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caller_pattern: Option<String>,
-
-    /// Regex pattern matched against the callee URI (To).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callee_pattern: Option<String>,
-
-    /// Trunk names that this rule applies to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trunk_names: Option<Vec<String>>,
-
-    /// Call direction filter: "inbound" or "outbound".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direction: Option<String>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-/// A SIPREC recording server definition.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordingServer {
-    /// Server name (for display/logging).
-    pub name: String,
-
-    /// SIP URI of the recording server (e.g. "sip:recorder@example.com").
-    pub uri: String,
-
-    /// Whether this server is enabled.
-    pub enabled: bool,
-
-    /// Selection priority (lower = higher priority).
-    pub priority: u32,
-}
+pub use fcp_core::siprec::{RecordingServer, SelectiveRecordingRule};
 
 /// SIPREC recording configuration.
 #[fcp_settings_macros::section]
@@ -91,7 +41,9 @@ pub struct SiprecConfig {
     pub policy: RecordingPolicy,
 
     /// The SIPREC recording servers calls are sent to, by priority.
-    #[setting(content = "a `siprec` table (§2.9, C9)")]
+    #[setting(
+        content = "the platform's `siprec` table: moved there at the SBC's first start (C9d3)"
+    )]
     pub servers: Vec<RecordingServer>,
 
     /// Include call metadata in SIPREC sessions.
@@ -100,7 +52,9 @@ pub struct SiprecConfig {
 
     /// Which calls are recorded when `policy` is `Selective`: by caller,
     /// callee, trunk and direction.
-    #[setting(content = "a `siprec` table (§2.9, C9)")]
+    #[setting(
+        content = "the platform's `siprec` table: moved there at the SBC's first start (C9d3)"
+    )]
     #[serde(default)]
     pub rules: Vec<SelectiveRecordingRule>,
 
@@ -154,24 +108,47 @@ impl Default for SiprecConfig {
 }
 
 impl SiprecConfig {
+    /// These settings with the platform's stored servers and rules
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d3): every stored one, and of
+    /// the file's those whose names no stored one of their kind has — the
+    /// file's until they move, none once the import has taken them.
+    pub fn with_stored(
+        &self,
+        servers: &[RecordingServer],
+        rules: &[SelectiveRecordingRule],
+    ) -> Self {
+        let mut all_servers = servers.to_vec();
+        for server in &self.servers {
+            if !servers.iter().any(|s| s.name == server.name) {
+                all_servers.push(server.clone());
+            }
+        }
+        let mut all_rules = rules.to_vec();
+        for rule in &self.rules {
+            if !rules.iter().any(|r| r.name == rule.name) {
+                all_rules.push(rule.clone());
+            }
+        }
+        Self {
+            servers: all_servers,
+            rules: all_rules,
+            ..self.clone()
+        }
+    }
+
     /// Validate the configuration.
     ///
     /// Returns `Err` if:
-    /// - Policy is not `None` but no enabled servers are configured
     /// - Any server URI does not start with "sip:" or "sips:"
-    /// - Any server name is empty or contains CR/LF
-    /// - Policy is `Selective` but no enabled rules are configured
+    /// - Any server or rule name is empty or contains CR/LF
     /// - Any rule has an invalid `direction` value
+    /// - Local capture is on with an unusable directory or format
+    ///
+    /// A policy with no enabled server, or `Selective` with no enabled
+    /// rule, is not refused: the servers and rules are the platform's
+    /// `siprec` table since C9d3, which the file need not repeat. The SBC
+    /// says so in its log when it has none to record to.
     pub fn validate(&self) -> Result<(), String> {
-        if self.policy != RecordingPolicy::None {
-            let has_enabled_server = self.servers.iter().any(|s| s.enabled);
-            if !has_enabled_server && !self.local_capture_enabled {
-                return Err(
-                    "at least one enabled recording server or local_capture_enabled is required when policy is not None"
-                        .into(),
-                );
-            }
-        }
         // Validate local capture fields
         if self.local_capture_enabled {
             if self.recording_dir.is_empty() {
@@ -191,38 +168,10 @@ impl SiprecConfig {
             }
         }
         for (i, server) in self.servers.iter().enumerate() {
-            if server.name.is_empty() {
-                return Err(format!("servers[{i}]: name must not be empty"));
-            }
-            if server.name.contains('\r') || server.name.contains('\n') {
-                return Err(format!(
-                    "servers[{i}]: name must not contain CR/LF characters"
-                ));
-            }
-            if !server.uri.starts_with("sip:") && !server.uri.starts_with("sips:") {
-                return Err(format!(
-                    "servers[{i}]: uri must start with \"sip:\" or \"sips:\""
-                ));
-            }
+            server.validate(&format!("servers[{i}]"))?;
         }
-        // Selective policy requires at least one enabled rule
-        if self.policy == RecordingPolicy::Selective {
-            let has_enabled_rule = self.rules.iter().any(|r| r.enabled);
-            if !has_enabled_rule {
-                return Err(
-                    "at least one enabled rule is required when policy is Selective".into(),
-                );
-            }
-        }
-        // Validate rule direction values
         for (i, rule) in self.rules.iter().enumerate() {
-            if let Some(ref dir) = rule.direction {
-                if dir != "inbound" && dir != "outbound" {
-                    return Err(format!(
-                        "rules[{i}]: direction must be \"inbound\" or \"outbound\", got \"{dir}\""
-                    ));
-                }
-            }
+            rule.validate(&format!("rules[{i}]"))?;
         }
         Ok(())
     }
@@ -299,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_no_enabled_server() {
+    fn test_validate_no_enabled_server_is_not_refused() {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: vec![RecordingServer {
@@ -312,12 +261,12 @@ mod tests {
             rules: vec![],
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("enabled recording server"));
+        // The servers may be the platform's table's (C9d3).
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
-    fn test_validate_no_servers() {
+    fn test_validate_no_servers_is_not_refused() {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: Vec::new(),
@@ -325,8 +274,8 @@ mod tests {
             rules: vec![one_rule()],
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("enabled recording server"));
+        // The servers may be the platform's table's (C9d3).
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -412,7 +361,7 @@ mod tests {
     // --- Selective recording rule validation ---
 
     #[test]
-    fn test_validate_selective_requires_rules() {
+    fn test_validate_selective_without_rules_is_not_refused() {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: one_server(),
@@ -420,8 +369,8 @@ mod tests {
             rules: vec![], // no rules
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("enabled rule"));
+        // The rules may be the platform's table's (C9d3).
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -437,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_selective_disabled_rules_not_counted() {
+    fn test_validate_selective_disabled_rules_is_not_refused() {
         let mut rule = one_rule();
         rule.enabled = false;
         let cfg = SiprecConfig {
@@ -447,8 +396,8 @@ mod tests {
             rules: vec![rule],
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("enabled rule"));
+        // The rules may be the platform's table's (C9d3).
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -526,8 +475,8 @@ mod tests {
     }
 
     #[test]
-    fn test_siprec_config_no_server_no_local_invalid() {
-        // policy=All, no servers, local_capture_enabled=false → error
+    fn test_siprec_config_no_server_no_local_is_not_refused() {
+        // policy=All, no servers, local_capture_enabled=false
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: vec![],
@@ -536,9 +485,8 @@ mod tests {
             local_capture_enabled: false,
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("enabled recording server"));
-        assert!(err.contains("local_capture_enabled"));
+        // The servers may be the platform's table's (C9d3).
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -602,5 +550,28 @@ mod tests {
         assert!(!cfg.local_capture_enabled);
         assert_eq!(cfg.recording_dir, "./recordings");
         assert_eq!(cfg.recording_format, "wav");
+    }
+
+    #[test]
+    fn stored_servers_and_rules_stand_beside_the_files_of_other_names() {
+        let mut file_server = one_server()[0].clone();
+        file_server.uri = "sip:file@example.com".into();
+        let other = RecordingServer {
+            name: "recorder-2".into(),
+            uri: "sip:two@example.com".into(),
+            enabled: true,
+            priority: 2,
+        };
+        let cfg = SiprecConfig {
+            policy: RecordingPolicy::All,
+            servers: vec![file_server, other.clone()],
+            rules: vec![one_rule()],
+            ..Default::default()
+        };
+        let stored = one_server();
+        let merged = cfg.with_stored(&stored, &[]);
+        assert_eq!(merged.servers, vec![stored[0].clone(), other]);
+        assert_eq!(merged.rules, vec![one_rule()]);
+        assert_eq!(merged.policy, RecordingPolicy::All);
     }
 }

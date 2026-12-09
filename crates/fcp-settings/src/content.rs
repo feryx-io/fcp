@@ -43,6 +43,12 @@ pub enum Table {
     /// manager) → the platform's `sip_source_rules`, as access rules naming
     /// the node's kind (C9d2).
     AccessRules,
+    /// `[core.siprec] servers` (SBC) → the platform's `siprec`, as servers
+    /// (C9d3).
+    SiprecServers,
+    /// `[core.siprec] rules` (SBC) → the platform's `siprec`, as selective
+    /// recording rules (C9d3).
+    SiprecRules,
 }
 
 impl Table {
@@ -56,6 +62,7 @@ impl Table {
             Table::AuthorizationCodes => "authorization_codes",
             Table::HeaderRules => "header_rules",
             Table::AccessRules => "sip_source_rules",
+            Table::SiprecServers | Table::SiprecRules => "siprec",
         }
     }
 }
@@ -156,6 +163,18 @@ pub const MOVED: &[Moved] = &[
         kind: "call-manager",
         key: "security.acl",
         table: Table::AccessRules,
+        context: &[],
+    },
+    Moved {
+        kind: "sbc",
+        key: "core.siprec.servers",
+        table: Table::SiprecServers,
+        context: &[],
+    },
+    Moved {
+        kind: "sbc",
+        key: "core.siprec.rules",
+        table: Table::SiprecRules,
         context: &[],
     },
 ];

@@ -395,11 +395,34 @@ async fn run() -> Result<()> {
         (None, None)
     };
 
-    // 12a. Create recording store and local capture manager
+    // 12a. What is recorded and where to (`docs/CONFIGURATION_IN_DATABASE.md`
+    // C9d3): the platform's `siprec` rows, read now and kept current, beside
+    // the file's of other names until they move.
+    let siprec_targets = Arc::new(siprec::Targets::new(sbc_config.siprec.clone()));
+    if let Some(storage) = &dyn_storage {
+        let targets = Arc::clone(&siprec_targets);
+        fcp_sbc_core::spawn_siprec_refresh(
+            Arc::clone(storage),
+            None,
+            Duration::from_secs(15),
+            move |rows| {
+                if targets.set_stored(&rows) {
+                    info!(
+                        rows = rows.len(),
+                        "SIPREC servers and rules changed; recording goes by them now"
+                    );
+                }
+            },
+        )
+        .await;
+    }
+
+    // Recording store and local capture manager
     let (recording_store, local_capture) = if sbc_config.siprec.local_capture_enabled {
         let store = Arc::new(recording_store::RecordingStore::new());
         let capture = local_capture::LocalCaptureManager::new(
             sbc_config.siprec.clone(),
+            Arc::clone(&siprec_targets),
             Arc::clone(
                 media_manager
                     .as_ref()
@@ -421,7 +444,8 @@ async fn run() -> Result<()> {
     }
 
     // 12b. Create SIPREC recorder (if configured)
-    let siprec_recorder = siprec::SiprecRecorder::new(sbc_config.siprec.clone(), Arc::clone(&uac));
+    let siprec_recorder =
+        siprec::SiprecRecorder::new(Arc::clone(&siprec_targets), Arc::clone(&uac));
     let siprec_recorder = siprec_recorder.map(Arc::new);
 
     // 12b2. Create quality tracker early (needed by hooks AND TrunkRouter)
@@ -895,6 +919,7 @@ async fn run() -> Result<()> {
         stir_metrics: stir_metrics.clone(),
         stir_verifier: stir_verifier.clone(),
         hmr: hmr_engine.clone(),
+        siprec: Some(Arc::clone(&siprec_targets)),
         api_token: cli.health_api_token.clone(),
         drain: Arc::clone(&drain),
         replica: replica_health,

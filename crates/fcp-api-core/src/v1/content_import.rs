@@ -64,6 +64,14 @@
 //! the list stays there ([`fcp_sip::access_rules::AccessRules::with_file`]).
 //! A list that does not read or check refuses the move.
 
+//!
+//! **SIPREC (C9d3).** An SBC's `[core.siprec] servers` and `rules` become
+//! the platform's `siprec` rows, servers and rules by name. One of that name
+//! and kind already there stands (the same server another SBC moved), its
+//! differences named. One failing its check (a rule's pattern that does not
+//! compile included) or two of the file's with one name refuse the key's
+//! move whole. The policy stays each SBC's setting.
+
 use crate::error::ApiError;
 use crate::state::ApiState;
 use crate::v1::settings::internal;
@@ -104,6 +112,9 @@ pub async fn move_node_content(
             Table::HeaderRules => move_header_rules(state, m.kind, m.key, records).await?,
             Table::AccessRules => {
                 move_access_rules(state, &input.node, m.kind, m.key, records).await?
+            }
+            Table::SiprecServers | Table::SiprecRules => {
+                move_siprec(state, m.table, m.kind, m.key, records).await?
             }
         };
         store
@@ -993,4 +1004,82 @@ async fn move_access_rules(
             ""
         }
     )])
+}
+
+async fn move_siprec(
+    state: &ApiState,
+    table: Table,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::siprec::{RecordingServer, SelectiveRecordingRule, SiprecEntry, StoredSiprec};
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "SIPREC servers and rules are kept in the database, which is not here".into(),
+        )
+    })?;
+    let unreadable =
+        |e: serde_json::Error| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}"));
+    let entries: Vec<SiprecEntry> = match table {
+        Table::SiprecServers => serde_json::from_value::<Vec<RecordingServer>>(records.clone())
+            .map_err(unreadable)?
+            .into_iter()
+            .map(SiprecEntry::Server)
+            .collect(),
+        _ => serde_json::from_value::<Vec<SelectiveRecordingRule>>(records.clone())
+            .map_err(unreadable)?
+            .into_iter()
+            .map(SiprecEntry::Rule)
+            .collect(),
+    };
+    let mut names = std::collections::HashSet::new();
+    for (i, entry) in entries.iter().enumerate() {
+        crate::v1::siprec::check(entry, &format!("{kind}'s {key}[{i}]"))
+            .map_err(ApiError::BadRequest)?;
+        if !names.insert(entry.name().to_string()) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two are named {:?}",
+                entry.name()
+            )));
+        }
+    }
+    let have = storage
+        .list_siprec()
+        .await
+        .map_err(|e| ApiError::Internal(format!("siprec: {e}")))?;
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for entry in entries {
+        let what = format!("SIPREC {} {:?}", entry.kind(), entry.name());
+        match have
+            .iter()
+            .find(|h| h.entry.kind() == entry.kind() && h.entry.name() == entry.name())
+        {
+            Some(h) => {
+                let differs = match (&h.entry, &entry) {
+                    (SiprecEntry::Server(a), SiprecEntry::Server(b)) => record_differences(a, b),
+                    (SiprecEntry::Rule(a), SiprecEntry::Rule(b)) => record_differences(a, b),
+                    _ => Vec::new(),
+                };
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › SIPREC)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, entry)),
+        }
+    }
+    for (what, entry) in fresh {
+        storage
+            .put_siprec(&StoredSiprec::new(entry))
+            .await
+            .map_err(|e| ApiError::Internal(format!("siprec: {e}")))?;
+        lines.push(format!("{what}: moved to siprec"));
+    }
+    Ok(lines)
 }
