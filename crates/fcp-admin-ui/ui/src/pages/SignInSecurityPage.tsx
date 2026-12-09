@@ -239,6 +239,9 @@ function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | n
   const all = useQuery({ queryKey: ['sign-in-security', 'rules'], queryFn: signInSecurity.rules })
   const rules = { data: (all.data ?? []).filter((r) => (r.service ?? null) === service) }
   const idp = service ? `access-${service}-` : "rule-"
+  // An access card's fields and button carry the service in their names, so
+  // each card's form is told apart from the sign-in rules' and the other's.
+  const named = (field: string) => (service ? `${label} access rule ${field}` : undefined)
   const [network, setNetwork] = useState('')
   const [action, setAction] = useState<'allow' | 'deny'>('allow')
   const [note, setNote] = useState('')
@@ -303,12 +306,12 @@ function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | n
         <div className="grid gap-2 sm:grid-cols-[2fr_1fr_2fr_1.5fr_auto] sm:items-end">
           <div className="space-y-1">
             <Label htmlFor={`${idp}network`}>Address or network</Label>
-            <Input id={`${idp}network`} ref={networkInput} className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
+            <Input id={`${idp}network`} aria-label={named('address or network')} ref={networkInput} className="font-mono" placeholder="203.0.113.0/24" value={network} onChange={(e) => setNetwork(e.target.value)} />
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${idp}action`}>Action</Label>
             <Select value={action} onValueChange={(v) => setAction(v as 'allow' | 'deny')}>
-              <SelectTrigger id={`${idp}action`}><SelectValue /></SelectTrigger>
+              <SelectTrigger id={`${idp}action`} aria-label={named('action')}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="allow">Allow</SelectItem>
                 <SelectItem value="deny">Deny</SelectItem>
@@ -317,14 +320,15 @@ function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | n
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${idp}note`}>Note</Label>
-            <Input id={`${idp}note`} value={note} onChange={(e) => setNote(e.target.value)} />
+            <Input id={`${idp}note`} aria-label={named('note')} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${idp}expires`}>Expires (empty: never)</Label>
-            <Input id={`${idp}expires`} type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
+            <Input id={`${idp}expires`} aria-label={named('expiry')} type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1">
+            <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1"
+              aria-label={service ? `${editing ? 'Save' : 'Add'} ${label} access rule` : undefined}>
               {editing ? <><Pencil className="h-4 w-4" /> Save rule</> : <><Plus className="h-4 w-4" /> Add rule</>}
             </Button>
             {editing && <Button variant="outline" onClick={clear}>Cancel</Button>}
