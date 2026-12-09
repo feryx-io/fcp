@@ -32,12 +32,16 @@ fn store_error(e: sqlx::Error) -> fcp_core::Error {
 /// PostgreSQL-backed sign-in sessions.
 #[derive(Clone)]
 pub struct PostgresLoginSessionStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresLoginSessionStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 }
 
@@ -152,7 +156,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(s.app.as_ref().and_then(|a| a.version.clone()))
         .bind(s.device_id.map(|d| d.to_string()))
         .bind(s.idp.as_ref().and_then(|i| i.logout_hint.clone()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -166,7 +170,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
             "SELECT {COLUMNS} FROM login_sessions WHERE id = $1"
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         row.as_ref().map(parse).transpose()
@@ -190,7 +194,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(presented_hash)
         .bind(next_hash)
         .bind(at(now))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         if rotated.rows_affected() == 1 {
@@ -227,7 +231,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(id.to_string())
         .bind(at(now))
         .bind(reason)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -248,7 +252,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(keep.map(|k| k.to_string()))
         .bind(at(now))
         .bind(reason)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected())
@@ -276,7 +280,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(sid)
         .bind(at(now))
         .bind(reason)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected())
@@ -289,7 +293,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
              ORDER BY created_at DESC"
         ))
         .bind(user_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         rows.iter().map(parse).collect()
@@ -306,7 +310,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         )
         .bind(id.to_string())
         .bind(at(expires_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -324,7 +328,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         ))
         .bind(user_id.to_string())
         .bind(install_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         rows.iter().map(parse).collect()
@@ -340,7 +344,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         )
         .bind(user_id.to_string())
         .bind(install_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         Ok(row.and_then(|(d,)| d.parse().ok()))
@@ -362,7 +366,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(install_id)
         .bind(tenant_id.to_string())
         .bind(device_id.to_string())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -375,7 +379,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         let rows: Vec<(String, String)> =
             sqlx::query_as("SELECT device_id, install_id FROM app_installs WHERE user_id = $1")
                 .bind(user_id.to_string())
-                .fetch_all(&self.pool)
+                .fetch_all(self.pool())
                 .await
                 .map_err(store_error)?;
         Ok(rows
@@ -407,7 +411,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         )
         .bind(at(made_before))
         .bind(at(idle_before))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await
         .map_err(store_error)?;
         Ok(rows.into_iter().filter_map(|(d,)| d.parse().ok()).collect())
@@ -426,7 +430,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(device_id.to_string())
         .bind(at(now))
         .bind(reason)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected())
@@ -445,7 +449,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(&a.state)
         .bind(at(a.created_at))
         .bind(at(a.expires_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -456,7 +460,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
             "SELECT {AUTHORIZATION_COLUMNS} FROM app_authorizations WHERE id = $1"
         ))
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         row.as_ref().map(parse_authorization).transpose()
@@ -482,7 +486,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         .bind(code_hash)
         .bind(at(code_expires_at))
         .bind(at(now))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -500,7 +504,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         ))
         .bind(code_hash)
         .bind(at(now))
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         row.as_ref().map(parse_authorization).transpose()
@@ -511,7 +515,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         // App sign-ins nobody finished, or long finished.
         sqlx::query("DELETE FROM app_authorizations WHERE expires_at < $1")
             .bind(before)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         let done = sqlx::query(
@@ -519,7 +523,7 @@ impl LoginSessionStore for PostgresLoginSessionStore {
              WHERE expires_at < $1 OR (revoked_at IS NOT NULL AND revoked_at < $1)",
         )
         .bind(before)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected())

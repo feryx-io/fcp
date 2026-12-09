@@ -58,7 +58,7 @@ impl AccountCodeStore for PostgresStorage {
              WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         let Some(row) = row else { return Ok(None) };
         Ok(Some(AccountCodePolicy {
@@ -80,7 +80,7 @@ impl AccountCodeStore for PostgresStorage {
         .bind(serde_json::to_value(&p.cmc)?)
         .bind(serde_json::to_value(&p.fac)?)
         .bind(system_time_to_datetime(p.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -88,7 +88,7 @@ impl AccountCodeStore for PostgresStorage {
     async fn delete_account_code_policy(&self, tenant_id: &TenantId) -> anyhow::Result<bool> {
         let done = sqlx::query("DELETE FROM account_code_policies WHERE tenant_id = $1")
             .bind(tenant_id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -101,7 +101,7 @@ impl AccountCodeStore for PostgresStorage {
             "SELECT {CMC} FROM client_matter_codes WHERE tenant_id = $1 ORDER BY code, id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_cmc).collect()
     }
@@ -116,7 +116,7 @@ impl AccountCodeStore for PostgresStorage {
         ))
         .bind(tenant_id.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(row_to_cmc).transpose()
     }
@@ -137,7 +137,7 @@ impl AccountCodeStore for PostgresStorage {
         .bind(&c.description)
         .bind(system_time_to_datetime(c.created_at))
         .bind(system_time_to_datetime(c.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -150,7 +150,7 @@ impl AccountCodeStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM client_matter_codes WHERE tenant_id = $1 AND id = $2")
             .bind(tenant_id.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -163,7 +163,7 @@ impl AccountCodeStore for PostgresStorage {
             "SELECT {FAC} FROM authorization_codes WHERE tenant_id = $1 ORDER BY lower(name), id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         let mut codes = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -182,7 +182,7 @@ impl AccountCodeStore for PostgresStorage {
         ))
         .bind(tenant_id.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         match row {
             Some(row) => Ok(Some(self.row_to_fac(&row).await?)),
@@ -208,7 +208,7 @@ impl AccountCodeStore for PostgresStorage {
         .bind(c.enabled)
         .bind(system_time_to_datetime(c.created_at))
         .bind(system_time_to_datetime(c.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -221,7 +221,7 @@ impl AccountCodeStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM authorization_codes WHERE tenant_id = $1 AND id = $2")
             .bind(tenant_id.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }

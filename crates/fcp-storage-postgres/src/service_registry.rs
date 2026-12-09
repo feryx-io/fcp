@@ -37,7 +37,7 @@ impl ServiceInstanceStore for PostgresStorage {
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM service_instances ORDER BY site_id, id"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_instance).collect()
     }
@@ -63,7 +63,7 @@ impl ServiceInstanceStore for PostgresStorage {
         .bind(i.down_since.map(system_time_to_datetime))
         .bind(i.stopped)
         .bind(&i.last)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -76,7 +76,7 @@ impl ServiceInstanceStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM service_instances WHERE site_id = $1 AND id = $2")
             .bind(site_id.unwrap_or_default())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }
@@ -87,7 +87,7 @@ impl ServiceInstanceStore for PostgresStorage {
     ) -> anyhow::Result<u64> {
         let done = sqlx::query("DELETE FROM service_instances WHERE NOT up AND down_since < $1")
             .bind(system_time_to_datetime(before))
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected())
     }

@@ -79,7 +79,7 @@ impl DeviceCaptureStore for PostgresStorage {
         .bind(&allow.reason)
         .bind(&allow.created_by)
         .bind(system_time_to_datetime(allow.created_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -90,7 +90,7 @@ impl DeviceCaptureStore for PostgresStorage {
              ORDER BY created_at DESC, id"
         ))
         .bind(tenant.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(allow_from_row).collect()
     }
@@ -105,7 +105,7 @@ impl DeviceCaptureStore for PostgresStorage {
         ))
         .bind(tenant.to_string())
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(allow_from_row).transpose()
     }
@@ -118,7 +118,7 @@ impl DeviceCaptureStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM capture_allows WHERE tenant_id = $1 AND id = $2")
             .bind(tenant.to_string())
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() == 1)
     }
@@ -136,7 +136,7 @@ impl DeviceCaptureStore for PostgresStorage {
         .bind(tenant.to_string())
         .bind(user.to_string())
         .bind(device.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(allow_from_row).collect()
     }
@@ -157,7 +157,7 @@ impl DeviceCaptureStore for PostgresStorage {
         .bind(&c.subject_keys)
         .bind(system_time_to_datetime(c.uploaded_at))
         .bind(system_time_to_datetime(c.expires_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -178,7 +178,7 @@ impl DeviceCaptureStore for PostgresStorage {
         .bind(tenant.to_string())
         .bind(device.map(ToString::to_string))
         .bind(user.map(ToString::to_string))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(capture_from_row).collect()
     }
@@ -193,7 +193,7 @@ impl DeviceCaptureStore for PostgresStorage {
         ))
         .bind(tenant.to_string())
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(capture_from_row).transpose()
     }
@@ -209,7 +209,7 @@ impl DeviceCaptureStore for PostgresStorage {
         ))
         .bind(tenant.to_string())
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(crate::deletion::held)?;
         row.as_ref().map(capture_from_row).transpose()
@@ -229,7 +229,7 @@ impl DeviceCaptureStore for PostgresStorage {
         ))
         .bind(system_time_to_datetime(now))
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(capture_from_row).collect()
     }
@@ -242,14 +242,14 @@ impl DeviceCaptureStore for PostgresStorage {
              LIMIT $1",
         )
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?)
     }
 
     async fn capture_file_removed(&self, key: &str) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM device_capture_file_deletions WHERE file_key = $1")
             .bind(key)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -268,7 +268,7 @@ impl DeviceCaptureStore for PostgresStorage {
         .bind(key)
         .bind(error)
         .bind(system_time_to_datetime(SystemTime::now() + retry))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }

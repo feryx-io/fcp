@@ -20,12 +20,16 @@ fn datetime_to_system_time(dt: DateTime<Utc>) -> SystemTime {
 /// PostgreSQL-backed SIP trace store.
 #[derive(Clone)]
 pub struct PostgresSipTraceStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresSipTraceStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 }
 
@@ -54,7 +58,7 @@ impl SipTraceStore for PostgresSipTraceStore {
         .bind(&msg.transport)
         .bind(&msg.raw_message)
         .bind(&msg.node_id)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -65,7 +69,7 @@ impl SipTraceStore for PostgresSipTraceStore {
         }
 
         // Use a transaction for batch inserts
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool().begin().await?;
         for msg in msgs {
             sqlx::query(
                 "INSERT INTO sip_trace_messages (
@@ -107,7 +111,7 @@ impl SipTraceStore for PostgresSipTraceStore {
              ORDER BY timestamp ASC, id ASC",
         )
         .bind(call_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         Ok(rows.iter().map(row_to_sip_trace).collect())
@@ -127,7 +131,7 @@ impl SipTraceStore for PostgresSipTraceStore {
              ORDER BY timestamp ASC, id ASC",
         )
         .bind(sip_call_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         Ok(rows.iter().map(row_to_sip_trace).collect())
@@ -139,7 +143,7 @@ impl SipTraceStore for PostgresSipTraceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM sip_trace_messages
                  WHERE timestamp < $2
@@ -167,14 +171,14 @@ impl SipTraceStore for PostgresSipTraceStore {
                AND t.timestamp > NOW() - INTERVAL '7 days'
                AND c.call_id = t.call_id",
         )
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(result.rows_affected())
     }
 
     async fn delete_system_traces_before(&self, before: SystemTime) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query(
                 "DELETE FROM sip_trace_messages WHERE tenant_id = '_system' AND timestamp < $1",
             )
@@ -187,7 +191,7 @@ impl SipTraceStore for PostgresSipTraceStore {
         let result =
             sqlx::query("DELETE FROM sip_trace_messages WHERE timestamp < NOW() - $1::interval")
                 .bind(format!("{} days", days))
-                .execute(&self.pool)
+                .execute(self.pool())
                 .await?;
         Ok(result.rows_affected())
     }

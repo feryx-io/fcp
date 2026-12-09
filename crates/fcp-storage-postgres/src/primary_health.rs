@@ -20,7 +20,6 @@
 //! writable: a node keeps placing calls, which only read, and refuses
 //! registrations, which write, with the same 503.
 
-use sqlx::{Pool, Postgres};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -58,7 +57,8 @@ impl PrimaryHealth {
     }
 
     /// Probe `pool` for as long as the returned health is held.
-    pub fn watch(pool: Pool<Postgres>) -> Arc<Self> {
+    pub fn watch(pool: impl Into<crate::PoolGate>) -> Arc<Self> {
+        let pool: crate::PoolGate = pool.into();
         let health = Self::always_up();
         let weak = Arc::downgrade(&health);
         tokio::spawn(async move {
@@ -70,7 +70,8 @@ impl PrimaryHealth {
                 let Some(health) = weak.upgrade() else { return };
                 let probe = tokio::time::timeout(
                     PROBE_TIMEOUT,
-                    sqlx::query_scalar::<_, bool>("SELECT pg_is_in_recovery()").fetch_one(&pool),
+                    sqlx::query_scalar::<_, bool>("SELECT pg_is_in_recovery()")
+                        .fetch_one(pool.pool()),
                 )
                 .await;
                 let outcome = match probe {

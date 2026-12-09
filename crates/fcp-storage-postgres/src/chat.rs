@@ -23,12 +23,16 @@ fn to_system(at: DateTime<Utc>) -> SystemTime {
 
 #[derive(Clone)]
 pub struct PostgresChatStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresChatStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_record(row: sqlx::postgres::PgRow) -> anyhow::Result<ChatRecord> {
@@ -78,7 +82,7 @@ impl ChatStore for PostgresChatStore {
         .bind(to_datetime(m.sent_at))
         .bind(m.deleted_at.map(to_datetime))
         .bind(m.deleted_by.as_deref())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -97,7 +101,7 @@ impl ChatStore for PostgresChatStore {
         .bind(tenant.to_string())
         .bind(room_number)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_record).collect()
     }
@@ -116,7 +120,7 @@ impl ChatStore for PostgresChatStore {
         .bind(tenant.to_string())
         .bind(session_id)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_record).collect()
     }

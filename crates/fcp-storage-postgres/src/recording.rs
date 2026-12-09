@@ -28,12 +28,16 @@ fn to_system_time(dt: DateTime<Utc>) -> SystemTime {
 
 #[derive(Clone)]
 pub struct PostgresRecordingStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresRecordingStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_recording(row: sqlx::postgres::PgRow) -> anyhow::Result<Recording> {
@@ -113,7 +117,7 @@ impl RecordingStore for PostgresRecordingStore {
         .bind(&recording.participant_id)
         .bind(serde_json::to_value(&recording.participant_list)?)
         .bind(recording.site_id.map(|s| s.to_string()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -163,7 +167,7 @@ impl RecordingStore for PostgresRecordingStore {
         .bind(&recording.participant_id)
         .bind(serde_json::to_value(&recording.participant_list)?)
         .bind(recording.site_id.map(|s| s.to_string()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -179,7 +183,7 @@ impl RecordingStore for PostgresRecordingStore {
         ))
         .bind(after)
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| {
@@ -205,7 +209,7 @@ impl RecordingStore for PostgresRecordingStore {
         .bind(to_datetime(ended_at))
         .bind(duration_secs as i64)
         .bind(size_bytes as i64)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -215,7 +219,7 @@ impl RecordingStore for PostgresRecordingStore {
             "SELECT {COLUMNS} FROM conference_recordings WHERE id = $1"
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_recording).transpose()
     }
@@ -278,13 +282,13 @@ impl RecordingStore for PostgresRecordingStore {
         }
         query = query.bind(limit).bind(filter.offset as i64);
 
-        let rows = query.fetch_all(&self.pool).await?;
+        let rows = query.fetch_all(self.pool()).await?;
         rows.into_iter().map(Self::row_to_recording).collect()
     }
 
     async fn delete_recording(&self, id: &RecordingId) -> anyhow::Result<bool> {
         let deleted = crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query("DELETE FROM conference_recordings WHERE id = $1").bind(id.to_string()),
         )
         .await?;
@@ -304,7 +308,7 @@ impl RecordingStore for PostgresRecordingStore {
         ))
         .bind(tenant_id.to_string())
         .bind(to_datetime(before))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_recording).collect()
     }
@@ -316,7 +320,7 @@ impl RecordingStore for PostgresRecordingStore {
              ORDER BY started_at"
         ))
         .bind(node_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_recording).collect()
     }
@@ -325,7 +329,7 @@ impl RecordingStore for PostgresRecordingStore {
         let rows =
             sqlx::query("SELECT DISTINCT tenant_id FROM conference_recordings WHERE node_id = $1")
                 .bind(node_id)
-                .fetch_all(&self.pool)
+                .fetch_all(self.pool())
                 .await?;
         rows.into_iter()
             .map(|row| {
@@ -344,7 +348,7 @@ impl RecordingStore for PostgresRecordingStore {
         ))
         .bind(node_id)
         .bind(path)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_recording).transpose()
     }
@@ -364,7 +368,7 @@ impl RecordingStore for PostgresRecordingStore {
         )
         .bind(id.to_string())
         .bind(serde_json::to_value(participants)?)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -420,7 +424,7 @@ impl CallRecordingStore for PostgresRecordingStore {
         .bind(to_datetime(recording.started_at))
         .bind(recording.ended_at.map(to_datetime))
         .bind(recording.site_id.map(|s| s.to_string()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -455,14 +459,14 @@ impl CallRecordingStore for PostgresRecordingStore {
         .bind(to_datetime(recording.started_at))
         .bind(recording.ended_at.map(to_datetime))
         .bind(recording.site_id.map(|s| s.to_string()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
 
     async fn delete_call_recording(&self, id: &RecordingId) -> anyhow::Result<bool> {
         let affected = crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             sqlx::query("DELETE FROM call_recordings WHERE id = $1").bind(id.to_string()),
         )
         .await?;
@@ -480,7 +484,7 @@ impl CallRecordingStore for PostgresRecordingStore {
         ))
         .bind(after)
         .bind(limit.clamp(1, 10_000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|row| {
@@ -498,7 +502,7 @@ impl CallRecordingStore for PostgresRecordingStore {
         sqlx::query("UPDATE call_recordings SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL")
             .bind(id.to_string())
             .bind(to_datetime(ended_at))
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -508,7 +512,7 @@ impl CallRecordingStore for PostgresRecordingStore {
             "SELECT {CALL_COLUMNS} FROM call_recordings WHERE id = $1"
         ))
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?
         .map(row_to_call_recording)
         .transpose()
@@ -519,7 +523,7 @@ impl CallRecordingStore for PostgresRecordingStore {
             "SELECT {CALL_COLUMNS} FROM call_recordings WHERE call_id = $1 ORDER BY started_at, id"
         ))
         .bind(call_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?
         .into_iter()
         .map(row_to_call_recording)
@@ -536,7 +540,7 @@ impl CallRecordingStore for PostgresRecordingStore {
         let mut total = 0;
         loop {
             let deleted = crate::deletion::execute(
-                &self.pool,
+                self.pool(),
                 sqlx::query(
                     "DELETE FROM call_recordings WHERE id IN (
                          SELECT id FROM call_recordings

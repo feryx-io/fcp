@@ -73,6 +73,24 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 #[cfg(feature = "dhat-heap")]
 static PROFILER: std::sync::Mutex<Option<dhat::Profiler>> = std::sync::Mutex::new(None);
 
+/// Whether the database answers now: one cheap read (a tenant that does
+/// not exist), as the beacon's `database` check asks.
+async fn database_answers(storage: &Arc<fcp_core::DynStorage>) -> bool {
+    let nobody = fcp_core::TenantId::from_uuid(uuid::Uuid::nil());
+    fcp_core::storage::TenantStore::get_tenant(storage.as_ref(), &nobody)
+        .await
+        .is_ok()
+}
+
+/// Until the database answers (`docs/CONFIGURATION_IN_DATABASE.md` C9d2,
+/// the lazy store): what a read made at start waits for in the background
+/// when the database was away.
+async fn wait_for_database(storage: &Arc<fcp_core::DynStorage>) {
+    while !database_answers(storage).await {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
 /// The call manager's address list key, moved to `sip_source_rules` (C9d2).
 const ACL_KEY: &str = "security.acl";
 
@@ -364,7 +382,9 @@ async fn run() -> Result<()> {
     // (docs/STORAGE_MONITORING.md T3): this node can see the files.
     if let Some(usage) = dyn_storage.storage_usage_store().cloned() {
         let node = config.service.node_id.clone();
+        let store = Arc::clone(&dyn_storage);
         tokio::spawn(async move {
+            wait_for_database(&store).await;
             match fcp_core::storage_usage::fill_sizes(usage.as_ref(), Some(&node), 5000).await {
                 Ok(0) => {}
                 Ok(n) => info!(
@@ -1132,13 +1152,24 @@ async fn run() -> Result<()> {
         .unwrap_or_else(|| derive_local_ip(&config.sip.udp_bind));
     let default_tenant_id = config.service.default_tenant_id;
     let effective_queue_runtime = if config.queue.enabled {
+        // The database's queues join at the next sync when it cannot be
+        // read now; the file's run from the start.
         Some(
-            queue_runtime_config::build_effective_queue_runtime(
+            match queue_runtime_config::build_effective_queue_runtime(
                 &config.queue,
                 &dyn_storage,
                 default_tenant_id,
             )
-            .await?,
+            .await
+            {
+                Ok(runtime) => runtime,
+                Err(e) if !database_answers(&dyn_storage).await => {
+                    warn!(error = %format!("{e:#}"),
+                        "Queues: the database's are taken once it answers; the file's for now");
+                    queue_runtime_config::file_queue_runtime(&config.queue, default_tenant_id)?
+                }
+                Err(e) => return Err(e),
+            },
         )
     } else {
         None
@@ -1173,6 +1204,7 @@ async fn run() -> Result<()> {
             .into_iter()
             .map(|queue| queue.tenant_id)
             .collect::<std::collections::HashSet<_>>();
+        let mut unrestored = Vec::new();
         for tenant_id in tenants {
             match qm.restore_agents(queue_store.as_ref(), &tenant_id).await {
                 Ok(count) if count > 0 => {
@@ -1181,8 +1213,28 @@ async fn run() -> Result<()> {
                 Ok(_) => {}
                 Err(e) => {
                     warn!(error = %e, tenant_id = %tenant_id, "Failed to restore agent state from storage");
+                    unrestored.push(tenant_id);
                 }
             }
+        }
+        // The database away at start: restored once it answers.
+        if !unrestored.is_empty() {
+            let (qm, store, queue_store) = (
+                Arc::clone(&qm),
+                Arc::clone(&dyn_storage),
+                Arc::clone(&queue_store),
+            );
+            tokio::spawn(async move {
+                wait_for_database(&store).await;
+                for tenant_id in unrestored {
+                    match qm.restore_agents(queue_store.as_ref(), &tenant_id).await {
+                        Ok(count) => info!(restored = count, tenant_id = %tenant_id,
+                            "Restored agent state once the database answered"),
+                        Err(e) => warn!(error = %e, tenant_id = %tenant_id,
+                            "Failed to restore agent state from storage"),
+                    }
+                }
+            });
         }
 
         Some(qm)
@@ -1518,46 +1570,65 @@ async fn run() -> Result<()> {
             ("vm_goodbye", "Goodbye", "Goodbye."),
         ];
 
-        let mut seeded = 0u32;
-        for (name, description, tts_text) in &system_prompts {
-            // Only create the prompt record if it doesn't already exist —
-            // re-seeding would overwrite the audio_path set by TTS pre-generation.
-            if let Ok(Some(_existing)) = prompt_store
-                .get_prompt_by_name_and_language(None, name, "en-US")
-                .await
-            {
-                continue;
-            }
-            let mut prompt = fcp_core::Prompt::system_tts(
-                *name,
-                fcp_core::PromptCategory::System,
-                "en-US",
-                *tts_text,
-            );
-            prompt.description = Some(description.to_string());
-            if let Err(e) = prompt_store.put_prompt(prompt).await {
-                warn!(name = name, error = %e, "Failed to seed system prompt");
-            }
-            seeded += 1;
-        }
-        if seeded > 0 {
-            info!(seeded, "Seeded new system prompts");
-        }
-
-        // Pre-generate TTS audio for system prompts that don't have audio files yet
-        if let Some(tts) = media_manager.tts_service() {
+        // Seeded now when the database answers, else once it does
+        // (docs/CONFIGURATION_IN_DATABASE.md C9d2, the lazy store).
+        let seed = {
+            let prompt_store = Arc::clone(prompt_store);
+            let prompt_service = Arc::clone(&prompt_service);
+            let tts = media_manager.tts_service().cloned();
+            let tts_voice = config.media.tts_voice.clone();
             let prompts_dir = PathBuf::from(&config.media.prompts_dir);
-            if let Err(e) = pre_generate_prompt_audio(
-                &prompt_service,
-                tts,
-                config.media.tts_voice.as_deref(),
-                &prompts_dir,
-                &system_prompts,
-            )
-            .await
-            {
-                warn!(error = %e, "Failed to pre-generate prompt audio (TTS will be used at call-time)");
+            async move {
+                let mut seeded = 0u32;
+                for (name, description, tts_text) in &system_prompts {
+                    // Only create the prompt record if it doesn't already exist —
+                    // re-seeding would overwrite the audio_path set by TTS pre-generation.
+                    if let Ok(Some(_existing)) = prompt_store
+                        .get_prompt_by_name_and_language(None, name, "en-US")
+                        .await
+                    {
+                        continue;
+                    }
+                    let mut prompt = fcp_core::Prompt::system_tts(
+                        *name,
+                        fcp_core::PromptCategory::System,
+                        "en-US",
+                        *tts_text,
+                    );
+                    prompt.description = Some(description.to_string());
+                    if let Err(e) = prompt_store.put_prompt(prompt).await {
+                        warn!(name = name, error = %e, "Failed to seed system prompt");
+                    }
+                    seeded += 1;
+                }
+                if seeded > 0 {
+                    info!(seeded, "Seeded new system prompts");
+                }
+
+                // Pre-generate TTS audio for system prompts that don't have audio files yet
+                if let Some(tts) = tts {
+                    if let Err(e) = pre_generate_prompt_audio(
+                        &prompt_service,
+                        &tts,
+                        tts_voice.as_deref(),
+                        &prompts_dir,
+                        &system_prompts,
+                    )
+                    .await
+                    {
+                        warn!(error = %e, "Failed to pre-generate prompt audio (TTS will be used at call-time)");
+                    }
+                }
             }
+        };
+        if database_answers(&dyn_storage).await {
+            seed.await;
+        } else {
+            let store = Arc::clone(&dyn_storage);
+            tokio::spawn(async move {
+                wait_for_database(&store).await;
+                seed.await;
+            });
         }
 
         flow_handler.with_prompt_service(prompt_service)
@@ -1591,8 +1662,21 @@ async fn run() -> Result<()> {
     let call_signer = build_call_signer(&config);
 
     // The publisher's keys, for waking phone apps (docs/PUSH.md §2.3).
+    // A key sealed at rest needs the key ring, in the database: one that
+    // cannot be opened while the database is away is opened once it
+    // answers, and push starts then (`deferred_push`).
+    let mut deferred_push = None;
     let push_sender = match &config.push {
-        Some(push) => Some(build_push_sender(push, &dyn_storage).await?),
+        Some(push) => match build_push_sender(push, &dyn_storage).await {
+            Ok(sender) => Some(sender),
+            Err(e) if !database_answers(&dyn_storage).await => {
+                warn!(error = %format!("{e:#}"),
+                    "Push waits for the database: its keys are sealed with the key ring there");
+                deferred_push = Some(push.clone());
+                None
+            }
+            Err(e) => return Err(e),
+        },
         None => None,
     };
 
@@ -1774,6 +1858,20 @@ async fn run() -> Result<()> {
     }
 
     let handler = Arc::new(handler);
+    // Push whose keys waited for the database: made once it answers.
+    if let Some(push) = deferred_push {
+        let (handler, store) = (Arc::clone(&handler), Arc::clone(&dyn_storage));
+        tokio::spawn(async move {
+            wait_for_database(&store).await;
+            match build_push_sender(&push, &store).await {
+                Ok(sender) => {
+                    handler.set_push(Some(sender));
+                    info!("Push started: its keys opened once the database answered");
+                }
+                Err(e) => tracing::error!(error = %format!("{e:#}"), "Push could not be started"),
+            }
+        });
+    }
     // A conference node that has gone leaves its callers on dead air:
     // move them to a node still up (`docs/DEEP_TESTING.md` D5b).
     if config.cluster.enabled {

@@ -57,7 +57,7 @@ impl PresenceStatusStore for PostgresStorage {
             "SELECT {CHOSEN} FROM user_presence WHERE user_id = $1 AND {CHOSEN_SOMETHING}"
         ))
         .bind(user.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(row_to_chosen).transpose()
     }
@@ -66,7 +66,7 @@ impl PresenceStatusStore for PostgresStorage {
         let rows = sqlx::query(&format!(
             "SELECT {CHOSEN} FROM user_presence WHERE {CHOSEN_SOMETHING}"
         ))
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_chosen).collect()
     }
@@ -86,7 +86,7 @@ impl PresenceStatusStore for PostgresStorage {
         .bind(&c.note)
         .bind(c.until.map(system_time_to_datetime))
         .bind(system_time_to_datetime(c.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -102,7 +102,7 @@ impl PresenceStatusStore for PostgresStorage {
              WHERE user_id = $1 AND {CHOSEN_SOMETHING}"
         ))
         .bind(user.to_string())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -113,7 +113,7 @@ impl PresenceStatusStore for PostgresStorage {
              WHERE user_id = $1 AND deleted_at IS NULL ORDER BY position, id"
         ))
         .bind(user.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_own).collect()
     }
@@ -136,7 +136,7 @@ impl PresenceStatusStore for PostgresStorage {
         .bind(s.state.as_str())
         .bind(s.position)
         .bind(system_time_to_datetime(s.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -152,7 +152,7 @@ impl PresenceStatusStore for PostgresStorage {
         )
         .bind(id)
         .bind(user.to_string())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(done.rows_affected() > 0)
     }

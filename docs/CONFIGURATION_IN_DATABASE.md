@@ -1953,9 +1953,10 @@ move to sign-in security's table as **access rules**.
   `<node>.access-rules.json` beside the last-known-good settings file. If
   the table cannot be read at start, the node starts on that copy, logs it
   and fails a not-required `access_rules` check on its beacon until a read
-  succeeds; with neither it refuses to start. A node with no database runs
-  on its saved copy if it has one, and refuses to start if its list has
-  moved and it has none — never on no list once the list has moved. The
+  succeeds. With neither, it refuses to start if its list has moved
+  ("moved to sip_source_rules … no saved copy") — never on no list once the
+  list has moved — and starts on its file's list, said the same way, if it
+  has not. The
   rules are read again on `system.config_changed` (`sip_source_rule`) and on
   a backstop: the call manager's `[trunk_routing] refresh_secs` with events
   through Redis, the SBC's 15 s. A failed read keeps what is held. The SBC's
@@ -1971,6 +1972,50 @@ move to sign-in security's table as **access rules**.
   a second node whose list differed from the table's from admitting what it
   refused. The `moved` state comes from the delivery
   (`SettingsClient::moved`).
+- **The lazy store (v0.25.773).** As first built, "starts on the saved
+  copy" was untrue: the SBC and the call manager connected to Postgres and
+  ran its migrations before anything else, so a database down at start
+  stopped them there. Both now open the store with
+  `PostgresStorage::connect_lazy`. It tries the first connection, the
+  migrations, the partitions and the key ring for at most five seconds; if
+  that fails the node starts anyway, logs "PostgreSQL is not ready; starting
+  without it and connecting in the background", and tries again every 1 s
+  doubling to 10 s until "PostgreSQL reached: the schema is checked and the
+  store is ready". Until then the store is **gated**: `pool()` hands out a
+  pool closed at birth, so every query fails at once (no waiting out
+  `acquire_timeout`) and nothing is served against a schema that has not
+  been checked; the read replica is not used either, and with encryption
+  configured nothing is sealed or opened until the key ring is loaded.
+  **Migrations:** skipped while unreachable and run on the first
+  connection, before the store opens. Only an unreachable database is
+  waited out (no connection, a connection lost, none within the wait): one
+  that answers at start and refuses — a schema from a later release, an
+  edited migration, a key ring another KEK wraps — stops the node as
+  before. One first reached in the background and refusing then keeps the
+  store closed for good, logged at each try — the node never serves
+  against a schema it refused. The other binaries still connect eagerly.
+  What the two nodes read at start, and what each does without the
+  database:
+  - settings: the last-known-good file (C4), as before;
+  - access rules: the saved copy, as above; fatal only when the list has
+    moved and nothing is saved;
+  - trunks, routing rules, hunt and pickup groups, registrations' cleanup,
+    the trunk view, recording sizes: already read on a loop that keeps what
+    is held on a failure, so they start empty (the file's trunks only) and
+    fill on the next read once the database answers;
+  - queues: the file's queues alone, the database's joining at the next
+    sync; agents' saved state restored once the database answers;
+  - system prompts: seeded once the database answers;
+  - `[push]` keys sealed with the key ring: push starts once the database
+    answers (a key that fails to open with the database up stays fatal);
+  - everything else is read per call or per request and fails that call
+    (a registration or call is refused 503 while the database is away, as
+    `docs/CAPACITY_AND_SURVIVABILITY.md`'s primary watch already did).
+  Nothing else is kept fatal. While the database is away the beacon's
+  required `database` check fails, so `/ready` answers 503, and the
+  `access_rules` check says the node is on its saved copy; both clear
+  without a restart once a read succeeds, and the rules re-read pick up
+  anything changed meanwhile.
 - **What changes.** Every node of a kind runs one list: a node whose file
   had none now refuses what the first node's list refuses (stricter, never
   looser), and a table change reaches every node of the kind
@@ -1990,7 +2035,16 @@ move to sign-in security's table as **access rules**.
   (the routes with `service`, the announcement, the sign-in rules handed
   without them, the move translated with a default deny, once per node, the
   same list standing and a different one named), and units in `fcp-sip`
-  (the translation, the saved copy at start, no list after a move).
+  (the translation, the saved copy at start, no list after a move, the
+  file's list alone when not moved). The lazy store is proved by
+  `the_sbc_starts_without_its_database_on_what_it_saved` and
+  `the_call_manager_starts_without_its_database_on_what_it_saved`: a node
+  started with its Postgres cut (`fcp_testkit::cut::CutLink`) and the admin
+  down, on its last-known-good settings and saved rules, refusing a saved
+  deny, its `database` check failing and `/ready` 503; the admin back and a
+  deny added, Postgres restored, the new deny enforced and the checks
+  clear without a restart; then, the saved copy removed and Postgres cut
+  again, the node exits naming the moved list and the missing copy.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

@@ -592,3 +592,136 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     admin.stop().await;
     db.drop_db().await;
 }
+
+/// A check on the SBC's beacon, by name.
+async fn beacon_check(redis: &fcp_storage_redis::RedisStorage, name: &str) -> Value {
+    let b = beacon(redis, NODE).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == name).cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/CONFIGURATION_IN_DATABASE.md` C9d2, the lazy store: an SBC whose
+/// Postgres cannot be reached at start starts on its last-known-good
+/// settings and saved access rules, refusing what they refuse and saying
+/// the database is failing; once Postgres answers it converges without a
+/// restart. With its list moved and nothing saved, it does not start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sbc_starts_without_its_database_on_what_it_saved() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let start_admin = || {
+        Service::start_with(
+            "admin",
+            fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+            &admin_conf,
+            &admin_health,
+            ENV,
+        )
+    };
+    let admin = start_admin().await;
+
+    // The SBC reaches Postgres through a link the test can cut.
+    let (link, through) = fcp_testkit::cut::CutLink::for_url(db.url()).await;
+    let (sip, http, ws) = (free_port(), free_port(), free_port());
+    let cache = dir.path().join("sbc.settings.json");
+    let saved = dir.path().join(format!("{NODE}.access-rules.json"));
+    let conf = sbc_config(&through, &redis_url, admin_http, &cache, ws);
+    let binds = [
+        ("FCP_SBC_BIND", format!("127.0.0.1:{sip}")),
+        ("FCP_SBC_HEALTH_BIND", format!("127.0.0.1:{http}")),
+    ];
+    let envs: Vec<(&str, &str)> = binds.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let health = loopback(http, "/health");
+
+    // A first start with everything up: the list moved and saved, the
+    // settings' last-known-good file written.
+    let sbc = Service::start_with("sbc", BIN, &conf, &health, &envs).await;
+    until_beacon(&redis, "the file's address list is drift", |s| {
+        lists(s, "drift")
+            .iter()
+            .any(|k| k == "core.security.signaling_acl")
+    })
+    .await;
+    assert!(saved.exists() && cache.exists());
+    sbc.stop().await;
+
+    // Postgres and the admin gone: it starts on what it saved.
+    admin.stop().await;
+    link.cut();
+    let sbc = Service::start_with("sbc", BIN, &conf, &health, &envs).await;
+    assert_eq!(options_status_from("127.0.0.9", sip, 400).await, Some(403));
+    assert_eq!(options_status_from("127.0.0.7", sip, 400).await, Some(200));
+    eventually("the database check failing", async || {
+        beacon_check(&redis, "database").await["ok"] == false
+    })
+    .await;
+    assert_eq!(beacon_check(&redis, "access_rules").await["ok"], false);
+    let ready = reqwest::get(loopback(http, "/ready")).await.unwrap();
+    assert_eq!(
+        ready.status().as_u16(),
+        503,
+        "the database check is required"
+    );
+
+    // The admin back, a deny added; then Postgres: the SBC converges.
+    let admin = start_admin().await;
+    let res = reqwest::Client::new()
+        .post(loopback(
+            admin_http,
+            "/api/v1/system/sign-in-security/rules",
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"network": "127.0.0.7/32", "action": "deny", "service": "sbc"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 201);
+    link.restore().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while options_status_from("127.0.0.7", sip, 400).await != Some(403) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the deny added while the database was away"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    eventually("the checks clear", async || {
+        beacon_check(&redis, "database").await["ok"] == true
+            && beacon_check(&redis, "access_rules").await["ok"] == true
+    })
+    .await;
+    assert_eq!(options_status_from("127.0.0.9", sip, 400).await, Some(403));
+    sbc.stop().await;
+
+    // Its list moved, nothing saved, Postgres away: it does not start.
+    std::fs::remove_file(&saved).unwrap();
+    link.cut();
+    let refused = Service::launch_with("sbc", BIN, &conf, &envs);
+    let (status, logs) = refused.exited(Duration::from_secs(45)).await;
+    assert!(!status.success(), "{logs}");
+    assert!(
+        logs.contains("moved to sip_source_rules") && logs.contains("no saved copy"),
+        "{logs}"
+    );
+
+    admin.stop().await;
+    db.drop_db().await;
+}

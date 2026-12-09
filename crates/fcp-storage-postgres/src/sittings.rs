@@ -26,12 +26,16 @@ fn from_datetime(dt: DateTime<Utc>) -> SystemTime {
 
 #[derive(Clone)]
 pub struct PostgresSittingStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresSittingStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_sitting(row: sqlx::postgres::PgRow) -> anyhow::Result<Sitting> {
@@ -76,7 +80,7 @@ impl SittingStore for PostgresSittingStore {
         .bind(s.live_at.map(to_datetime))
         .bind(s.ended_at.map(to_datetime))
         .bind(s.ended_by.as_deref())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -95,7 +99,7 @@ impl SittingStore for PostgresSittingStore {
         .bind(tenant.to_string())
         .bind(meeting_id)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_sitting).collect()
     }
@@ -106,7 +110,7 @@ impl SittingStore for PostgresSittingStore {
         ))
         .bind(tenant.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_sitting).transpose()
     }
@@ -115,7 +119,7 @@ impl SittingStore for PostgresSittingStore {
         sqlx::query("DELETE FROM conference_sittings WHERE tenant_id = $1 AND id = $2")
             .bind(tenant.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -125,12 +129,16 @@ const REGISTRANT_COLUMNS: &str = "id, tenant_id, meeting_id, name, email, create
 
 #[derive(Clone)]
 pub struct PostgresRegistrantStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresRegistrantStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_registrant(row: sqlx::postgres::PgRow) -> anyhow::Result<Registrant> {
@@ -168,7 +176,7 @@ impl RegistrantStore for PostgresRegistrantStore {
         .bind(r.email.as_deref())
         .bind(to_datetime(r.created_at))
         .bind(r.revoked_at.map(to_datetime))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -184,7 +192,7 @@ impl RegistrantStore for PostgresRegistrantStore {
         ))
         .bind(tenant.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_registrant).transpose()
     }
@@ -209,14 +217,14 @@ impl RegistrantStore for PostgresRegistrantStore {
         .bind(meeting_id)
         .bind(after)
         .bind(limit.min(i64::MAX as usize) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         let total: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM webinar_registrants WHERE tenant_id = $1 AND meeting_id = $2",
         )
         .bind(tenant.to_string())
         .bind(meeting_id)
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
         let list = rows
             .into_iter()
@@ -242,7 +250,7 @@ impl RegistrantStore for PostgresRegistrantStore {
         .bind(&v.meeting_id)
         .bind(at)
         .bind(v.add_secs as i64)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -258,7 +266,7 @@ impl RegistrantStore for PostgresRegistrantStore {
         )
         .bind(tenant.to_string())
         .bind(sitting_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter()
             .map(|r| {

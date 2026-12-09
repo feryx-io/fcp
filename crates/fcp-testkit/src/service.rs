@@ -45,29 +45,8 @@ impl Service {
         health_url: &str,
         envs: &[(&str, &str)],
     ) -> Self {
-        let bin = bin.into();
-        let config = write_temp_config(config_toml);
-        let mut command = Command::new(&bin);
-        command
-            .arg("--config")
-            .arg(config.path())
-            .envs(envs.iter().map(|(k, v)| (*k, *v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let mut child = command
-            .spawn()
-            .unwrap_or_else(|e| panic!("{name}: failed to spawn {}: {e}", bin.display()));
-        let stdout = collect(child.stdout.take().expect("piped stdout"));
-        let stderr = collect(child.stderr.take().expect("piped stderr"));
-        let mut service = Self {
-            name: name.to_string(),
-            child,
-            _config: Some(config),
-            stdout: Some(Box::pin(stdout)),
-            stderr: Some(Box::pin(stderr)),
-        };
+        let mut service = Self::launch_with(name, bin, config_toml, envs);
+        let name = name.to_string();
         let started = Instant::now();
         loop {
             if let Ok(Some(status)) = service.child.try_wait() {
@@ -88,6 +67,39 @@ impl Service {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         service
+    }
+
+    /// Spawn without waiting for it to be healthy: for a process expected
+    /// to refuse to start ([`Service::exited`]).
+    pub fn launch_with(
+        name: &str,
+        bin: impl Into<PathBuf>,
+        config_toml: &str,
+        envs: &[(&str, &str)],
+    ) -> Self {
+        let bin = bin.into();
+        let config = write_temp_config(config_toml);
+        let mut command = Command::new(&bin);
+        command
+            .arg("--config")
+            .arg(config.path())
+            .envs(envs.iter().map(|(k, v)| (*k, *v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .unwrap_or_else(|e| panic!("{name}: failed to spawn {}: {e}", bin.display()));
+        let stdout = collect(child.stdout.take().expect("piped stdout"));
+        let stderr = collect(child.stderr.take().expect("piped stderr"));
+        Self {
+            name: name.to_string(),
+            child,
+            _config: Some(config),
+            stdout: Some(Box::pin(stdout)),
+            stderr: Some(Box::pin(stderr)),
+        }
     }
 
     /// SIGTERM, then wait up to 20 s. Returns the captured output; panics

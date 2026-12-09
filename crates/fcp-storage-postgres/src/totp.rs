@@ -22,7 +22,7 @@ impl TotpStore for PostgresStorage {
              FROM user_totp WHERE id = $1",
         )
         .bind(user_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await
         .map_err(store_error)?;
         let Some(row) = row else {
@@ -70,7 +70,7 @@ impl TotpStore for PostgresStorage {
         .bind(totp.last_step.map(|s| s as i64))
         .bind(&totp.recovery_hashes)
         .bind(DateTime::<Utc>::from(totp.created_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -91,7 +91,7 @@ impl TotpStore for PostgresStorage {
         .bind(DateTime::<Utc>::from(at))
         .bind(recovery_hashes)
         .bind(step as i64)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(())
@@ -104,7 +104,7 @@ impl TotpStore for PostgresStorage {
         )
         .bind(user_id.to_string())
         .bind(step as i64)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -117,7 +117,7 @@ impl TotpStore for PostgresStorage {
         )
         .bind(user_id.to_string())
         .bind(hash)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await
         .map_err(store_error)?;
         Ok(done.rows_affected() == 1)
@@ -131,7 +131,7 @@ impl TotpStore for PostgresStorage {
         sqlx::query("UPDATE user_totp SET recovery_hashes = $2 WHERE id = $1")
             .bind(user_id.to_string())
             .bind(recovery_hashes)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         Ok(())
@@ -140,7 +140,7 @@ impl TotpStore for PostgresStorage {
     async fn delete_user_totp(&self, user_id: &UserId) -> fcp_core::Result<()> {
         sqlx::query("DELETE FROM user_totp WHERE id = $1")
             .bind(user_id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await
             .map_err(store_error)?;
         Ok(())

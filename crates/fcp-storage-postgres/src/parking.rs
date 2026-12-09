@@ -44,7 +44,7 @@ impl ParkingLotStore for PostgresStorage {
              ORDER BY char_length(first_slot), first_slot, id"
         ))
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_lot).collect()
     }
@@ -59,7 +59,7 @@ impl ParkingLotStore for PostgresStorage {
         ))
         .bind(tenant_id.to_string())
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.as_ref().map(row_to_lot).transpose()
     }
@@ -90,7 +90,7 @@ impl ParkingLotStore for PostgresStorage {
         .bind(lot.enabled)
         .bind(system_time_to_datetime(lot.created_at))
         .bind(system_time_to_datetime(lot.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -99,7 +99,7 @@ impl ParkingLotStore for PostgresStorage {
         let done = sqlx::query("DELETE FROM parking_lots WHERE tenant_id = $1 AND id = $2")
             .bind(tenant_id.to_string())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(done.rows_affected() > 0)
     }

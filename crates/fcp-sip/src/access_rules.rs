@@ -21,7 +21,8 @@
 //! node's last-known-good settings file, so a node that cannot read the
 //! table at start runs on what it last read, says so in its log and on its
 //! beacon ([`AccessRules::check`]), and refuses to start only when it has
-//! neither.
+//! neither and its list has moved; one whose list has not moved starts on
+//! its file's list, said the same way.
 //!
 //! The file's list is checked too, an address either refuses being
 //! refused: until the move is recorded as the configuration's own key, and
@@ -276,11 +277,24 @@ impl AccessRules {
                     *this.fallback.write().unwrap_or_else(|e| e.into_inner()) = Some(why);
                     this.apply(saved.rules);
                 }
-                None => anyhow::bail!(
-                    "access rules: sip_source_rules could not be read ({e}) and this node has no \
-                     saved copy ({}); it does not start without its address list",
+                None if moved => anyhow::bail!(
+                    "access rules: this node's address list moved to sip_source_rules, which \
+                     could not be read ({e}), and it has no saved copy ({}); it does not start \
+                     without its address list",
                     this.saved_display()
                 ),
+                None => {
+                    // Not moved: the file's list is the node's, checked as
+                    // the configuration's key; the table's, if it has any,
+                    // are picked up once it reads.
+                    let why = format!(
+                        "sip_source_rules could not be read ({e}) and nothing is saved; running \
+                         on the file's list alone until it is read"
+                    );
+                    warn!(service, error = %e,
+                        "Access rules: the table could not be read and nothing is saved; the file's list alone until it is");
+                    *this.fallback.write().unwrap_or_else(|e| e.into_inner()) = Some(why);
+                }
             },
             None => match this.read_saved() {
                 Some(saved) => {
@@ -620,7 +634,20 @@ mod tests {
             rules: RwLock::new(vec![deny.clone()]),
         });
 
-        // Neither the table nor a copy: it does not start.
+        // Neither the table nor a copy, its list not moved: it starts on
+        // its file's list, said on its beacon.
+        let alone = AccessRules::start(
+            "sbc",
+            Some(Arc::clone(&source) as Arc<dyn AccessRuleSource>),
+            Some(saved.clone()),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(alone.check().unwrap_err().contains("file's list alone"));
+        assert!(!saved.exists());
+
+        // Moved, with neither the table nor a copy: it does not start.
         let refused = AccessRules::start(
             "sbc",
             Some(Arc::clone(&source) as Arc<dyn AccessRuleSource>),

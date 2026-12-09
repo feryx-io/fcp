@@ -26,12 +26,16 @@ fn to_system_time(dt: DateTime<Utc>) -> SystemTime {
 
 #[derive(Clone)]
 pub struct PostgresEmergencyStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresEmergencyStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 
     fn row_to_notification(row: sqlx::postgres::PgRow) -> anyhow::Result<EmergencyNotification> {
@@ -134,7 +138,7 @@ impl EmergencyStore for PostgresEmergencyStore {
              FROM emergency_configs WHERE tenant_id = $1",
         )
         .bind(tenant_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -223,7 +227,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(config.declared_location_ttl.as_secs() as i64)
         .bind(serde_json::to_value(&config.contacts)?)
         .bind(config.test_call_mode.as_str())
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -260,7 +264,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(&record.delivery)
         .bind(record.location_structured)
         .bind(record.trunk_id.as_ref().map(|t| t.to_string()))
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
         Ok(id)
     }
@@ -280,7 +284,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(tenant_id.to_string())
         .bind(limit.clamp(1, 1000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_record).collect()
     }
@@ -288,7 +292,7 @@ impl EmergencyStore for PostgresEmergencyStore {
     async fn mark_emergency_call_notified(&self, id: i64) -> anyhow::Result<()> {
         sqlx::query("UPDATE emergency_calls SET notified = TRUE WHERE id = $1")
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -304,7 +308,7 @@ impl EmergencyStore for PostgresEmergencyStore {
              ORDER BY priority, cidr",
         )
         .bind(tenant_id.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_network).collect()
     }
@@ -319,7 +323,7 @@ impl EmergencyStore for PostgresEmergencyStore {
              FROM emergency_networks WHERE id = $1",
         )
         .bind(id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_network).transpose()
     }
@@ -347,7 +351,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(network.applies_to.to_string())
         .bind(to_datetime(network.created_at))
         .bind(to_datetime(network.updated_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -358,7 +362,7 @@ impl EmergencyStore for PostgresEmergencyStore {
     ) -> anyhow::Result<()> {
         sqlx::query("DELETE FROM emergency_networks WHERE id = $1")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -374,7 +378,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(tenant_id.to_string())
         .bind(user_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         let Some(row) = row else {
             return Ok(None);
@@ -405,7 +409,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(serde_json::to_value(&location.address)?)
         .bind(to_datetime(location.declared_at))
         .bind(to_datetime(location.expires_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -418,7 +422,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         sqlx::query("DELETE FROM declared_locations WHERE tenant_id = $1 AND user_id = $2")
             .bind(tenant_id.to_string())
             .bind(user_id.to_string())
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -445,7 +449,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(&completion.delivery)
         .bind(&completion.geolocation_error)
         .bind(completion.trunk_id.as_ref().map(|t| t.to_string()))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -467,7 +471,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(tenant_id.to_string())
         .bind(call_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         row.map(Self::row_to_record).transpose()
     }
@@ -497,7 +501,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         .bind(notification.is_test())
         .bind(serde_json::to_value(&notification.notice)?)
         .bind(to_datetime(notification.created_at))
-        .fetch_one(&self.pool)
+        .fetch_one(self.pool())
         .await?;
         Ok(id)
     }
@@ -516,7 +520,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(tenant_id.to_string())
         .bind(call_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_notification).collect()
     }
@@ -540,7 +544,7 @@ impl EmergencyStore for PostgresEmergencyStore {
                     status, error, delivered_at, next_retry_at, test, notice, created_at",
         )
         .bind(limit.clamp(1, 1000) as i64)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_notification).collect()
     }
@@ -548,7 +552,7 @@ impl EmergencyStore for PostgresEmergencyStore {
     async fn clear_notification_retry(&self, id: i64) -> anyhow::Result<()> {
         sqlx::query("UPDATE emergency_notifications SET next_retry_at = NULL WHERE id = $1")
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.pool())
             .await?;
         Ok(())
     }
@@ -567,7 +571,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(tenant_id.to_string())
         .bind(test_only)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.into_iter().map(Self::row_to_notification).collect()
     }
@@ -589,7 +593,7 @@ impl EmergencyStore for PostgresEmergencyStore {
         )
         .bind(location_id.to_string())
         .bind(tenant_id.to_string())
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.pool())
         .await?;
         Ok(match row {
             Some(row) => Some(crate::row_to_site_location(row)?),

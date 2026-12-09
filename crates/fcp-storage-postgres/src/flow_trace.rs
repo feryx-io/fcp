@@ -31,12 +31,16 @@ fn event_type_from_str(s: &str) -> FlowTraceEventType {
 /// PostgreSQL-backed flow execution trace store.
 #[derive(Clone)]
 pub struct PostgresFlowTraceStore {
-    pool: Pool<Postgres>,
+    pool: crate::PoolGate,
 }
 
 impl PostgresFlowTraceStore {
-    pub fn new(pool: Pool<Postgres>) -> Self {
-        Self { pool }
+    pub fn new(pool: impl Into<crate::PoolGate>) -> Self {
+        Self { pool: pool.into() }
+    }
+
+    fn pool(&self) -> &Pool<Postgres> {
+        self.pool.pool()
     }
 }
 
@@ -59,7 +63,7 @@ impl FlowTraceStore for PostgresFlowTraceStore {
         .bind(entry.flow_version.map(|v| v as i32))
         .bind(entry.elapsed_ms)
         .bind(&entry.tenant_id)
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -73,7 +77,7 @@ impl FlowTraceStore for PostgresFlowTraceStore {
              ORDER BY timestamp ASC, id ASC",
         )
         .bind(call_id)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
 
         Ok(rows.iter().map(row_to_flow_trace).collect())
@@ -169,10 +173,10 @@ impl FlowTraceStore for PostgresFlowTraceStore {
         // Bind limit/offset (data query only)
         data_q = data_q.bind(limit).bind(offset);
 
-        let count_row = count_q.fetch_one(&self.pool).await?;
+        let count_row = count_q.fetch_one(self.pool()).await?;
         let total: i64 = count_row.get("cnt");
 
-        let rows = data_q.fetch_all(&self.pool).await?;
+        let rows = data_q.fetch_all(self.pool()).await?;
         let entries: Vec<FlowTraceEntry> = rows.iter().map(row_to_flow_trace).collect();
 
         Ok((entries, total as usize))
@@ -184,7 +188,7 @@ impl FlowTraceStore for PostgresFlowTraceStore {
         before: SystemTime,
     ) -> anyhow::Result<u64> {
         Ok(crate::deletion::execute(
-            &self.pool,
+            self.pool(),
             // Traces not yet given their tenant are found through their
             // call's record, as before tenancy.
             sqlx::query(
@@ -207,7 +211,7 @@ impl FlowTraceStore for PostgresFlowTraceStore {
              FROM cdrs c
              WHERE t.tenant_id IS NULL AND c.call_id = t.call_id",
         )
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(result.rows_affected())
     }
@@ -216,7 +220,7 @@ impl FlowTraceStore for PostgresFlowTraceStore {
         let result =
             sqlx::query("DELETE FROM flow_execution_traces WHERE timestamp < NOW() - $1::interval")
                 .bind(format!("{} days", days))
-                .execute(&self.pool)
+                .execute(self.pool())
                 .await?;
         Ok(result.rows_affected())
     }

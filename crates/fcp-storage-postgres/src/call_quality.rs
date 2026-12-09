@@ -93,7 +93,7 @@ impl CallQualityStore for PostgresStorage {
         .bind(&q.local_rtp)
         .bind(&q.remote_rtp)
         .bind(system_time_to_datetime(q.reported_at))
-        .execute(&self.pool)
+        .execute(self.pool())
         .await?;
         Ok(())
     }
@@ -109,7 +109,7 @@ impl CallQualityStore for PostgresStorage {
         ))
         .bind(tenant.to_string())
         .bind(call.to_string())
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(from_row).collect()
     }
@@ -129,7 +129,7 @@ impl CallQualityStore for PostgresStorage {
         ))
         .bind(user.to_string())
         .bind(&ids)
-        .fetch_all(&self.pool)
+        .fetch_all(self.pool())
         .await?;
         rows.iter().map(from_row).collect()
     }
