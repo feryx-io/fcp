@@ -4383,96 +4383,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/config": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** GET /api/v1/config -- list all config entries */
-        get: operations["config_list_configs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/audit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * GET /api/v1/config/audit -- the configuration's changes, newest first:
-         *     one service's, or every service's without `service` (#342).
-         */
-        get: operations["config_get_audit_log"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/{service}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** GET /api/v1/config/:service -- list sections for a service */
-        get: operations["config_list_service_config"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/{service}/{section}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** GET /api/v1/config/:service/:section -- get specific section */
-        get: operations["config_get_config"];
-        /** PUT /api/v1/config/:service/:section -- update/create section */
-        put: operations["config_update_config"];
-        post?: never;
-        /** DELETE /api/v1/config/:service/:section -- delete config entry */
-        delete: operations["config_delete_config"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/config/{service}/{section}/validate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** POST /api/v1/config/:service/:section/validate -- validate without saving */
-        post: operations["config_validate_config"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/prompts": {
         parameters: {
             query?: never;
@@ -9968,23 +9878,6 @@ export interface components {
              */
             watched_secs: number;
         };
-        AuditEntryResponse: {
-            /** Format: int64 */
-            id: number;
-            service: string;
-            section: string;
-            tenant_id: string;
-            old_value?: {
-                [key: string]: unknown;
-            } | null;
-            new_value: {
-                [key: string]: unknown;
-            };
-            changed_by?: string | null;
-            changed_at: string;
-            /** Format: int64 */
-            version: number;
-        };
         AuditEventResponse: {
             /** Format: int64 */
             id: number;
@@ -10915,19 +10808,6 @@ export interface components {
              */
             digits: number;
         };
-        ConfigEntryResponse: {
-            service: string;
-            section: string;
-            tenant_id: string;
-            /** @description A configuration section: a JSON object. */
-            value: {
-                [key: string]: unknown;
-            };
-            /** Format: int64 */
-            version: number;
-            updated_at: string;
-            updated_by?: string | null;
-        };
         /** @description Config template response. */
         ConfigTemplateResponse: {
             id: string;
@@ -11639,9 +11519,6 @@ export interface components {
              *     records them as the one who deleted it.
              */
             call_id?: string | null;
-        };
-        DeleteConfigResponse: {
-            deleted: boolean;
         };
         DeletionResponse: {
             /** Format: int64 */
@@ -13917,33 +13794,6 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
-        Page_AuditEntryResponse: {
-            data: {
-                /** Format: int64 */
-                id: number;
-                service: string;
-                section: string;
-                tenant_id: string;
-                old_value?: {
-                    [key: string]: unknown;
-                } | null;
-                new_value: {
-                    [key: string]: unknown;
-                };
-                changed_by?: string | null;
-                changed_at: string;
-                /** Format: int64 */
-                version: number;
-            }[];
-            /** @description The cursor for the next page; null on the last. */
-            next_cursor?: string | null;
-            /**
-             * Format: int64
-             * @description How many items the whole list holds, where that is known.
-             */
-            total?: number | null;
-        };
-        /** @description A page of a list. */
         Page_AuditEventResponse: {
             data: {
                 /** Format: int64 */
@@ -14323,29 +14173,6 @@ export interface components {
                 created_at: string;
                 /** Format: date-time */
                 updated_at: string;
-            }[];
-            /** @description The cursor for the next page; null on the last. */
-            next_cursor?: string | null;
-            /**
-             * Format: int64
-             * @description How many items the whole list holds, where that is known.
-             */
-            total?: number | null;
-        };
-        /** @description A page of a list. */
-        Page_ConfigEntryResponse: {
-            data: {
-                service: string;
-                section: string;
-                tenant_id: string;
-                /** @description A configuration section: a JSON object. */
-                value: {
-                    [key: string]: unknown;
-                };
-                /** Format: int64 */
-                version: number;
-                updated_at: string;
-                updated_by?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -16924,6 +16751,7 @@ export interface components {
                  *     (`docs/SCHEDULED_BACKUPS.md` B5).
                  */
                 backups: components["schemas"]["BackupStatus"][];
+                configuration?: components["schemas"]["SiteConfiguration"] | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -20150,6 +19978,40 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description A site's settings as its link last saw them: the site's admin keeps them
+         *     (`docs/CONFIGURATION_IN_DATABASE.md` §5); the cloud only shows them.
+         */
+        SiteConfiguration: {
+            /**
+             * Format: int64
+             * @description The site's settings store version; 0 before anything was saved.
+             */
+            version: number;
+            /**
+             * @description Every node at the site that takes its settings from the site's
+             *     admin, by id.
+             */
+            nodes?: components["schemas"]["SiteConfigurationNode"][];
+        };
+        /** @description One of a site's nodes on its settings store. */
+        SiteConfigurationNode: {
+            node_id: string;
+            kind: string;
+            /**
+             * Format: int64
+             * @description The store version it applied.
+             */
+            version: number;
+            /** @description `admin`, `last_known_good` or `bootstrap_only`. */
+            source: string;
+            /** @description Restart-only keys changed since it started. */
+            pending_restart?: string[];
+            /** @description Keys its file still sets that the store holds: not applied. */
+            drift?: string[];
+            restarting?: boolean;
+            error?: string | null;
+        };
         /** @description A site's database, as its link last said (T5). */
         SiteDatabaseView: {
             site_id: string;
@@ -20243,6 +20105,7 @@ export interface components {
              *     (`docs/SCHEDULED_BACKUPS.md` B5).
              */
             backups: components["schemas"]["BackupStatus"][];
+            configuration?: components["schemas"]["SiteConfiguration"] | null;
         };
         /**
          * @description Where a site is in its life.
@@ -21587,21 +21450,6 @@ export interface components {
             class_of_service_id?: string | null;
             executive?: components["schemas"]["ExecutiveRequest"] | null;
         };
-        UpdateConfigRequest: {
-            /** @description A configuration section: a JSON object. */
-            value: {
-                [key: string]: unknown;
-            };
-            tenant_id?: string;
-            updated_by?: string | null;
-        };
-        UpdateConfigResponse: {
-            /** Format: int64 */
-            version: number;
-            service: string;
-            section: string;
-            tenant_id: string;
-        };
         /** @description Update config template request. */
         UpdateConfigTemplateRequest: {
             name?: string | null;
@@ -22379,10 +22227,6 @@ export interface components {
         };
         ValidateAddressRequest: {
             address: components["schemas"]["E911AddressResponse"];
-        };
-        ValidateConfigResponse: {
-            valid: boolean;
-            errors: string[];
         };
         ValidationResponse: {
             valid: boolean;
@@ -32633,251 +32477,6 @@ export interface operations {
                 };
                 content: {
                     "application/auth-policy+xml": string;
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_list_configs: {
-        parameters: {
-            query?: {
-                service?: string;
-                tenant_id?: string;
-                limit?: number;
-                cursor?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_ConfigEntryResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_get_audit_log: {
-        parameters: {
-            query?: {
-                /** @description One service's changes; every service's without it. */
-                service?: string;
-                /** @description One section's changes. */
-                section?: string;
-                limit?: number;
-                cursor?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_AuditEntryResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_list_service_config: {
-        parameters: {
-            query?: {
-                tenant_id?: string;
-                limit?: number;
-                cursor?: string;
-            };
-            header?: never;
-            path: {
-                service: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Page_ConfigEntryResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_get_config: {
-        parameters: {
-            query?: {
-                tenant_id?: string;
-            };
-            header?: never;
-            path: {
-                service: string;
-                section: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigEntryResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_update_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                service: string;
-                section: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateConfigRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UpdateConfigResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_delete_config: {
-        parameters: {
-            query?: {
-                tenant_id?: string;
-            };
-            header?: never;
-            path: {
-                service: string;
-                section: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteConfigResponse"];
-                };
-            };
-            /** @description An error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    config_validate_config: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                service: string;
-                section: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateConfigRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ValidateConfigResponse"];
                 };
             };
             /** @description An error */

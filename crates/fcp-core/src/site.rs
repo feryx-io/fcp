@@ -100,6 +100,80 @@ pub struct SiteHeartbeat {
     /// services.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage: Option<crate::service_health::DatabaseSize>,
+    /// The site's own configuration (`docs/CONFIGURATION_IN_DATABASE.md`
+    /// §5, C10): its settings store's version and what each of its nodes
+    /// runs on. Read-only in the cloud; absent from an older link or one
+    /// with no site database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<SiteConfiguration>,
+}
+
+/// A site's settings as its link last saw them: the site's admin keeps them
+/// (`docs/CONFIGURATION_IN_DATABASE.md` §5); the cloud only shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SiteConfiguration {
+    /// The site's settings store version; 0 before anything was saved.
+    pub version: i64,
+    /// Every node at the site that takes its settings from the site's
+    /// admin, by id.
+    #[serde(default)]
+    pub nodes: Vec<SiteConfigurationNode>,
+}
+
+impl SiteConfiguration {
+    /// From the store's version and the site's service records: the nodes
+    /// that report settings.
+    pub fn from_services(version: i64, services: &[crate::service_health::ServiceRecord]) -> Self {
+        let mut nodes: Vec<SiteConfigurationNode> = services
+            .iter()
+            .filter_map(|s| {
+                let settings = s.settings.as_ref()?;
+                Some(SiteConfigurationNode {
+                    node_id: s.id.clone(),
+                    kind: s.kind.clone(),
+                    version: settings.version,
+                    source: settings.source.clone(),
+                    pending_restart: settings.pending_restart.clone(),
+                    drift: settings.drift.clone(),
+                    restarting: s.restarting,
+                    error: settings.error.clone(),
+                })
+            })
+            .collect();
+        nodes.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+        Self { version, nodes }
+    }
+
+    /// Nodes with a restart waiting.
+    pub fn pending_restarts(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|n| !n.pending_restart.is_empty())
+            .count()
+    }
+}
+
+/// One of a site's nodes on its settings store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SiteConfigurationNode {
+    pub node_id: String,
+    pub kind: String,
+    /// The store version it applied.
+    pub version: i64,
+    /// `admin`, `last_known_good` or `bootstrap_only`.
+    pub source: String,
+    /// Restart-only keys changed since it started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_restart: Vec<String>,
+    /// Keys its file still sets that the store holds: not applied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drift: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restarting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// The site's registrations as its link last saw them.
@@ -430,9 +504,64 @@ mod tests {
             parked: Vec::new(),
             backups: Vec::new(),
             storage: None,
+            configuration: None,
         });
         let groups = site.versions();
         assert_eq!(groups["0.25.268"], vec!["cm-1", "cm-2"]);
         assert_eq!(groups["0.25.267"], vec!["conf-1"]);
+    }
+
+    #[test]
+    fn a_sites_configuration_names_the_nodes_on_the_store() {
+        use crate::service_health::{ServiceRecord, ServiceState, SettingsStatus};
+        let record = |id: &str, settings: Option<SettingsStatus>| ServiceRecord {
+            id: id.into(),
+            kind: "call_manager".into(),
+            host: "h".into(),
+            version: "1".into(),
+            started_at: 0,
+            region: None,
+            member: false,
+            http_address: None,
+            sip_address: None,
+            public_url: None,
+            state: ServiceState::Serving,
+            checks: vec![],
+            load: Default::default(),
+            disks: vec![],
+            beat_at: 0,
+            settings,
+            restarting: false,
+        };
+        let services = vec![
+            record(
+                "cm-2",
+                Some(SettingsStatus {
+                    version: 7,
+                    source: "admin".into(),
+                    pending_restart: vec!["sip.tcp_bind".into()],
+                    ..Default::default()
+                }),
+            ),
+            record("old-1", None),
+            record(
+                "cm-1",
+                Some(SettingsStatus {
+                    version: 6,
+                    source: "last_known_good".into(),
+                    ..Default::default()
+                }),
+            ),
+        ];
+        let c = SiteConfiguration::from_services(7, &services);
+        assert_eq!(c.version, 7);
+        let ids: Vec<_> = c.nodes.iter().map(|n| n.node_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["cm-1", "cm-2"],
+            "a node on its file alone is left out"
+        );
+        assert_eq!(c.pending_restarts(), 1);
+        assert_eq!(c.nodes[0].source, "last_known_good");
     }
 }

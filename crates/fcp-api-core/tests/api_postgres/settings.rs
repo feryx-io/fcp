@@ -532,8 +532,7 @@ fn import(toml: &str, kind: Option<&str>, node: Option<&str>, dry_run: bool) -> 
 /// default, platform values first come first served, node values per
 /// node, the rest left out with why), a disagreement kept as a conflict
 /// and settled, the whole store exported as TOML and taken back,
-/// config_settings imported, and /api/v1/config read and written through
-/// the settings.
+/// and config_settings imported.
 #[tokio::test]
 async fn settings_are_imported_exported_and_their_conflicts_settled() {
     let app = require_app!();
@@ -860,78 +859,11 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
         rows.text
     );
 
-    // /api/v1/config through the settings: a section written is a
-    // settings change at the kind's layer, read back over the row, and
-    // removed with it.
-    let section = "/api/v1/config/call-manager/b2bua";
-    let put = app
-        .admin(
-            Method::PUT,
-            section,
-            Some(json!({ "value": { "session_timer": { "session_expires_secs": 900 } } })),
-        )
-        .await;
-    assert_eq!(put.status, StatusCode::OK, "{}", put.text);
-    let effective = app
-        .admin(
-            Method::GET,
-            "/api/v1/system/settings?service=call-manager",
-            None,
-        )
-        .await;
-    let expires = find(
-        &effective.json["services"],
-        "call-manager",
-        "b2bua.session_timer.session_expires_secs",
-    );
-    assert_eq!(expires["value"], 900, "{expires}");
-    assert_eq!(expires["source"]["layer"], "service", "{expires}");
-    // The import set `enabled = true` at the kind's layer; the section
-    // leaves it out, so that row goes.
-    let enabled = find(
-        &effective.json["services"],
-        "call-manager",
-        "b2bua.session_timer.enabled",
-    );
-    assert_eq!(enabled["set"], false, "{enabled}");
-    let got = app.admin(Method::GET, section, None).await;
-    assert_eq!(
-        got.json["value"]["session_timer"]["session_expires_secs"], 900,
-        "{}",
-        got.text
-    );
-    // A value the service refuses is refused here too.
-    let wrong = app
-        .admin(
-            Method::PUT,
-            section,
-            Some(json!({ "value": { "session_timer": { "session_expires_secs": "soon" } } })),
-        )
-        .await;
-    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.text);
-    let check = app
-        .admin(
-            Method::POST,
-            &format!("{section}/validate"),
-            Some(json!({ "value": { "session_timer": { "session_expires_secs": "soon" } } })),
-        )
-        .await;
-    assert_eq!(check.json["valid"], false, "{}", check.text);
-    let gone = app.admin(Method::DELETE, section, None).await;
-    assert_eq!(gone.json["deleted"], true, "{}", gone.text);
-    let effective = app
-        .admin(
-            Method::GET,
-            "/api/v1/system/settings?service=call-manager",
-            None,
-        )
-        .await;
-    let expires = find(
-        &effective.json["services"],
-        "call-manager",
-        "b2bua.session_timer.session_expires_secs",
-    );
-    assert_eq!(expires["set"], false, "{expires}");
+    // /api/v1/config is gone (C10): the settings are edited here alone.
+    for p in ["/api/v1/config", "/api/v1/config/call-manager/b2bua"] {
+        let res = app.admin(Method::GET, p, None).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{p}: {}", res.text);
+    }
 
     // A tenant's administrator reaches none of it.
     app.create_user_with_role("ta", "tenant_admin").await;

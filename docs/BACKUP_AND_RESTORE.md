@@ -758,6 +758,20 @@ Changes that need something of a configuration the operator keeps:
   add the others to the tenants that dial them first. Upgrade the admin
   before the gateway. Check Phone Numbers after the upgrade, then remove
   the routes and lists from the files.
+- **v0.25.780: `/api/v1/config` is gone** (`docs/CONFIGURATION_IN_DATABASE.md`
+  C10). `GET/PUT/DELETE /api/v1/config/{service}/{section}`, its
+  `validate` and `/api/v1/config/audit` answer 404, and the Audit Log page
+  has no Config changes tab: settings are read and changed at
+  System › Configuration and `/api/v1/system/settings`, and their history
+  is that page's History (`/api/v1/system/settings/history`). A script that
+  wrote a section there writes its keys to `PUT /api/v1/system/settings`
+  instead. `config_settings` and `config_audit_log` stay, unwritten by any
+  node since C8: the admin still imports `config_settings` once when it
+  first starts on an older database, `POST /system/settings/import` with
+  `from = config_settings` still reads it, and the admin keeps the realm its
+  stored SIP hashes were made in there. A site's heartbeat now carries its
+  settings version and its nodes' pending restarts, which the cloud's Sites
+  page shows; an older link sends none and the page shows a dash.
 
 ### 5.5 Proved
 

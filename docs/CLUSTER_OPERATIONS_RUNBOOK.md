@@ -1,7 +1,8 @@
 # Cluster operations runbook
 
 How to run, watch and change a cluster of FCP nodes. Written against the
-code (v0.25.248, `docs/SHIP_AND_OPERATE.md` phase 5): every route, key,
+code (v0.25.248, `docs/SHIP_AND_OPERATE.md` phase 5; the settings store,
+v0.25.780): every route, key,
 token and log line here was taken from a binary's router, its
 `--check-config` output or the source, not from memory. What a single
 node needs is in `docs/SINGLE-NODE-SETUP.md`; what several regions need
@@ -34,7 +35,12 @@ settlement are wall-clock arithmetic across nodes.
 
 ## 2. Configuration
 
-A call manager in a cluster:
+Every binary takes its settings from the admin's settings store
+(`docs/CONFIGURATION_IN_DATABASE.md`), edited at **System ›
+Configuration** (`/admin/configuration`; the API is
+`/api/v1/system/settings`, platform administrators). A node's file is its
+bootstrap — what it needs before it reaches the admin — and where the
+admin is. A call manager in a cluster:
 
 ```toml
 [service]
@@ -44,46 +50,68 @@ node_id = "cm-east-1"          # unique; every record and event names it
 database_url = "postgresql://fcp:…@db:5432/fcp"
 redis_url = "redis://redis:6379"
 
-[cluster]
-enabled = true
-region = "us-east"             # or FCP_REGION; docs/MULTI_REGION.md
+[logging]
+level = "info"
 
-[http]
-bind_address = "0.0.0.0:8084"
-api_token = "…"                # or FCP_CALL_MANAGER_API_TOKEN
+[settings]
+admin_url = "http://admin:8080"
+token = "…"                    # the admin's [settings] node_token
+cache_file = "/var/lib/fcp/cm-east-1.settings.json"
+import_file = "seed.toml"      # imported once, at this node's first start
 ```
 
-**Settings from the admin.** The call manager, SBC, presence server,
-registrar, conference server, IVR, voicemail server, media server, WebRTC
-gateway, API gateway, events server, jobs, backup, TTS server and a site's
-link take every setting but their bootstrap from the settings store
-(`docs/CONFIGURATION_IN_DATABASE.md` C5–C8; a link from its site's admin): their files hold the node id,
-database, Redis, logging and `[settings]` (the admin's `admin_url`, its
-`node_token` as `token`, and the `import_file` imported at the node's
-first start). The keys above other than the bootstrap are therefore set at
-**System › Configuration** — for every node of a kind at once, or for one
-node (its node id) — not in each node's file. A node keeps what it last
-applied (`[settings] cache_file`) and starts on it while the admin is
-down; it says on its beacon what it runs on, what its file still sets
-(drift), what it is pinned to by its flags and `FCP_<BINARY>_*` variables,
-and what waits for a restart, which the page can ask for: the node drains
-and exits, one node of a kind at a time. A new node in a cluster starts
-with `[settings]` pointing at the admin and inherits its kind's settings;
-start the admin first. `FCP_SETTINGS=bootstrap-only` starts a node on its
-file alone, for recovery.
+Everything else — `[cluster] enabled` and `region`, `[http]
+bind_address`, the tokens — is a setting, set on the page at one of three
+layers: the **platform** (every service that has the key), the
+**service** (every node of a kind) or the **node** (its id). A new node
+starts with `[settings]` pointing at the admin and inherits its kind's
+settings, so adding a call manager is a file of bootstrap. Start the
+admin first: a node that has never applied its settings refuses to start
+without it.
+- **Pins.** A binary's flags and `FCP_<BINARY>_*` variables (`--help`
+  lists them; `FCP_REGION` among them) win over the store, and the page
+  shows them per node. A value in a node's own file that names `${NAME}`
+  is a pin too.
+- **The first start imports** the node's file and `import_file` once:
+  values that differ from the defaults go to the platform, the kind or
+  the node; where a platform or kind value is already there and this
+  node's differs, the first stands and the page lists a **conflict** to
+  settle. Records (trunks, queues, groups, push apps, header rules, …)
+  move to their tables. After that a store key the file still sets is
+  **drift**: on the node's log, its beacon and the page, never applied.
+- **Live or restart.** Most settings apply within seconds. One a running
+  process cannot take is held at the value it started with and shown as
+  a **pending restart** on the node (By node, and the Services page);
+  §5's restart from the page takes it.
+- **The last-known-good file** (`[settings] cache_file`, mode 600, secrets
+  opened; by default `<node id>.settings.json` beside the file) is what a
+  node starts on while the admin is down.
+- **Each node's beacon** says what it runs on: the store's version applied
+  and whether it is behind, drift, pins, pending restarts, an error.
+- `docs/SETTINGS.md` lists every key with its scope and how it applies.
 
 The admin reads the same store itself when its `[settings] node_token` is
-set (C8b), with no `admin_url`: it is the store. Its token, listener and
+set, with no `admin_url`: it is the store. Its token, listener and
 session keys are lifelines, typed back when saved and taken only at each
 admin's restart. With several admins, restart the ones you are not using
 first: the one you are signed in to refuses its own restart (409) while
-another admin still has a restart pending. If a stored setting stops an
-admin starting, remove it while it is down with `fcp-admin --config <file>
---reset-setting <key> [--service admin] [--node <id>]`, or start it with
-`FCP_SETTINGS=bootstrap-only` and fix it on the page. The session signing
-key is one platform setting the events server reads too, and the public
-URL is one setting the provisioning service and the voicemail email read
-(§2.10).
+another admin still has a restart pending.
+
+**Recovery.** A stored setting that a binary's checks refuse, or that
+stops it starting, is named in its log with the ways out: fix it on the
+page; remove it while the binary is down with `fcp-admin --config <file>
+--reset-setting <key> [--service <kind>] [--node <id>]`; or start the
+binary with `FCP_SETTINGS=bootstrap-only`, its file and defaults alone
+(for the admin, to reach the page again). An admin whose stored
+configuration fails its checks starts on its last-known-good file when
+that holds another version. `fcp-admin --export-settings [FILE]
+[--include-secrets]` and `--import-settings FILE` move the whole
+configuration as one TOML document (the page's Import and export tab
+too), for a new deployment or to keep it in git.
+
+The session signing key is one platform setting the events server reads
+too, and the public URL one setting the provisioning service and the
+voicemail email read (§2.10 of the design).
 
 There is no cluster secret on the call manager. Its inter-node routes
 (`/internal/*`: hangup, supervisor, unpark) are authenticated by
@@ -94,7 +122,8 @@ The conference server's `[cluster] secret` must be the same on every
 conference node; its `[sip] tls_bind` and `local_ip` are what the
 inter-node trunks dial (`docs/DISTRIBUTED_CONFERENCING.md`).
 
-Companion settings, so the nodes agree:
+Companion settings, so the nodes agree — most are platform or service
+settings, so set once on the page they already do:
 
 - the same `[registrar] realm` and `domain_aliases`, which the admin
   computes SIP password hashes in too (`[sip] realm`, else the call
@@ -110,8 +139,9 @@ Companion settings, so the nodes agree:
   (`docs/MULTI_REGION_FOLLOWUPS.md`).
 
 Check a node's file before starting it: `--check-config` prints the
-effective configuration with secrets masked and exits 0 only if the
-node would start.
+effective configuration with secrets masked, says which keys of the file
+are bootstrap, pinned, imported at the first start or drift, and exits 0
+only if the node would start.
 
 ## 3. Starting a cluster
 
@@ -203,8 +233,17 @@ heartbeat. **Removing one** is a drain and a stop; its record expires
 after `heartbeat_ttl_secs`, and its clean shutdown leaves a
 `cluster:left` marker so the others report `shutdown`, not a lost node.
 
-**Reloading queues** on the call manager is `SIGHUP`; nothing else
-reloads without a restart.
+**A restart from the page.** A node with a pending restart has **Drain
+and restart** at System › Configuration › By node
+(`POST /api/v1/system/settings/nodes/{id}/restart`): the node takes the
+request on its beacon, drains as above and exits, and its supervisor
+(compose, systemd, Kubernetes) starts it again on the new settings. One
+node of a kind restarts at a time; a node run by hand with no supervisor
+stays down until started.
+
+**Reloading.** A live setting needs nothing: it is applied when saved.
+Queues are read from the database on a timer and on a settings change;
+`SIGHUP` on the call manager reads them at once.
 
 ## 6. Watching
 
@@ -443,6 +482,14 @@ build"); upgrade the cloud first, then
 the sites, and keep a site within one release of the cloud. The link's
 protocol is versioned (`protocol` on the heartbeat); a site the cloud
 refuses says so in its log.
+
+**A site's settings.** A site's own admin keeps its settings store and
+page; its nodes and its link take their settings from it, not from the
+cloud. The cloud sends down only what it dictates (sign-in security, the
+PIN policy, the platform's email relay), which the site's admin refuses
+to change; platform settings do not sync. The cloud's Sites page shows
+each site's configuration version and its nodes' pending restarts,
+read-only, from the heartbeat.
 
 **Draining and partitions.** Draining a cloud node does not touch a
 site. A site whose link is down (`link_up` false) is not a partition

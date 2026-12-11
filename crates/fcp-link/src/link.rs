@@ -722,16 +722,39 @@ impl Link {
                 Err(e) => warn!(error = %e, "Could not list the site's nodes"),
             }
         }
+        let services = self.services().await;
         SiteHeartbeat {
             link_version: env!("CARGO_PKG_VERSION").to_string(),
             link_protocol: LINK_PROTOCOL,
             nodes,
             sync: self.syncer().map(|s| s.state()),
             registrations: self.registrations().await,
-            services: self.services().await,
+            configuration: self.configuration(&services).await,
+            services,
             parked: self.parked().await,
             backups: self.backups().await,
             storage: self.database().await,
+        }
+    }
+
+    /// The site's own settings, as its admin keeps them and its nodes run
+    /// on them (`docs/CONFIGURATION_IN_DATABASE.md` §5, C10): the store's
+    /// version from the site's database, each node's from its beacon.
+    /// Shown by the cloud, never changed by it.
+    async fn configuration(
+        &self,
+        services: &[fcp_core::service_health::ServiceRecord],
+    ) -> Option<fcp_core::SiteConfiguration> {
+        use fcp_core::settings::SettingsStore;
+        let stores = self.stores.as_ref()?;
+        match stores.postgres.settings_version().await {
+            Ok(version) => Some(fcp_core::SiteConfiguration::from_services(
+                version, services,
+            )),
+            Err(e) => {
+                warn!(error = %e, "Could not read the site's settings version");
+                None
+            }
         }
     }
 

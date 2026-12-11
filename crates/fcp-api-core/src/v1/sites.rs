@@ -99,6 +99,12 @@ pub struct SiteResponse {
     /// The site's own backups, as its link last said
     /// (`docs/SCHEDULED_BACKUPS.md` B5).
     pub backups: Vec<fcp_core::backup::BackupStatus>,
+    /// The site's own settings, from its last heartbeat
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` §5): its store's version and
+    /// what each node runs on, with the restarts waiting. Read-only: the
+    /// site's admin keeps them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<fcp_core::SiteConfiguration>,
 }
 
 impl SiteResponse {
@@ -169,6 +175,10 @@ impl From<Site> for SiteResponse {
             .as_ref()
             .map(|b| b.backups.clone())
             .unwrap_or_default();
+        let configuration = site
+            .last_heartbeat
+            .as_ref()
+            .and_then(|b| b.configuration.clone());
         Self {
             id: site.id.to_string(),
             tenant_id: site.tenant_id.to_string(),
@@ -196,6 +206,7 @@ impl From<Site> for SiteResponse {
             trunk_id: site.trunk_id.map(|id| id.to_string()),
             registrations,
             backups,
+            configuration,
         }
     }
 }

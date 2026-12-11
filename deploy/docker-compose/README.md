@@ -34,8 +34,9 @@ server's `[notifications]`, a TURN server's password, a webhook's
 signing secret — is written as `${NAME}` in the configuration and given
 to the service in its `environment:`; every binary resolves such a
 reference when it loads its file and refuses to start if the name is not
-set. Nothing under `configs/` uses one yet; the stack test proves the
-mechanism on the call manager's node id.
+set. In a node's own file such a value is a pin, resolved at every start
+(the call manager's `provisioning_url` names `${HOST_IP}`); in a seed
+under `configs/settings/` it is resolved once, when the seed is imported.
 
 Options:
 
@@ -216,46 +217,64 @@ right token.
 
 ## Change it
 
-**The call manager's, SBC's, presence server's, registrar's, conference
-server's, IVR's, voicemail server's, media server's, WebRTC gateway's, API
-gateway's, events server's, jobs', backup's and TTS server's settings are
-in the database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C8). Their
-files under `configs/` hold only their bootstrap — node id, database,
-Redis, logging and where the admin is (the SBC's also its trunk to the call
-manager, the TTS server's its speech providers, the events server's the
-voicemail email's `public_url` from `HOST_IP`); the rest, `configs/settings/<service>.toml`, is imported into the
-settings store at each one's first start and not read again. Change their
-settings at **System › Configuration** in the admin: most apply within
-seconds, and the page names the ones that wait for a restart (and restarts
-the node for you). Each keeps the settings it last applied in its own
-volume (`call-manager-data`, `sbc-data`, `presence-data`,
-`registrar-data`, `conference-data`, `ivr-data`, `voicemail-settings`,
-`media-data`, `webrtc-gw-data`, `gateway-data`, `events-data`,
-`jobs-data`, `tts-data`; fcp-backup in `backup-data`) and starts on them
-while the admin is down; they wait for a healthy admin at `up` (the admin
-no longer waits for the events server). Their `FCP_CALL_MANAGER_*`,
-`FCP_SBC_*`, `FCP_PRESENCE_*`, `FCP_REGISTRAR_*`, `FCP_CONFERENCE_*`,
-`FCP_IVR_*`, `FCP_VOICEMAIL_*`, `FCP_MEDIA_*`, `FCP_WEBRTC_GW_*`,
-`FCP_GATEWAY_*`, `FCP_EVENTS_*`, `FCP_JOBS_*`, `FCP_BACKUP_*` and
-`FCP_TTS_*` variables in `.env` are pins: they win over the store.
-`FCP_SETTINGS_NODE_TOKEN` is what they fetch their settings with. The GPU
-overlay's conference seed (`configs/settings/fcp-conference-server.gpu.toml`)
-adds `[conference] video_device`; it is imported only at a first start, so
-on a stack that ran without it set that key for the node at System ›
-Configuration. The admin reads the same store itself (C8b):
-`configs/fcp-admin.toml` is its bootstrap, `configs/settings/fcp-admin.toml`
-what it imports at its first start (`${HOST_IP}` resolved then, so the
-public URL `https://${HOST_IP}:8444` is the platform's one public URL, read
-by the events server's voicemail email too). Its last-known-good file is in
-its own `admin-settings` volume, which is not backed up. A change to its
-token, listener or session key waits for its restart. If a stored setting
-stops it starting, `docker compose run --rm fcp-admin fcp-admin --config
-/app/fcp-admin.toml --reset-setting <key> [--service admin] [--node
-admin-docker-01]` removes it, or `FCP_SETTINGS=bootstrap-only` in its
-environment starts it on its file. `FCP_ADMIN_*` variables are pins. The
-site project's admin, link and fcp-backup do the same against the site's
-admin (`site/configs/settings/`, the link's in its own `link-settings`
-volume).
+**Settings are in the database, edited at System › Configuration** in the
+admin (`https://HOST_IP:8444/admin/configuration`;
+`docs/CONFIGURATION_IN_DATABASE.md`). Every FCP service here takes them
+from the admin.
+- **The files under `configs/` are bootstrap:** node id, database, Redis,
+  logging and `[settings]` (where the admin is, the last-known-good file,
+  the seed). Two keep more: the call manager's `[registrar]
+  provisioning_url`, a pin since it names `${HOST_IP}`, and the TTS
+  server's Piper provider, a record that moves to its table at the first
+  start.
+- **The seeds, `configs/settings/<service>.toml`,** are imported with
+  each node's file once, at its first start (`[settings] import_file`),
+  and never read again. `${HOST_IP}` in a seed is resolved then: the
+  admin's public URL `https://${HOST_IP}:8444` is stored as the address.
+  Records in a node's file or seed — the SBC's trunk to the call manager,
+  the TTS server's providers — move to their tables then (System ›
+  Platform Trunks, Speech › Platform providers). To change what is
+  imported, edit the seed before the first `up`; afterwards use the page
+  or `fcp-admin --import-settings`.
+- **Pins.** The `FCP_*` variables in `.env` (`FCP_CALL_MANAGER_*`,
+  `FCP_SBC_*`, `FCP_ADMIN_*`, …) win over the store; the page shows them
+  per node as pinned. `FCP_SETTINGS_NODE_TOKEN` is what every service
+  fetches its settings with (the admin's `[settings] node_token`).
+- **Drift.** A store key still set in a node's file after its import is
+  reported on the node's log, its beacon and the page, and not applied.
+- **Live and restart.** Most settings apply within seconds. One that a
+  running process cannot take is held and named as a pending restart on
+  the page (System › Configuration › By node, and Services), where **Drain
+  and restart** drains the node and exits it for compose to start again;
+  one node of a kind at a time.
+- **The last-known-good file.** Each service keeps the settings it last
+  applied (mode 600, secrets opened) in its own volume
+  (`call-manager-data`, `sbc-data`, `presence-data`, `registrar-data`,
+  `conference-data`, `ivr-data`, `voicemail-settings`, `media-data`,
+  `webrtc-gw-data`, `gateway-data`, `events-data`, `jobs-data`,
+  `tts-data`, `admin-settings`; fcp-backup in `backup-data`) and starts on
+  it while the admin is down. None is backed up: the admin delivers them
+  again. Services wait for a healthy admin at `up`.
+- **The admin** reads the store it keeps: `configs/fcp-admin.toml` is its
+  bootstrap, `configs/settings/fcp-admin.toml` its seed. A change to its
+  token, listener or session key waits for its restart. If a stored
+  setting stops it starting, it names the way out:
+  `docker compose run --rm fcp-admin fcp-admin --config /app/fcp-admin.toml
+  --reset-setting <key> [--service <kind>] [--node <id>]` removes it, or
+  `docker compose stop fcp-admin && docker compose run --rm
+  --service-ports -e FCP_SETTINGS=bootstrap-only fcp-admin` starts it on
+  its file and defaults, to fix it on the page. `--export-settings [FILE] [--include-secrets]` writes the
+  whole store as one TOML document and `--import-settings FILE` loads one
+  (both also on the page's Import and export tab).
+- **The GPU overlay's** seed (`configs/settings/fcp-conference-server.gpu.toml`)
+  adds `[conference] video_device`; on a stack that already ran without
+  it, set that key for the node on the page.
+- **The API** is `/api/v1/system/settings` (platform administrators). The
+  old `/api/v1/config` routes are gone since v0.25.780.
+
+The site project's admin, link and fcp-backup do the same against the
+site's admin (`site/configs/settings/`, the link's last-known-good file in
+`link-settings`).
 
 Every configuration under `configs/` is checked by its binary's smoke
 test with this `.env` (`--check-config` must accept it), the compose

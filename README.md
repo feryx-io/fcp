@@ -83,7 +83,14 @@ phone with media, and every binary started as a process).
 - **Several regions:** [docs/MULTI_REGION_DEPLOYMENT.md](docs/MULTI_REGION_DEPLOYMENT.md).
 - **Video on a GPU:** [docs/GPU.md](docs/GPU.md).
 
-Three things about configuration that every binary shares:
+What every binary shares about configuration:
+
+- **Settings are in the database**, edited at the admin's System ›
+  Configuration (`docs/CONFIGURATION_IN_DATABASE.md`). A node's file is
+  its bootstrap (node id, database, Redis, logging, where the admin is),
+  imported once with its seed at its first start; `FCP_<BINARY>_*`
+  variables and flags are pins that win over the store. The guide's §4a
+  says how, and how to recover.
 
 - **`--check-config`** loads a file, applies the environment, runs the
   startup rules and prints the effective configuration with every secret
@@ -93,7 +100,8 @@ Three things about configuration that every binary shares:
   bind needs digest authentication.** The guide's §4 has the key and the
   environment variable for each. An unknown key is refused, naming it.
 - **Every secret has an environment variable** in the binary's
-  `FCP_<BINARY>_*` style (`--help` lists them), which wins over the file.
+  `FCP_<BINARY>_*` style (`--help` lists them), which wins over the file
+  and the store.
 - **Any string in a file may name one as `${NAME}`**, resolved when the
   file is loaded; a name the environment lacks refuses the file. That is
   how a credential nested in a list stays out of the file.

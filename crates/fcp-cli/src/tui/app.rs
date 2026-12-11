@@ -168,7 +168,7 @@ impl App {
         // The current implementation uses a hard-coded SuperAdmin user as a workaround.
         // This should be replaced with:
         //   1. GET /api/v1/auth/me or similar endpoint to fetch authenticated user details
-        //   2. GET /api/v1/config or read from local config to get deployment mode
+        //   2. the admin's `deployment_mode` setting (GET /api/v1/system/settings) or the local config
         // Using SuperAdmin for now to avoid permission issues (e.g., TelecomAdmin lacks UserRead/UserCreate)
         let deployment_mode = DeploymentMode::Enterprise; // Default for now
         let current_user = CurrentUser {

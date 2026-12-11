@@ -2,7 +2,8 @@
 
 Every FCP service on one host, from the source tree, the way a developer
 or an evaluator runs it. Written against the code and the root
-`fcp-*-local.toml` files (v0.25.248, `docs/SHIP_AND_OPERATE.md` phase 5);
+`fcp-*-local.toml` files (v0.25.248, `docs/SHIP_AND_OPERATE.md` phase 5;
+the settings store, v0.25.780);
 every port, key, flag and command here was taken from a binary's
 `--help`, its `--check-config` output or its router, not from memory.
 For the same stack in containers see `deploy/docker-compose/README.md`;
@@ -152,43 +153,84 @@ with every secret masked and exits 0 (the node would start), 1 (a rule
 refuses it, printed) or 2 (it does not parse, printed). Run it without
 `--config` to see a binary's defaults.
 
-**The call manager's, SBC's, presence server's, conference server's,
-IVR's, voicemail server's, media server's, WebRTC gateway's, API
-gateway's, events server's, jobs' and TTS server's settings are in the
-database** (`docs/CONFIGURATION_IN_DATABASE.md` C5–C8).
-`fcp-call-manager-local.toml`, `fcp-sbc-local.toml`,
-`fcp-presence-local.toml`, `fcp-conference-local.toml`,
-`fcp-ivr-local.toml`, `fcp-voicemail-local.toml`, `fcp-media-local.toml`,
-`fcp-webrtc-gw-local.toml`, `fcp-api-gateway-local.toml`,
-`fcp-events-server-local.toml`, `fcp-jobs-local.toml` and
-`fcp-tts-local.toml` hold each one's bootstrap and where the
-admin is (`[settings]`, whose `token` is the admin's `[settings]
-node_token` in `fcp-admin-local.toml`); at its first start each imports
-its `*-local.settings.toml` (`fcp-call-manager-local.settings.toml`,
-`fcp-sbc-local.settings.toml`, `fcp-presence-local.settings.toml`,
-`fcp-conference-local.settings.toml`, `fcp-ivr-local.settings.toml`,
-`fcp-voicemail-local.settings.toml`, `fcp-media-local.settings.toml`,
-`fcp-webrtc-gw-local.settings.toml`, `fcp-api-gateway-local.settings.toml`,
-`fcp-events-server-local.settings.toml`, `fcp-jobs-local.settings.toml`,
-`fcp-tts-local.settings.toml`) into the settings store, and reads
-neither file's settings again. The admin does the same with its own store:
-`fcp-admin-local.toml` is its bootstrap and `node_token`, and its first
-start imports `fcp-admin-local.settings.toml`; a change to its token,
-listener or session key waits for its restart, and a stored setting that
-stops it starting is removed with `fcp-admin --config fcp-admin-local.toml
---reset-setting <key>` or stepped round with `FCP_SETTINGS=bootstrap-only`
-(`docs/CONFIGURATION_IN_DATABASE.md` C8b). Start the admin
-first. Change their settings at **System › Configuration** in the admin UI:
-most apply within seconds, the rest are named as waiting for a restart. A
-key still set in a node's file after the import is drift, reported and not
-applied. Each keeps the settings it last applied beside its file
-(`<node id>.settings.json`) and starts on them while the admin is down. The
-SBC's trunks, LCR routes and header rules, and the TTS server's speech
-providers, stay in their files. The tokens in
-the table below are then set at System › Configuration, or pinned by their
-variables; the media server's take effect only at its next start (nothing
-in it is live). Their flags
-and `FCP_<BINARY>_*` variables are pins: they win over the store.
+## 4a. Settings live in the database
+
+Every binary here takes its settings from the admin's settings store,
+edited at **System › Configuration** in the admin UI
+(`http://localhost:8080/admin/configuration`, platform administrators;
+the API is `/api/v1/system/settings`, `docs/CONFIGURATION_IN_DATABASE.md`).
+`/api/v1/config` and its old store are gone since v0.25.780.
+
+**A node's file is its bootstrap**: what it needs before it can reach the
+admin, never stored.
+
+| Binary | Bootstrap besides `[service]` (`node_id`, `service_type`), `[logging]` and `[settings]` |
+|---|---|
+| `fcp-admin` | `[storage] database_url`, `read_replica_url`; `[cluster] redis_url`; `[settings] node_token` |
+| `fcp-call-manager`, `fcp-conference`, `fcp-ivr`, `fcp-voicemail`, `fcp-presence` | `[storage] database_url`, `read_replica_url`, `redis_url` (the presence server also `[redis] url`, `node_id`) |
+| `fcp-media`, `fcp-webrtc-gw` | `[storage] redis_url` (the media server also its database URLs) |
+| `fcp-sbc` | `redis_url`; `[core.storage] enabled`, `database_url`, `read_replica_url` |
+| `fcp-registrar` | `[storage] database_url`, `read_replica_url`, `redis_url` |
+| `fcp-events-server` | `[event_bus] redis_url`, `[cluster] redis_url`, `[webhook] database_url` |
+| `fcp-jobs` | `[redis] url`, `[cdr] database_url`, `[cdr_archive] database_url` |
+| `fcp-api-gateway` | `[redis] url` |
+| `fcp-tts` | `[storage] database_url`, `[cluster] redis_url` |
+
+`docs/SETTINGS.md` lists every key of every binary with its scope and
+whether it applies live, at a restart or is bootstrap.
+
+**`[settings]`** says where the admin is: `admin_url`, `token` (the
+admin's `[settings] node_token`, here `settings-local-secret`),
+`import_file` and `cache_file`. Without `admin_url` a binary runs on its
+file alone, as before the store; the admin without `node_token` likewise.
+
+**The first start imports.** Each root `*-local.toml` names its
+`*-local.settings.toml` as `import_file`. At a node's first start it sends
+both to the admin, which stores every value that differs from the default
+at the platform, the service's kind or the node, and moves records (trunks,
+queues, push apps, speech providers, …) to their tables. Where the platform
+or the kind already has another value the first stands and a conflict is
+listed on the page. It happens once per node; the seed is never read
+again. The admin imports its own file and `fcp-admin-local.settings.toml`
+the same way. **Start the admin first**: a node that has never reached it,
+and has no last-known-good file, refuses to start naming what it could not
+reach.
+
+**Afterwards, change settings on the page.** Most apply within seconds.
+A setting a running process cannot take (a listener, a pool, a device) is
+held and shown as a pending restart on the node; **Drain and restart** on
+the page (By node) drains the node and exits it, and a supervisor starts it
+again. Run by hand as here, nothing does: start it yourself. The admin's
+own token, listener and session key are restart settings.
+
+**Drift.** A store key still set in a node's file after its import is
+reported in its log, on its beacon and on the page, and not applied. Take
+it out of the file.
+
+**Pins.** Every flag and `FCP_<BINARY>_*` variable a binary takes (its
+`--help` lists them) wins over the store, always; the page shows them per
+node. A value in a node's own file that names `${NAME}` is a pin too.
+
+**The last-known-good file.** Each node keeps the settings it last applied
+at `[settings] cache_file`, by default `<node id>.settings.json` beside its
+file (mode 600: it holds secrets opened), and starts on it while the admin
+is down.
+
+**Recovery.** If a stored setting stops a binary starting, it says so and
+names two ways out: fix it at System › Configuration, or remove it while
+the binary is down with `fcp-admin --config fcp-admin-local.toml
+--reset-setting <key> [--service <kind>] [--node <id>]`; or start the
+binary with `FCP_SETTINGS=bootstrap-only` (its file and defaults alone) —
+for the admin, to reach the page again. `fcp-admin --export-settings
+[FILE] [--include-secrets]` writes the whole store as one TOML document,
+and `--import-settings FILE [--service KIND [--node ID]] [--dry-run]`
+loads one, both against the database while the admin is down (the page's
+Import and export tab does the same while it runs).
+
+**`--check-config`** on a node reports which keys of its file are
+bootstrap, pinned, imported at the first start, or drift.
+
+## 4b. Secrets
 
 **Secrets from the environment.** Every token and every database URL
 has an environment variable in the binary's `FCP_<BINARY>_*` style
@@ -360,15 +402,16 @@ Every local file already says this; here is the map.
 
 ## 7. Start
 
-Postgres and Redis first, then the events server (everything posts to
-it, and it reads tenants' webhooks from Postgres: `docs/WEBHOOKS.md`),
-then the admin, healthy before the call manager starts (the call manager
-takes its settings from it, and the first time refuses to start without
-it), then the rest in any order. From the repository root:
+Postgres and Redis first, then the admin, healthy before anything else
+starts (every other binary takes its settings from it, and the first time
+refuses to start without it, §4a), then the events server (everything
+posts to it, and it reads tenants' webhooks from Postgres:
+`docs/WEBHOOKS.md`), then the rest in any order. From the repository
+root:
 
 ```bash
-target/release/fcp-events-server --config fcp-events-server-local.toml &
 target/release/fcp-admin          --config fcp-admin-local.toml &
+target/release/fcp-events-server --config fcp-events-server-local.toml &
 target/release/fcp-call-manager   --config fcp-call-manager-local.toml &
 target/release/fcp-conference     --config fcp-conference-local.toml &
 target/release/fcp-ivr            --config fcp-ivr-local.toml &
@@ -476,22 +519,32 @@ upgrade does: `docs/BACKUP_AND_RESTORE.md`.
 
 - **It exits at once with a rule.** Read the rule; `--check-config`
   shows the effective configuration it was judged on.
+- **`settings: the configuration is refused`.** A stored setting fails
+  the binary's checks, or stops its start: §4a's recovery.
+- **It cannot reach the admin.** A node that never applied its settings
+  refuses to start without the admin; one that has starts on its
+  last-known-good file and says so. Check `[settings] admin_url` and
+  `token` against the admin's `node_token`.
+- **A change in a file does nothing.** After the import the store holds
+  it: a key in the file is drift (§4a). Change it on the page.
 - **`unknown field`.** A key the binary does not have. `--check-config`
   without `--config` prints every key it does.
 - **Phones do not register.** The SIP bind is `0.0.0.0` in the files,
-  but `local_ip` is what the node puts in its own headers and SDP: set
-  it (or `--public-ip`) to the address phones reach. Digest
+  but `sip.local_ip` is what the node puts in its own headers and SDP:
+  set it for the node at System › Configuration (or pin it with
+  `--public-ip`) to the address phones reach. Digest
   authentication is on; the user must exist with that password, in the
   realm `fcp.local`.
 - **Calls have no audio.** The RTP range (§5) must be reachable from
   the phone, and `local_ip` / `public_ip` must be an address it can
   send to.
-- **A producer's events never arrive.** Its `[events] auth_token`
-  must equal the events server's `[auth] token`; the events server
-  answers 401 otherwise, silently to the producer.
-- **The admin's live views are empty.** Its `[events] auth_token`,
-  `[call_manager] auth_token` and `[conference] auth_token` must match
-  those services' tokens.
+- **A producer's events never arrive.** Its `events.auth_token`
+  must equal the events server's `auth.token` (both at System ›
+  Configuration, or their pins); the events server answers 401
+  otherwise, silently to the producer.
+- **The admin's live views are empty.** Its `events.auth_token`,
+  `call_manager.auth_token` and `conference.auth_token` must match those
+  services' tokens.
 - **Two services on their defaults collide.** Use the files (§5).
 
 ## 13. What one node carries

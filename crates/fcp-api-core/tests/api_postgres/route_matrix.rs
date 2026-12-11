@@ -807,20 +807,6 @@ async fn seed_tenant_b(app: &App) -> Seeded {
     ids.insert("/recordings", recording.id.to_string());
     ids.insert("/tenants", b.to_string());
 
-    // A configuration section of B's own (the platform writes them).
-    fcp_core::config_store::ConfigStore::set_config(
-        app.storage.as_ref(),
-        "bravo-svc",
-        "bravo-section",
-        &b.to_string(),
-        json!({"key": "bravo-config-secret"}),
-        Some("seed"),
-    )
-    .await
-    .expect("config");
-    ids.insert("/config", "bravo-svc".into());
-    ids.insert("/config/:service", "bravo-section".into());
-
     let aor = format!("{user}@{REALM}");
     ids.insert("/registrations", aor.clone());
     ids.insert("/presence", aor);
@@ -852,7 +838,6 @@ async fn seed_tenant_b(app: &App) -> Seeded {
     secrets.insert(user_id);
     secrets.insert("sip:bravo-friend@bravo.example".into());
     secrets.insert("guard@bravo.example".into());
-    secrets.insert("bravo-config-secret".into());
     Seeded { ids, secrets }
 }
 

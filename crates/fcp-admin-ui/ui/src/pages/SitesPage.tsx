@@ -142,6 +142,23 @@ export function SitesPage() {
       },
     },
     {
+      // The site's own settings (docs/CONFIGURATION_IN_DATABASE.md §5): its
+      // admin keeps them; shown here, never changed from here.
+      id: 'configuration',
+      header: 'Configuration',
+      cell: ({ row }) => {
+        const c = row.original.configuration
+        if (!c) return <span className="text-muted-foreground">—</span>
+        const waiting = (c.nodes ?? []).filter((n) => (n.pending_restart ?? []).length > 0).length
+        return (
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs">v{c.version}</span>
+            {waiting > 0 && <Badge variant="warning">{waiting} restart{waiting === 1 ? '' : 's'} pending</Badge>}
+          </div>
+        )
+      },
+    },
+    {
       id: 'registrations',
       header: 'Registered',
       cell: ({ row }) => {
@@ -347,6 +364,38 @@ export function SitesPage() {
                   </table>
                 )}
               </div>
+              {detail.configuration && (
+                <div>
+                  <h3 className="font-medium mb-1">Configuration</h3>
+                  <p className="text-muted-foreground mb-1">
+                    The site's settings are at version {detail.configuration.version}. Its own admin keeps them
+                    (System › Configuration there); they are shown here, not changed.
+                  </p>
+                  {(detail.configuration.nodes ?? []).length === 0 ? (
+                    <p className="text-muted-foreground">No node at the site takes its settings from the site's admin.</p>
+                  ) : (
+                    <table className="w-full text-xs">
+                      <thead><tr className="text-left text-muted-foreground"><th className="py-1">Node</th><th>Kind</th><th>Applied</th><th>Source</th><th>Restart pending</th></tr></thead>
+                      <tbody>
+                        {(detail.configuration.nodes ?? []).map((n) => (
+                          <tr key={n.node_id} className="border-t">
+                            <td className="py-1 font-mono">{n.node_id}</td>
+                            <td>{n.kind}</td>
+                            <td className="font-mono">
+                              v{n.version}
+                              {n.version < detail.configuration!.version && <span className="ml-1 text-yellow-600">(behind)</span>}
+                            </td>
+                            <td>{n.source.replace(/_/g, ' ')}</td>
+                            <td className="font-mono">
+                              {n.restarting ? 'restarting' : (n.pending_restart ?? []).length > 0 ? (n.pending_restart ?? []).join(', ') : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
               {detail.registrations && detail.registrations.users.length > 0 && (
                 <div>
                   <h3 className="font-medium mb-1">Registered at the site</h3>

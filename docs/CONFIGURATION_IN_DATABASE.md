@@ -15,6 +15,8 @@ restarts are as few as they can be. The ones that need a restart say so in
 the documentation, and the administrators are alerted when one is waiting
 (§2.6). C0 first.
 
+**Complete (v0.25.744–780):** C0–C10, §7.
+
 ## 1. What there is
 
 ### 1.1 The size of it
@@ -2356,6 +2358,63 @@ numbers.** No migration: both go to tables that exist.
 - `docs/SINGLE-NODE-SETUP.md`, the compose README, the runbook and the
   operator guide rewritten around the page and the bootstrap;
 - the `/api/v1/config` routes removed.
+
+**As built (C10, v0.25.780).**
+- **Sites on the store.** A site's admin keeps its own settings with the
+  same store and page (§5, Q10 (a)); since C5–C8 its nodes and its link take
+  them from it. What crosses the link now is the view: the heartbeat
+  carries `configuration` (`fcp_core::SiteConfiguration`), the site's
+  store version from its database (`SettingsStore::settings_version`) and,
+  for each node whose beacon in the site's Redis reports settings, its
+  applied version, source, pending restarts, drift and whether it is
+  restarting (`SiteConfiguration::from_services`, built by the link's
+  `configuration()` beside `services`). The cloud keeps it with the last
+  heartbeat and shows it on `GET /api/v1/sites/{id}` and `/cluster/sites`
+  (`SiteResponse.configuration`), and the Sites page has a Configuration
+  column (the version, "N restarts pending") and a table per node in a
+  site's detail, read-only: nothing on the cloud changes a site's
+  settings, and no platform setting goes down wholesale; what the cloud
+  dictates still goes down as before (sign-in security, the PIN policy,
+  the platform relay). An older link sends none and the page shows a dash.
+  Proved by `fcp-link/tests/configuration.rs` (a change saved in the
+  site's store and a node at the site with a listener waiting, both on
+  the cloud's site within seconds; nothing of the site's in the cloud's
+  store) and a unit in `fcp-core`.
+- **D8's files.** D8 copies the compose stack's bootstrap files and seeds,
+  so its own additions were reduced: the call manager's provisioning URL a
+  pin on `${D8_DOMAIN}` (a literal there would have been drift once
+  imported, and never applied), the push apps appended to the call
+  manager's seed rather than its file, the admin seed's addresses edited
+  before its first import. `deploy/gcp-d8/README.md` says how a running D8
+  is moved by hand: back up, `up.sh --secrets gcp`, what each first start
+  imports, what to check on System › Configuration, and that a value
+  resolved from the host at import (a URL with the VM's address, an
+  absolute path) stays in the store across a restore to another machine.
+- **The documents.** `docs/SINGLE-NODE-SETUP.md` (the guide),
+  `deploy/docker-compose/README.md`, `docs/CLUSTER_OPERATIONS_RUNBOOK.md`
+  and `docs/SITE_SETUP.md` describe each binary's file as its bootstrap and
+  `[settings]`, the seed imported once, pins, drift, the page, restarts,
+  the last-known-good file, `FCP_SETTINGS=bootstrap-only` and
+  `--reset-setting`; the guide starts the admin first, since a node that
+  never applied its settings waits for it.
+- **`/api/v1/config` removed:** its seven operations, their permissions and
+  contract entries, the UI's `config` endpoints and the Audit Log page's
+  Config changes tab (the page's History has every change since C2a), and
+  `api_postgres/config.rs`. **Deviation: `config_settings` and
+  `config_audit_log` are kept,** with no migration. Nothing writes a
+  service's section there any more, but three things still read the table:
+  the admin's once-only import at its first start on a database from
+  before C2b (dropping the table in the same release would lose an older
+  deployment's settings before they are imported), `POST
+  /system/settings/import` with `from = config_settings`, and the admin's
+  record of the realm its stored SIP hashes were made in (`sip_realm`,
+  `admin`/`sip`), which moves to its own place before the table can go.
+  Compliance's subject export and erasure still read `config_audit_log`
+  for a tenant's old rows. Dropping both is a contraction for a later
+  release (`scripts/check-migrations.sh`).
+
+The project is complete: every binary takes its settings from the store,
+content is in its own tables, and the files are bootstrap.
 
 ## 8. Questions
 

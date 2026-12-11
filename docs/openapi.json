@@ -13733,434 +13733,6 @@
         }
       }
     },
-    "/api/v1/config": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "GET /api/v1/config -- list all config entries",
-        "operationId": "config_list_configs",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tenant_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_ConfigEntryResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/config/audit": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "GET /api/v1/config/audit -- the configuration's changes, newest first:\none service's, or every service's without `service` (#342).",
-        "operationId": "config_get_audit_log",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "query",
-            "description": "One service's changes; every service's without it.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "section",
-            "in": "query",
-            "description": "One section's changes.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_AuditEntryResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/config/{service}": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "GET /api/v1/config/:service -- list sections for a service",
-        "operationId": "config_list_service_config",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tenant_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Page_ConfigEntryResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/config/{service}/{section}": {
-      "get": {
-        "tags": [
-          "config"
-        ],
-        "summary": "GET /api/v1/config/:service/:section -- get specific section",
-        "operationId": "config_get_config",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "section",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tenant_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfigEntryResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "config"
-        ],
-        "summary": "PUT /api/v1/config/:service/:section -- update/create section",
-        "operationId": "config_update_config",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "section",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateConfigRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpdateConfigResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "config"
-        ],
-        "summary": "DELETE /api/v1/config/:service/:section -- delete config entry",
-        "operationId": "config_delete_config",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "section",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "tenant_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeleteConfigResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/config/{service}/{section}/validate": {
-      "post": {
-        "tags": [
-          "config"
-        ],
-        "summary": "POST /api/v1/config/:service/:section/validate -- validate without saving",
-        "operationId": "config_validate_config",
-        "parameters": [
-          {
-            "name": "service",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "section",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateConfigRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidateConfigResponse"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "An error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/prompts": {
       "get": {
         "tags": [
@@ -32881,63 +32453,6 @@
           }
         }
       },
-      "AuditEntryResponse": {
-        "type": "object",
-        "required": [
-          "id",
-          "service",
-          "section",
-          "tenant_id",
-          "new_value",
-          "changed_at",
-          "version"
-        ],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "service": {
-            "type": "string"
-          },
-          "section": {
-            "type": "string"
-          },
-          "tenant_id": {
-            "type": "string"
-          },
-          "old_value": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "new_value": {
-            "type": "object",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "changed_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "changed_at": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
       "AuditEventResponse": {
         "type": "object",
         "required": [
@@ -35680,49 +35195,6 @@
         },
         "additionalProperties": false
       },
-      "ConfigEntryResponse": {
-        "type": "object",
-        "required": [
-          "service",
-          "section",
-          "tenant_id",
-          "value",
-          "version",
-          "updated_at"
-        ],
-        "properties": {
-          "service": {
-            "type": "string"
-          },
-          "section": {
-            "type": "string"
-          },
-          "tenant_id": {
-            "type": "string"
-          },
-          "value": {
-            "type": "object",
-            "description": "A configuration section: a JSON object.",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "version": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "updated_at": {
-            "type": "string"
-          },
-          "updated_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "ConfigTemplateResponse": {
         "type": "object",
         "description": "Config template response.",
@@ -38205,17 +37677,6 @@
               "null"
             ],
             "description": "The moderator's own call in the room, when they are in it: the room\nrecords them as the one who deleted it."
-          }
-        }
-      },
-      "DeleteConfigResponse": {
-        "type": "object",
-        "required": [
-          "deleted"
-        ],
-        "properties": {
-          "deleted": {
-            "type": "boolean"
           }
         }
       },
@@ -44536,91 +43997,6 @@
           }
         }
       },
-      "Page_AuditEntryResponse": {
-        "type": "object",
-        "description": "A page of a list.",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "id",
-                "service",
-                "section",
-                "tenant_id",
-                "new_value",
-                "changed_at",
-                "version"
-              ],
-              "properties": {
-                "id": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "service": {
-                  "type": "string"
-                },
-                "section": {
-                  "type": "string"
-                },
-                "tenant_id": {
-                  "type": "string"
-                },
-                "old_value": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
-                  "additionalProperties": {},
-                  "propertyNames": {
-                    "type": "string"
-                  }
-                },
-                "new_value": {
-                  "type": "object",
-                  "additionalProperties": {},
-                  "propertyNames": {
-                    "type": "string"
-                  }
-                },
-                "changed_by": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "changed_at": {
-                  "type": "string"
-                },
-                "version": {
-                  "type": "integer",
-                  "format": "int64"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The cursor for the next page; null on the last."
-          },
-          "total": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "How many items the whole list holds, where that is known.",
-            "minimum": 0
-          }
-        }
-      },
       "Page_AuditEventResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -45820,77 +45196,6 @@
                 "updated_at": {
                   "type": "string",
                   "format": "date-time"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The cursor for the next page; null on the last."
-          },
-          "total": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "How many items the whole list holds, where that is known.",
-            "minimum": 0
-          }
-        }
-      },
-      "Page_ConfigEntryResponse": {
-        "type": "object",
-        "description": "A page of a list.",
-        "required": [
-          "data"
-        ],
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "service",
-                "section",
-                "tenant_id",
-                "value",
-                "version",
-                "updated_at"
-              ],
-              "properties": {
-                "service": {
-                  "type": "string"
-                },
-                "section": {
-                  "type": "string"
-                },
-                "tenant_id": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "object",
-                  "description": "A configuration section: a JSON object.",
-                  "additionalProperties": {},
-                  "propertyNames": {
-                    "type": "string"
-                  }
-                },
-                "version": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "updated_at": {
-                  "type": "string"
-                },
-                "updated_by": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
                 }
               }
             }
@@ -53931,6 +53236,17 @@
                     "$ref": "#/components/schemas/BackupStatus"
                   },
                   "description": "The site's own backups, as its link last said\n(`docs/SCHEDULED_BACKUPS.md` B5)."
+                },
+                "configuration": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SiteConfiguration",
+                      "description": "The site's own settings, from its last heartbeat\n(`docs/CONFIGURATION_IN_DATABASE.md` §5): its store's version and\nwhat each node runs on, with the restarts waiting. Read-only: the\nsite's admin keeps them."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               }
             }
@@ -62701,6 +62017,77 @@
           }
         }
       },
+      "SiteConfiguration": {
+        "type": "object",
+        "description": "A site's settings as its link last saw them: the site's admin keeps them\n(`docs/CONFIGURATION_IN_DATABASE.md` §5); the cloud only shows them.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The site's settings store version; 0 before anything was saved."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SiteConfigurationNode"
+            },
+            "description": "Every node at the site that takes its settings from the site's\nadmin, by id."
+          }
+        }
+      },
+      "SiteConfigurationNode": {
+        "type": "object",
+        "description": "One of a site's nodes on its settings store.",
+        "required": [
+          "node_id",
+          "kind",
+          "version",
+          "source"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The store version it applied."
+          },
+          "source": {
+            "type": "string",
+            "description": "`admin`, `last_known_good` or `bootstrap_only`."
+          },
+          "pending_restart": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Restart-only keys changed since it started."
+          },
+          "drift": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys its file still sets that the store holds: not applied."
+          },
+          "restarting": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "SiteDatabaseView": {
         "type": "object",
         "description": "A site's database, as its link last said (T5).",
@@ -62957,6 +62344,17 @@
               "$ref": "#/components/schemas/BackupStatus"
             },
             "description": "The site's own backups, as its link last said\n(`docs/SCHEDULED_BACKUPS.md` B5)."
+          },
+          "configuration": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiteConfiguration",
+                "description": "The site's own settings, from its last heartbeat\n(`docs/CONFIGURATION_IN_DATABASE.md` §5): its store's version and\nwhat each node runs on, with the restarts waiting. Read-only: the\nsite's admin keeps them."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -66259,55 +65657,6 @@
           }
         }
       },
-      "UpdateConfigRequest": {
-        "type": "object",
-        "required": [
-          "value"
-        ],
-        "properties": {
-          "value": {
-            "type": "object",
-            "description": "A configuration section: a JSON object.",
-            "additionalProperties": {},
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "tenant_id": {
-            "type": "string"
-          },
-          "updated_by": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "UpdateConfigResponse": {
-        "type": "object",
-        "required": [
-          "version",
-          "service",
-          "section",
-          "tenant_id"
-        ],
-        "properties": {
-          "version": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "service": {
-            "type": "string"
-          },
-          "section": {
-            "type": "string"
-          },
-          "tenant_id": {
-            "type": "string"
-          }
-        }
-      },
       "UpdateConfigTemplateRequest": {
         "type": "object",
         "description": "Update config template request.",
@@ -69329,24 +68678,6 @@
         "properties": {
           "address": {
             "$ref": "#/components/schemas/E911AddressResponse"
-          }
-        }
-      },
-      "ValidateConfigResponse": {
-        "type": "object",
-        "required": [
-          "valid",
-          "errors"
-        ],
-        "properties": {
-          "valid": {
-            "type": "boolean"
-          },
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
           }
         }
       },

@@ -2626,8 +2626,8 @@ async fn api_tokens_never_exceed_their_maker() {
         ),
         (
             Method::PUT,
-            "/api/v1/config/call-manager/media",
-            Some(json!({ "value": {} })),
+            "/api/v1/system/settings",
+            Some(json!({ "changes": [] })),
         ),
     ] {
         let res = app.send_as(&viewer, method.clone(), path, body).await;
@@ -6345,10 +6345,12 @@ async fn flows_traces_tokens_and_numbers_keep_to_their_tenant() {
     // System configuration, which only the permission guards: a legacy
     // token reached it before.
     let system = app
-        .send_as(&secret, Method::GET, "/api/v1/config", None)
+        .send_as(&secret, Method::GET, "/api/v1/system/settings", None)
         .await;
     assert_eq!(system.status, StatusCode::FORBIDDEN, "{}", system.text);
-    let platform = app.admin(Method::GET, "/api/v1/config", None).await;
+    let platform = app
+        .admin(Method::GET, "/api/v1/system/settings", None)
+        .await;
     assert_eq!(platform.status, StatusCode::OK, "{}", platform.text);
 
     // ── A number's state follows its bindings ──
@@ -18990,9 +18992,6 @@ mod routing;
 #[path = "api_postgres/queues_presence.rs"]
 mod queues_presence;
 
-#[path = "api_postgres/config.rs"]
-mod config;
-
 #[path = "api_postgres/sign_in.rs"]
 mod sign_in;
 
@@ -19019,6 +19018,9 @@ mod presence;
 
 #[path = "api_postgres/settings.rs"]
 mod settings;
+
+#[path = "api_postgres/phone_templates.rs"]
+mod phone_templates;
 
 /// `/me/softphone` tells the app whether its calls may carry video and
 /// what it may send: the tenant's word, then the user's class
