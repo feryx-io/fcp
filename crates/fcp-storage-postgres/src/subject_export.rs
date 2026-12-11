@@ -196,12 +196,6 @@ fn class_query(class: ExportClass) -> String {
              FROM admin_audit_log a WHERE tenant_id = $1 AND fcp_subject_keys(actor) && $4
                AND (actor_tenant_id IS NULL OR actor_tenant_id = $1)"
         }
-        ExportClass::ConfigChanges => {
-            "SELECT id::text AS id, 'ids' AS link, to_jsonb(c) AS data, changed_at AS at,
-                    NULL::text AS call_id, NULL::text AS file, ARRAY[changed_by] AS ids,
-                    false AS others
-             FROM config_audit_log c WHERE tenant_id = $1 AND fcp_subject_keys(changed_by) && $4"
-        }
         ExportClass::PortRequests => {
             "SELECT id, 'ids' AS link,
                     jsonb_build_object('id', id, 'status', status, 'created_at', created_at,

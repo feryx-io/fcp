@@ -63,7 +63,7 @@ pub fn treatment(class: ExportClass, cdrs: CdrErasure) -> Treatment {
             CdrErasure::Pseudonymise => Treatment::Pseudonymise,
             CdrErasure::Delete => Treatment::Delete,
         },
-        EmergencyCalls | AuditEvents | ConfigChanges => Treatment::Pseudonymise,
+        EmergencyCalls | AuditEvents => Treatment::Pseudonymise,
         Devices | LineBindings | Meetings => Treatment::ClearOwner,
         PortRequests => Treatment::Keep("a carrier's record of a number port"),
         Profile
@@ -96,7 +96,7 @@ pub fn treatment(class: ExportClass, cdrs: CdrErasure) -> Treatment {
 /// The order an erasure acts in: records first (they name the calls), what
 /// hangs off the calls next, a mailbox's contents before the mailbox, the
 /// user last.
-pub const ERASURE_ORDER: [ExportClass; 32] = [
+pub const ERASURE_ORDER: [ExportClass; 31] = [
     ExportClass::Cdrs,
     ExportClass::CallRecordings,
     ExportClass::SipTraces,
@@ -123,7 +123,6 @@ pub const ERASURE_ORDER: [ExportClass; 32] = [
     ExportClass::EmergencyCalls,
     ExportClass::DeclaredLocations,
     ExportClass::AuditEvents,
-    ExportClass::ConfigChanges,
     ExportClass::PortRequests,
     ExportClass::WebhookDeliveries,
     ExportClass::NumberLists,
@@ -464,9 +463,6 @@ fn pseudonymised(class: ExportClass, row: &SubjectRow, subjects: &[Subject]) -> 
                     fields.insert("path".into(), rewritten.join("/").into());
                 }
             }
-        }
-        ExportClass::ConfigChanges => {
-            replace(&mut fields, "changed_by");
         }
         _ => return None,
     }

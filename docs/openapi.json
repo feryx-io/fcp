@@ -19213,7 +19213,7 @@
         "tags": [
           "settings"
         ],
-        "summary": "POST /system/settings/import — a service's file, an export, or\n`config_settings` read again: what differs from the defaults set by\n§2.7's rules, conflicts recorded, all saved as one change.",
+        "summary": "POST /system/settings/import — a service's file or an export: what\ndiffers from the defaults set by §2.7's rules, conflicts recorded, all\nsaved as one change.",
         "operationId": "settings_import",
         "requestBody": {
           "content": {
@@ -61369,7 +61369,7 @@
               "string",
               "null"
             ],
-            "description": "`document` (the default) or `config_settings`, the store before\nthis one, read again by §2.7's rules."
+            "description": "`document`, the only source (the default). `config_settings`, the\nstore before this one, is no longer read again (v0.25.782): the\nadmin imported it once at its first start on it."
           },
           "toml": {
             "type": [
@@ -61419,7 +61419,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`file`, `export` or `config_settings`."
+            "description": "`file`, `export` or `config_settings` (the admin's once-only import\nof the old store)."
           },
           "import_id": {
             "type": [

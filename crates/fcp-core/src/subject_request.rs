@@ -274,7 +274,6 @@ pub enum ExportClass {
     /// (`docs/E911_BLOCK_2.md` §6.4).
     DeclaredLocations,
     AuditEvents,
-    ConfigChanges,
     PortRequests,
     WebhookDeliveries,
     /// Entries naming the subject on the tenant's numbers' allow and block
@@ -291,7 +290,7 @@ pub enum ExportClass {
 }
 
 impl ExportClass {
-    pub const ALL: [ExportClass; 32] = [
+    pub const ALL: [ExportClass; 31] = [
         ExportClass::Profile,
         ExportClass::ApiTokens,
         ExportClass::Devices,
@@ -316,7 +315,6 @@ impl ExportClass {
         ExportClass::EmergencyCalls,
         ExportClass::DeclaredLocations,
         ExportClass::AuditEvents,
-        ExportClass::ConfigChanges,
         ExportClass::PortRequests,
         ExportClass::WebhookDeliveries,
         ExportClass::NumberLists,
@@ -352,7 +350,6 @@ impl ExportClass {
             ExportClass::EmergencyCalls => "emergency_calls",
             ExportClass::DeclaredLocations => "declared_locations",
             ExportClass::AuditEvents => "audit_events",
-            ExportClass::ConfigChanges => "config_changes",
             ExportClass::PortRequests => "port_requests",
             ExportClass::WebhookDeliveries => "webhook_deliveries",
             ExportClass::NumberLists => "number_lists",

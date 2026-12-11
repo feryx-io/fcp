@@ -1,6 +1,5 @@
 //! Shared API state.
 
-use fcp_core::config_store::ConfigStore;
 use fcp_core::DynStorage;
 use fcp_events::EventBus;
 use fcp_flow::FlowStore;
@@ -111,9 +110,6 @@ pub struct ApiState {
     /// The WebRTC gateway's public base URL (e.g. "https://meet.example.com"),
     /// so a minted token comes with a link to the gateway's join page.
     pub conference_gateway_url: Option<String>,
-
-    /// Config store for database-backed configuration management (optional)
-    pub config_store: Option<Arc<dyn ConfigStore>>,
 
     /// Directory for voicemail greetings (used by greeting upload/download endpoints)
     pub voicemail_greetings_dir: Option<PathBuf>,
@@ -308,7 +304,6 @@ impl ApiState {
             conference_server_auth_token: None,
             conference_join_secret: None,
             conference_gateway_url: None,
-            config_store: None,
             voicemail_greetings_dir: None,
             voicemail_recordings_dir: None,
             profile_pictures_dir: None,
@@ -409,12 +404,6 @@ impl ApiState {
         self.conference_gateway_url = url
             .map(|u| u.trim_end_matches('/').to_string())
             .filter(|u| !u.is_empty());
-        self
-    }
-
-    /// Set the config store for database-backed configuration management.
-    pub fn with_config_store(mut self, store: Arc<dyn ConfigStore>) -> Self {
-        self.config_store = Some(store);
         self
     }
 
