@@ -232,6 +232,33 @@ impl EmergencyStore for PostgresEmergencyStore {
         Ok(())
     }
 
+    async fn list_emergency_number_lists(
+        &self,
+    ) -> anyhow::Result<Vec<(TenantId, fcp_core::e911::EmergencyNumberLists)>> {
+        let rows = sqlx::query(
+            "SELECT tenant_id, emergency_numbers, test_numbers, dial_prefixes
+             FROM emergency_configs ORDER BY tenant_id",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            let tenant: String = row.try_get("tenant_id")?;
+            let Ok(tenant) = TenantId::from_str(&tenant) else {
+                continue;
+            };
+            out.push((
+                tenant,
+                fcp_core::e911::EmergencyNumberLists {
+                    emergency_numbers: row.try_get("emergency_numbers")?,
+                    test_numbers: row.try_get("test_numbers")?,
+                    dial_prefixes: row.try_get("dial_prefixes")?,
+                },
+            ));
+        }
+        Ok(out)
+    }
+
     async fn insert_emergency_call(&self, record: &EmergencyCallRecord) -> anyhow::Result<i64> {
         let location = record
             .location

@@ -35,6 +35,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const FETCH_PATH: &str = "/internal/v1/settings";
 /// Where a node's file is imported at its first start.
 pub const IMPORT_PATH: &str = "/internal/v1/settings/import";
+/// Every tenant's emergency numbers together with the platform's defaults,
+/// for a node serving every tenant with no database of its own (the WebRTC
+/// gateway, `docs/CONFIGURATION_IN_DATABASE.md` C9f2), by the same token.
+pub const EMERGENCY_NUMBERS_PATH: &str = "/internal/v1/emergency-numbers";
 /// `FCP_SETTINGS=bootstrap-only` starts a node on its file and defaults
 /// alone, ignoring the store (§2.8).
 pub const MODE_ENV: &str = "FCP_SETTINGS";

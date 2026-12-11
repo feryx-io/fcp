@@ -530,7 +530,7 @@ pub async fn delete_line_binding(
 /// `assigned`; its last binding gone, an `assigned` one is `unassigned`
 /// again. Any other state (active, reserved, quarantine, …) is the number's
 /// own and left alone.
-async fn number_follows_its_bindings(
+pub(crate) async fn number_follows_its_bindings(
     storage: &fcp_core::DynStorage,
     number_id: &PhoneNumberId,
 ) -> Result<(), ApiError> {

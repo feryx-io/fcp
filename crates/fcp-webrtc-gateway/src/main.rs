@@ -382,6 +382,31 @@ async fn run() -> Result<()> {
         );
     }
 
+    // 8b. Emergency numbers (`docs/CONFIGURATION_IN_DATABASE.md` C9f2):
+    // the file's `[e911]` lists (the defaults once they moved) and every
+    // tenant's, from the admin that delivers this node's settings, read in
+    // the background and again every 15 s.
+    let emergency_numbers =
+        fcp_webrtc_gateway::emergency::EmergencyNumbers::new(config.e911.lists());
+    match (
+        settings.mode(),
+        config
+            .settings
+            .admin_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty()),
+    ) {
+        (fcp_settings::client::Mode::Delivered, Some(admin_url)) => {
+            fcp_webrtc_gateway::emergency::spawn_fetch(
+                emergency_numbers.clone(),
+                admin_url.to_string(),
+                config.settings.token.clone().unwrap_or_default(),
+                Duration::from_secs(15),
+            );
+        }
+        _ => info!("Emergency numbers: the file's [e911] lists alone (no admin delivers settings)"),
+    }
+
     // 9. Sessions: the peer connections, SIP legs and relays.
     let session_cfg = SessionConfig {
         public_ip: public_ip.clone(),
@@ -409,7 +434,7 @@ async fn run() -> Result<()> {
             })
             .collect(),
         outbound_proxy: config.sip.outbound_proxy.clone(),
-        emergency: config.e911.classifier(),
+        emergency: emergency_numbers.clone(),
     };
     // What this node accepts, and what it refuses
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §5). Every limit is optional:

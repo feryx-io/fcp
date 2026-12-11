@@ -2895,3 +2895,324 @@ async fn platform_lcr_routes_are_the_platforms_and_move_once() {
     assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
     app.finish().await;
 }
+
+/// The IVR's and voicemail server's DID routes (C9f2) become numbers'
+/// destinations: each number made where there is none and bound to its flow
+/// or its mailbox's owner, an untenanted flow given its number's tenant,
+/// once and all or none, a number already bound standing with its
+/// difference named; a name the mailbox answers by needs nothing.
+#[tokio::test]
+async fn did_routes_move_to_numbers_destinations_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_core::storage::{LineBindingStore, PhoneNumberStore};
+    use fcp_core::BindingType;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let request = |service: &str, node: &str, content: Vec<(&str, Value)>| ImportRequest {
+        node: node.into(),
+        service: service.into(),
+        toml: String::new(),
+        content: content
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    };
+    let bound = async |e164: &str| {
+        let n = app
+            .storage
+            .get_phone_number_by_e164(e164)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("{e164} made"));
+        let b = app
+            .storage
+            .get_line_binding_by_phone_number(&n.id)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("{e164} bound"));
+        (n, b)
+    };
+
+    // The tenant's flow, a flow without a tenant, and a number of the
+    // tenant's, not bound; another tenant's number.
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/flows",
+            Some(hangup_flow("menu-a", "Menu")),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let mut loose = hangup_flow("loose", "Loose");
+    loose["version"] = json!(1);
+    let loose: fcp_flow::FlowDefinition = serde_json::from_value(loose).unwrap();
+    assert!(loose.tenant_id.is_none());
+    FlowStore::insert_flow(app.storage.as_ref(), loose)
+        .await
+        .unwrap();
+    for (tenant, e164) in [
+        (app.tenant_a, "+15185550401"),
+        (app.tenant_b, "+15185550409"),
+    ] {
+        let res = app
+            .admin_in(
+                tenant,
+                Method::POST,
+                "/api/v1/phone-numbers",
+                Some(json!({"e164": e164})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.text);
+    }
+    let ivr = |node: &'static str, routes: Value| {
+        request(
+            "ivr",
+            node,
+            vec![
+                ("flows.routes", routes),
+                ("service.default_tenant_id", json!(app.tenant_b.to_string())),
+            ],
+        )
+    };
+
+    // Refused whole: no number, no flow, one number twice, a number of
+    // another tenant than its flow's.
+    for bad in [
+        json!([{"did": "5000", "flow_id": "menu-a"}]),
+        json!([{"did": "+15185550401", "flow_id": "nowhere"}]),
+        json!([
+            {"did": "+15185550402", "flow_id": "menu-a"},
+            {"did": "15185550402", "flow_id": "menu-a"},
+        ]),
+        json!([
+            {"did": "+15185550402", "flow_id": "menu-a"},
+            {"did": "+15185550409", "flow_id": "menu-a"},
+        ]),
+    ] {
+        let refused = move_node_content(&app.state, store, &ivr("ivr-x", bad.clone())).await;
+        assert!(refused.is_err(), "{bad}: {refused:?}");
+    }
+    assert!(
+        app.storage
+            .get_phone_number_by_e164("+15185550402")
+            .await
+            .unwrap()
+            .is_none(),
+        "nothing written"
+    );
+
+    let file = json!([
+        {"did": "+15185550401", "flow_id": "menu-a"},
+        {"did": "15185550402", "flow_id": "menu-a"},
+        {"did": "+15185550403", "flow_id": "loose"},
+    ]);
+    let moved = move_node_content(&app.state, store, &ivr("ivr-1", file.clone()))
+        .await
+        .unwrap();
+    let (n, b) = bound("+15185550401").await;
+    assert_eq!(b.binding_type, BindingType::Ivr, "{moved:?}");
+    assert_eq!(b.flow_id.as_deref(), Some("menu-a"));
+    assert_eq!(
+        n.state,
+        fcp_core::NumberState::Assigned,
+        "it follows its binding"
+    );
+    let (n, b) = bound("+15185550402").await;
+    assert_eq!((n.tenant_id, b.tenant_id), (app.tenant_a, app.tenant_a));
+    assert_eq!(
+        n.state,
+        fcp_core::NumberState::Active,
+        "made, routing calls"
+    );
+    // The untenanted flow given the node's default tenant with its number.
+    let (n, b) = bound("+15185550403").await;
+    assert_eq!(
+        (n.tenant_id, b.flow_id.as_deref()),
+        (app.tenant_b, Some("loose"))
+    );
+    let loose = FlowStore::get_flow(app.storage.as_ref(), "loose")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(loose.tenant_id, Some(app.tenant_b.to_string()));
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("flow loose: had no tenant")),
+        "{moved:?}"
+    );
+    // The tenant's lines list it; once moved, never again.
+    let lines = app.admin(Method::GET, "/api/v1/line-bindings", None).await;
+    assert!(lines.text.contains("menu-a"), "{}", lines.text);
+    let again = move_node_content(&app.state, store, &ivr("ivr-1", file))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    // Another IVR's route to a bound number: it stands, the difference named.
+    let other = move_node_content(
+        &app.state,
+        store,
+        &ivr(
+            "ivr-2",
+            json!([{"did": "+15185550401", "flow_id": "loose"}]),
+        ),
+    )
+    .await;
+    // `loose` is tenant B's now, the number tenant A's.
+    assert!(other.is_err(), "{other:?}");
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/flows",
+            Some(hangup_flow("menu-a2", "Menu 2")),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let other = move_node_content(
+        &app.state,
+        store,
+        &ivr(
+            "ivr-2",
+            json!([{"did": "+15185550401", "flow_id": "menu-a2"}]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        other
+            .iter()
+            .any(|l| l.contains("+15185550401: bound already; it stands")
+                && l.contains("flow menu-a2")),
+        "{other:?}"
+    );
+    assert_eq!(
+        bound("+15185550401").await.1.flow_id.as_deref(),
+        Some("menu-a")
+    );
+
+    // The voicemail server's: a mailbox of a user; its extension needs
+    // nothing, a number is made and bound to the owner.
+    let user = app.create_user_with_role("vm-route", "end_user").await;
+    let mailbox = app
+        .admin(
+            Method::POST,
+            "/api/v1/voicemail/mailboxes",
+            Some(json!({"tenant_id": app.tenant_a, "user_id": user, "pin": "4829"})),
+        )
+        .await;
+    assert_eq!(mailbox.status, StatusCode::CREATED, "{}", mailbox.text);
+    let mailbox_id = mailbox.json["id"].as_str().unwrap().to_string();
+    let extension = mailbox.json["extension"].as_str().unwrap().to_string();
+    let vm = |node: &'static str, routes: Value| {
+        request("voicemail", node, vec![("voicemail.routes", routes)])
+    };
+    for bad in [
+        json!([{"did": "+15185550501", "mailbox_id": "nowhere"}]),
+        json!([{"did": "main-menu", "mailbox_id": mailbox_id}]),
+        json!([{"did": "+15185550409", "mailbox_id": mailbox_id}]),
+    ] {
+        let refused = move_node_content(&app.state, store, &vm("vm-x", bad.clone())).await;
+        assert!(refused.is_err(), "{bad}: {refused:?}");
+    }
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &vm(
+            "vm-1",
+            json!([
+                {"did": extension, "mailbox_id": mailbox_id},
+                {"did": "+15185550501", "mailbox_id": mailbox_id},
+            ]),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains(&format!("mailbox {mailbox_id} answers it already"))),
+        "{moved:?}"
+    );
+    let (n, b) = bound("+15185550501").await;
+    assert_eq!(b.binding_type, BindingType::Voicemail);
+    assert_eq!(b.owner_user_id.map(|u| u.to_string()), Some(user));
+    assert_eq!(n.tenant_id, app.tenant_a);
+    app.finish().await;
+}
+
+/// The WebRTC gateway's `[e911]` lists (C9f2): held by the tenants'
+/// emergency configurations, which it classifies by; the move writes
+/// nothing, names who holds each entry, and refuses one none holds.
+#[tokio::test]
+async fn the_gateways_emergency_numbers_are_the_tenants() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_core::e911::EmergencyStore;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let mut config = fcp_core::e911::EmergencyConfig::defaults(app.tenant_b);
+    config.emergency_numbers = vec!["911".into(), "112".into()];
+    config.dial_prefixes = vec!["0".into()];
+    app.emergency.put_emergency_config(&config).await.unwrap();
+    let lists = app.emergency.list_emergency_number_lists().await.unwrap();
+    assert_eq!(lists.len(), 1, "{lists:?}");
+    let all = fcp_core::e911::EmergencyNumberLists::of_every_tenant(lists.iter().map(|(_, l)| l));
+    assert_eq!(all.emergency_numbers, ["911", "112"]);
+    assert_eq!(all.dial_prefixes, ["9", "0"]);
+
+    let request = |key: &str, v: Value| ImportRequest {
+        node: "gw-1".into(),
+        service: "webrtc-gateway".into(),
+        toml: String::new(),
+        content: [(key.to_string(), v)].into_iter().collect(),
+    };
+    let refused = move_node_content(
+        &app.state,
+        store,
+        &request("e911.emergency_numbers", json!(["911", "000"])),
+    )
+    .await;
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| format!("{e:?}").contains("000")),
+        "{refused:?}"
+    );
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("e911.emergency_numbers", json!(["911", "112"])),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.starts_with("911: the platform's default")),
+        "{moved:?}"
+    );
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.starts_with("112: held by") && l.contains(&app.tenant_b.to_string())),
+        "{moved:?}"
+    );
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("e911.dial_prefixes", json!(["0"])),
+    )
+    .await
+    .unwrap();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    let again = move_node_content(
+        &app.state,
+        store,
+        &request("e911.emergency_numbers", json!(["911", "112"])),
+    )
+    .await
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    app.finish().await;
+}

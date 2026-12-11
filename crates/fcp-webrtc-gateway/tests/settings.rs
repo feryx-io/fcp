@@ -8,7 +8,10 @@
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file, with
 //!   the restart key taken at that start;
-//! - a pin from the environment wins over the store.
+//! - a pin from the environment wins over the store;
+//! - its `[e911]` lists are checked against the tenants' emergency
+//!   configurations and are drift after, and it classifies by every
+//!   tenant's numbers, a change taken within seconds (C9f2).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -345,6 +348,114 @@ async fn the_gateway_runs_on_settings_the_admin_delivers() {
     .await;
     assert_eq!(api_code(http, "pinned-token").await, 200);
     assert_eq!(api_code(http, "store-token").await, 401);
+    node.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// The emergency numbers the node treats as such, and whether the
+/// tenants' were read from the admin.
+async fn emergency(http: u16) -> (Vec<String>, bool) {
+    let status = get(&loopback(http, "/status"), Some("file-token")).await;
+    (
+        lists(&status["emergency"]["numbers"], "emergency_numbers"),
+        status["emergency"]["from_admin"] == true,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gateway_classifies_by_every_tenants_emergency_numbers() {
+    use fcp_core::e911::EmergencyStore;
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // A tenant dialing 112 as well.
+    let seed = fcp_testkit::Seed::new(db.url(), "gateway.test").await;
+    let emergency_store =
+        fcp_storage_postgres::emergency::PostgresEmergencyStore::new(seed.storage().pool().clone());
+    let mut config = fcp_core::e911::EmergencyConfig::defaults(seed.tenant_id);
+    config.emergency_numbers = vec!["911".into(), "112".into()];
+    emergency_store.put_emergency_config(&config).await.unwrap();
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = format!(
+        "{}\n[e911]\nemergency_numbers = [\"911\", \"112\"]\n",
+        node_config(
+            sip,
+            http,
+            dir.path(),
+            db.url(),
+            &redis_url,
+            admin_http,
+            &cache
+        )
+    );
+    let node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "imported", |s| s["imported"] == true).await;
+    // The file's list is the tenants' now: drift.
+    until_beacon(&redis, "the file's list is drift", |s| {
+        lists(s, "drift")
+            .iter()
+            .any(|d| d == "e911.emergency_numbers")
+    })
+    .await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(35);
+    loop {
+        let (numbers, from_admin) = emergency(http).await;
+        if from_admin && numbers.contains(&"112".to_string()) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the tenants' numbers read: {numbers:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // A tenant's number added in the admin is classified within seconds.
+    config.emergency_numbers.push("999".into());
+    emergency_store.put_emergency_config(&config).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(35);
+    while !emergency(http).await.0.contains(&"999".to_string()) {
+        assert!(tokio::time::Instant::now() < deadline, "999 classified");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // A browser dialing it with no caller is refused as an emergency call.
+    let res = reqwest::Client::new()
+        .post(loopback(http, "/v1/calls"))
+        .bearer_auth("file-token")
+        .json(&json!({"destination": "9999"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status().as_u16(),
+        403,
+        "{}",
+        res.text().await.unwrap_or_default()
+    );
     node.stop().await;
     admin.stop().await;
     db.drop_db().await;

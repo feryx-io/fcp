@@ -673,7 +673,9 @@ and routing rules did:
 | `[[tts.providers]]`, `[stt.providers]` | `speech_accounts` as platform rows, the shape they already have |
 | | As built (C9e): rows without a tenant, a `purpose` each, read at the TTS server's start — see C9e in §7 |
 | `[flows] routes`, `[voicemail] routes` | numbers' destinations, which phone numbers already have |
+| | As built (C9f2): each number in `phone_numbers` (made when there is none) with a line binding — `ivr` naming the flow, `voicemail` owned by the mailbox's owner — read by the IVR and the voicemail server — see C9f2 in §7 |
 | the gateway's `[e911]` lists | the tenant's `emergency_configs` |
+| | As built (C9f2): every tenant's `emergency_configs` together with the defaults, handed to the gateway by the admin; the move checks the file's entries are held and writes nothing — see C9f2 in §7 |
 
 ### 2.10 Cleaning up as each section moves
 
@@ -2266,6 +2268,87 @@ trunks, header rules and SIPREC.
   checks, sealing, a tenant refused and blind to them, a move refused
   whole, a move once with one standing), and units in `fcp-core` and
   `fcp-call-manager`.
+
+**As built (C9f2, v0.25.779): DID routes and the gateway's emergency
+numbers.** No migration: both go to tables that exist.
+- **DID routes: the number is the destination.** The IVR's `[flows]
+  routes` (`did` → `flow_id`) and the voicemail server's `[voicemail]
+  routes` (`did` → `mailbox_id`) become line bindings on the numbers they
+  name — the destination the call manager already routes a number by: `ivr`
+  with the flow, `voicemail` owned by the mailbox's owner (a mailbox is
+  found by its owner, `get_mailbox_by_user`, and a mailbox that is not its
+  owner's cannot be a number's destination). A route's `did` is the number
+  in E.164, or its digits (seven or more) without the `+`; the number is
+  made — active, in the destination's tenant — when `phone_numbers` has
+  none. **Deviation from the design's wording:** the design said numbers
+  "already have" destinations; a file route often names a number the
+  database never held (the carrier sent it straight to the IVR), so the
+  move makes the number rather than refusing it. A flow without a tenant is
+  given its number's tenant (else the IVR's `service.default_tenant_id`,
+  sent as the move's context), as `/flows/{id}/assign` would; a flow of one
+  tenant and a number of another refuse. A voicemail route by a name the
+  mailbox answers already (its id, its extension, its owner's SIP name or
+  extension, its line's number) needs nothing and is named so. A name that
+  is no number, a missing flow or mailbox, or one number twice refuse the
+  key's move whole. A number bound already stands, the difference named
+  (`ivr → flow menu-a`, `voicemail of <user>`).
+- **At the IVR and the voicemail server** (`fcp_sip::number_routes`): every
+  tenant's numbers bound `ivr` (or `voicemail`) are read in the node's own
+  task — never waited on at start, tried every 5 s until the first read
+  lands, then every 15 s (neither node hears `system.config_changed`; a
+  line binding announces nothing) — and routed by their E.164 and their
+  digits beside the file's routes (none once moved): to the binding's flow
+  at the IVR, to the owner's mailbox flow (`vm-auto-<mailbox>`, held as
+  the auto-discovered mailboxes' are) at the voicemail server. The table's
+  wins over a file route of the same name; a number unbound is given back
+  to the file's route of it or removed, unless something else (the node's
+  `POST /…/routes`, a mailbox's own names) routed it since. A failed read
+  keeps what was read. `/flows/routes` and `/voicemail/routes` show them.
+  A number bound `voicemail` reached the voicemail server before by the
+  call manager's CFNA with its number as the user part, and found no route
+  unless it was a mailbox's own line: it does now.
+- **The gateway's emergency numbers: the tenants' together.** The gateway
+  serves every tenant and has no database; its `[e911]` lists said "these
+  should cover every tenant's numbers". The admin now hands it every
+  tenant's lists together with the defaults
+  (`GET /internal/v1/emergency-numbers` by `[settings] node_token`,
+  `EmergencyStore::list_emergency_number_lists`,
+  `EmergencyNumberLists::of_every_tenant`), read by the gateway in its own
+  task (`fcp_webrtc_gateway::emergency`: every 5 s until read, then 15 s;
+  only when an admin delivers its settings) and classified by together with
+  its file's lists — the defaults once moved. `/status` names them
+  (`emergency.numbers`, `from_admin`). **Deviation:** nothing is written to
+  `emergency_configs`: the gateway's list was a platform-wide superset, and
+  copying it into every tenant's configuration would change what the call
+  managers place as emergency calls for tenants that never dialled those
+  numbers. The move (`e911.emergency_numbers`, `e911.test_numbers`,
+  `e911.dial_prefixes`, each its own key) names, per entry, the default or
+  the tenants whose list holds it, and refuses the key whole when an entry
+  is in no tenant's list, for an administrator to give it to the tenants
+  that dial it (Emergency › Configuration) or take it out of the file. A
+  number the gateway flagged that no tenant's list held was never placed as
+  an emergency call by the call manager anyway; refusing keeps the gateway
+  refusing it to anonymous browsers until someone decides.
+- **Upgrading.** An admin of an older release has no
+  `/internal/v1/emergency-numbers`: the gateway warns and keeps its file's
+  lists. Upgrade the admin first, as always.
+- **Shipped files.** None set `[[flows.routes]]`, `[[voicemail.routes]]` or
+  the gateway's `[e911]`.
+- **Proved** by `fcp-ivr/tests/settings.rs`
+  (`the_ivrs_routes_move_to_numbers_and_follow_them`: the number made and
+  bound, drift, routed by E.164 and digits, a number bound at the admin
+  routed and unbound not, routed again after a restart),
+  `fcp-voicemail-server/tests/settings.rs`
+  (`the_voicemail_routes_move_to_numbers_and_follow_them`, likewise to the
+  owner's mailbox), `fcp-webrtc-gateway/tests/settings.rs`
+  (`the_gateway_classifies_by_every_tenants_emergency_numbers`: drift, the
+  tenants' numbers read, one added taken within seconds, a browser dialling
+  it with no caller refused 403), `api_postgres`'s
+  `did_routes_move_to_numbers_destinations_once` and
+  `the_gateways_emergency_numbers_are_the_tenants` (every refusal written
+  nothing, made and bound, the flow given its tenant, one bound standing
+  with its difference, once), and units in `fcp-core`, `fcp-sip` and
+  `fcp-webrtc-gateway`.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

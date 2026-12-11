@@ -745,6 +745,19 @@ Changes that need something of a configuration the operator keeps:
   and keeps the trunks it had: upgrade every call manager and SBC in one
   pass. Check System › Platform Webhooks and System › Platform LCR after
   the upgrade, then remove the entries from the files.
+- **v0.25.779: DID routes are numbers' destinations, and the gateway's
+  emergency numbers the tenants'** (`docs/CONFIGURATION_IN_DATABASE.md`
+  C9f2). An IVR's `[[flows.routes]]` and a voicemail server's
+  `[[voicemail.routes]]` move at its first start to line bindings on the
+  numbers they name (`ivr` with the flow, `voicemail` owned by the
+  mailbox's owner), making a number that `phone_numbers` did not hold; a
+  route whose `did` is not a phone number, or whose flow or mailbox is not
+  there, refuses the move. The WebRTC gateway classifies by every tenant's
+  emergency numbers from the admin; its `[e911]` lists move only when every
+  entry is in some tenant's emergency configuration or the defaults —
+  add the others to the tenants that dial them first. Upgrade the admin
+  before the gateway. Check Phone Numbers after the upgrade, then remove
+  the routes and lists from the files.
 
 ### 5.5 Proved
 

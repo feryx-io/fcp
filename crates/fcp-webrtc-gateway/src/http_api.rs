@@ -472,6 +472,12 @@ async fn status(State(state): State<ApiState>) -> Response {
             "sessions": state.sessions.live_count().await,
             "draining": draining,
             "drain_wait_secs": state.drain.wait_secs(),
+            // What it treats as emergency numbers (C9f2), and whether every
+            // tenant's have been read from the admin.
+            "emergency": {
+                "numbers": state.sessions.emergency().lists(),
+                "from_admin": state.sessions.emergency().from_admin(),
+            },
         })),
     )
         .into_response()

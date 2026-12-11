@@ -8,7 +8,10 @@
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file, with
 //!   the restart key taken at that start;
-//! - a pin from the environment wins over the store.
+//! - a pin from the environment wins over the store;
+//! - its `[voicemail] routes` move to numbers' destinations, and a number
+//!   bound to a mailbox's owner in the admin is routed within seconds
+//!   (C9f2).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -366,6 +369,142 @@ async fn the_voicemail_server_runs_on_settings_the_admin_delivers() {
     .await;
     assert_eq!(api_code(http, "pinned-token").await, 200);
     assert_eq!(api_code(http, "store-token").await, 401);
+    node.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// How long the server takes to read numbers' destinations again, and some.
+const BACKSTOP: Duration = Duration::from_secs(35);
+
+async fn within(what: &str, wait: Duration, check: impl AsyncFn() -> bool) {
+    let deadline = tokio::time::Instant::now() + wait;
+    while !check().await {
+        assert!(tokio::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_voicemail_routes_move_to_numbers_and_follow_them() {
+    use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, VoicemailStore};
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // A user with a mailbox, which the file routes a number to.
+    let seed = fcp_testkit::Seed::new(db.url(), "voicemail.test").await;
+    seed.user("vm-owner", "owner-password", "2001").await;
+    let owner = seed
+        .storage()
+        .get_user("vm-owner")
+        .await
+        .unwrap()
+        .expect("seeded");
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        owner.id,
+        None,
+        "2001".into(),
+        "4829".into(),
+    );
+    seed.storage().put_mailbox(mailbox.clone()).await.unwrap();
+    let flow = format!("vm-auto-{}", mailbox.id);
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = format!(
+        "{}\n[[voicemail.routes]]\ndid = \"+15185550701\"\nmailbox_id = \"{}\"\n",
+        node_config(
+            sip,
+            http,
+            dir.path(),
+            db.url(),
+            &redis_url,
+            admin_http,
+            &cache
+        ),
+        mailbox.id
+    );
+    let node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "imported", |s| s["imported"] == true).await;
+
+    // Moved: the number made and bound to the mailbox's owner.
+    let number = seed
+        .storage()
+        .get_phone_number_by_e164("+15185550701")
+        .await
+        .unwrap()
+        .expect("the number made");
+    let binding = seed
+        .storage()
+        .get_line_binding_by_phone_number(&number.id)
+        .await
+        .unwrap()
+        .expect("bound");
+    assert_eq!(binding.binding_type, fcp_core::BindingType::Voicemail);
+    assert_eq!(binding.owner_user_id, Some(owner.id));
+    until_beacon(&redis, "the file's routes are drift", |s| {
+        lists(s, "drift").iter().any(|d| d == "voicemail.routes")
+    })
+    .await;
+    let routed = async |did: &str| {
+        routes(http, "/voicemail/routes", "file-token")
+            .await
+            .contains(&(did.to_string(), flow.clone()))
+    };
+    within(
+        "the moved number routed to the mailbox",
+        BACKSTOP,
+        async || routed("+15185550701").await && routed("15185550701").await,
+    )
+    .await;
+
+    // A number bound in the admin is routed; its binding gone, it is not.
+    let mut added = fcp_core::PhoneNumber::new("+15185550702".into(), seed.tenant_id).unwrap();
+    added.state = fcp_core::NumberState::Active;
+    seed.storage()
+        .put_phone_number(added.clone())
+        .await
+        .unwrap();
+    let line = fcp_core::LineBinding::new(
+        added.id,
+        Some(owner.id),
+        fcp_core::BindingType::Voicemail,
+        seed.tenant_id,
+    );
+    seed.storage().put_line_binding(line.clone()).await.unwrap();
+    within("a number bound in the admin routed", BACKSTOP, async || {
+        routed("+15185550702").await
+    })
+    .await;
+    seed.storage().delete_line_binding(&line.id).await.unwrap();
+    within("its binding gone, not routed", BACKSTOP, async || {
+        !routed("+15185550702").await
+    })
+    .await;
+    assert!(routed("+15185550701").await);
     node.stop().await;
     admin.stop().await;
     db.drop_db().await;
