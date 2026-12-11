@@ -734,6 +734,17 @@ Changes that need something of a configuration the operator keeps:
   first stands, and the import report names the difference. `[core.siprec]`
   no longer refuses a policy without a server. Check System › SIPREC after
   the upgrade, then remove the servers and rules from the files.
+- **v0.25.776: platform webhooks and least-cost routes are the table's**
+  (`docs/CONFIGURATION_IN_DATABASE.md` C9f1). A call manager's
+  `[events] webhooks` move at its first start to `webhook_endpoints` as the
+  platform's, and every call manager posts to those; an unknown event
+  category now refuses the move where it was ignored. An SBC's
+  `[core.lcr] routes` move to `lcr_routes` as the platform's, naming the
+  moved platform trunks; a prefix with `*` or `#` refuses the move. A node
+  of an older release fails its trunk refresh once a platform route exists
+  and keeps the trunks it had: upgrade every call manager and SBC in one
+  pass. Check System › Platform Webhooks and System › Platform LCR after
+  the upgrade, then remove the entries from the files.
 
 ### 5.5 Proved
 

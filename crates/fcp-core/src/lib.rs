@@ -52,6 +52,7 @@ pub mod pbx_groups;
 pub mod permissions;
 pub mod phone_number;
 pub mod pidf_lo;
+pub mod platform_webhook;
 pub mod porting;
 pub mod presence_status;
 pub mod prompt;

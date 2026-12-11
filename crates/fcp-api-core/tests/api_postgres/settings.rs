@@ -2483,3 +2483,415 @@ async fn speech_providers_are_platform_rows_their_keys_never_shown_and_move_once
     assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
     app.finish().await;
 }
+
+/// The platform's webhooks (C9f1): kept with their secret sealed and never
+/// shown, checked, a platform administrator's alone and not a tenant's; a
+/// call manager's `[events] webhooks` move once, all or none.
+#[tokio::test]
+async fn platform_webhooks_are_the_platforms_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let hooks = "/api/v1/system/webhooks";
+
+    let made = app
+        .admin(
+            Method::POST,
+            hooks,
+            Some(json!({"url": "https://ops.example.com/fcp", "events": ["Call", "queue"], "secret": "ops-secret"})),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["events"], json!(["call", "queue"]));
+    assert_eq!(made.json["signed"], true);
+    assert!(!made.text.contains("ops-secret"), "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    let path = format!("{hooks}/{id}");
+    // Sealed at rest where encryption is on, and opened when read.
+    let sealed = PostgresStorage::new(
+        PostgresConfig::new(db_url(&app.admin_url, &app.db_name)).with_encryption(
+            fcp_crypto::EncryptionSettings::local_from_base64(
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            )
+            .unwrap(),
+        ),
+    )
+    .await
+    .expect("open with a master key");
+    let mut kept = fcp_core::platform_webhook::PlatformWebhook::new("https://sealed.example.com");
+    kept.secret = Some("sealed-secret".into());
+    sealed.put_platform_webhook(&kept).await.unwrap();
+    let raw: Option<String> = sqlx::query_scalar(
+        "SELECT endpoint_json ->> 'secret' FROM webhook_endpoints WHERE id = $1 AND tenant_id IS NULL",
+    )
+    .bind(&kept.id)
+    .fetch_one(app.storage.pool())
+    .await
+    .unwrap();
+    assert!(
+        raw.as_deref().is_some_and(|r| r.starts_with("enc:v1:")),
+        "{raw:?}"
+    );
+    let opened = sealed
+        .get_platform_webhook(&kept.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(opened.secret.as_deref(), Some("sealed-secret"));
+    assert!(sealed.delete_platform_webhook(&kept.id).await.unwrap());
+    for (body, code) in [
+        (
+            json!({"url": "https://ops.example.com/fcp"}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"url": "ftp://ops.example.com/fcp"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"url": "https://x.example.com", "events": ["calls"]}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app.admin(Method::POST, hooks, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    assert_eq!(read.json["url"], "https://ops.example.com/fcp");
+    // Replaced whole, the secret kept when left out, then removed.
+    let changed = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"url": "https://ops.example.com/fcp", "enabled": false})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["events"], json!([]), "replaced whole");
+    assert_eq!(changed.json["enabled"], false);
+    assert_eq!(changed.json["signed"], true, "the secret kept");
+    let opened = app
+        .storage
+        .get_platform_webhook(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(opened.secret.as_deref(), Some("ops-secret"));
+    let unsigned = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"url": "https://ops.example.com/fcp", "secret": ""})),
+        )
+        .await;
+    assert_eq!(unsigned.json["signed"], false, "{}", unsigned.text);
+
+    // Not a tenant's: the tenant's webhooks neither list nor read it.
+    let tenants = app.admin(Method::GET, "/api/v1/webhooks", None).await;
+    assert!(!tenants.text.contains(&id), "{}", tenants.text);
+    let crossed = app
+        .admin(Method::GET, &format!("/api/v1/webhooks/{id}"), None)
+        .await;
+    assert_ne!(crossed.status, StatusCode::OK, "{}", crossed.text);
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("pwh-ta", "tenant_admin").await;
+    let jwt = app.login("pwh-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, hooks.to_string()),
+        (Method::DELETE, path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // A call manager's file: an unknown category or two to one URL refuse
+    // the move whole; then it moves once, one to an existing URL standing.
+    let request = |node: &str, records: Value| ImportRequest {
+        node: node.into(),
+        service: "call-manager".into(),
+        toml: String::new(),
+        content: [("events.webhooks".to_string(), records)].into(),
+    };
+    for bad in [
+        json!([{"url": "http://a.example/x"}, {"url": "http://b.example/x", "event_types": ["nope"]}]),
+        json!([{"url": "http://a.example/x"}, {"url": "http://a.example/x"}]),
+    ] {
+        let refused = move_node_content(&app.state, store, &request("cm-w", bad.clone())).await;
+        assert!(refused.is_err(), "{bad}: {refused:?}");
+    }
+    let file = json!([
+        {"url": "http://hooks.internal:9000/events", "event_types": ["call"], "secret": "file-secret"},
+        {"url": "https://ops.example.com/fcp", "event_types": ["registration"]},
+    ]);
+    let moved = move_node_content(&app.state, store, &request("cm-w", file.clone()))
+        .await
+        .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("http://hooks.internal:9000/events: moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved.iter().any(
+            |l| l.contains("https://ops.example.com/fcp: one was there; it stands")
+                && l.contains("events")
+        ),
+        "{moved:?}"
+    );
+    assert!(
+        !moved.iter().any(|l| l.contains("file-secret")),
+        "{moved:?}"
+    );
+    let again = move_node_content(&app.state, store, &request("cm-w", file))
+        .await
+        .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+    let listed = app.admin(Method::GET, hooks, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let urls: Vec<&str> = listed
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "http://hooks.internal:9000/events",
+            "https://ops.example.com/fcp"
+        ],
+        "{}",
+        listed.text
+    );
+    let moved_hook = app
+        .storage
+        .list_platform_webhooks()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.url.starts_with("http://hooks.internal"))
+        .unwrap();
+    assert_eq!(moved_hook.secret.as_deref(), Some("file-secret"));
+    assert_eq!(moved_hook.events, ["call"]);
+
+    let gone = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let gone = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    app.finish().await;
+}
+
+/// The platform's least-cost routes (C9f1): rows of `lcr_routes` with no
+/// tenant, each on a platform trunk, a platform administrator's alone and
+/// not a tenant's; an SBC's `[core.lcr] routes` move once, after its
+/// trunks, all or none.
+#[tokio::test]
+async fn platform_lcr_routes_are_the_platforms_and_move_once() {
+    use fcp_api_core::v1::content_import::move_node_content;
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let routes = "/api/v1/system/lcr-routes";
+    let request = |node: &str, content: Vec<(&str, Value)>| ImportRequest {
+        node: node.into(),
+        service: "sbc".into(),
+        toml: String::new(),
+        content: content
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    };
+
+    // Trunks and routes in one import: the trunks first.
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request(
+            "sbc-l",
+            vec![
+                (
+                    "core.trunks",
+                    json!([
+                        {"name": "carrier-a", "hosts": ["10.0.0.1"]},
+                        {"name": "carrier-b", "hosts": ["10.0.0.2"]},
+                    ]),
+                ),
+                (
+                    "core.lcr.routes",
+                    json!([
+                        {"prefix": "+44", "trunk_name": "carrier-a", "cost_per_minute": 0.012},
+                        {"prefix": "+44", "trunk_name": "carrier-b", "cost_per_minute": 0.02, "priority": 5},
+                    ]),
+                ),
+            ],
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("route +44 on platform:carrier-a: moved")),
+        "{moved:?}"
+    );
+    let listed = app.admin(Method::GET, routes, None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let data = listed.json.as_array().unwrap();
+    assert_eq!(data.len(), 2, "{}", listed.text);
+    let a = data
+        .iter()
+        .find(|r| r["trunk_id"] == "platform:carrier-a")
+        .unwrap();
+    assert_eq!(a["cost_per_minute"], json!(0.012), "{}", listed.text);
+    assert_eq!(a["priority"], 100);
+    // Not a tenant's.
+    let tenants = app.admin(Method::GET, "/api/v1/lcr-routes", None).await;
+    assert!(
+        !tenants.text.contains("platform:carrier"),
+        "{}",
+        tenants.text
+    );
+    let path = format!("{routes}/{}", a["id"].as_str().unwrap());
+    let crossed = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/lcr-routes/{}", a["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(crossed.status, StatusCode::NOT_FOUND, "{}", crossed.text);
+
+    // The routes: made, refused, read, replaced, deleted.
+    let made = app
+        .admin(
+            Method::POST,
+            routes,
+            Some(
+                json!({"prefix": "+1", "trunk_id": "platform:carrier-b", "cost_per_minute": 0.004}),
+            ),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert_eq!(made.json["enabled"], true);
+    for (body, code) in [
+        (
+            json!({"prefix": "+1", "trunk_id": "platform:carrier-b", "cost_per_minute": 1}),
+            StatusCode::CONFLICT,
+        ),
+        (
+            json!({"prefix": "+1", "trunk_id": "platform:nowhere", "cost_per_minute": 1}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"prefix": "+1*", "trunk_id": "platform:carrier-a", "cost_per_minute": 1}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let res = app.admin(Method::POST, routes, Some(body.clone())).await;
+        assert_eq!(res.status, code, "{body}: {}", res.text);
+    }
+    let read = app.admin(Method::GET, &path, None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.text);
+    let changed = app
+        .admin(
+            Method::PUT,
+            &path,
+            Some(json!({"prefix": "+44", "trunk_id": "platform:carrier-a", "cost_per_minute": 0.01, "enabled": false})),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["enabled"], false);
+    let filtered = app
+        .admin(
+            Method::GET,
+            &format!("{routes}?trunk_id=platform:carrier-b"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        filtered.json.as_array().unwrap().len(),
+        2,
+        "{}",
+        filtered.text
+    );
+
+    // A tenant's administrator reaches none of it.
+    app.create_user_with_role("lcr-ta", "tenant_admin").await;
+    let jwt = app.login("lcr-ta", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (method, p) in [
+        (Method::GET, routes.to_string()),
+        (Method::DELETE, path.clone()),
+    ] {
+        let res = app.send_as(&jwt, method, &p, None).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{p}: {}", res.text);
+    }
+
+    // Another SBC: a route on no platform trunk, a prefix the table
+    // refuses or two for one prefix and trunk refuse the move whole; then
+    // it moves once, one already there standing with its difference named.
+    for bad in [
+        json!([{"prefix": "+33", "trunk_name": "nowhere", "cost_per_minute": 0.1}]),
+        json!([{"prefix": "+33#", "trunk_name": "carrier-a", "cost_per_minute": 0.1}]),
+        json!([
+            {"prefix": "+33", "trunk_name": "carrier-a", "cost_per_minute": 0.1},
+            {"prefix": "+33", "trunk_name": "carrier-a", "cost_per_minute": 0.2},
+        ]),
+    ] {
+        let refused = move_node_content(
+            &app.state,
+            store,
+            &request("sbc-m", vec![("core.lcr.routes", bad.clone())]),
+        )
+        .await;
+        assert!(refused.is_err(), "{bad}: {refused:?}");
+    }
+    let file = json!([
+        {"prefix": "+33", "trunk_name": "Carrier-A", "cost_per_minute": 0.1},
+        {"prefix": "+44", "trunk_name": "carrier-b", "cost_per_minute": 0.03, "priority": 5},
+    ]);
+    let moved = move_node_content(
+        &app.state,
+        store,
+        &request("sbc-m", vec![("core.lcr.routes", file.clone())]),
+    )
+    .await
+    .unwrap();
+    assert!(
+        moved
+            .iter()
+            .any(|l| l.contains("route +33 on platform:carrier-a: moved")),
+        "{moved:?}"
+    );
+    assert!(
+        moved.iter().any(
+            |l| l.contains("route +44 on platform:carrier-b: one was there")
+                && l.contains("cost_per_minute")
+                && !l.contains("priority")
+        ),
+        "{moved:?}"
+    );
+    let again = move_node_content(
+        &app.state,
+        store,
+        &request("sbc-m", vec![("core.lcr.routes", file)]),
+    )
+    .await
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    let gone = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let gone = app.admin(Method::DELETE, &path, None).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{}", gone.text);
+    app.finish().await;
+}

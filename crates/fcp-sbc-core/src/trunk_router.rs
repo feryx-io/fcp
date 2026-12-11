@@ -11,7 +11,7 @@
 //! `OutboundRouteProvider` trait as a fallback when registrar lookup fails.
 
 use crate::cps::CpsChecker;
-use crate::lcr::{LcrConfig, LcrRouteTable, LoadBalanceStrategy};
+use crate::lcr::{LcrConfig, LcrRouteEntry, LcrRouteTable, LoadBalanceStrategy};
 use crate::trunk::{TrunkConfig, TrunkDirection};
 use crate::trunk_health::TrunkHealthMonitor;
 use crate::trunk_quality::TrunkQualityTracker;
@@ -105,6 +105,35 @@ impl TrunkRouter {
     /// The node's `[lcr]` as it is now.
     fn lcr(&self) -> Arc<Lcr> {
         Arc::clone(&self.lcr.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The table the platform's trunks are ordered by while `[lcr]` is on:
+    /// the platform's stored routes and the file's of other prefixes and
+    /// trunks (`docs/CONFIGURATION_IN_DATABASE.md` C9f1), each naming its
+    /// trunk by key. Built again when either changes.
+    fn platform_table(&self) -> Option<Arc<LcrRouteTable>> {
+        let lcr = self.lcr();
+        if !lcr.config.enabled {
+            return None;
+        }
+        let (version, stored) = self.trunks.platform_lcr();
+        let mut built = lcr.built.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, table)) = built.as_ref() {
+            if *at == version {
+                return Some(Arc::clone(table));
+            }
+        }
+        let table = Arc::new(LcrRouteTable::new(&lcr.routes(&stored)));
+        *built = Some((version, Arc::clone(&table)));
+        Some(table)
+    }
+
+    /// The platform's least-cost routes this node routes by, whether
+    /// `[lcr]` is on or not: the stored ones and the file's of other
+    /// prefixes and trunks, each naming its trunk by key.
+    pub fn platform_lcr_routes(&self) -> Vec<LcrRouteEntry> {
+        let (_, stored) = self.trunks.platform_lcr();
+        self.lcr().routes(&stored)
     }
 
     /// The trunks this router routes by.
@@ -222,6 +251,14 @@ impl TrunkRouter {
         let mut candidates: Vec<(&Arc<TrunkConfig>, usize, f64, u32)> = Vec::new();
         for route in &matched_routes {
             let Some(trunk) = pool.iter().find(|t| key(t) == route.trunk_name) else {
+                eprintln!(
+                    "DBG route {} trunks {:?} elig {:?}",
+                    route.trunk_name,
+                    pool.iter().map(|t| t.key()).collect::<Vec<_>>(),
+                    pool.iter()
+                        .map(|t| self.is_trunk_eligible(t, direction))
+                        .collect::<Vec<_>>()
+                );
                 continue;
             };
             if !self.is_trunk_eligible(trunk, direction) {
@@ -298,9 +335,8 @@ impl TrunkRouter {
         direction: TrunkDirection,
         destination: &str,
     ) -> Vec<Arc<TrunkConfig>> {
-        let lcr = self.lcr();
-        match lcr.table.as_ref().and_then(|table| {
-            self.lcr_ordered(platform, table, direction, destination, |t| t.name.clone())
+        match self.platform_table().and_then(|table| {
+            self.lcr_ordered(platform, &table, direction, destination, |t| t.key())
         }) {
             Some(ordered) => ordered,
             None => self.pick(platform, direction).into_iter().collect(),
@@ -421,12 +457,10 @@ impl TrunkRouter {
                 })
             })
             .unwrap_or_default();
-        let lcr = self.lcr();
-        let platform_lcr = lcr
-            .table
-            .as_ref()
+        let platform_lcr = self
+            .platform_table()
             .and_then(|table| {
-                self.lcr_ordered(&platform, table, direction, destination, |t| t.name.clone())
+                self.lcr_ordered(&platform, &table, direction, destination, |t| t.key())
             })
             .unwrap_or_default();
 
@@ -484,10 +518,7 @@ impl TrunkRouter {
                 let table = tenant.and_then(|t| self.trunks.lcr_for(t))?;
                 find(&table, &trunk.trunk_id().to_string(), PriceSource::Tenant)
             }
-            None => {
-                let lcr = self.lcr();
-                find(lcr.table.as_ref()?, &trunk.name, PriceSource::Node)
-            }
+            None => find(&*self.platform_table()?, &trunk.key(), PriceSource::Node),
         }
     }
 
@@ -954,26 +985,55 @@ impl TrunkRouter {
         };
         let (own, platform) = self.split_for(tenant);
         let own_table = tenant.and_then(|t| self.trunks.lcr_for(t));
-        let lcr = self.lcr();
+        let platform_table = self.platform_table();
         configured(&own, own_table.as_deref(), &|t| t.trunk_id().to_string())
-            || configured(&platform, lcr.table.as_ref(), &|t| t.name.clone())
+            || configured(&platform, platform_table.as_deref(), &|t| t.key())
     }
 }
 
 /// The node's `[lcr]` as the router holds it.
 struct Lcr {
-    table: Option<LcrRouteTable>,
+    /// The file's routes (none once they moved to the table, C9f1), each
+    /// naming its trunk by key (`platform:<name>`).
+    file_routes: Vec<LcrRouteEntry>,
     config: LcrConfig,
     quality: Option<Arc<TrunkQualityTracker>>,
+    /// The table last built from the file's routes and the stored ones, and
+    /// which change of the stored ones it was built at.
+    built: std::sync::Mutex<Option<(u64, Arc<LcrRouteTable>)>>,
 }
 
 impl Lcr {
     fn new(config: LcrConfig, quality: Option<Arc<TrunkQualityTracker>>) -> Self {
+        let file_routes = config
+            .routes
+            .iter()
+            .map(|r| LcrRouteEntry {
+                trunk_name: fcp_core::TrunkId::platform(&r.trunk_name).to_string(),
+                ..r.clone()
+            })
+            .collect();
         Self {
-            table: config.enabled.then(|| LcrRouteTable::new(&config.routes)),
+            file_routes,
             config,
             quality,
+            built: std::sync::Mutex::new(None),
         }
+    }
+
+    /// The routes in force: the stored platform routes, and of the file's
+    /// those pricing a prefix on a trunk no stored route does.
+    fn routes(&self, stored: &[LcrRouteEntry]) -> Vec<LcrRouteEntry> {
+        let mut routes = stored.to_vec();
+        for r in &self.file_routes {
+            if !stored
+                .iter()
+                .any(|s| s.prefix == r.prefix && s.trunk_name == r.trunk_name)
+            {
+                routes.push(r.clone());
+            }
+        }
+        routes
     }
 
     fn of(

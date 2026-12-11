@@ -1057,6 +1057,17 @@ impl PostgresStorage {
         Ok(out)
     }
 
+    /// A platform webhook as stored, its secret opened (C9f1).
+    async fn open_platform_webhook(
+        &self,
+        json: serde_json::Value,
+    ) -> Result<fcp_core::platform_webhook::PlatformWebhook> {
+        let mut webhook: fcp_core::platform_webhook::PlatformWebhook =
+            serde_json::from_value(json)?;
+        webhook.secret = self.open_opt(webhook.secret).await?;
+        Ok(webhook)
+    }
+
     fn seal_webhook(&self, mut endpoint: WebhookEndpoint) -> Result<WebhookEndpoint> {
         endpoint.secret = self.seal_opt(Some(&endpoint.secret))?.unwrap_or_default();
         endpoint.previous_secret = self.seal_opt(endpoint.previous_secret.as_deref())?;
@@ -5846,10 +5857,11 @@ const LCR_ROUTE_COLS: &str = "id, tenant_id, prefix, trunk_id, cost_per_minute, 
      enabled, description, created_at, updated_at";
 
 fn row_to_lcr_route(row: sqlx::postgres::PgRow) -> Result<fcp_core::LcrRoute> {
-    let tenant: String = row.get("tenant_id");
+    // No tenant: one of the platform's routes (C9f1).
+    let tenant: Option<String> = row.get("tenant_id");
     Ok(fcp_core::LcrRoute {
         id: fcp_core::LcrRouteId::from_string(row.get("id")),
-        tenant_id: TenantId::from_str(&tenant)?,
+        tenant_id: tenant.as_deref().map(TenantId::from_str).transpose()?,
         prefix: row.get("prefix"),
         trunk_id: TrunkId::from_string(row.get("trunk_id")),
         cost_per_minute: row.get::<fcp_core::billing::Decimal, _>("cost_per_minute"),
@@ -6142,7 +6154,7 @@ impl TrunkStore for PostgresStorage {
     async fn list_all_lcr_routes(&self) -> Result<Vec<fcp_core::LcrRoute>> {
         let rows = sqlx::query(&format!(
             "SELECT {LCR_ROUTE_COLS} FROM lcr_routes
-             ORDER BY tenant_id, prefix, cost_per_minute, priority, id"
+             ORDER BY tenant_id NULLS FIRST, prefix, cost_per_minute, priority, id"
         ))
         .fetch_all(self.reads())
         .await?;
@@ -6165,7 +6177,7 @@ impl TrunkStore for PostgresStorage {
                 updated_at = EXCLUDED.updated_at",
         )
         .bind(route.id.as_str())
-        .bind(route.tenant_id.to_string())
+        .bind(route.tenant_id.map(|t| t.to_string()))
         .bind(&route.prefix)
         .bind(route.trunk_id.as_str())
         .bind(route.cost_per_minute)
@@ -7326,10 +7338,14 @@ impl WebhookStore for PostgresStorage {
     }
 
     async fn get_endpoint(&self, id: &WebhookId) -> Result<Option<WebhookEndpoint>> {
-        let row = sqlx::query("SELECT endpoint_json FROM webhook_endpoints WHERE id = $1")
-            .bind(id.to_string())
-            .fetch_optional(self.pool())
-            .await?;
+        // A tenant's: the platform's webhooks (no tenant) are another shape,
+        // read by `get_platform_webhook`.
+        let row = sqlx::query(
+            "SELECT endpoint_json FROM webhook_endpoints WHERE id = $1 AND tenant_id IS NOT NULL",
+        )
+        .bind(id.to_string())
+        .fetch_optional(self.pool())
+        .await?;
 
         match row {
             Some(row) => Ok(Some(
@@ -7499,6 +7515,75 @@ impl WebhookStore for PostgresStorage {
             )?)),
             None => Ok(None),
         }
+    }
+
+    async fn list_platform_webhooks(
+        &self,
+    ) -> Result<Vec<fcp_core::platform_webhook::PlatformWebhook>> {
+        let rows = sqlx::query(
+            "SELECT endpoint_json FROM webhook_endpoints WHERE tenant_id IS NULL
+             ORDER BY endpoint_json ->> 'url', id",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(self.open_platform_webhook(row.get("endpoint_json")).await?);
+        }
+        Ok(out)
+    }
+
+    async fn get_platform_webhook(
+        &self,
+        id: &str,
+    ) -> Result<Option<fcp_core::platform_webhook::PlatformWebhook>> {
+        let row = sqlx::query(
+            "SELECT endpoint_json FROM webhook_endpoints WHERE id = $1 AND tenant_id IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?;
+        match row {
+            Some(row) => Ok(Some(
+                self.open_platform_webhook(row.get("endpoint_json")).await?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    async fn put_platform_webhook(
+        &self,
+        webhook: &fcp_core::platform_webhook::PlatformWebhook,
+    ) -> Result<()> {
+        let mut sealed = webhook.clone();
+        sealed.secret = self.seal_opt(webhook.secret.as_deref())?;
+        let json = serde_json::to_value(&sealed)?;
+        let done = sqlx::query(
+            "INSERT INTO webhook_endpoints (id, tenant_id, endpoint_json, created_at, updated_at)
+             VALUES ($1, NULL, $2, $3, $4)
+             ON CONFLICT (id) DO UPDATE
+             SET endpoint_json = EXCLUDED.endpoint_json,
+                 updated_at = EXCLUDED.updated_at
+             WHERE webhook_endpoints.tenant_id IS NULL",
+        )
+        .bind(&webhook.id)
+        .bind(json)
+        .bind(system_time_to_datetime(webhook.created_at))
+        .bind(system_time_to_datetime(webhook.updated_at))
+        .execute(self.writes())
+        .await?;
+        if done.rows_affected() == 0 {
+            anyhow::bail!("webhook {} is a tenant's", webhook.id);
+        }
+        Ok(())
+    }
+
+    async fn delete_platform_webhook(&self, id: &str) -> Result<bool> {
+        let done = sqlx::query("DELETE FROM webhook_endpoints WHERE id = $1 AND tenant_id IS NULL")
+            .bind(id)
+            .execute(self.writes())
+            .await?;
+        Ok(done.rows_affected() > 0)
     }
 }
 

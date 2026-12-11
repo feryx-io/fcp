@@ -13,6 +13,7 @@ import type {
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
   AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest, PushApp, PushAppRequest, PlatformSpeechProvider, PlatformSpeechProviderRequest,
   SiprecServer, SiprecServerRequest, SiprecRule, SiprecRuleRequest,
+  PlatformWebhook, PlatformWebhookRequest, PlatformLcrRoute, PlatformLcrRouteRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
   IdentityProvider,
@@ -759,6 +760,24 @@ export const siprec = {
       apiClient.put<SiprecRule>(`/system/siprec/rules/${encodeURIComponent(id)}`, data),
     delete: (id: string) => apiClient.delete<void>(`/system/siprec/rules/${encodeURIComponent(id)}`),
   },
+}
+
+// The platform's webhooks, for every call manager (C9f1).
+export const platformWebhooks = {
+  list: () => apiClient.getAll<PlatformWebhook>('/system/webhooks'),
+  create: (data: PlatformWebhookRequest) => apiClient.post<PlatformWebhook>('/system/webhooks', data),
+  update: (id: string, data: PlatformWebhookRequest) =>
+    apiClient.put<PlatformWebhook>(`/system/webhooks/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/webhooks/${encodeURIComponent(id)}`),
+}
+
+// The platform's least-cost routes, for every SBC (C9f1).
+export const platformLcrRoutes = {
+  list: () => apiClient.getAll<PlatformLcrRoute>('/system/lcr-routes'),
+  create: (data: PlatformLcrRouteRequest) => apiClient.post<PlatformLcrRoute>('/system/lcr-routes', data),
+  update: (id: string, data: PlatformLcrRouteRequest) =>
+    apiClient.put<PlatformLcrRoute>(`/system/lcr-routes/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/lcr-routes/${encodeURIComponent(id)}`),
 }
 
 // The platform's header rules, named by trunks (C9d).

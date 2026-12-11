@@ -20,7 +20,10 @@
 //! - its `[pbx.hunt_groups]` and `[pbx.pickup_groups]` move to their
 //!   tables in its default tenant and it rings by the table's from then: a
 //!   hunt group's members changed in the admin are the ones rung, before
-//!   and after a restart (C9c).
+//!   and after a restart (C9c);
+//! - its `[events] webhooks` move to the platform's rows of
+//!   `webhook_endpoints` and it posts by the table's from then: one added
+//!   in the admin is posted to, the moved one disabled is not (C9f1).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -766,6 +769,162 @@ async fn the_call_managers_trunks_move_to_the_table_and_follow_it() {
     assert_eq!(trunks["data"].as_array().map(Vec::len), Some(1), "{trunks}");
 
     drop(phone);
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// Whether `sink` has had a registration event for `user` posted to it.
+fn posted_registration(sink: &fcp_testkit::sinks::HttpSink, user: &str) -> bool {
+    sink.received().iter().any(|event| {
+        let text = event.to_string();
+        text.contains("registered") && text.contains(user)
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_webhooks_move_to_the_table_and_follow_it() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let first = fcp_testkit::sinks::HttpSink::start().await;
+    let second = fcp_testkit::sinks::HttpSink::start().await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    ) + &format!(
+        r#"
+[trunk_routing]
+refresh_secs = 1
+
+[[events.webhooks]]
+url = "{first}/hook"
+event_types = ["registration"]
+secret = "file-secret"
+"#,
+        first = first.url(),
+    );
+    let health = loopback(http, "/health");
+    // The master key: the node opens the webhook's sealed secret.
+    let cm = Service::start_with("call-manager", BIN, &conf, &health, ENV).await;
+
+    // Moved: the platform's webhook, signed, its secret never shown.
+    let hooks = admin_get(admin_http, "/api/v1/system/webhooks").await;
+    let moved = hooks["data"]
+        .as_array()
+        .and_then(|a| a.first())
+        .unwrap_or_else(|| panic!("the webhook moved: {hooks}"))
+        .clone();
+    assert_eq!(moved["url"], format!("{}/hook", first.url()), "{moved}");
+    assert_eq!(moved["events"], json!(["registration"]), "{moved}");
+    assert_eq!(moved["signed"], true, "{moved}");
+    assert!(!hooks.to_string().contains("file-secret"), "{hooks}");
+    until_beacon(&redis, "the file's webhooks are drift", |s| {
+        lists(s, "drift").iter().any(|k| k == "events.webhooks")
+    })
+    .await;
+
+    // Used: a registration is posted to it, from the table.
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+    eventually("the moved webhook posted to", || async {
+        if posted_registration(&first, &alice.username) {
+            Ok(())
+        } else {
+            Err(format!("{:?}", first.received()))
+        }
+    })
+    .await;
+
+    // Live: one added in the admin is posted to, without a restart, and
+    // the moved one disabled is not.
+    let res = reqwest::Client::new()
+        .post(loopback(admin_http, "/api/v1/system/webhooks"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"url": format!("{}/hook", second.url()), "events": ["registration"]}))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
+    let id = moved["id"].as_str().unwrap();
+    let res = reqwest::Client::new()
+        .put(loopback(
+            admin_http,
+            &format!("/api/v1/system/webhooks/{id}"),
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"url": format!("{}/hook", first.url()), "enabled": false}))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 200, "{}", res.text().await.unwrap_or_default());
+    eventually("the added webhook posted to", || async {
+        assert_eq!(phone.register().await.unwrap(), 200);
+        if posted_registration(&second, &alice.username) {
+            Ok(())
+        } else {
+            Err(format!("{:?}", second.received()))
+        }
+    })
+    .await;
+    // Past the next read, and any delivery already under way.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (before, posted) = (first.received().len(), second.received().len());
+    assert_eq!(phone.register().await.unwrap(), 200);
+    second.wait_for(posted + 1, Duration::from_secs(5)).await;
+    assert_eq!(
+        first.received().len(),
+        before,
+        "the disabled one is not posted to"
+    );
+
+    // A restart moves nothing again.
+    drop(phone);
+    cm.stop().await;
+    let cm = Service::start_with("call-manager", BIN, &conf, &health, ENV).await;
+    let hooks = admin_get(admin_http, "/api/v1/system/webhooks").await;
+    assert_eq!(hooks["data"].as_array().map(Vec::len), Some(2), "{hooks}");
+
     cm.stop().await;
     admin.stop().await;
     db.drop_db().await;

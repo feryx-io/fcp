@@ -846,13 +846,28 @@ async fn get_trunk_quality(
     Ok(Json(snapshot))
 }
 
+/// The platform's least-cost routes this SBC routes by: the table's and
+/// its file's not moved (C9f1), each naming its trunk's name and id.
 async fn list_lcr_routes(State(state): State<Arc<HealthState>>) -> Json<Vec<LcrRouteView>> {
     let routes = state
-        .lcr_routes
+        .trunk_router
+        .as_ref()
+        .map(|r| r.platform_lcr_routes())
+        .unwrap_or_default()
         .iter()
         .map(|r| LcrRouteView {
             prefix: r.prefix.clone(),
-            trunk_name: r.trunk_name.clone(),
+            trunk_name: state
+                .trunk_set
+                .find(&r.trunk_name)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| {
+                    r.trunk_name
+                        .strip_prefix("platform:")
+                        .unwrap_or(&r.trunk_name)
+                        .to_string()
+                }),
+            trunk_id: r.trunk_name.clone(),
             cost_per_minute: r.cost_per_minute,
             priority: r.priority,
             enabled: r.enabled,
@@ -865,6 +880,7 @@ async fn list_lcr_routes(State(state): State<Arc<HealthState>>) -> Json<Vec<LcrR
 pub struct LcrRouteView {
     pub prefix: String,
     pub trunk_name: String,
+    pub trunk_id: String,
     pub cost_per_minute: f64,
     pub priority: u32,
     pub enabled: bool,
@@ -973,7 +989,7 @@ mod tests {
             dialog_manager: Arc::new(sip_dialog::DialogManager::new()),
             recording_store: None,
             quality_tracker: None,
-            lcr_routes: vec![],
+            trunk_router: None,
             stir_metrics: None,
             stir_verifier: Default::default(),
             hmr: Default::default(),

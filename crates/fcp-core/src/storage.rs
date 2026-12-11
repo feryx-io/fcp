@@ -2191,7 +2191,8 @@ pub trait TrunkStore: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Every tenant's routes, for a node building what it routes by.
+    /// Every route, the tenants' and the platform's (no tenant, C9f1), for
+    /// a node building what it routes by.
     async fn list_all_lcr_routes(&self) -> Result<Vec<crate::LcrRoute>> {
         Ok(Vec::new())
     }
@@ -3137,6 +3138,38 @@ pub trait WebhookStore: Send + Sync {
         let _ = id;
         Ok(None)
     }
+
+    /// The platform's webhooks (`docs/CONFIGURATION_IN_DATABASE.md` C9f1):
+    /// the rows of `webhook_endpoints` with no tenant, by URL, secrets
+    /// opened.
+    async fn list_platform_webhooks(
+        &self,
+    ) -> Result<Vec<crate::platform_webhook::PlatformWebhook>> {
+        Ok(Vec::new())
+    }
+
+    async fn get_platform_webhook(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::platform_webhook::PlatformWebhook>> {
+        let _ = id;
+        Ok(None)
+    }
+
+    /// Create or replace a platform webhook by id, its secret sealed.
+    async fn put_platform_webhook(
+        &self,
+        webhook: &crate::platform_webhook::PlatformWebhook,
+    ) -> Result<()> {
+        let _ = webhook;
+        Err(anyhow::anyhow!("this store keeps no platform webhooks"))
+    }
+
+    /// `false` when there was none.
+    async fn delete_platform_webhook(&self, id: &str) -> Result<bool> {
+        let _ = id;
+        Ok(false)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3857,7 +3890,7 @@ impl CdrStore for FileBackedStorage {
 }
 
 /// Serde helper for SystemTime
-mod system_time_serde {
+pub(crate) mod system_time_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6367,6 +6400,30 @@ impl WebhookStore for DynStorage {
 
     async fn get_delivery_log(&self, id: &str) -> Result<Option<WebhookDeliveryLog>> {
         self.webhook_store.get_delivery_log(id).await
+    }
+
+    async fn list_platform_webhooks(
+        &self,
+    ) -> Result<Vec<crate::platform_webhook::PlatformWebhook>> {
+        self.webhook_store.list_platform_webhooks().await
+    }
+
+    async fn get_platform_webhook(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::platform_webhook::PlatformWebhook>> {
+        self.webhook_store.get_platform_webhook(id).await
+    }
+
+    async fn put_platform_webhook(
+        &self,
+        webhook: &crate::platform_webhook::PlatformWebhook,
+    ) -> Result<()> {
+        self.webhook_store.put_platform_webhook(webhook).await
+    }
+
+    async fn delete_platform_webhook(&self, id: &str) -> Result<bool> {
+        self.webhook_store.delete_platform_webhook(id).await
     }
 }
 
