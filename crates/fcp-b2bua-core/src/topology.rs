@@ -38,33 +38,33 @@ pub struct TopologyHidingConfig {
     /// How much is hidden: `None` (the plain default; nothing below applies),
     /// `Partial` or `Full` (the SBC's default). Either of the last two applies
     /// the switches below.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub mode: TopologyHidingMode,
 
     /// Keep only the top Via in relayed responses.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub hide_via: bool,
 
     /// Replace relayed Record-Route headers with one naming `local_domain`.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub hide_record_route: bool,
 
     /// Replace a relayed Contact with one naming `local_domain`.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub hide_contact: bool,
 
     /// The domain the rewritten headers name, e.g. `sbc.example.com`. Unset,
     /// the node's own SIP address.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub local_domain: Option<String>,
 
     /// Remove User-Agent and Server from relayed responses.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub hide_user_agent: bool,
 
     /// A Server header put in their place when `hide_user_agent` is on. Unset,
     /// none.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub custom_user_agent: Option<String>,
 }
 

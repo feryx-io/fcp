@@ -132,7 +132,7 @@ pub struct SipSection {
     /// passes this rate with ordinary load.
     #[setting(
         service,
-        restart = "the SIP transport's limiter is set once, before the first packet"
+        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
     )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
@@ -161,24 +161,24 @@ pub struct SipSection {
     pub auth_block_secs: u64,
 
     /// SIP over UDP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub udp_bind: String,
 
     /// SIP over TCP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub tcp_bind: String,
 
     /// SIP over TLS: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sips_bind")]
     pub sips_bind: String,
 
     /// The SIP listener's TLS certificate (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub tls_cert_path: Option<String>,
@@ -186,18 +186,18 @@ pub struct SipSection {
     /// The SIP listener's TLS private key (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub tls_key_path: Option<String>,
 
     /// SIP over WebSocket: where it listens; unset, it does not.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub ws_bind: Option<String>,
 
     /// SIP over secure WebSocket: where it listens; unset, it does not.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub wss_bind: Option<String>,
 }
@@ -322,13 +322,13 @@ pub struct StorageSection {
     /// also the read-after-write window. Default: 5.
     #[setting(
         service,
-        restart = "the replica is set up with it when the pool is made"
+        restart = "the replica is set up with it when the pool is made", because = not_yet_live
     )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
     /// Connections to PostgreSQL the node may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
@@ -372,7 +372,7 @@ pub struct HttpSection {
     /// Bind address for the health, status and drain endpoints. Loopback
     /// by default, like every other binary's; a non-loopback bind needs
     /// `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 

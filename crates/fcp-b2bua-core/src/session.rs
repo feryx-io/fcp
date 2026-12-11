@@ -31,20 +31,20 @@ pub struct SessionTimerConfig {
     /// Answer calls with RFC 4028 session timers (`Session-Expires`, `Min-SE`)
     /// even when neither side asked for them, so a call whose far end vanished
     /// is ended. Off in the plain defaults; on in the SBC's.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enabled: bool,
 
     /// The session interval in seconds the node answers with when the caller
     /// asks for none or a longer one (90 to 86,400). Default: 1800.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_session_expires_secs")]
     pub session_expires_secs: u32,
 
     /// The shortest session interval accepted, in seconds (90 to 7200): a
     /// request asking for less is answered 422 with this as `Min-SE`. Default:
     /// 90.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_min_se_secs")]
     pub min_se_secs: u32,
 }
@@ -156,7 +156,7 @@ pub struct B2buaConfig {
 
     /// The longest dialed string, in digits, taken as an extension; a longer
     /// all-digit string is normalized to E.164 as a phone number. Default: 6.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_max_extension_digits")]
     pub max_extension_digits: u8,
 
@@ -178,14 +178,14 @@ pub struct B2buaConfig {
     /// Participants one conference node hosts for a room before new joiners are
     /// placed on another node (cascaded mixing); read by the call manager with
     /// cluster membership. `0`, the default, keeps every room on one node.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub conference_node_capacity: usize,
 
     /// Percent of `conference_node_capacity` a webinar's stage node takes of
     /// its attendees before the rest go to edge nodes (`docs/WEBINARS.md`
     /// §2.7). Default: 50.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_webinar_stage_share")]
     pub conference_webinar_stage_share: u8,
 
@@ -193,7 +193,7 @@ pub struct B2buaConfig {
     /// conference call: a new leg to the node it names, the caller re-INVITEd,
     /// the old leg dropped. Off, the REFER is refused 603 and the caller is
     /// hung up when the node finishes draining. On by default.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_true")]
     pub conference_migration: bool,
 

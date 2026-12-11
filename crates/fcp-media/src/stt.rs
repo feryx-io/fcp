@@ -219,7 +219,7 @@ pub struct SttConfig {
     )]
     pub provider: SttProviderConfig,
     /// The language a recognition is in when it names none, e.g. `en-US`.
-    #[setting(service, restart = "the recognizer is made at startup with it")]
+    #[setting(service, restart = "the recognizer is made at startup with it", because = not_yet_live)]
     #[serde(default = "default_language")]
     pub language: String,
 }

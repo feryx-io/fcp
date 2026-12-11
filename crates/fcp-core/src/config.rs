@@ -1050,7 +1050,7 @@ pub struct PstnConfig {
     /// without it.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup"
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub edge_uris: Vec<String>,
@@ -1058,7 +1058,7 @@ pub struct PstnConfig {
     /// (Q4); an account's own `tls` overrides either.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup"
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub tls: Option<bool>,
@@ -1079,7 +1079,7 @@ pub struct PstnRangesConfig {
     /// built-in list.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "cidr"
     )]
     #[serde(default)]
@@ -1088,7 +1088,7 @@ pub struct PstnRangesConfig {
     /// built-in list.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "cidr"
     )]
     #[serde(default)]
@@ -1146,7 +1146,7 @@ pub struct PstnProvidersConfig {
     /// lists).
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default = "default_twilio_api_url")]
@@ -1154,7 +1154,7 @@ pub struct PstnProvidersConfig {
     /// Twilio's Elastic SIP Trunking API.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default = "default_twilio_trunking_url")]
@@ -1162,7 +1162,7 @@ pub struct PstnProvidersConfig {
     /// Twilio's Pricing API.
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default = "default_twilio_pricing_url")]
@@ -1170,7 +1170,7 @@ pub struct PstnProvidersConfig {
     /// Telnyx's API (requests go to `/v2/…` under it).
     #[setting(
         platform,
-        restart = "the provider connections and their sweeps are made at startup",
+        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default = "default_telnyx_api_url")]
@@ -1415,7 +1415,7 @@ pub struct ApiSessionConfig {
     /// token signs everyone out. A lifeline: taken at the admin's restart.
     #[setting(
         platform,
-        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use",
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use", because = lifeline,
         secret
     )]
     #[serde(default)]
@@ -1426,7 +1426,7 @@ pub struct ApiSessionConfig {
     /// previous_session_signing_keys`; from files, it must list the same.
     #[setting(
         platform,
-        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use",
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use", because = lifeline,
         secret
     )]
     #[serde(default)]

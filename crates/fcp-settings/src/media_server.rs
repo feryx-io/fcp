@@ -116,27 +116,27 @@ impl Default for ServiceSection {
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// Where the API listens. Default: `0.0.0.0:8080`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default)]
     pub enable_cors: bool,
 
     /// The origins a browser may call the API from, with `enable_cors`.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 }
@@ -170,12 +170,12 @@ impl Default for HttpSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
@@ -185,24 +185,24 @@ pub struct MediaSection {
 
     /// Carry RTP over AF_XDP on `xdp_interface`, for packet rates the kernel's
     /// sockets cannot. Off by default.
-    #[setting(node, restart = "the XDP socket is set up at startup")]
+    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
     #[serde(default)]
     pub xdp_enabled: bool,
 
     /// The network interface XDP attaches to. Default: `lo`.
-    #[setting(node, restart = "the XDP socket is set up at startup")]
+    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
     #[serde(default = "default_xdp_interface")]
     pub xdp_interface: String,
 
     /// XDP's mode: `generic` (any driver, the default) or `native` (in the
     /// driver, faster, where it is supported).
-    #[setting(node, restart = "the XDP socket is set up at startup")]
+    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
     #[serde(default = "default_xdp_mode")]
     pub xdp_mode: String,
 
     /// Frames the mixer may buffer per input (1 to 4096). Default:
     /// forge-core's, 50.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default = "default_mixer_max_buffer_frames")]
     pub mixer_max_buffer_frames: usize,
 }
@@ -248,7 +248,7 @@ pub struct RecordingSection {
     /// Where session recordings are written. It must be inside `root_jail`.
     #[setting(
         node,
-        restart = "forge-api's server is built with it at startup",
+        restart = "forge-api's server is built with it at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_recording_base_dir")]
@@ -257,7 +257,7 @@ pub struct RecordingSection {
     /// The directory no recording or prompt path may leave.
     #[setting(
         node,
-        restart = "forge-api's server is built with it at startup",
+        restart = "forge-api's server is built with it at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_recording_root_jail")]
@@ -266,7 +266,7 @@ pub struct RecordingSection {
     /// Where pre-recorded prompts and announcements are read from.
     #[setting(
         node,
-        restart = "forge-api's server is built with it at startup",
+        restart = "forge-api's server is built with it at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_prompts_dir")]
@@ -301,20 +301,20 @@ impl Default for RecordingSection {
 pub struct TlsSection {
     /// Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and
     /// `key`.
-    #[setting(node, restart = "the HTTPS listener is started, or not, at startup")]
+    #[setting(node, restart = "the HTTPS listener is started, or not, at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
     /// Where HTTPS listens, beside HTTP on `[http] bind_address`; it must
     /// differ from it.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default)]
     pub bind: Option<SocketAddr>,
 
     /// The HTTPS certificate (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub cert: Option<PathBuf>,
@@ -322,7 +322,7 @@ pub struct TlsSection {
     /// The HTTPS private key (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub key: Option<PathBuf>,
@@ -335,7 +335,7 @@ pub struct AuthSection {
     /// Let the server start with no `tokens`, which leaves the API open to
     /// anyone: for local development only. Without it, a server with no
     /// token is refused at startup; with tokens set, it changes nothing.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default)]
     pub disable_auth: bool,
 
@@ -343,7 +343,7 @@ pub struct AuthSection {
     /// on and no token is refused at startup (#367).
     #[setting(
         service,
-        restart = "forge-api's server is built with it at startup",
+        restart = "forge-api's server is built with it at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
@@ -356,7 +356,7 @@ pub struct AuthSection {
 pub struct AiSection {
     /// The AI services' URLs an AI session may connect to; any other is
     /// refused. Default: forge-core's list.
-    #[setting(service, restart = "forge-api's server is built with it at startup")]
+    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
     #[serde(default = "default_ai_allowed_endpoints")]
     pub allowed_endpoints: Vec<String>,
 }
@@ -426,13 +426,13 @@ pub struct StorageConfigSection {
     /// also the read-after-write window. Default: 5.
     #[setting(
         service,
-        restart = "the replica is set up with it when the pool is made"
+        restart = "the replica is set up with it when the pool is made", because = not_yet_live
     )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
     /// Connections to PostgreSQL the node may hold. Default: 10.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_storage_max_connections")]
     pub max_connections: u32,
 
@@ -471,7 +471,7 @@ impl Default for StorageConfigSection {
 pub struct ClusterSection {
     /// Join cluster membership through `storage.redis_url`, so the admin sees
     /// this node. Off by default.
-    #[setting(service, restart = "membership is joined at startup")]
+    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -481,17 +481,17 @@ pub struct ClusterSection {
     /// `docs/MULTI_REGION.md`.
     #[setting(
         node,
-        restart = "membership is joined at startup with it, and the beacon names it"
+        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
     )]
     #[serde(default)]
     pub region: Option<String>,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

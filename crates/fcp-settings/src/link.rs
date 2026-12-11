@@ -52,7 +52,7 @@ pub struct LinkFileConfig {
 #[serde(deny_unknown_fields)]
 pub struct VoicemailEmailConfig {
     /// Send the site's voicemail email from this link.
-    #[setting(service, restart = "the mailer is started at startup")]
+    #[setting(service, restart = "the mailer is started at startup", because = not_yet_live)]
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// Where people reach the site's admin, for the email's link and logo: in
@@ -60,24 +60,24 @@ pub struct VoicemailEmailConfig {
     /// platform's one public URL (`docs/CONFIGURATION_IN_DATABASE.md` §2.10).
     #[setting(
         platform,
-        restart = "the mailer is made at startup with it",
+        restart = "the mailer is made at startup with it", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
     pub public_url: Option<String>,
     /// How long an email waits for the message's transcription.
-    #[setting(service, restart = "the mailer is made at startup with it")]
+    #[setting(service, restart = "the mailer is made at startup with it", because = not_yet_live)]
     #[serde(default = "default_transcription_wait_secs")]
     pub transcription_wait_secs: u64,
     /// How often due emails are sent.
-    #[setting(service, restart = "the mailer is made at startup with it")]
+    #[setting(service, restart = "the mailer is made at startup with it", because = not_yet_live)]
     #[serde(default = "default_mail_interval_secs")]
     pub interval_secs: u64,
     /// The directory the call managers write messages under, as they name
     /// it (their `/app/data`)...
     #[setting(
         node,
-        restart = "the mailer is made at startup with it",
+        restart = "the mailer is made at startup with it", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -86,7 +86,7 @@ pub struct VoicemailEmailConfig {
     /// read as it is.
     #[setting(
         node,
-        restart = "the mailer is made at startup with it",
+        restart = "the mailer is made at startup with it", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -178,14 +178,14 @@ pub struct LinkConfig {
     /// Seconds between heartbeats until the cloud says otherwise.
     #[setting(
         service,
-        restart = "the heartbeat's first interval is set at startup; the cloud's then rules"
+        restart = "the heartbeat's first interval is set at startup; the cloud's then rules", because = not_yet_live
     )]
     #[serde(default = "default_heartbeat_interval_secs")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a request to the cloud may take.
     #[setting(
         service,
-        restart = "the clients to the cloud are made at startup with it"
+        restart = "the clients to the cloud are made at startup with it", because = not_yet_live
     )]
     #[serde(default = "default_request_timeout_secs")]
     pub request_timeout_secs: u64,
@@ -241,7 +241,7 @@ pub struct SiteConfig {
     /// Seconds a site service's beacon is believed without a new one.
     #[setting(
         service,
-        restart = "the site's cluster reader is made at startup with it"
+        restart = "the site's cluster reader is made at startup with it", because = not_yet_live
     )]
     #[serde(default = "default_heartbeat_ttl_secs")]
     pub heartbeat_ttl_secs: u64,
@@ -250,21 +250,21 @@ pub struct SiteConfig {
     #[serde(default)]
     pub database_url: Option<String>,
     /// Connections to the site's Postgres the link may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
     /// Seconds the change feed is held open by the cloud before answering
     /// empty; the link asks again at once.
-    #[setting(service, restart = "the sync is started at startup with it")]
+    #[setting(service, restart = "the sync is started at startup with it", because = not_yet_live)]
     #[serde(default = "default_feed_wait_secs")]
     pub feed_wait_secs: u64,
     /// How often the site's records are looked at for shipping, when
     /// nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3).
-    #[setting(service, restart = "the shipper is started at startup with it")]
+    #[setting(service, restart = "the shipper is started at startup with it", because = not_yet_live)]
     #[serde(default = "default_ship_interval_secs")]
     pub ship_interval_secs: u64,
     /// Records per batch sent up.
-    #[setting(service, restart = "the shipper is started at startup with it")]
+    #[setting(service, restart = "the shipper is started at startup with it", because = not_yet_live)]
     #[serde(default = "default_ship_batch")]
     pub ship_batch: usize,
     /// The directories holding the site's recordings and voicemail — what
@@ -272,7 +272,7 @@ pub struct SiteConfig {
     /// outside them is refused. Empty: no file leaves or goes.
     #[setting(
         node,
-        restart = "the cloud's requests are taken by a task started with them"
+        restart = "the cloud's requests are taken by a task started with them", because = not_yet_live
     )]
     #[serde(default)]
     pub file_roots: Vec<String>,
@@ -280,14 +280,14 @@ pub struct SiteConfig {
     /// the tenant's webhooks fire there.
     #[setting(
         service,
-        restart = "the event forwarder is started, or not, at startup"
+        restart = "the event forwarder is started, or not, at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub forward_events: bool,
     /// Carry the site's services' warnings and errors to the cloud, so the
     /// platform sees a site's trouble on its Logs page
     /// (`docs/LOG_VIEWER.md` §5). Needs `redis_url`.
-    #[setting(service, restart = "the log forwarder is started, or not, at startup")]
+    #[setting(service, restart = "the log forwarder is started, or not, at startup", because = not_yet_live)]
     #[serde(default = "default_true")]
     pub forward_logs: bool,
     /// Where the firmware images the tenant's targets name are kept, fetched
@@ -296,7 +296,7 @@ pub struct SiteConfig {
     /// firmware.
     #[setting(
         node,
-        restart = "the firmware cache is started at startup, and the beacon measures it",
+        restart = "the firmware cache is started at startup, and the beacon measures it", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -351,7 +351,7 @@ fn default_ship_batch() -> usize {
 #[serde(deny_unknown_fields)]
 pub struct HealthConfig {
     /// Bind address for `/health` and `/ready`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_health_bind")]
     pub bind_address: SocketAddr,
 }

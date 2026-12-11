@@ -222,14 +222,14 @@ impl Default for ServiceSection {
 pub struct HttpSection {
     /// Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default:
     /// `0.0.0.0:8080`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
     #[setting(
         service,
-        restart = "the HTTP routes and their CORS layer are made at startup"
+        restart = "the HTTP routes and their CORS layer are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub enable_cors: bool,
@@ -237,18 +237,18 @@ pub struct HttpSection {
     /// The origins a browser may call the API from, with `enable_cors`.
     #[setting(
         service,
-        restart = "the HTTP routes and their CORS layer are made at startup"
+        restart = "the HTTP routes and their CORS layer are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, restart = "the rate limiter is made at startup")]
+    #[setting(service, restart = "the rate limiter is made at startup", because = not_yet_live)]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, restart = "the rate limiter is made at startup")]
+    #[setting(service, restart = "the rate limiter is made at startup", because = not_yet_live)]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 
@@ -281,7 +281,7 @@ pub struct HttpSection {
     /// is right behind a load balancer and wrong without one.
     #[setting(
         node,
-        restart = "membership is joined at startup with it, and the beacon names it",
+        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -321,18 +321,18 @@ impl Default for HttpSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
     /// The address put in SDP for this node's RTP, needed behind NAT or in a
     /// container. Unset, `sip.local_ip` or the detected address.
-    #[setting(node, restart = "the session manager is made with it at startup")]
+    #[setting(node, restart = "the session manager is made with it at startup", because = socket)]
     pub public_ip: Option<String>,
 }
 
@@ -367,7 +367,7 @@ pub struct SipSection {
     /// passes this rate with ordinary load.
     #[setting(
         service,
-        restart = "the SIP transport's limiter is set once, before the first packet"
+        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
     )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
@@ -380,20 +380,20 @@ pub struct SipSection {
     pub trusted_sources: Vec<String>,
 
     /// SIP over UDP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_udp_bind")]
     pub udp_bind: String,
 
     /// This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and
     /// Contact.
-    #[setting(node, restart = "the session manager is made with it at startup")]
+    #[setting(node, restart = "the session manager is made with it at startup", because = socket)]
     pub local_uri: Option<String>,
 
     /// The address this node puts in its Contact and SDP, behind NAT. Unset, it
     /// is detected.
     #[setting(
         node,
-        restart = "the transports, the UAC and the session manager are made with it at startup"
+        restart = "the transports, the UAC and the session manager are made with it at startup", because = socket
     )]
     pub local_ip: Option<String>,
 
@@ -401,7 +401,7 @@ pub struct SipSection {
     /// (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and
     /// an emergency call always is; without it the gateway refuses
     /// emergency calls.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     pub outbound_proxy: Option<String>,
 }
 
@@ -429,7 +429,7 @@ pub struct WebRtcSection {
     /// STUN servers (`stun:host:port`) the gateway's own ICE agent asks
     /// for a server-reflexive candidate — what a browser on the far side
     /// of a NAT reaches when the gateway has no public interface.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_stun_servers")]
     pub stun_servers: Vec<String>,
 
@@ -450,19 +450,19 @@ pub struct WebRtcSection {
     /// before the offer is built, so server-reflexive candidates ride in the
     /// offer rather than being trickled: the browser never fetches the
     /// gateway's candidates after the offer. Default: 1500.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_gather_timeout_ms")]
     pub gather_timeout_ms: u64,
 
     /// Seconds a browser has to complete ICE and DTLS after the offer before
     /// the session is failed. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_ice_timeout_secs")]
     pub ice_timeout_secs: u64,
 
     /// Seconds a connected browser may send nothing (no RTP, no RTCP) before
     /// its session is ended as gone. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_inactivity_timeout_secs")]
     pub inactivity_timeout_secs: u64,
 }
@@ -473,16 +473,16 @@ pub struct WebRtcSection {
 #[serde(deny_unknown_fields)]
 pub struct BrowserIceServerSection {
     /// `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     pub urls: Vec<String>,
     /// The TURN server's username for browsers.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default)]
     pub username: Option<String>,
     /// The TURN server's credential for browsers.
     #[setting(
         service,
-        restart = "the session manager is made with it at startup",
+        restart = "the session manager is made with it at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
@@ -495,15 +495,15 @@ pub struct BrowserIceServerSection {
 #[serde(deny_unknown_fields)]
 pub struct TurnServerSection {
     /// `turn:host:port` (UDP).
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     pub uri: String,
     /// The username of the TURN server's long-term credential.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     pub username: String,
     /// The password of the TURN server's long-term credential.
     #[setting(
         service,
-        restart = "the session manager is made with it at startup",
+        restart = "the session manager is made with it at startup", because = not_yet_live,
         secret
     )]
     pub password: String,
@@ -549,7 +549,7 @@ pub struct ConferenceSection {
     /// fail with a clear error.
     #[setting(
         service,
-        restart = "the conference placement is made with it at startup"
+        restart = "the conference placement is made with it at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub server_uri: Option<String>,
@@ -559,7 +559,7 @@ pub struct ConferenceSection {
     /// conference_node_capacity`, so both place alike. Default: 100.
     #[setting(
         service,
-        restart = "the conference placement is made with it at startup"
+        restart = "the conference placement is made with it at startup", because = not_yet_live
     )]
     #[serde(default = "default_node_capacity")]
     pub node_capacity: usize,
@@ -570,7 +570,7 @@ pub struct ConferenceSection {
     /// alone.
     #[setting(
         service,
-        restart = "the conference placement and the session records are made with it at startup"
+        restart = "the conference placement and the session records are made with it at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub tenant_id: Option<String>,
@@ -578,13 +578,13 @@ pub struct ConferenceSection {
     /// Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server
     /// with `enable_srtp` answers with its key; one without ignores the
     /// offer and the leg runs plain RTP.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_true")]
     pub srtp: bool,
 
     /// Seconds to wait for the conference server's final answer to a join's
     /// INVITE before giving up. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup")]
+    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
     #[serde(default = "default_invite_timeout_secs")]
     pub invite_timeout_secs: u64,
 }
@@ -619,14 +619,14 @@ impl Default for ConferenceSection {
 pub struct TlsSection {
     /// Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs
     /// `cert` and `key`.
-    #[setting(node, restart = "HTTPS or HTTP is chosen at startup")]
+    #[setting(node, restart = "HTTPS or HTTP is chosen at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
     /// The HTTPS certificate (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub cert: Option<PathBuf>,
@@ -634,7 +634,7 @@ pub struct TlsSection {
     /// The HTTPS private key (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub key: Option<PathBuf>,
@@ -723,7 +723,7 @@ pub struct StorageSection {
 pub struct ClusterSection {
     /// Join cluster membership through `storage.redis_url`, so placement and
     /// drain see this node and its peers. Off by default.
-    #[setting(service, restart = "membership is joined at startup")]
+    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -733,17 +733,17 @@ pub struct ClusterSection {
     /// `docs/MULTI_REGION.md`.
     #[setting(
         node,
-        restart = "membership is joined at startup with it, and the beacon names it"
+        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
     )]
     #[serde(default)]
     pub region: Option<String>,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

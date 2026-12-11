@@ -82,9 +82,18 @@ function Marks({ k, readsStore, pinned, drift }: {
   return (
     <span className="flex flex-wrap items-center gap-1">
       {k.apply === 'restart' ? (
-        <Badge variant="warning" title={k.restart_reason ?? undefined}>restart</Badge>
+        <Badge variant="warning" title={k.restart_reason ?? undefined}>
+          {k.restart_because === 'not_yet_live' ? 'restart (not yet live)' : `restart (${k.restart_because ?? 'restart'})`}
+        </Badge>
       ) : (
-        <Badge variant="success" title={readsStore ? 'Taken without a restart' : 'Live once this service reads the store; until then at its next start'}>live</Badge>
+        <Badge
+          variant="success"
+          title={readsStore
+            ? (k.for_new ? `Taken without a restart, for new ${k.for_new}: what is running keeps the value it started with` : 'Taken without a restart')
+            : 'Live once this service reads the store; until then at its next start'}
+        >
+          {k.for_new ? `live, for new ${k.for_new}` : 'live'}
+        </Badge>
       )}
       <Badge variant="outline">{k.scope}</Badge>
       {k.secret && <Badge variant="secondary">secret</Badge>}

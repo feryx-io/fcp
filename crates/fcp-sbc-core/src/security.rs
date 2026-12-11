@@ -83,7 +83,7 @@ pub struct SecurityConfig {
     /// ordinary load. Under it, `[core.rate_limit]` counts requests.
     #[setting(
         service,
-        restart = "the SIP transport's limiter is set once, before the first packet"
+        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
     )]
     pub max_messages_per_source: u32,
 

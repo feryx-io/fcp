@@ -105,7 +105,7 @@ pub struct ServiceSection {
     /// tenant unless set.
     #[setting(
         platform,
-        restart = "the SIP handler and the default flow's discovery are made with it at startup"
+        restart = "the SIP handler and the default flow's discovery are made with it at startup", because = not_yet_live
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
@@ -156,7 +156,7 @@ pub struct SipSection {
     /// passes this rate with ordinary load.
     #[setting(
         service,
-        restart = "the SIP transport's limiter is set once, before the first packet"
+        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
     )]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
@@ -169,30 +169,30 @@ pub struct SipSection {
     pub trusted_sources: Vec<String>,
 
     /// SIP over UDP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub udp_bind: String,
 
     /// SIP over TCP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub tcp_bind: String,
 
     /// SIP over WebSocket: where it listens; unset, it does not.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub ws_bind: Option<String>,
 
     /// SIP over secure WebSocket: where it listens; unset, it does not. Needs
     /// `tls_cert_path` and `tls_key_path`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub wss_bind: Option<String>,
 
     /// The secure listeners' TLS certificate (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -201,7 +201,7 @@ pub struct SipSection {
     /// The secure listeners' TLS private key (PEM).
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -211,7 +211,7 @@ pub struct SipSection {
     /// from the host's interfaces.
     #[setting(
         node,
-        restart = "the transports, the UAC, the SIP handler and the local URI are made with it at startup"
+        restart = "the transports, the UAC, the SIP handler and the local URI are made with it at startup", because = socket
     )]
     pub local_ip: Option<String>,
 
@@ -219,7 +219,7 @@ pub struct SipSection {
     /// `sip:ivr@<local_ip>`, with the port when it is not 5060.
     #[setting(
         node,
-        restart = "the UAC, the SIP handler and the flow handler are made with it at startup"
+        restart = "the UAC, the SIP handler and the flow handler are made with it at startup", because = socket
     )]
     pub local_uri: Option<String>,
 }
@@ -266,13 +266,13 @@ pub struct StorageSection {
     /// also the read-after-write window. Default: 5.
     #[setting(
         service,
-        restart = "the replica is set up with it when the pool is made"
+        restart = "the replica is set up with it when the pool is made", because = not_yet_live
     )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
     /// Connections to PostgreSQL the node may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
@@ -315,7 +315,7 @@ impl Default for StorageSection {
 pub struct HttpSection {
     /// Where the HTTP API (health, status, flows, drain) listens. Loopback by
     /// default (`127.0.0.1:8086`); a non-loopback bind needs `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
@@ -377,12 +377,12 @@ impl Default for LoggingSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
@@ -395,7 +395,7 @@ pub struct MediaSection {
     /// container. Unset, `sip.local_ip` or the detected address.
     #[setting(
         node,
-        restart = "the SIP handler, the flow handler and the media manager are made with it at startup"
+        restart = "the SIP handler, the flow handler and the media manager are made with it at startup", because = socket
     )]
     pub public_ip: Option<String>,
 }
@@ -459,7 +459,7 @@ pub struct FlowsSection {
     /// How flows speak text: `remote` (the shared `fcp-tts-server` at
     /// `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node),
     /// or `none` (the default: Say and Gather prompts are silent).
-    #[setting(service, restart = "the speech service is made, or not, at startup")]
+    #[setting(service, restart = "the speech service is made, or not, at startup", because = not_yet_live)]
     #[serde(default = "default_tts_provider")]
     pub tts_provider: String,
 
@@ -473,7 +473,7 @@ pub struct FlowsSection {
     /// `en-US`.
     #[setting(
         service,
-        restart = "the media manager's speech service is made with it at startup"
+        restart = "the media manager's speech service is made with it at startup", because = not_yet_live
     )]
     #[serde(default = "default_tts_language")]
     pub tts_language: String,
@@ -482,7 +482,7 @@ pub struct FlowsSection {
     /// default.
     #[setting(
         service,
-        restart = "the media manager's speech service is made with it at startup"
+        restart = "the media manager's speech service is made with it at startup", because = not_yet_live
     )]
     pub tts_voice: Option<String>,
 
@@ -490,7 +490,7 @@ pub struct FlowsSection {
     /// `http://localhost:8093`.
     #[setting(
         platform,
-        restart = "the media manager's speech service is made with it at startup",
+        restart = "the media manager's speech service is made with it at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -500,7 +500,7 @@ pub struct FlowsSection {
     /// tokens`).
     #[setting(
         platform,
-        restart = "the media manager's speech service is made with it at startup",
+        restart = "the media manager's speech service is made with it at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
@@ -553,7 +553,7 @@ pub struct DidRoute {
 pub struct ClusterSection {
     /// Join cluster membership through `storage.redis_url`, so placement, drain
     /// and the admin see this node. Off by default.
-    #[setting(service, restart = "membership is joined at startup")]
+    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -563,19 +563,19 @@ pub struct ClusterSection {
     /// `docs/MULTI_REGION.md`.
     #[setting(
         node,
-        restart = "membership is joined at startup with it, and the beacon names it"
+        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
     )]
     #[serde(default)]
     pub region: Option<String>,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

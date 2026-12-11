@@ -62,7 +62,7 @@ pub struct SbcStorageConfig {
     /// also the read-after-write window. Default: 5.
     #[setting(
         service,
-        restart = "the replica is set up with it when the pool is made"
+        restart = "the replica is set up with it when the pool is made", because = not_yet_live
     )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
@@ -164,7 +164,7 @@ pub struct SbcConfig {
     /// invalid when empty.
     #[setting(
         service,
-        restart = "the registrar and the sites' link accounts are made with it at startup"
+        restart = "the registrar and the sites' link accounts are made with it at startup", because = not_yet_live
     )]
     pub external_domain: String,
 
@@ -205,7 +205,7 @@ pub struct SbcConfig {
 
     /// Address SIP over TLS listens on, e.g. `0.0.0.0:5061`. Unset, no TLS
     /// listener. `--tls-bind` wins over it.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_bind: Option<String>,
 
@@ -213,7 +213,7 @@ pub struct SbcConfig {
     /// wins over it.
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,7 +222,7 @@ pub struct SbcConfig {
     /// PEM private key for `tls_cert`. `--tls-key` wins over it.
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,14 +230,14 @@ pub struct SbcConfig {
 
     /// Address SIP over WebSocket listens on, e.g. `0.0.0.0:5080`. Unset, no WS
     /// listener. `--ws-bind` wins over it.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ws_bind: Option<String>,
 
     /// Address SIP over secure WebSocket listens on, e.g. `0.0.0.0:5081`; needs
     /// `tls_cert` and `tls_key`. Unset, no WSS listener. `--wss-bind` wins over
     /// it.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wss_bind: Option<String>,
 
@@ -245,7 +245,7 @@ pub struct SbcConfig {
     /// resolved to a named one. Default: the nil tenant.
     #[setting(
         platform,
-        restart = "handed to the registrar and the call handler at startup"
+        restart = "handed to the registrar and the call handler at startup", because = not_yet_live
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: TenantId,

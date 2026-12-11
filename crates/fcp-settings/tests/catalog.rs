@@ -83,7 +83,7 @@ fn the_marks_agree_with_what_the_store_keeps_out() {
                     service.kind, s.key
                 ));
             }
-            if matches!(s.apply, Apply::Live | Apply::Restart(_)) && s.scope.is_none() {
+            if matches!(s.apply, Apply::Live(_) | Apply::Restart(_)) && s.scope.is_none() {
                 problems.push(format!("{}.{}: no scope", service.kind, s.key));
             }
         }
@@ -198,4 +198,68 @@ fn a_key_alone_in_its_table_is_read() {
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+/// Every setting the catalog lists by its reason to take a restart
+/// (`docs/LIVE_SETTINGS.md` §3.1), counted as `docs/SETTINGS.md` lists them:
+/// once per service that reads it.
+fn restart_rows() -> Vec<(String, String, fcp_settings::Because)> {
+    let mut rows = Vec::new();
+    for service in services() {
+        for s in service.settings().expect("the catalog") {
+            if let Apply::Restart(r) = &s.apply {
+                rows.push((service.kind.to_string(), s.key.clone(), r.because));
+            }
+        }
+    }
+    rows
+}
+
+/// The settings phases L1–L5 have still to make live. A new restart-only
+/// setting names one of the seven reasons that are real, or raises this in
+/// plain sight; each phase lowers it to what it leaves
+/// (`docs/LIVE_SETTINGS.md` §3.1, §5).
+const NOT_YET_LIVE_AT_MOST: usize = 368;
+
+#[test]
+fn restart_is_kept_for_its_reasons() {
+    use fcp_settings::Because;
+    let rows = restart_rows();
+    let not_yet: Vec<_> = rows
+        .iter()
+        .filter(|(_, _, b)| *b == Because::NotYetLive)
+        .collect();
+    assert!(
+        not_yet.len() <= NOT_YET_LIVE_AT_MOST,
+        "{} settings are restart-only and not yet live, more than the {NOT_YET_LIVE_AT_MOST} \
+         allowed: a new restart-only setting names why (socket, pool, directory, device, \
+         lifeline, counting, store), or is made live",
+        not_yet.len()
+    );
+    // The admin's lifelines are the settings a change to which is typed
+    // back (§2.8), and nothing else is one.
+    let lifelines: std::collections::BTreeSet<_> = rows
+        .iter()
+        .filter(|(_, _, b)| *b == Because::Lifeline)
+        .map(|(kind, key, _)| format!("{kind}.{key}"))
+        .collect();
+    let expected: std::collections::BTreeSet<_> = fcp_settings::store::ADMIN_LIFELINES
+        .iter()
+        .map(|k| format!("admin.{k}"))
+        .collect();
+    assert_eq!(
+        lifelines, expected,
+        "lifelines and ADMIN_LIFELINES disagree"
+    );
+    // A SIP address is what phones and peers hold; a socket held for
+    // another reason is not yet live (§3.3).
+    for (kind, key, because) in &rows {
+        if *because == Because::Socket {
+            let field = key.rsplit('.').next().unwrap_or(key);
+            assert!(
+                field.ends_with("_bind") || ["local_ip", "local_uri", "public_ip"].contains(&field),
+                "{kind}.{key}: `socket` is kept for a SIP or media address (§3.3)"
+            );
+        }
+    }
 }

@@ -115,7 +115,7 @@ pub struct RedisConfig {
     pub connection_timeout: Duration,
 
     /// Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same.
-    #[setting(platform, restart = "the queue's keys are named at startup")]
+    #[setting(platform, restart = "the queue's keys are named at startup", because = not_yet_live)]
     #[serde(default = "default_queue_prefix")]
     pub queue_prefix: String,
 }
@@ -155,7 +155,7 @@ pub struct WorkerConfig {
     /// Jobs run at once.
     #[setting(
         node,
-        restart = "the workers are started at startup",
+        restart = "the workers are started at startup", because = not_yet_live,
         default = "the number of CPUs"
     )]
     #[serde(default = "default_worker_count")]
@@ -268,12 +268,12 @@ impl Default for RetryConfig {
 #[serde(deny_unknown_fields)]
 pub struct HealthConfig {
     /// Serve `/health` and `/ready`.
-    #[setting(node, restart = "the listener is started at startup")]
+    #[setting(node, restart = "the listener is started at startup", because = not_yet_live)]
     #[serde(default = "default_health_enabled")]
     pub enabled: bool,
 
     /// Bind address for `/health` and `/ready`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_health_bind")]
     pub bind_address: SocketAddr,
 }
@@ -417,7 +417,7 @@ mod tests {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CdrConfig {
     /// Run the processor in this `fcp-jobs`.
-    #[setting(service, restart = "the processor is started at startup")]
+    #[setting(service, restart = "the processor is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -427,12 +427,12 @@ pub struct CdrConfig {
     pub database_url: String,
 
     /// Database connections the processor may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "cdr_default_max_connections")]
     pub max_connections: u32,
 
     /// The nodes' Redis key prefix; the stream is `<prefix>cdrs`.
-    #[setting(platform, restart = "the stream is opened at startup")]
+    #[setting(platform, restart = "the stream is opened at startup", because = store)]
     #[serde(default = "cdr_default_key_prefix")]
     pub key_prefix: String,
 
@@ -529,7 +529,7 @@ pub enum TargetKind {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CdrArchiveConfig {
     /// Run the CDR archive in this `fcp-jobs`.
-    #[setting(service, restart = "the archive is started at startup")]
+    #[setting(service, restart = "the archive is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -540,7 +540,7 @@ pub struct CdrArchiveConfig {
     pub database_url: String,
 
     /// Database connections the archive may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "archive_default_max_connections")]
     pub max_connections: u32,
 
@@ -590,7 +590,7 @@ pub struct CdrArchiveConfig {
     pub object_lock: bool,
 
     /// The Redis key prefix `cdr.archived` is published under.
-    #[setting(platform, restart = "the publisher is made at startup")]
+    #[setting(platform, restart = "the publisher is made at startup", because = store)]
     #[serde(default = "archive_default_key_prefix")]
     pub key_prefix: String,
 

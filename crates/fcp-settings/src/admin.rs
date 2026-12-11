@@ -21,7 +21,7 @@ pub struct SipConfig {
     /// alone.
     #[setting(
         platform,
-        restart = "the realm is resolved at startup, then followed in the call managers' settings when this is unset"
+        restart = "the realm is resolved at startup, then followed in the call managers' settings when this is unset", because = not_yet_live
     )]
     #[serde(default)]
     pub realm: Option<String>,
@@ -95,7 +95,7 @@ pub struct AdminConfig {
     /// `[retention]`.
     #[setting(
         node,
-        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup",
+        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -105,7 +105,7 @@ pub struct AdminConfig {
     /// `/tmp/fcp/voicemail/recordings`.
     #[setting(
         node,
-        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup",
+        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -115,7 +115,7 @@ pub struct AdminConfig {
     /// `/tmp/fcp/profile-pictures`.
     #[setting(
         node,
-        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup",
+        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -125,7 +125,7 @@ pub struct AdminConfig {
     /// `/tmp/fcp/audio/prompts`.
     #[setting(
         node,
-        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup",
+        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -136,7 +136,7 @@ pub struct AdminConfig {
     /// files from here. Unset, the reaper removes no recording files here.
     #[setting(
         node,
-        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup",
+        restart = "the directory is handed to the API, the retention sweep and the disk measure at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -292,11 +292,11 @@ pub struct WebhooksConfig {
     /// for its tests and replays here: for a lab, never a deployment tenants
     /// use. Off by default. The events server's `[webhook]
     /// allow_private_targets` decides the same for deliveries; set both alike.
-    #[setting(platform, restart = "the webhook sender is made at startup")]
+    #[setting(platform, restart = "the webhook sender is made at startup", because = not_yet_live)]
     #[serde(default)]
     pub allow_private_targets: bool,
     /// Seconds a test delivery or replay may take. Default: 10.
-    #[setting(platform, restart = "the webhook sender is made at startup")]
+    #[setting(platform, restart = "the webhook sender is made at startup", because = not_yet_live)]
     #[serde(default = "default_webhook_timeout")]
     pub request_timeout_secs: u64,
 }
@@ -340,23 +340,23 @@ pub struct LinkConfig {
     /// and `key` must be set.
     #[setting(
         service,
-        restart = "the link listeners are started, or not, at startup"
+        restart = "the link listeners are started, or not, at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub enabled: bool,
     /// Where links enroll, over TLS. Default: `127.0.0.1:8446`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_link_enroll_bind")]
     pub enroll_bind: SocketAddr,
     /// Where enrolled links heartbeat, sync and ship records, under mutual TLS.
     /// Default: `127.0.0.1:8447`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_link_bind")]
     pub bind: SocketAddr,
     /// The link listeners' certificate (PEM). Required when `enabled`.
     #[setting(
         node,
-        restart = "the link listeners' TLS identity is loaded at startup",
+        restart = "the link listeners' TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -364,7 +364,7 @@ pub struct LinkConfig {
     /// The link listeners' private key (PEM). Required when `enabled`.
     #[setting(
         node,
-        restart = "the link listeners' TLS identity is loaded at startup",
+        restart = "the link listeners' TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -374,22 +374,22 @@ pub struct LinkConfig {
     /// Default: `/var/lib/fcp/link-ca`.
     #[setting(
         node,
-        restart = "the link CA is loaded, or made, at startup",
+        restart = "the link CA is loaded, or made, at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default = "default_link_ca_dir")]
     pub ca_dir: String,
     /// Days a site's certificate is good for. Default: 365; at least 1.
-    #[setting(platform, restart = "the link listeners are made with it at startup")]
+    #[setting(platform, restart = "the link listeners are made with it at startup", because = not_yet_live)]
     #[serde(default = "default_link_certificate_days")]
     pub certificate_days: u32,
     /// Seconds links are told to heartbeat every. Default: 30.
-    #[setting(platform, restart = "the link listeners are made with it at startup")]
+    #[setting(platform, restart = "the link listeners are made with it at startup", because = not_yet_live)]
     #[serde(default = "default_link_heartbeat_interval_secs")]
     pub heartbeat_interval_secs: u64,
     /// Seconds without a heartbeat after which a site's link is down. Default:
     /// 90; more than `heartbeat_interval_secs`.
-    #[setting(platform, restart = "the link listeners are made with it at startup")]
+    #[setting(platform, restart = "the link listeners are made with it at startup", because = not_yet_live)]
     #[serde(default = "default_link_heartbeat_stale_secs")]
     pub heartbeat_stale_secs: u64,
     /// Where a site's calls reach the cloud: the cloud SBC's SIP-over-TLS
@@ -397,13 +397,13 @@ pub struct LinkConfig {
     /// (`docs/HYBRID_CONTROL_PLANE.md` §3.6). Set, every site enrolled here is
     /// given a link trunk to it; unset, sites sync configuration and carry no
     /// calls across.
-    #[setting(platform, restart = "the link listeners are made with it at startup")]
+    #[setting(platform, restart = "the link listeners are made with it at startup", because = not_yet_live)]
     #[serde(default)]
     pub sip_host: Option<String>,
     /// The realm the cloud SBC challenges a site's registration with: its
     /// `external_domain`. The link trunk's credentials are made in it. Default:
     /// `fcp.local`.
-    #[setting(platform, restart = "the link listeners are made with it at startup")]
+    #[setting(platform, restart = "the link listeners are made with it at startup", because = not_yet_live)]
     #[serde(default = "default_link_sip_realm")]
     pub sip_realm: String,
 }
@@ -478,20 +478,20 @@ pub struct E911Section {
 pub struct ValidatorConfig {
     /// `basic` (completeness and structure, no external call; the default) or
     /// `http`.
-    #[setting(platform, restart = "the address validator is made at startup")]
+    #[setting(platform, restart = "the address validator is made at startup", because = not_yet_live)]
     #[serde(default = "default_validator_provider")]
     pub provider: String,
 
     /// What a validated address is marked by; the provider's name by default,
     /// so several deployments' answers stay distinguishable.
-    #[setting(platform, restart = "the address validator is made at startup")]
+    #[setting(platform, restart = "the address validator is made at startup", because = not_yet_live)]
     #[serde(default)]
     pub name: Option<String>,
 
     /// Where `http` posts the address. Required with `provider = "http"`.
     #[setting(
         platform,
-        restart = "the address validator is made at startup",
+        restart = "the address validator is made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -500,7 +500,7 @@ pub struct ValidatorConfig {
     /// The bearer token for that URL. A value sealed with the deployment's
     /// encryption at rest (`enc:v1:…`, from `POST
     /// /api/v1/system/encryption/seal`) is opened at startup.
-    #[setting(platform, restart = "the address validator is made at startup", secret)]
+    #[setting(platform, restart = "the address validator is made at startup", because = not_yet_live, secret)]
     #[serde(default)]
     pub token: Option<String>,
 
@@ -508,7 +508,7 @@ pub struct ValidatorConfig {
     /// its contents may also be sealed.
     #[setting(
         node,
-        restart = "the address validator is made at startup",
+        restart = "the address validator is made at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -516,7 +516,7 @@ pub struct ValidatorConfig {
 
     /// Seconds to wait for the provider; an administrator is waiting. Default:
     /// 5; at least 1.
-    #[setting(platform, restart = "the address validator is made at startup")]
+    #[setting(platform, restart = "the address validator is made at startup", because = not_yet_live)]
     #[serde(default = "default_validator_timeout_secs")]
     pub timeout_secs: u64,
 }
@@ -552,18 +552,18 @@ pub struct ComplianceConfig {
     /// `/var/lib/fcp/exports`.
     #[setting(
         node,
-        restart = "the subject-request runner is started with it",
+        restart = "the subject-request runner is started with it", because = directory,
         format = "path"
     )]
     #[serde(default = "default_exports_dir")]
     pub exports_dir: String,
     /// Days a finished export's bundle can be downloaded.
-    #[setting(platform, restart = "the subject-request runner is started with it")]
+    #[setting(platform, restart = "the subject-request runner is started with it", because = not_yet_live)]
     #[serde(default = "default_export_ttl_days")]
     pub export_ttl_days: u32,
     /// Seconds between looks for subject requests to run. Default: 30; at least
     /// 5.
-    #[setting(service, restart = "the subject-request runner is started with it")]
+    #[setting(service, restart = "the subject-request runner is started with it", because = not_yet_live)]
     #[serde(default = "default_subject_poll_secs")]
     pub poll_secs: u64,
 }
@@ -599,30 +599,30 @@ pub struct RetentionConfig {
     /// Remove files in the recordings, voicemail, greetings and profile picture
     /// directories (and `extra_file_roots`) that no row names once they are
     /// this many days old. Unset leaves them.
-    #[setting(platform, restart = "the retention sweep is started with it")]
+    #[setting(platform, restart = "the retention sweep is started with it", because = not_yet_live)]
     #[serde(default)]
     pub orphan_files_days: Option<u32>,
     /// Remove SIP traces of no tenant's call after this many days: 7
     /// unset, kept for good at 0. Left unbounded, a D8 server's table
     /// grew to 30 GB from a scanner's REGISTERs and filled the disk.
-    #[setting(platform, restart = "the retention sweep is started with it")]
+    #[setting(platform, restart = "the retention sweep is started with it", because = not_yet_live)]
     #[serde(default = "default_system_trace_days")]
     pub system_trace_days: Option<u32>,
     /// Remove a tenant's own SIP and flow traces after this many days when
     /// its compliance policy sets no window of its own: 30 unset, kept for
     /// good at 0. Before v0.25.638 a tenant's traces were kept until it
     /// set one, so one busy tenant could fill the disk as the scanner did.
-    #[setting(platform, restart = "the retention sweep is started with it")]
+    #[setting(platform, restart = "the retention sweep is started with it", because = not_yet_live)]
     #[serde(default = "default_tenant_trace_days")]
     pub tenant_trace_days: Option<u32>,
     /// Days after a user deleted a voicemail message before it is removed.
     /// Default: 7.
-    #[setting(platform, restart = "the retention sweep is started with it")]
+    #[setting(platform, restart = "the retention sweep is started with it", because = not_yet_live)]
     #[serde(default = "default_deleted_voicemail_grace_days")]
     pub deleted_voicemail_grace_days: u32,
     /// More directories orphan files may be removed from (a queue's recording
     /// directory mounted here, a voicemail server's).
-    #[setting(node, restart = "the retention sweep is started with it")]
+    #[setting(node, restart = "the retention sweep is started with it", because = not_yet_live)]
     #[serde(default)]
     pub extra_file_roots: Vec<String>,
 }
@@ -661,20 +661,20 @@ pub struct TtsSection {
     /// tenants' recognition previews heard. Wins over `engine`.
     #[setting(
         platform,
-        restart = "the speech services are made at startup",
+        restart = "the speech services are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
     pub remote_url: Option<String>,
 
     /// The TTS server's bearer token; `FCP_ADMIN_TTS_AUTH_TOKEN` wins.
-    #[setting(platform, restart = "the speech services are made at startup", secret)]
+    #[setting(platform, restart = "the speech services are made at startup", because = not_yet_live, secret)]
     #[serde(default)]
     pub auth_token: Option<String>,
 
     /// A TTS engine run in this process (e.g. `kokoro`), when there is no
     /// `remote_url`.
-    #[setting(service, restart = "the speech services are made at startup")]
+    #[setting(service, restart = "the speech services are made at startup", because = not_yet_live)]
     #[serde(default)]
     pub engine: Option<String>,
 
@@ -682,7 +682,7 @@ pub struct TtsSection {
     /// unset, the engine's default.
     #[setting(
         node,
-        restart = "the speech services are made at startup",
+        restart = "the speech services are made at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -691,7 +691,7 @@ pub struct TtsSection {
     /// Where synthesized prompt audio is cached. Default: `/tmp/fcp/tts_cache`.
     #[setting(
         node,
-        restart = "the speech services are made at startup",
+        restart = "the speech services are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_tts_cache_dir")]
@@ -699,7 +699,7 @@ pub struct TtsSection {
 
     /// The voice prompts are spoken in when none is asked for; unset, the
     /// engine's default.
-    #[setting(service, restart = "the speech services are made at startup")]
+    #[setting(service, restart = "the speech services are made at startup", because = not_yet_live)]
     #[serde(default)]
     pub voice: Option<String>,
 }
@@ -769,7 +769,7 @@ pub struct ServiceConfig {
     /// the health probe watches: the nil tenant unless set.
     #[setting(
         platform,
-        restart = "the tenant an operation naming none is in is set across the API at startup"
+        restart = "the tenant an operation naming none is in is set across the API at startup", because = not_yet_live
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
@@ -804,7 +804,7 @@ impl Default for ServiceConfig {
 pub struct ApiConfig {
     /// Where the API and UI listen. Loopback by default (`127.0.0.1:8080`); a
     /// non-loopback bind needs `auth_enabled` and `auth_token`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = lifeline, format = "address")]
     #[serde(default = "default_bind_address")]
     pub bind_address: SocketAddr,
 
@@ -812,7 +812,7 @@ pub struct ApiConfig {
     /// be on for a non-loopback bind, and needs `auth_token`.
     #[setting(
         service,
-        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use"
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use", because = lifeline
     )]
     #[serde(default = "default_true")]
     pub auth_enabled: bool,
@@ -823,7 +823,7 @@ pub struct ApiConfig {
     /// signing_key` is unset. `FCP_ADMIN_AUTH_TOKEN` wins.
     #[setting(
         platform,
-        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use",
+        restart = "a lifeline (§2.8): taken at the admin's restart, so a mistake cannot lock out the admin in use", because = lifeline,
         secret
     )]
     #[serde(default)]
@@ -863,7 +863,7 @@ pub struct ApiConfig {
     /// a deployment that is nobody's site.
     #[setting(
         platform,
-        restart = "what a site refuses, and its realm and link, are set up at startup",
+        restart = "what a site refuses, and its realm and link, are set up at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -966,13 +966,13 @@ pub struct StorageConfig {
     /// also the read-after-write window. Default: 5.
     #[setting(
         service,
-        restart = "the replica's health is watched with it from startup"
+        restart = "the replica's health is watched with it from startup", because = not_yet_live
     )]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
     /// Connections to PostgreSQL the node may hold. Default: 50.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
@@ -1057,7 +1057,7 @@ pub struct EventsConfig {
     /// the services pins its own (the compose stack's bridge).
     #[setting(
         platform,
-        restart = "the events client, subscriber and publishers are made at startup",
+        restart = "the events client, subscriber and publishers are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -1066,7 +1066,7 @@ pub struct EventsConfig {
     /// The events server's `[auth] token`; `FCP_ADMIN_EVENTS_AUTH_TOKEN` wins.
     #[setting(
         platform,
-        restart = "the events client, subscriber and publishers are made at startup",
+        restart = "the events client, subscriber and publishers are made at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
@@ -1091,7 +1091,7 @@ pub struct ClusterConfig {
 
     /// The nodes' Redis key prefix. Default: `fcp:`; the other nodes' must be
     /// the same.
-    #[setting(platform, restart = "the Redis connection is made with it at startup")]
+    #[setting(platform, restart = "the Redis connection is made with it at startup", because = store)]
     #[serde(default = "default_key_prefix")]
     pub key_prefix: String,
 }
@@ -1117,7 +1117,7 @@ impl Default for ClusterConfig {
 pub struct ServicesConfig {
     /// Days a service may be down before its record is dropped from the
     /// Services page. Default: 7.
-    #[setting(platform, restart = "the services sweep is started with it")]
+    #[setting(platform, restart = "the services sweep is started with it", because = not_yet_live)]
     #[serde(default = "default_forget_after_days")]
     pub forget_after_days: u64,
 }
@@ -1146,7 +1146,7 @@ pub struct CallManagerConfig {
     /// healthy, non-draining call manager is found through `[cluster]`.
     #[setting(
         platform,
-        restart = "the call manager clients for previews, supervision and pushes are made at startup",
+        restart = "the call manager clients for previews, supervision and pushes are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -1156,7 +1156,7 @@ pub struct CallManagerConfig {
     /// `FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN` wins.
     #[setting(
         platform,
-        restart = "the call manager clients for previews, supervision and pushes are made at startup",
+        restart = "the call manager clients for previews, supervision and pushes are made at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
