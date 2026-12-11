@@ -893,6 +893,16 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
             "the platform's SIPREC servers and rules (docs/CONFIGURATION_IN_DATABASE.md C9d3): no tenant's",
         );
     }
+    if path.starts_with("/system/push-apps/") {
+        return Some(
+            "the platform's push apps (docs/CONFIGURATION_IN_DATABASE.md C9e): no tenant's",
+        );
+    }
+    if path.starts_with("/system/speech/providers/") {
+        return Some(
+            "the platform's speech providers (docs/CONFIGURATION_IN_DATABASE.md C9e): no tenant's",
+        );
+    }
     if path.starts_with("/system/header-rules/") {
         return Some(
             "the platform's header rules (docs/CONFIGURATION_IN_DATABASE.md C9d): no tenant's",

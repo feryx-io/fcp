@@ -43,6 +43,12 @@ pub enum Table {
     /// manager) → the platform's `sip_source_rules`, as access rules naming
     /// the node's kind (C9d2).
     AccessRules,
+    /// `[push] apns`, `fcm` and `relay` (call manager, registrar) → the
+    /// platform's `push_apps`, secrets sealed (C9e).
+    PushApps,
+    /// `[[tts.providers]]` and `[stt.providers]` (TTS server) → platform
+    /// rows of `speech_accounts`, secrets sealed (C9e).
+    SpeechProviders,
     /// `[core.siprec] servers` (SBC) → the platform's `siprec`, as servers
     /// (C9d3).
     SiprecServers,
@@ -56,6 +62,8 @@ impl Table {
         match self {
             Table::Trunks => "trunks",
             Table::Queues => "queue_configs",
+            Table::PushApps => "push_apps",
+            Table::SpeechProviders => "speech_accounts",
             Table::HuntGroups => "hunt_groups",
             Table::PickupGroups => "pickup_groups",
             Table::MatterCodes => "client_matter_codes",
@@ -177,7 +185,67 @@ pub const MOVED: &[Moved] = &[
         table: Table::SiprecRules,
         context: &[],
     },
+    Moved {
+        kind: "tts",
+        key: "tts.providers",
+        table: Table::SpeechProviders,
+        context: &[],
+    },
+    Moved {
+        kind: "tts",
+        key: "stt.providers",
+        table: Table::SpeechProviders,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "push.apns",
+        table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "push.fcm",
+        table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "push.relay",
+        table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "registrar",
+        key: "push.apns",
+        table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "registrar",
+        key: "push.fcm",
+        table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "registrar",
+        key: "push.relay",
+        table: Table::PushApps,
+        context: &[],
+    },
 ];
+
+/// The fields of a record under `key` that name a file on the node, and
+/// the field its contents go in: the node reads them before it sends the
+/// records, as the admin cannot (C9e: an APNs `.p8` key, a service
+/// account's JSON).
+pub fn inlined_files(key: &str) -> &'static [(&'static str, &'static str)] {
+    match key {
+        "push.apns" => &[("key_file", "key")],
+        "push.fcm" => &[("service_account_file", "service_account")],
+        _ => &[],
+    }
+}
 
 /// The groups a node of `kind` moves.
 pub fn moved_for(kind: &str) -> impl Iterator<Item = &'static Moved> + '_ {

@@ -177,8 +177,18 @@ async fn run() -> Result<()> {
     // 5. Create FcpRegistrar: made again when a setting it holds changes
     // (`registrar.realm`, `digest_uri_check`, `service.default_tenant_id`,
     // `push`), and told `auth_enabled` in place.
+    // The platform's push apps (C9e): the file's `[push]` until the
+    // database answers, then the stored apps with it, read again on the
+    // backstop (the registrar hears no events).
+    let push_apps = Arc::new(fcp_core::push::PushApps::default());
+    fcp_sbc_core::spawn_push_app_refresh(
+        Arc::clone(&push_apps),
+        Arc::clone(&dyn_storage),
+        None,
+        std::time::Duration::from_secs(15),
+    );
     let (registrar_tx, registrar_rx) =
-        tokio::sync::watch::channel(create_registrar(&config, &dyn_storage));
+        tokio::sync::watch::channel(create_registrar(&config, &dyn_storage, &push_apps));
 
     // 6. Create message channel
     let (tx, mut rx) = mpsc::channel::<InboundPacket>(1024);
@@ -249,6 +259,7 @@ async fn run() -> Result<()> {
     tokio::spawn(apply_live(
         settings.subscribe(),
         registrar_tx,
+        Arc::clone(&push_apps),
         Arc::clone(&dyn_storage),
         Arc::clone(&admission),
         Arc::clone(&drain),
@@ -404,6 +415,7 @@ impl fcp_sip::drain::DrainTarget for RegisteredDevices {
 fn create_registrar(
     config: &RegistrarConfig,
     storage: &Arc<fcp_core::DynStorage>,
+    push_apps: &fcp_core::push::PushApps,
 ) -> Arc<FcpRegistrar> {
     // DynStorage implements RegistrationStore and CredentialStore directly
     let registration_store: Arc<dyn fcp_core::RegistrationStore> = Arc::clone(storage) as _;
@@ -428,8 +440,8 @@ fn create_registrar(
     // flow is never named after this node, which relays no calls.
     .with_node_label(config.service.node_id.clone());
     // Phone apps the call managers can wake (docs/PUSH.md §2.1).
-    Arc::new(match &config.push {
-        Some(push) => registrar.with_push(push.clone()),
+    Arc::new(match push_apps.effective(config.push.as_ref()) {
+        Some(push) => registrar.with_push(push),
         None => registrar,
     })
 }
@@ -556,12 +568,29 @@ fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
 async fn apply_live(
     mut settings: tokio::sync::watch::Receiver<Arc<RegistrarConfig>>,
     registrar: tokio::sync::watch::Sender<Arc<FcpRegistrar>>,
+    push_apps: Arc<fcp_core::push::PushApps>,
     storage: Arc<fcp_core::DynStorage>,
     admission: Arc<fcp_sbc_core::AdmissionController>,
     drain: Arc<fcp_sip::drain::Drain>,
 ) {
     let mut was = settings.borrow_and_update().clone();
-    while settings.changed().await.is_ok() {
+    let mut apps_changed = push_apps.subscribe();
+    // Apps read between the registrar's first build and this subscription
+    // are not a change it would see: make it again once, then follow.
+    apps_changed.mark_changed();
+    loop {
+        tokio::select! {
+            changed = settings.changed() => if changed.is_err() { break },
+            changed = apps_changed.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                apps_changed.borrow_and_update();
+                registrar.send_replace(create_registrar(&was, &storage, &push_apps));
+                info!("Registrar made again with the stored push apps");
+                continue;
+            }
+        }
         let now = settings.borrow_and_update().clone();
         let held = |c: &RegistrarConfig| {
             (
@@ -574,7 +603,7 @@ async fn apply_live(
             )
         };
         if held(&was) != held(&now) {
-            registrar.send_replace(create_registrar(&now, &storage));
+            registrar.send_replace(create_registrar(&now, &storage, &push_apps));
             info!(realm = %now.registrar.realm, "Registrar made again with its new settings");
         } else if was.registrar.auth_enabled != now.registrar.auth_enabled {
             let r = registrar.borrow().clone();

@@ -7721,6 +7721,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/push-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/push-apps — by provider, then team or project. */
+        get: operations["push_apps_list"];
+        put?: never;
+        /**
+         * POST /api/v1/system/push-apps — 409 when the team, project or relay has
+         *     one.
+         */
+        post: operations["push_apps_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/push-apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/push-apps/{id} */
+        get: operations["push_apps_get"];
+        /**
+         * PUT /api/v1/system/push-apps/{id} — replaces it, its secret kept unless
+         *     the request sets one.
+         */
+        put: operations["push_apps_update"];
+        post?: never;
+        /** DELETE /api/v1/system/push-apps/{id} */
+        delete: operations["push_apps_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/speech/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/speech/providers — by purpose, then name. */
+        get: operations["platform_speech_providers_list"];
+        put?: never;
+        /**
+         * POST /api/v1/system/speech/providers — 409 when its purpose has the
+         *     name.
+         */
+        post: operations["platform_speech_providers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/speech/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/speech/providers/{id} */
+        get: operations["platform_speech_providers_get"];
+        /**
+         * PUT /api/v1/system/speech/providers/{id} — replaces it; its purpose
+         *     stays.
+         */
+        put: operations["platform_speech_providers_update"];
+        post?: never;
+        /** DELETE /api/v1/system/speech/providers/{id} */
+        delete: operations["platform_speech_providers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/siprec/servers": {
         parameters: {
             query?: never;
@@ -15802,6 +15888,42 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_PlatformSpeechProviderResponse: {
+            data: {
+                /** @description `speech-<uuid>`. */
+                id: string;
+                /** @description `tts` (it speaks) or `stt` (it hears). */
+                purpose: components["schemas"]["SpeechPurpose"];
+                name: string;
+                /**
+                 * @description Its `type`: `piper`, `local`, `openai`, `google_cloud`, `elevenlabs`,
+                 *     `azure`, `aws_polly` to speak; `deepgram`, `openai`, `local`,
+                 *     `remote` to hear.
+                 */
+                type: string;
+                /** @description The file's table for it, `type` included, without its secrets. */
+                entry: {
+                    [key: string]: unknown;
+                };
+                /**
+                 * @description The secret fields set (`api_key`, `secret_access_key`,
+                 *     `auth_token`); never their values.
+                 */
+                secrets_set: string[];
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_PresenceResponse: {
             data: {
                 aor: string;
@@ -15901,6 +16023,40 @@ export interface components {
                 may_buy: boolean;
                 /** Format: int32 */
                 max_numbers?: number | null;
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_PushAppResponse: {
+            data: {
+                id: string;
+                provider: components["schemas"]["PushProvider"];
+                /** @description APNs: the Apple team. */
+                team_id?: string | null;
+                /** @description APNs: the key's id. */
+                key_id?: string | null;
+                /** @description APNs: the topics the key pushes to (the bundle id with `.voip`). */
+                topics?: string[] | null;
+                /** @description APNs: Apple's development service. */
+                sandbox?: boolean | null;
+                /** @description FCM: the Firebase project. */
+                project_id?: string | null;
+                /** @description Relay: the site link's `/push`. */
+                url?: string | null;
+                /** @description Another service to send to (a stand-in, for tests). */
+                endpoint?: string | null;
+                /** @description Whether its key, service account or token is set. */
+                has_secret: boolean;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
                 updated_at: string;
             }[];
             /** @description The cursor for the next page; null on the last. */
@@ -17677,6 +17833,49 @@ export interface components {
             monthly: number;
             unit?: components["schemas"]["CapUnit"] | null;
         };
+        /**
+         * @description A platform speech provider, whole. `entry` is the file's table for it
+         *     with its `type` (no `name`): `{"type": "openai", "api_key": "…", "model":
+         *     "tts-1"}`. On a `PUT`, a secret field left out keeps the one there, and
+         *     an empty string clears it.
+         */
+        PlatformSpeechProviderRequest: {
+            purpose: components["schemas"]["SpeechPurpose"];
+            name: string;
+            entry: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * @description A platform speech provider as the API shows it: its entry without
+         *     secrets, and which secrets are set.
+         */
+        PlatformSpeechProviderResponse: {
+            /** @description `speech-<uuid>`. */
+            id: string;
+            /** @description `tts` (it speaks) or `stt` (it hears). */
+            purpose: components["schemas"]["SpeechPurpose"];
+            name: string;
+            /**
+             * @description Its `type`: `piper`, `local`, `openai`, `google_cloud`, `elevenlabs`,
+             *     `azure`, `aws_polly` to speak; `deepgram`, `openai`, `local`,
+             *     `remote` to hear.
+             */
+            type: string;
+            /** @description The file's table for it, `type` included, without its secrets. */
+            entry: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description The secret fields set (`api_key`, `secret_access_key`,
+             *     `auth_token`); never their values.
+             */
+            secrets_set: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         PlatformSpeechRequest: {
             held_back: string[];
             /**
@@ -18232,6 +18431,59 @@ export interface components {
             username: string;
             report: components["schemas"]["PurgeReport"];
         };
+        /**
+         * @description A push app, whole: a `PUT` replaces it, keeping its secret when
+         *     `secret` is left out.
+         */
+        PushAppRequest: {
+            provider: components["schemas"]["PushProvider"];
+            team_id?: string | null;
+            key_id?: string | null;
+            topics?: string[] | null;
+            sandbox?: boolean | null;
+            project_id?: string | null;
+            url?: string | null;
+            endpoint?: string | null;
+            /**
+             * @description APNs: the `.p8` key; FCM: the service account's JSON; relay: the
+             *     link's push token. Written, never returned; on a `PUT`, left out
+             *     keeps the one there, and an empty string clears it.
+             */
+            secret?: string | null;
+        };
+        /**
+         * @description A push app as the API shows it: never its secret, only whether it has
+         *     one.
+         */
+        PushAppResponse: {
+            id: string;
+            provider: components["schemas"]["PushProvider"];
+            /** @description APNs: the Apple team. */
+            team_id?: string | null;
+            /** @description APNs: the key's id. */
+            key_id?: string | null;
+            /** @description APNs: the topics the key pushes to (the bundle id with `.voip`). */
+            topics?: string[] | null;
+            /** @description APNs: Apple's development service. */
+            sandbox?: boolean | null;
+            /** @description FCM: the Firebase project. */
+            project_id?: string | null;
+            /** @description Relay: the site link's `/push`. */
+            url?: string | null;
+            /** @description Another service to send to (a stand-in, for tests). */
+            endpoint?: string | null;
+            /** @description Whether its key, service account or token is set. */
+            has_secret: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description `apns`, `fcm` or `relay`.
+         * @enum {string}
+         */
+        PushProvider: "apns" | "fcm" | "relay";
         /** @description What one test push did (`docs/PUSH.md` §2.3). */
         PushResultResponse: {
             /** @description `apns` or `fcm`. */
@@ -20156,6 +20408,12 @@ export interface components {
             /** @description The server's default recognizer. */
             is_default_recognizer: boolean;
         };
+        /**
+         * @description What a platform provider does: speak (`[[tts.providers]]`) or hear
+         *     (`[stt.providers.<name>]`).
+         * @enum {string}
+         */
+        SpeechPurpose: "tts" | "stt";
         /** @description The settings to keep; null or absent is the platform's default. */
         SpeechSettingsRequest: {
             provider?: string | null;
@@ -40402,6 +40660,326 @@ export interface operations {
         };
     };
     header_rules_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    push_apps_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PushAppResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    push_apps_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushAppRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAppResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    push_apps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAppResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    push_apps_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushAppRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushAppResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    push_apps_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_speech_providers_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlatformSpeechProviderResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_speech_providers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSpeechProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSpeechProviderResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_speech_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSpeechProviderResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_speech_providers_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSpeechProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSpeechProviderResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_speech_providers_delete: {
         parameters: {
             query?: never;
             header?: never;

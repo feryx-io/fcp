@@ -25000,6 +25000,428 @@
         }
       }
     },
+    "/api/v1/system/push-apps": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "GET /api/v1/system/push-apps — by provider, then team or project.",
+        "operationId": "push_apps_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PushAppResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "POST /api/v1/system/push-apps — 409 when the team, project or relay has\none.",
+        "operationId": "push_apps_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushAppResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/push-apps/{id}": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "GET /api/v1/system/push-apps/{id}",
+        "operationId": "push_apps_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushAppResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "PUT /api/v1/system/push-apps/{id} — replaces it, its secret kept unless\nthe request sets one.",
+        "operationId": "push_apps_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushAppRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushAppResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "DELETE /api/v1/system/push-apps/{id}",
+        "operationId": "push_apps_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/speech/providers": {
+      "get": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "GET /api/v1/system/speech/providers — by purpose, then name.",
+        "operationId": "platform_speech_providers_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlatformSpeechProviderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "POST /api/v1/system/speech/providers — 409 when its purpose has the\nname.",
+        "operationId": "platform_speech_providers_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformSpeechProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSpeechProviderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/speech/providers/{id}": {
+      "get": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "GET /api/v1/system/speech/providers/{id}",
+        "operationId": "platform_speech_providers_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSpeechProviderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "PUT /api/v1/system/speech/providers/{id} — replaces it; its purpose\nstays.",
+        "operationId": "platform_speech_providers_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformSpeechProviderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformSpeechProviderResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "speech"
+        ],
+        "summary": "DELETE /api/v1/system/speech/providers/{id}",
+        "operationId": "platform_speech_providers_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/siprec/servers": {
       "get": {
         "tags": [
@@ -50103,6 +50525,88 @@
           }
         }
       },
+      "Page_PlatformSpeechProviderResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A platform speech provider as the API shows it: its entry without\nsecrets, and which secrets are set.",
+              "required": [
+                "id",
+                "purpose",
+                "name",
+                "type",
+                "entry",
+                "secrets_set",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "`speech-<uuid>`."
+                },
+                "purpose": {
+                  "$ref": "#/components/schemas/SpeechPurpose",
+                  "description": "`tts` (it speaks) or `stt` (it hears)."
+                },
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "Its `type`: `piper`, `local`, `openai`, `google_cloud`, `elevenlabs`,\n`azure`, `aws_polly` to speak; `deepgram`, `openai`, `local`,\n`remote` to hear."
+                },
+                "entry": {
+                  "type": "object",
+                  "description": "The file's table for it, `type` included, without its secrets.",
+                  "additionalProperties": {},
+                  "propertyNames": {
+                    "type": "string"
+                  }
+                },
+                "secrets_set": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "The secret fields set (`api_key`, `secret_access_key`,\n`auth_token`); never their values."
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_PresenceResponse": {
         "type": "object",
         "description": "A page of a list.",
@@ -50465,6 +50969,117 @@
                 },
                 "updated_at": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_PushAppResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A push app as the API shows it: never its secret, only whether it has\none.",
+              "required": [
+                "id",
+                "provider",
+                "has_secret",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "provider": {
+                  "$ref": "#/components/schemas/PushProvider"
+                },
+                "team_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "APNs: the Apple team."
+                },
+                "key_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "APNs: the key's id."
+                },
+                "topics": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "APNs: the topics the key pushes to (the bundle id with `.voip`)."
+                },
+                "sandbox": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ],
+                  "description": "APNs: Apple's development service."
+                },
+                "project_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "FCM: the Firebase project."
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Relay: the site link's `/push`."
+                },
+                "endpoint": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Another service to send to (a stand-in, for tests)."
+                },
+                "has_secret": {
+                  "type": "boolean",
+                  "description": "Whether its key, service account or token is set."
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
                 }
               }
             }
@@ -55831,6 +56446,85 @@
         },
         "additionalProperties": false
       },
+      "PlatformSpeechProviderRequest": {
+        "type": "object",
+        "description": "A platform speech provider, whole. `entry` is the file's table for it\nwith its `type` (no `name`): `{\"type\": \"openai\", \"api_key\": \"…\", \"model\":\n\"tts-1\"}`. On a `PUT`, a secret field left out keeps the one there, and\nan empty string clears it.",
+        "required": [
+          "purpose",
+          "name",
+          "entry"
+        ],
+        "properties": {
+          "purpose": {
+            "$ref": "#/components/schemas/SpeechPurpose"
+          },
+          "name": {
+            "type": "string"
+          },
+          "entry": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlatformSpeechProviderResponse": {
+        "type": "object",
+        "description": "A platform speech provider as the API shows it: its entry without\nsecrets, and which secrets are set.",
+        "required": [
+          "id",
+          "purpose",
+          "name",
+          "type",
+          "entry",
+          "secrets_set",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "`speech-<uuid>`."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/SpeechPurpose",
+            "description": "`tts` (it speaks) or `stt` (it hears)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "Its `type`: `piper`, `local`, `openai`, `google_cloud`, `elevenlabs`,\n`azure`, `aws_polly` to speak; `deepgram`, `openai`, `local`,\n`remote` to hear."
+          },
+          "entry": {
+            "type": "object",
+            "description": "The file's table for it, `type` included, without its secrets.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "secrets_set": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The secret fields set (`api_key`, `secret_access_key`,\n`auth_token`); never their values."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "PlatformSpeechRequest": {
         "type": "object",
         "required": [
@@ -57281,6 +57975,163 @@
             "$ref": "#/components/schemas/PurgeReport"
           }
         }
+      },
+      "PushAppRequest": {
+        "type": "object",
+        "description": "A push app, whole: a `PUT` replaces it, keeping its secret when\n`secret` is left out.",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/PushProvider"
+          },
+          "team_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "topics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "sandbox": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "APNs: the `.p8` key; FCM: the service account's JSON; relay: the\nlink's push token. Written, never returned; on a `PUT`, left out\nkeeps the one there, and an empty string clears it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PushAppResponse": {
+        "type": "object",
+        "description": "A push app as the API shows it: never its secret, only whether it has\none.",
+        "required": [
+          "id",
+          "provider",
+          "has_secret",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/PushProvider"
+          },
+          "team_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "APNs: the Apple team."
+          },
+          "key_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "APNs: the key's id."
+          },
+          "topics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "APNs: the topics the key pushes to (the bundle id with `.voip`)."
+          },
+          "sandbox": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "APNs: Apple's development service."
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "FCM: the Firebase project."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Relay: the site link's `/push`."
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Another service to send to (a stand-in, for tests)."
+          },
+          "has_secret": {
+            "type": "boolean",
+            "description": "Whether its key, service account or token is set."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PushProvider": {
+        "type": "string",
+        "description": "`apns`, `fcm` or `relay`.",
+        "enum": [
+          "apns",
+          "fcm",
+          "relay"
+        ]
       },
       "PushResultResponse": {
         "type": "object",
@@ -62167,6 +63018,14 @@
             "description": "The server's default recognizer."
           }
         }
+      },
+      "SpeechPurpose": {
+        "type": "string",
+        "description": "What a platform provider does: speak (`[[tts.providers]]`) or hear\n(`[stt.providers.<name>]`).",
+        "enum": [
+          "tts",
+          "stt"
+        ]
       },
       "SpeechSettingsRequest": {
         "type": "object",

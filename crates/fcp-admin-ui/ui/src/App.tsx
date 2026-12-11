@@ -47,6 +47,7 @@ const DialPlanPage = lazy(() => import('@/pages/DialPlanPage').then((m) => ({ de
 const StoragePage = lazy(() => import('@/pages/StoragePage').then((m) => ({ default: m.StoragePage })))
 const EncryptionPage = lazy(() => import('@/pages/EncryptionPage').then((m) => ({ default: m.EncryptionPage })))
 const HeaderRulesPage = lazy(() => import('@/pages/HeaderRulesPage').then((m) => ({ default: m.HeaderRulesPage })))
+const PushAppsPage = lazy(() => import('@/pages/PushAppsPage').then((m) => ({ default: m.PushAppsPage })))
 const SiprecPage = lazy(() => import('@/pages/SiprecPage').then((m) => ({ default: m.SiprecPage })))
 const SignInSecurityPage = lazy(() => import('@/pages/SignInSecurityPage').then((m) => ({ default: m.SignInSecurityPage })))
 const ProvidersPage = lazy(() => import('@/pages/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
@@ -201,6 +202,7 @@ export function App() {
               <Route path="settings" element={<Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>} />
               <Route path="configuration" element={<Suspense fallback={<PageLoader />}><ConfigurationPage /></Suspense>} />
               <Route path="platform-trunks" element={<Suspense fallback={<PageLoader />}><TrunksPage platform /></Suspense>} />
+              <Route path="push-apps" element={<Suspense fallback={<PageLoader />}><PushAppsPage /></Suspense>} />
               <Route path="header-rules" element={<Suspense fallback={<PageLoader />}><HeaderRulesPage /></Suspense>} />
               <Route path="siprec" element={<Suspense fallback={<PageLoader />}><SiprecPage /></Suspense>} />
               <Route path="system-settings" element={<Navigate to="/admin/configuration" replace />} />

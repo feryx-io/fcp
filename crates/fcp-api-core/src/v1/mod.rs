@@ -56,6 +56,7 @@ pub mod prompts;
 pub mod provisioning;
 pub mod pstn;
 pub mod pstn_numbers;
+pub mod push_apps;
 pub mod queue_config;
 pub mod queues;
 pub mod rate_plans;
@@ -76,6 +77,7 @@ pub mod siprec;
 pub mod sites;
 pub mod softphone;
 pub mod speech;
+pub mod speech_providers;
 pub mod sso;
 pub mod storage;
 pub mod supervision;
@@ -1632,6 +1634,28 @@ pub fn router() -> Router<ApiState> {
             get(siprec::get_rule)
                 .put(siprec::update_rule)
                 .delete(siprec::delete_rule),
+        )
+        // The platform's push apps and speech providers (C9e).
+        .route(
+            "/system/push-apps",
+            get(push_apps::list_push_apps).post(push_apps::create_push_app),
+        )
+        .route(
+            "/system/push-apps/:id",
+            get(push_apps::get_push_app)
+                .put(push_apps::update_push_app)
+                .delete(push_apps::delete_push_app),
+        )
+        .route(
+            "/system/speech/providers",
+            get(speech_providers::list_platform_speech_providers)
+                .post(speech_providers::create_platform_speech_provider),
+        )
+        .route(
+            "/system/speech/providers/:id",
+            get(speech_providers::get_platform_speech_provider)
+                .put(speech_providers::update_platform_speech_provider)
+                .delete(speech_providers::delete_platform_speech_provider),
         )
         // Conference / Meetings
         .route(

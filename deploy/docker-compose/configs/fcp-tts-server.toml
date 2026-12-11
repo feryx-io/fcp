@@ -10,9 +10,11 @@
 service_type = "tts"
 node_id = "tts-docker-01"
 
-# The platform's speech providers stay in this file until they move to the
-# database (§2.9). Piper, in both images (docs/SPEECH.md). Another engine
-# is a provider below and the store's tts.default_provider names it.
+# The platform's speech providers: moved at this server's first start to
+# the database (C9e), then edited at Speech › Platform providers and taken
+# at its next start; from then these are drift. Piper, in both images
+# (docs/SPEECH.md). Another engine is a provider below and the store's
+# tts.default_provider names it.
 [[tts.providers]]
 name = "piper"
 type = "piper"

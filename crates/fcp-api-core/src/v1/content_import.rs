@@ -63,6 +63,25 @@
 //! security; that node goes on refusing what its file's list refuses while
 //! the list stays there ([`fcp_sip::access_rules::AccessRules::with_file`]).
 //! A list that does not read or check refuses the move.
+//!
+//! **Push apps (C9e).** A call manager's or registrar's `[[push.apns]]`,
+//! `[[push.fcm]]` and `[push.relay]` become rows of `push_apps`: an Apple
+//! team, a Firebase project, the one relay. The node reads each `key_file`
+//! and `service_account_file` before it sends them
+//! ([`fcp_settings::content::inlined_files`]), so the key or service
+//! account is sealed in the row's secret, never shown again. An app of that
+//! team or project (or a relay) already there stands, its differences named
+//! (a secret's as `secret`, never its value); an entry that does not check,
+//! two with one team or project, or a file the node could not read refuses
+//! that key's move whole.
+//!
+//! **Speech providers (C9e).** The TTS server's `[[tts.providers]]` and
+//! `[stt.providers.<name>]` become rows of `speech_accounts` without a
+//! tenant, in the shape the file gave them (the entry, its `type` its
+//! kind), their `api_key`, `secret_access_key` and `auth_token` sealed. A
+//! provider of that purpose and name already there stands, its differences
+//! named; an entry that does not read as the server reads it refuses that
+//! key's move whole.
 
 //!
 //! **SIPREC (C9d3).** An SBC's `[core.siprec] servers` and `rules` become
@@ -116,6 +135,8 @@ pub async fn move_node_content(
             Table::SiprecServers | Table::SiprecRules => {
                 move_siprec(state, m.table, m.kind, m.key, records).await?
             }
+            Table::PushApps => move_push_apps(state, m.kind, m.key, records).await?,
+            Table::SpeechProviders => move_speech_providers(state, m.kind, m.key, records).await?,
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -1080,6 +1101,295 @@ async fn move_siprec(
             .await
             .map_err(|e| ApiError::Internal(format!("siprec: {e}")))?;
         lines.push(format!("{what}: moved to siprec"));
+    }
+    Ok(lines)
+}
+
+/// The entries of `[push] apns`, `fcm` or `relay` as rows: each with its
+/// secret, as the node read it.
+fn push_entries(
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<(fcp_core::push::PushAppEntry, Option<String>)>, ApiError> {
+    use fcp_core::push::{ApnsConfig, FcmConfig, PushAppEntry, PushRelayConfig};
+    let bad = |e: String| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}"));
+    let unread = |field: &str, path: &str| {
+        ApiError::BadRequest(format!(
+            "{kind}'s `{key}`: the node could not read its {field} {path:?}; \
+             put the file where the node reads it, or move the app at System › Push apps"
+        ))
+    };
+    let entries = match key {
+        "push.apns" => serde_json::from_value::<Vec<ApnsConfig>>(records.clone())
+            .map_err(|e| bad(e.to_string()))?
+            .into_iter()
+            .map(|a| {
+                if let (None, Some(path)) = (&a.key, &a.key_file) {
+                    return Err(unread("key_file", path));
+                }
+                Ok((
+                    PushAppEntry::Apns {
+                        team_id: a.team_id,
+                        key_id: a.key_id,
+                        topics: a.topics,
+                        sandbox: a.sandbox,
+                        endpoint: a.endpoint,
+                    },
+                    a.key,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        "push.fcm" => serde_json::from_value::<Vec<FcmConfig>>(records.clone())
+            .map_err(|e| bad(e.to_string()))?
+            .into_iter()
+            .map(|f| {
+                if let (None, Some(path)) = (&f.service_account, &f.service_account_file) {
+                    return Err(unread("service_account_file", path));
+                }
+                Ok((
+                    PushAppEntry::Fcm {
+                        project_id: f.project_id,
+                        endpoint: f.endpoint,
+                    },
+                    f.service_account,
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        "push.relay" => {
+            let r: PushRelayConfig =
+                serde_json::from_value(records.clone()).map_err(|e| bad(e.to_string()))?;
+            vec![(PushAppEntry::Relay { url: r.url }, r.token)]
+        }
+        other => return Err(bad(format!("{other} is not a push group"))),
+    };
+    let mut names = std::collections::HashSet::new();
+    for (entry, secret) in &entries {
+        entry
+            .validate(secret.is_some())
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s {key}: {e}")))?;
+        if !names.insert(entry.app_id().to_string()) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two entries name {:?}",
+                entry.app_id()
+            )));
+        }
+    }
+    Ok(entries)
+}
+
+async fn move_push_apps(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::push::PushApp;
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("push apps are kept in the database, which is not here".into())
+    })?;
+    let entries = push_entries(kind, key, records)?;
+    let have = storage
+        .list_push_apps()
+        .await
+        .map_err(|e| ApiError::Internal(format!("push apps: {e}")))?;
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for (entry, secret) in entries {
+        let what = format!("push app {} {:?}", entry.provider(), entry.app_id());
+        match have
+            .iter()
+            .find(|h| h.entry.provider() == entry.provider() && h.entry.app_id() == entry.app_id())
+        {
+            Some(h) => {
+                let mut differs = record_differences(&h.entry, &entry);
+                if h.secret != secret {
+                    differs.push("secret".into());
+                }
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › Push apps)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, PushApp::new(entry, secret))),
+        }
+    }
+    for (what, app) in fresh {
+        storage
+            .put_push_app(&app)
+            .await
+            .map_err(|e| ApiError::Internal(format!("push apps: {e}")))?;
+        lines.push(format!("{what}: moved to push_apps"));
+    }
+    Ok(lines)
+}
+
+/// `[[tts.providers]]` or `[stt.providers]` as platform providers, each
+/// read as the TTS server reads it.
+pub(crate) fn speech_entries(
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<fcp_core::speech::PlatformSpeechProvider>, ApiError> {
+    use fcp_core::speech::{PlatformSpeechProvider, SpeechPurpose};
+    let bad = |e: String| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}"));
+    let mut out = Vec::new();
+    match key {
+        "tts.providers" => {
+            let items = records.as_array().ok_or_else(|| bad("not a list".into()))?;
+            for (i, item) in items.iter().enumerate() {
+                let entry = check_speech_entry(SpeechPurpose::Tts, None, item)
+                    .map_err(|e| bad(format!("[{i}]: {e}")))?;
+                let mut entry = entry;
+                let name = entry
+                    .remove("name")
+                    .and_then(|n| n.as_str().map(str::to_string))
+                    .unwrap_or_default();
+                if out.iter().any(|p: &PlatformSpeechProvider| p.name == name) {
+                    return Err(bad(format!("two providers are named {name:?}")));
+                }
+                out.push(PlatformSpeechProvider::new(SpeechPurpose::Tts, name, entry));
+            }
+        }
+        "stt.providers" => {
+            let items = records
+                .as_object()
+                .ok_or_else(|| bad("not a table".into()))?;
+            for (name, item) in items {
+                let entry = check_speech_entry(SpeechPurpose::Stt, Some(name), item)
+                    .map_err(|e| bad(format!("{name}: {e}")))?;
+                out.push(PlatformSpeechProvider::new(
+                    SpeechPurpose::Stt,
+                    name.clone(),
+                    entry,
+                ));
+            }
+        }
+        other => return Err(bad(format!("{other} is not a speech group"))),
+    }
+    Ok(out)
+}
+
+/// A platform provider's entry checked as the TTS server reads it: a
+/// `[[tts.providers]]` table (with its `name`, unless `name` is given) or a
+/// `[stt.providers.<name>]` one; the entry as it reads back, without
+/// defaults added.
+pub(crate) fn check_speech_entry(
+    purpose: fcp_core::speech::SpeechPurpose,
+    name: Option<&str>,
+    item: &Value,
+) -> Result<serde_json::Map<String, Value>, String> {
+    use fcp_core::speech::SpeechPurpose;
+    let mut entry = item
+        .as_object()
+        .cloned()
+        .ok_or_else(|| "not a table".to_string())?;
+    match purpose {
+        SpeechPurpose::Tts => {
+            let mut whole = entry.clone();
+            if let Some(name) = name {
+                whole.insert("name".into(), Value::String(name.to_string()));
+            }
+            let read: fcp_settings::tts::ProviderEntry =
+                serde_json::from_value(Value::Object(whole)).map_err(|e| e.to_string())?;
+            if read.name.trim().is_empty() {
+                return Err("its name is empty".into());
+            }
+            if !TTS_TYPES.contains(&read.provider_type.as_str()) {
+                return Err(format!(
+                    "type {:?} is none of {}",
+                    read.provider_type,
+                    TTS_TYPES.join(", ")
+                ));
+            }
+            if name.is_none() {
+                entry.insert("name".into(), Value::String(read.name.trim().to_string()));
+            }
+        }
+        SpeechPurpose::Stt => {
+            if name.is_some_and(|n| n.trim().is_empty()) {
+                return Err("its name is empty".into());
+            }
+            serde_json::from_value::<fcp_media::stt::SttProviderConfig>(Value::Object(
+                entry.clone(),
+            ))
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(entry)
+}
+
+/// What `[[tts.providers]]`' `type` may be, as the TTS server builds them.
+pub(crate) const TTS_TYPES: &[&str] = &[
+    "piper",
+    "local",
+    "kokoro",
+    "openai",
+    "google_cloud",
+    "elevenlabs",
+    "azure",
+    "aws_polly",
+];
+
+async fn move_speech_providers(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.speech_account_store())
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable(
+                "speech providers are kept in the database, which is not here".into(),
+            )
+        })?;
+    let providers = speech_entries(kind, key, records)?;
+    let have = store
+        .list_platform_speech_providers()
+        .await
+        .map_err(|e| ApiError::Internal(format!("speech providers: {e}")))?;
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for p in providers {
+        let what = format!("{} provider {:?}", p.purpose.as_str(), p.name);
+        match have
+            .iter()
+            .find(|h| h.purpose == p.purpose && h.name == p.name)
+        {
+            Some(h) => {
+                let mut differs = record_differences(&h.public_entry(), &p.public_entry());
+                if h.secrets_set() != p.secrets_set()
+                    || fcp_core::speech::PLATFORM_SECRET_FIELDS
+                        .iter()
+                        .any(|f| h.entry.get(*f) != p.entry.get(*f))
+                {
+                    differs.push("secrets".into());
+                }
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › Speech)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, p)),
+        }
+    }
+    for (what, p) in fresh {
+        store
+            .put_platform_speech_provider(&p)
+            .await
+            .map_err(|e| ApiError::Internal(format!("speech providers: {e}")))?;
+        lines.push(format!("{what}: moved to speech_accounts"));
     }
     Ok(lines)
 }

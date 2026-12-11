@@ -11,7 +11,7 @@ import type {
   ParkingLot, ParkingLotRequest, ParkedCall,
   HuntGroup, HuntGroupRequest, PickupGroup, PickupGroupRequest,
   AccountCodePolicy, AccountCodePolicyRequest, ClientMatterCode, ClientMatterCodeRequest,
-  AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest,
+  AuthorizationCode, AuthorizationCodeRequest, HeaderRule, HeaderRuleRequest, PushApp, PushAppRequest, PlatformSpeechProvider, PlatformSpeechProviderRequest,
   SiprecServer, SiprecServerRequest, SiprecRule, SiprecRuleRequest,
   Brand, BrandAsset, BrandRequest,
   DiscoverResponse,
@@ -768,6 +768,25 @@ export const headerRules = {
   update: (id: string, data: HeaderRuleRequest) =>
     apiClient.put<HeaderRule>(`/system/header-rules/${encodeURIComponent(id)}`, data),
   delete: (id: string) => apiClient.delete<void>(`/system/header-rules/${encodeURIComponent(id)}`),
+}
+
+// The platform's push apps (C9e): keys written, never read back.
+export const pushApps = {
+  list: () => apiClient.getAll<PushApp>('/system/push-apps'),
+  create: (data: PushAppRequest) => apiClient.post<PushApp>('/system/push-apps', data),
+  update: (id: string, data: PushAppRequest) =>
+    apiClient.put<PushApp>(`/system/push-apps/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/push-apps/${encodeURIComponent(id)}`),
+}
+
+// The platform's speech providers (C9e), taken at the TTS server's next start.
+export const platformSpeechProviders = {
+  list: () => apiClient.getAll<PlatformSpeechProvider>('/system/speech/providers'),
+  create: (data: PlatformSpeechProviderRequest) =>
+    apiClient.post<PlatformSpeechProvider>('/system/speech/providers', data),
+  update: (id: string, data: PlatformSpeechProviderRequest) =>
+    apiClient.put<PlatformSpeechProvider>(`/system/speech/providers/${encodeURIComponent(id)}`, data),
+  delete: (id: string) => apiClient.delete<void>(`/system/speech/providers/${encodeURIComponent(id)}`),
 }
 
 export const platformTrunks = {

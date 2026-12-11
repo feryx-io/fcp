@@ -34,6 +34,8 @@ pub struct Parts {
     /// The trunks and the platform's stored header rules (C9d), which the
     /// header rules' engine is made with.
     pub trunk_set: Arc<fcp_sbc_core::TrunkSet>,
+    /// The platform's stored push apps (C9e), laid over `[push]`.
+    pub push_apps: Arc<fcp_core::push::PushApps>,
     /// The per-source limit's exemptions installed again from the
     /// settings (`[sip] trusted_sources`, `[e911] trusted_edges`).
     pub exemptions: Box<dyn Fn(&CallManagerConfig) + Send + Sync>,
@@ -43,7 +45,8 @@ fn same<T: Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
-/// `[push]`'s live keys (its apps are content, from the file).
+/// `[push]`'s live keys (its apps are content: the stored ones, with the
+/// file's the import has not moved).
 fn push_keys(c: &CallManagerConfig) -> Option<(Option<u32>, String)> {
     c.push
         .as_ref()
@@ -69,6 +72,33 @@ pub fn spawn(mut settings: watch::Receiver<Arc<CallManagerConfig>>, parts: Parts
                     handler.set_header_rules(crate::build_header_rules(&config, &now));
                     was = now;
                 }
+            }
+        });
+    }
+    // The stored push apps (C9e): the sender and the registrar made again
+    // with `[push]` as it is when they change.
+    {
+        let mut changes = parts.push_apps.subscribe();
+        // Apps read before this subscribed are not a change it would see:
+        // apply what is held once, then follow.
+        changes.mark_changed();
+        let push_apps = Arc::clone(&parts.push_apps);
+        let handler = Arc::clone(&parts.handler);
+        let registrar = parts.registrar.clone();
+        let storage = Arc::clone(&parts.storage);
+        let settings = settings.clone();
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                changes.borrow_and_update();
+                let config = settings.borrow().clone();
+                apply_push(
+                    &push_apps,
+                    &config,
+                    &handler,
+                    registrar.as_deref(),
+                    &storage,
+                )
+                .await;
             }
         });
     }
@@ -125,9 +155,6 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
         if was.registrar.provisioning_url != r.provisioning_url {
             registrar.set_provisioning_url(r.provisioning_url.clone());
         }
-        if push_keys(was) != push_keys(now) {
-            registrar.set_push(now.push.clone());
-        }
     }
     // The presence handler checks digests as the registrar does.
     if let Some(presence_sip) = &parts.presence_sip {
@@ -149,15 +176,16 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
         }
     }
 
-    // [push]: the sender made again (its payload), the registrar told above.
+    // [push]: the sender and the registrar made again (its payload).
     if push_keys(was) != push_keys(now) {
-        match &now.push {
-            Some(push) => match crate::build_push_sender(push, &parts.storage).await {
-                Ok(sender) => parts.handler.set_push(Some(sender)),
-                Err(e) => warn!(error = %e, "[push] not applied; the sender before stays"),
-            },
-            None => parts.handler.set_push(None),
-        }
+        apply_push(
+            &parts.push_apps,
+            now,
+            &parts.handler,
+            parts.registrar.as_deref(),
+            &parts.storage,
+        )
+        .await;
     }
 
     // [pbx]: feature codes and the node's parking range and timeout.
@@ -237,4 +265,30 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
     }
 
     parts.drain.set_wait_secs(now.service.drain_wait_secs);
+}
+
+/// `[push]` as this node runs it (the stored apps over the file's) given to
+/// the sender and the registrar. A sender that cannot be made leaves the
+/// one before, and the registrar as it was, so a bad key never stops a node.
+async fn apply_push(
+    push_apps: &fcp_core::push::PushApps,
+    config: &CallManagerConfig,
+    handler: &fcp_sip::handler::SipMessageHandler,
+    registrar: Option<&fcp_sip::registrar::FcpRegistrar>,
+    storage: &Arc<fcp_core::DynStorage>,
+) {
+    let push = push_apps.effective(config.push.as_ref());
+    match &push {
+        Some(p) => match crate::build_push_sender(p, storage).await {
+            Ok(sender) => handler.set_push(Some(sender)),
+            Err(e) => {
+                warn!(error = %e, "[push] not applied; the sender before stays");
+                return;
+            }
+        },
+        None => handler.set_push(None),
+    }
+    if let Some(registrar) = registrar {
+        registrar.set_push(push);
+    }
 }

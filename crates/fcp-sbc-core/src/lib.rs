@@ -77,8 +77,9 @@ pub use trunk_follow::{follow_trunk_health, watch_trunk_health, TrunkViews};
 pub use trunk_health::TrunkHealthMonitor;
 pub use trunk_refresh::{
     refresh_routing_rules, refresh_siprec, refresh_trunks, spawn_access_rule_refresh,
-    spawn_routing_rule_refresh, spawn_siprec_refresh, spawn_trunk_refresh, HEADER_RULE_ENTITY,
-    LCR_ROUTE_ENTITY, ROUTING_RULE_ENTITY, SIPREC_ENTITY, TRUNK_ENTITY,
+    spawn_push_app_refresh, spawn_routing_rule_refresh, spawn_siprec_refresh, spawn_trunk_refresh,
+    HEADER_RULE_ENTITY, LCR_ROUTE_ENTITY, PUSH_APP_ENTITY, ROUTING_RULE_ENTITY, SIPREC_ENTITY,
+    TRUNK_ENTITY,
 };
 pub use trunk_registration::{
     run_trunk_registration, AloneOnThisNode, ClusterOwnership, RegistrationState, TrunkOwnership,

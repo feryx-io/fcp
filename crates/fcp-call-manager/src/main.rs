@@ -398,6 +398,17 @@ async fn run() -> Result<()> {
 
     // 4b3. Create event bus early (needed by cluster membership and registrar)
     let event_bus = Arc::new(InMemoryEventBus::new());
+    // The platform's push apps (`docs/CONFIGURATION_IN_DATABASE.md` C9e):
+    // read in their own task, so this node starts with its file's `[push]`
+    // whether or not the database answers yet and takes the stored apps
+    // when it does (the sender and the registrar told in `live`).
+    let push_apps = Arc::new(fcp_core::push::PushApps::default());
+    fcp_sbc_core::spawn_push_app_refresh(
+        Arc::clone(&push_apps),
+        Arc::clone(&dyn_storage),
+        Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
+        Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+    );
     if dyn_storage.sign_in_security_store().is_some() {
         fcp_sbc_core::spawn_access_rule_refresh(
             Arc::clone(&access_rules),
@@ -1665,15 +1676,28 @@ async fn run() -> Result<()> {
     // A key sealed at rest needs the key ring, in the database: one that
     // cannot be opened while the database is away is opened once it
     // answers, and push starts then (`deferred_push`).
+    //
+    // With the stored apps (C9e) read so far; the live wiring makes it again
+    // when they change, and once more as it starts. A stored app that cannot
+    // be made into a sender does not stop the node: it starts on its file's
+    // `[push]`, as the live wiring keeps the sender it has.
     let mut deferred_push = None;
-    let push_sender = match &config.push {
-        Some(push) => match build_push_sender(push, &dyn_storage).await {
+    let push_sender = match push_apps.effective(config.push.as_ref()) {
+        Some(push) => match build_push_sender(&push, &dyn_storage).await {
             Ok(sender) => Some(sender),
             Err(e) if !database_answers(&dyn_storage).await => {
                 warn!(error = %format!("{e:#}"),
                     "Push waits for the database: its keys are sealed with the key ring there");
-                deferred_push = Some(push.clone());
+                deferred_push = Some(push);
                 None
+            }
+            Err(e) if !push_apps.rows().is_empty() => {
+                warn!(error = %format!("{e:#}"),
+                    "Push apps: the stored apps could not be used; pushing with the file's [push]");
+                match &config.push {
+                    Some(push) => Some(build_push_sender(push, &dyn_storage).await?),
+                    None => None,
+                }
             }
             Err(e) => return Err(e),
         },
@@ -1859,10 +1883,14 @@ async fn run() -> Result<()> {
 
     let handler = Arc::new(handler);
     // Push whose keys waited for the database: made once it answers.
-    if let Some(push) = deferred_push {
+    if let Some(file_push) = deferred_push {
         let (handler, store) = (Arc::clone(&handler), Arc::clone(&dyn_storage));
+        let push_apps = Arc::clone(&push_apps);
         tokio::spawn(async move {
             wait_for_database(&store).await;
+            // With the stored apps as they are by now, so this cannot undo
+            // a sender the live wiring made from them.
+            let push = push_apps.effective(Some(&file_push)).unwrap_or(file_push);
             match build_push_sender(&push, &store).await {
                 Ok(sender) => {
                     handler.set_push(Some(sender));
@@ -1887,9 +1915,9 @@ async fn run() -> Result<()> {
     }
     // A woken app's REGISTER, on any node, reaches the call waiting for it
     // (docs/PUSH.md §2.2).
-    if config.push.is_some() {
-        spawn_push_wake_listener(Arc::clone(&handler), Arc::clone(&event_bus));
-    }
+    // Always: an app stored at System › Push apps turns push on without a
+    // restart.
+    spawn_push_wake_listener(Arc::clone(&handler), Arc::clone(&event_bus));
 
     // Leaving service without dropping calls
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): the same sequence whether
@@ -2122,6 +2150,7 @@ async fn run() -> Result<()> {
             drain: Arc::clone(&drain),
             storage: Arc::clone(&dyn_storage),
             trunk_set: Arc::clone(&trunk_set),
+            push_apps: Arc::clone(&push_apps),
             exemptions,
         },
     );

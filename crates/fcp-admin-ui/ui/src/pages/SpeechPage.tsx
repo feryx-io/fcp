@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { speech } from '@/api/endpoints'
 import { useVoices } from '@/lib/voices'
 import { toWav16k } from '@/lib/wav'
-import { PlatformOffer, SpeechAccounts, SpeechUsageCard } from './SpeechAccounts'
+import { PlatformOffer, PlatformProviders, SpeechAccounts, SpeechUsageCard } from './SpeechAccounts'
 import { SpeechCapsCard } from './SpeechCaps'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
 
@@ -300,6 +300,7 @@ export function SpeechPage() {
       <SpeechAccounts />
       <SpeechCapsCard platformAdmin={platformAdmin} />
       {platformAdmin && <PlatformOffer />}
+      {platformAdmin && <PlatformProviders />}
       <SpeechUsageCard />
 
       <Card>

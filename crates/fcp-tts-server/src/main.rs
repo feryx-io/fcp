@@ -98,15 +98,75 @@ async fn run() -> Result<()> {
         version = env!("CARGO_PKG_VERSION"),
         node_id = %config.service.node_id,
         bind = %config.http.bind_address,
-        providers = config.tts.providers.len(),
-        speech_providers = config.stt.providers.len(),
+        file_providers = config.tts.providers.len(),
+        file_speech_providers = config.stt.providers.len(),
         "fcp-tts starting"
     );
+
+    // Tenants' speech settings (`docs/TENANT_SPEECH.md`), where the
+    // platform's database is named.
+    #[allow(clippy::type_complexity)]
+    let (speech, accounts, usage): (
+        Option<Arc<dyn fcp_core::speech::SpeechSettingsStore>>,
+        Option<Arc<dyn fcp_core::speech::SpeechAccountStore>>,
+        Option<Arc<usage::UsageCounter>>,
+    ) = match &config.storage.database_url {
+        Some(url) => {
+            let storage = Arc::new(
+                fcp_storage_postgres::PostgresStorage::new(
+                    fcp_storage_postgres::PostgresConfig::new(url.clone()),
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("[storage] database_url: {e:#}"))?,
+            );
+            info!("Tenants' speech settings and accounts read from the database");
+            let counter = usage::UsageCounter::new(storage.clone());
+            counter.spawn();
+            (Some(storage.clone()), Some(storage), Some(counter))
+        }
+        None => (None, None, None),
+    };
+    // The platform's providers: the stored ones (C9e), and of the file's
+    // those no stored one of its purpose names (the file's until they move,
+    // drift once they have). Read once: providers are made at startup.
+    let stored = match &accounts {
+        Some(store) => match store.list_platform_speech_providers().await {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn!(error = %e, "The platform's stored speech providers could not be read; the file's alone");
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+    // A server without a database cannot read the stored providers: it
+    // makes its file's own, moved or not, rather than none.
+    let file_providers = if config.storage.database_url.is_some() {
+        config.clone()
+    } else {
+        let mut own = config.clone();
+        own.tts.providers = file_config.tts.providers.clone();
+        own.stt.providers = file_config.stt.providers.clone();
+        own
+    };
+    let (tts_providers, stt_providers, stored_stt) = config::with_stored(&file_providers, &stored);
+    if tts_providers.is_empty() && stt_providers.is_empty() {
+        anyhow::bail!(
+            "No speech provider: none stored (Speech › Platform providers) and none under \
+             [tts].providers or [stt.providers]"
+        );
+    }
+    if !stored.is_empty() {
+        info!(
+            stored = stored.len(),
+            "Speech providers read from the database"
+        );
+    }
 
     // 4. Create TTS providers
     let mut services: HashMap<String, Arc<fcp_media::tts::TtsService>> = HashMap::new();
 
-    for entry in &config.tts.providers {
+    for entry in &tts_providers {
         let provider_config = match build_provider_config(entry) {
             Ok(provider_config) => provider_config,
             Err(error) => {
@@ -146,7 +206,7 @@ async fn run() -> Result<()> {
         }
     }
 
-    if !config.tts.providers.is_empty() {
+    if !tts_providers.is_empty() {
         if services.is_empty() {
             anyhow::bail!("No TTS providers initialized");
         }
@@ -159,48 +219,43 @@ async fn run() -> Result<()> {
         }
     }
 
-    // Speech recognition: every named provider, or the server refuses to
-    // start — a misconfigured recognizer is not skipped.
+    // Speech recognition: every named provider. One of the file's that
+    // cannot be made refuses the start — a misconfigured recognizer is not
+    // skipped; a stored one is, said in the log, as the API checked it.
     let mut stt = HashMap::new();
-    for (name, provider) in &config.stt.providers {
-        let service = fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
+    for (name, provider) in &stt_providers {
+        let made = fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
             provider: provider.clone(),
             language: config.stt.language.clone(),
         })
         .await
-        .with_context(|| format!("speech provider '{name}'"))?;
+        .with_context(|| format!("speech provider '{name}'"));
+        let service = match made {
+            Ok(service) => service,
+            Err(e) if stored_stt.contains(name) => {
+                warn!(provider = %name, error = %format!("{e:#}"), "A stored speech provider could not be made — skipping");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         info!(provider = %name, kind = %service.provider_name(), "speech provider initialized");
         stt.insert(name.clone(), Arc::new(service));
     }
 
-    // Tenants' speech settings (`docs/TENANT_SPEECH.md`), where the
-    // platform's database is named.
-    #[allow(clippy::type_complexity)]
-    let (speech, accounts, usage): (
-        Option<Arc<dyn fcp_core::speech::SpeechSettingsStore>>,
-        Option<Arc<dyn fcp_core::speech::SpeechAccountStore>>,
-        Option<Arc<usage::UsageCounter>>,
-    ) = match &config.storage.database_url {
-        Some(url) => {
-            let storage = Arc::new(
-                fcp_storage_postgres::PostgresStorage::new(
-                    fcp_storage_postgres::PostgresConfig::new(url.clone()),
-                )
-                .await
-                .map_err(|e| anyhow::anyhow!("[storage] database_url: {e:#}"))?,
-            );
-            info!("Tenants' speech settings and accounts read from the database");
-            let counter = usage::UsageCounter::new(storage.clone());
-            counter.spawn();
-            (Some(storage.clone()), Some(storage), Some(counter))
+    if let Some(name) = &config.stt.default_provider {
+        if !stt.contains_key(name) {
+            warn!(provider = %name, "[stt] default_provider names no recognizer this server made, stored or the file's");
         }
-        None => (None, None, None),
-    };
+    }
     let app_state = Arc::new(AppState {
         default_provider: config.tts.default_provider.clone(),
         services,
         stt,
-        stt_default: config.stt.default_name().map(String::from),
+        stt_default: config
+            .stt
+            .default_provider
+            .clone()
+            .or_else(|| stt_providers.keys().next().cloned()),
         config: config.clone(),
         speech,
         speech_cache: Default::default(),

@@ -11,8 +11,8 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { speech } from '@/api/endpoints'
-import type { SpeechAccount, SpeechAccountKind } from '@/types'
+import { platformSpeechProviders, speech } from '@/api/endpoints'
+import type { PlatformSpeechProvider, SpeechAccount, SpeechAccountKind } from '@/types'
 import { PlatformCaps } from './SpeechCaps'
 
 const KINDS: { value: SpeechAccountKind; label: string; key: string }[] = [
@@ -374,6 +374,182 @@ export function SpeechUsageCard() {
           </div>
         )}
       </CardContent>
+    </Card>
+  )
+}
+
+// The platform's own providers (docs/CONFIGURATION_IN_DATABASE.md C9e): what
+// the TTS server's [[tts.providers]] and [stt.providers] held, as rows. The
+// server makes its providers at startup, so a change is taken at its next
+// start. Keys are written and never shown.
+
+type ProviderForm = {
+  id: string | null
+  purpose: 'tts' | 'stt'
+  name: string
+  type: string
+  settings: string
+  key: string
+  secrets: string[]
+}
+
+const emptyProvider = (): ProviderForm => ({
+  id: null, purpose: 'tts', name: '', type: 'openai', settings: '{}', key: '', secrets: [],
+})
+
+export function PlatformProviders() {
+  const queryClient = useQueryClient()
+  const rows = useQuery({ queryKey: ['speech', 'platform-providers'], queryFn: platformSpeechProviders.list })
+  const [form, setForm] = useState<ProviderForm | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['speech', 'platform-providers'] })
+  const save = useMutation({
+    mutationFn: (f: ProviderForm) => {
+      let extra: Record<string, unknown>
+      try {
+        extra = JSON.parse(f.settings || '{}')
+      } catch {
+        throw new Error('The settings are not JSON')
+      }
+      const entry: Record<string, unknown> = { ...extra, type: f.type.trim() }
+      if (f.key) entry.api_key = f.key
+      const req = { purpose: f.purpose, name: f.name, entry }
+      return f.id ? platformSpeechProviders.update(f.id, req) : platformSpeechProviders.create(req)
+    },
+    onSuccess: () => { setForm(null); setError(null); refresh() },
+    onError: (err) => setError(err instanceof Error ? err.message : 'Failed to save'),
+  })
+  const remove = useMutation({ mutationFn: platformSpeechProviders.delete, onSuccess: refresh })
+  const edit = (p: PlatformSpeechProvider) => {
+    const rest: Record<string, unknown> = { ...(p.entry as Record<string, unknown>) }
+    delete rest.type
+    setError(null)
+    setForm({
+      id: p.id, purpose: p.purpose, name: p.name, type: p.type,
+      settings: JSON.stringify(rest, null, 2), key: '', secrets: p.secrets_set,
+    })
+  }
+  const list = rows.data ?? []
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-start justify-between">
+        <div>
+          <CardTitle>Platform providers</CardTitle>
+          <CardDescription>
+            The voices and recognizers the TTS server offers every tenant, as its file&apos;s providers were. Taken at
+            the server&apos;s next start; a key is never shown once saved.
+          </CardDescription>
+        </div>
+        <Button variant="outline" onClick={() => { setError(null); setForm(emptyProvider()) }}>
+          <Plus className="mr-2 h-4 w-4" /> New provider
+        </Button>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Provider</TableHead>
+              <TableHead>Does</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead>Secrets</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {list.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="py-6 text-center text-muted-foreground">
+                  None stored: the TTS server&apos;s file names them.
+                </TableCell>
+              </TableRow>
+            )}
+            {list.map((p) => (
+              <TableRow key={p.id}>
+                <TableCell className="font-medium">{p.name}</TableCell>
+                <TableCell>{p.purpose === 'tts' ? 'Speaks' : 'Hears'}</TableCell>
+                <TableCell className="font-mono text-sm">{p.type}</TableCell>
+                <TableCell className="text-sm">{p.secrets_set.join(', ') || '-'}</TableCell>
+                <TableCell className="text-right">
+                  <Button variant="ghost" size="sm" aria-label={`Edit provider ${p.name} (${p.purpose})`} onClick={() => edit(p)}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Delete provider ${p.name} (${p.purpose})`}
+                    onClick={() => { if (window.confirm(`Delete the provider ${p.name}?`)) remove.mutate(p.id) }}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+      <Dialog open={!!form} onOpenChange={(open) => !open && setForm(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{form?.id ? 'Edit platform provider' : 'New platform provider'}</DialogTitle>
+            <DialogDescription>
+              The file&apos;s table for it: a type and that type&apos;s keys, as <code>[[tts.providers]]</code> or{' '}
+              <code>[stt.providers.&lt;name&gt;]</code> took them.
+            </DialogDescription>
+          </DialogHeader>
+          {form && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="pp-purpose">Does</Label>
+                  <select
+                    id="pp-purpose"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    disabled={!!form.id}
+                    value={form.purpose}
+                    onChange={(e) => setForm({ ...form, purpose: e.target.value as 'tts' | 'stt' })}
+                  >
+                    <option value="tts">Speaks (TTS)</option>
+                    <option value="stt">Hears (STT)</option>
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="pp-name">Provider name</Label>
+                  <Input id="pp-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="pp-type">Type</Label>
+                  <Input id="pp-type" placeholder="piper, openai, deepgram…" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="pp-settings">Settings (JSON)</Label>
+                <textarea
+                  id="pp-settings"
+                  className="flex min-h-[100px] w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+                  value={form.settings}
+                  onChange={(e) => setForm({ ...form, settings: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="pp-key">Provider key (api_key)</Label>
+                <Input
+                  id="pp-key"
+                  type="password"
+                  placeholder={form.secrets.includes('api_key') ? 'kept' : ''}
+                  value={form.key}
+                  onChange={(e) => setForm({ ...form, key: e.target.value })}
+                />
+              </div>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setForm(null)}>Cancel</Button>
+            <Button onClick={() => form && save.mutate(form)} disabled={save.isPending}>Save provider</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   )
 }

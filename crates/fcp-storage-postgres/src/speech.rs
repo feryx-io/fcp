@@ -251,6 +251,114 @@ impl SpeechAccountStore for PostgresStorage {
         tx.commit().await?;
         Ok(done.rows_affected() > 0)
     }
+
+    async fn list_platform_speech_providers(
+        &self,
+    ) -> anyhow::Result<Vec<fcp_core::speech::PlatformSpeechProvider>> {
+        let rows = sqlx::query(&format!(
+            "SELECT {PLATFORM_COLUMNS} FROM speech_accounts
+             WHERE tenant_id IS NULL ORDER BY purpose, name"
+        ))
+        .fetch_all(self.reads())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(self.platform_provider_from(row).await?);
+        }
+        Ok(out)
+    }
+
+    async fn get_platform_speech_provider(
+        &self,
+        id: &uuid::Uuid,
+    ) -> anyhow::Result<Option<fcp_core::speech::PlatformSpeechProvider>> {
+        let row = sqlx::query(&format!(
+            "SELECT {PLATFORM_COLUMNS} FROM speech_accounts WHERE tenant_id IS NULL AND id = $1"
+        ))
+        .bind(id.to_string())
+        .fetch_optional(self.writes())
+        .await?;
+        match row {
+            Some(row) => Ok(Some(self.platform_provider_from(&row).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn put_platform_speech_provider(
+        &self,
+        p: &fcp_core::speech::PlatformSpeechProvider,
+    ) -> anyhow::Result<()> {
+        let mut secrets = serde_json::Map::new();
+        for field in fcp_core::speech::PLATFORM_SECRET_FIELDS {
+            if let Some(v) = p.entry.get(*field) {
+                secrets.insert(field.to_string(), v.clone());
+            }
+        }
+        let sealed = if secrets.is_empty() {
+            None
+        } else {
+            self.seal_opt(Some(&serde_json::Value::Object(secrets).to_string()))?
+        };
+        sqlx::query(
+            "INSERT INTO speech_accounts
+                 (id, tenant_id, purpose, name, kind, settings, secret, created_at, updated_at)
+             VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (id) DO UPDATE SET
+                 purpose = EXCLUDED.purpose, name = EXCLUDED.name, kind = EXCLUDED.kind,
+                 settings = EXCLUDED.settings, secret = EXCLUDED.secret,
+                 updated_at = EXCLUDED.updated_at
+             WHERE speech_accounts.tenant_id IS NULL",
+        )
+        .bind(p.id.to_string())
+        .bind(p.purpose.as_str())
+        .bind(&p.name)
+        .bind(p.kind())
+        .bind(serde_json::Value::Object(p.public_entry()))
+        .bind(sealed)
+        .bind(system_time_to_datetime(p.created_at))
+        .bind(system_time_to_datetime(p.updated_at))
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
+    async fn delete_platform_speech_provider(&self, id: &uuid::Uuid) -> anyhow::Result<bool> {
+        let done = sqlx::query("DELETE FROM speech_accounts WHERE tenant_id IS NULL AND id = $1")
+            .bind(id.to_string())
+            .execute(self.writes())
+            .await?;
+        Ok(done.rows_affected() > 0)
+    }
+}
+
+const PLATFORM_COLUMNS: &str = "id, purpose, name, settings, secret, created_at, updated_at";
+
+impl PostgresStorage {
+    async fn platform_provider_from(
+        &self,
+        row: &sqlx::postgres::PgRow,
+    ) -> anyhow::Result<fcp_core::speech::PlatformSpeechProvider> {
+        let purpose: String = row.try_get("purpose")?;
+        let id: String = row.try_get("id")?;
+        let mut entry = match row.try_get::<serde_json::Value, _>("settings")? {
+            serde_json::Value::Object(m) => m,
+            _ => serde_json::Map::new(),
+        };
+        if let Some(opened) = self.open_opt(row.try_get("secret")?).await? {
+            if let Ok(serde_json::Value::Object(secrets)) = serde_json::from_str(&opened) {
+                entry.extend(secrets);
+            }
+        }
+        Ok(fcp_core::speech::PlatformSpeechProvider {
+            id: id.parse()?,
+            purpose: fcp_core::speech::SpeechPurpose::parse(&purpose)
+                .ok_or_else(|| anyhow::anyhow!("unknown speech purpose {purpose:?}"))?,
+            name: row.try_get("name")?,
+            entry,
+            created_at: datetime_to_system_time(row.try_get::<DateTime<Utc>, _>("created_at")?),
+            updated_at: datetime_to_system_time(row.try_get::<DateTime<Utc>, _>("updated_at")?),
+        })
+    }
 }
 
 #[async_trait]
