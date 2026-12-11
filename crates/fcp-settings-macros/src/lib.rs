@@ -10,15 +10,21 @@
 //! #[derive(Debug, Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 //! pub struct SipSection {
 //!     /// UDP bind address.
-//!     #[setting(node, restart = "the socket is bound at startup")]
+//!     #[setting(node, restart = "the socket is bound at startup", because = socket)]
 //!     pub udp_bind: String,
 //! }
 //! ```
 //!
 //! The marks:
 //! - scope: `platform`, `service` (every node of the kind) or `node`;
-//! - apply: `live`, `restart = "why"`, or `bootstrap` (needed before the
-//!   database is reached: never stored, so it takes no scope);
+//! - apply: `live`, `live = "calls"` (applied to what starts after the
+//!   change: one of `calls`, `connections`, `requests`, `rooms`, `records`,
+//!   `passes`), `restart = "why", because = socket`, or `bootstrap` (needed
+//!   before the database is reached: never stored, so it takes no scope).
+//!   A restart-only setting names one of a closed list of reasons
+//!   (`docs/LIVE_SETTINGS.md` §3.1): `socket`, `pool`, `directory`,
+//!   `device`, `lifeline`, `counting`, `store`, or `not_yet_live` (made live
+//!   by phases L1–L5);
 //! - `secret`: stored sealed, never returned;
 //! - `format = "..."`: `address`, `cidr`, `url`, `duration`, `path`, `uri`;
 //! - `default = "..."`: the default as the page and `docs/SETTINGS.md` show
@@ -45,6 +51,27 @@ use syn::{
 
 const SCOPES: [&str; 3] = ["platform", "service", "node"];
 const FORMATS: [&str; 6] = ["address", "cidr", "url", "duration", "path", "uri"];
+/// What a live setting is applied to when not at once (`live = "calls"`).
+const NEW: [&str; 6] = [
+    "calls",
+    "connections",
+    "requests",
+    "rooms",
+    "records",
+    "passes",
+];
+/// Why a setting takes a restart (`because = socket`): the closed list of
+/// `docs/LIVE_SETTINGS.md` §3.1.
+const BECAUSE: [&str; 8] = [
+    "socket",
+    "pool",
+    "directory",
+    "device",
+    "lifeline",
+    "counting",
+    "store",
+    "not_yet_live",
+];
 
 #[proc_macro_attribute]
 pub fn section(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -158,6 +185,8 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
     let mut scope: Option<String> = None;
     let mut apply: Option<String> = None;
     let mut reason: Option<String> = None;
+    let mut because: Option<String> = None;
+    let mut for_new: Option<String> = None;
     let mut secret = false;
     let mut section = false;
     let mut unused: Option<String> = None;
@@ -179,6 +208,34 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
             ("live" | "bootstrap", Meta::Path(_)) => {
                 if apply.replace(key.clone()).is_some() {
                     return Err(Error::new(item.span(), "one of live, restart or bootstrap"));
+                }
+            }
+            ("live", Meta::NameValue(nv)) => {
+                if apply.replace(key.clone()).is_some() {
+                    return Err(Error::new(item.span(), "one of live, restart or bootstrap"));
+                }
+                let new = text(&nv.value, "live = \"calls\"")?;
+                if !NEW.contains(&new.as_str()) {
+                    return Err(Error::new(
+                        nv.value.span(),
+                        format!("live = \"...\" is one of {}", NEW.join(", ")),
+                    ));
+                }
+                for_new = Some(new);
+            }
+            ("because", Meta::NameValue(nv)) => {
+                let why = match &nv.value {
+                    Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()),
+                    _ => None,
+                };
+                match why {
+                    Some(w) if BECAUSE.contains(&w.as_str()) => because = Some(w),
+                    _ => {
+                        return Err(Error::new(
+                            nv.value.span(),
+                            format!("because = one of {}", BECAUSE.join(", ")),
+                        ))
+                    }
                 }
             }
             ("restart", Meta::NameValue(nv)) => {
@@ -222,11 +279,29 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
             _ => {
                 return Err(Error::new(
                     item.span(),
-                    "expected platform, service, node, live, restart = \"why\", bootstrap, \
+                    "expected platform, service, node, live, live = \"calls\", \
+                     restart = \"why\", because = socket, bootstrap, \
                      secret, section, unused = \"why\", content = \"where\", format = \"...\" or default = \"...\"",
                 ))
             }
         }
+    }
+    match (reason.is_some(), because.is_some()) {
+        (true, false) => {
+            return Err(Error::new(
+                attr.span(),
+                "a restart-only setting names why with `because = ...`: socket, pool, \
+                 directory, device, lifeline, counting, store or not_yet_live \
+                 (docs/LIVE_SETTINGS.md §3.1)",
+            ))
+        }
+        (false, true) => {
+            return Err(Error::new(
+                attr.span(),
+                "`because` goes with `restart = \"why\"`",
+            ))
+        }
+        _ => {}
     }
     let mut out = Vec::new();
     if section {
@@ -295,6 +370,12 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
     out.push(quote!("x-fcp-apply" = #apply));
     if let Some(reason) = reason {
         out.push(quote!("x-fcp-restart" = #reason));
+    }
+    if let Some(because) = because {
+        out.push(quote!("x-fcp-because" = #because));
+    }
+    if let Some(new) = for_new {
+        out.push(quote!("x-fcp-for-new" = #new));
     }
     if secret {
         out.push(quote!("x-fcp-secret" = true));

@@ -42,7 +42,7 @@ pub struct MediaAnchoringConfig {
     /// `Always` relays every call's media through this node (the SBC's
     /// default); `Never` never does, so its calls cannot be recorded here;
     /// `Conditional` (the plain default) decides per call.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub mode: MediaAnchoringMode,
 
     /// Anchor when NAT is detected, in `Conditional` mode.

@@ -1,6 +1,6 @@
 //! `docs/SETTINGS.md`, rendered from the catalog and checked by CI.
 
-use crate::catalog::{Apply, Scope, Service, Setting};
+use crate::catalog::{Apply, Scope, Service, Setting, Takes};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -17,8 +17,12 @@ pub fn render(services: &[Service]) -> String {
          - **scope**: `platform` (one value for the deployment), `service` \
          (every node of the kind) or `node` (one machine; may be set for the \
          kind as a default);\n\
-         - **applied**: `live` (taken without a restart), `restart` (with the \
-         reason a running process cannot take it), `bootstrap` (needed before \
+         - **applied**: `live` (taken without a restart; `live, for new calls` \
+         and the like when what is running keeps the value it started with), \
+         `restart (why)` (one of a closed list: `socket`, `pool`, `directory`, \
+         `device`, `lifeline`, `counting`, `store`, or `not yet live` for what \
+         phases L1–L5 of `docs/LIVE_SETTINGS.md` make live; then the reason a \
+         running process cannot take it), `bootstrap` (needed before \
          the database is reached, so given by the node's file or environment \
          and never stored), `never read` (accepted with a warning for one \
          release, then refused) or `content` (records that move to a table of \
@@ -158,8 +162,9 @@ fn scope(s: &Setting) -> &'static str {
 
 fn applied(apply: &Apply) -> String {
     match apply {
-        Apply::Live => "live".into(),
-        Apply::Restart(why) => format!("restart: {why}"),
+        Apply::Live(Takes::AtOnce) => "live".into(),
+        Apply::Live(Takes::ForNew(new)) => format!("live, for new {new}"),
+        Apply::Restart(r) => format!("restart ({}): {}", r.because.words(), r.reason),
         Apply::Bootstrap => "bootstrap".into(),
         Apply::Unused(why) => format!("never read: {why}"),
         Apply::Content(to) => format!("content: {to}"),

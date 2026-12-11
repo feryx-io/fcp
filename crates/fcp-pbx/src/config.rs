@@ -10,7 +10,7 @@ use std::collections::HashMap;
 pub struct PbxConfig {
     /// The PBX features: feature codes, hunt groups, parking, pickup,
     /// intercom, client matter and authorization codes. On by default.
-    #[setting(service, restart = "the PBX features are built at startup")]
+    #[setting(service, restart = "the PBX features are built at startup", because = not_yet_live)]
     #[serde(default = "default_pbx_enabled")]
     pub enabled: bool,
 
@@ -455,7 +455,7 @@ fn default_total_timeout() -> u32 {
 pub struct ParkingConfig {
     /// Run the sweep that times parked calls out, every lot's. Off — the
     /// default — a parked call waits until it is retrieved or hangs up.
-    #[setting(service, restart = "the parking timeout sweep is started at startup")]
+    #[setting(service, restart = "the parking timeout sweep is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 

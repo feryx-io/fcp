@@ -37,7 +37,7 @@ pub mod tts;
 pub mod voicemail;
 pub mod webrtc_gateway;
 
-pub use catalog::{Apply, Scope, Service, Setting};
+pub use catalog::{Apply, Because, Restart, Scope, Service, Setting, Takes};
 pub use fcp_settings_macros::section;
 
 /// Every service in the catalog: every binary that reads a file of its own.

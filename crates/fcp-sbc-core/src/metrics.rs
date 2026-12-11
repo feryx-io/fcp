@@ -59,7 +59,7 @@ pub struct SbcMetricsConfig {
     /// whatever this says.
     #[setting(
         service,
-        restart = "the trunk quality tracker is made, or not, at startup"
+        restart = "the trunk quality tracker is made, or not, at startup", because = not_yet_live
     )]
     pub per_trunk_metrics: bool,
 

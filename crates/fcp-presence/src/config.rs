@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct PresenceConfig {
     /// Run the presence service on this node: SUBSCRIBE and PUBLISH are
     /// answered and watchers notified. Off by default.
-    #[setting(service, restart = "the presence service is started at startup")]
+    #[setting(service, restart = "the presence service is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 

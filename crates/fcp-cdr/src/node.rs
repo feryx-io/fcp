@@ -38,37 +38,37 @@ pub struct NodeConfig {
     /// Where records are spooled before they ship. Unset, records go straight
     /// to the processor on a task each and are lost if it refuses them; set it
     /// on any node whose records matter.
-    #[setting(node, restart = "the spool is opened at startup", format = "path")]
+    #[setting(node, restart = "the spool is opened at startup", because = not_yet_live, format = "path")]
     #[serde(default)]
     pub spool_dir: Option<PathBuf>,
 
     /// Where records ship: `local` (the default), the node's own database;
     /// `stream`, the Redis stream an `fcp-jobs` processor reads, which needs
     /// `spool_dir`.
-    #[setting(service, restart = "the shipper is started at startup")]
+    #[setting(service, restart = "the shipper is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub sink: SinkKind,
 
     /// Milliseconds between syncs of the open spool segment to disk. Default:
     /// 100.
-    #[setting(service, restart = "the spool and its shipper are started with it")]
+    #[setting(service, restart = "the spool and its shipper are started with it", because = not_yet_live)]
     #[serde(default = "default_fsync_interval_ms")]
     pub fsync_interval_ms: u64,
 
     /// Bytes a spool segment holds before a new one is started. Default: 16
     /// MiB.
-    #[setting(service, restart = "the spool and its shipper are started with it")]
+    #[setting(service, restart = "the spool and its shipper are started with it", because = not_yet_live)]
     #[serde(default = "default_segment_bytes")]
     pub segment_bytes: u64,
 
     /// Records shipped per batch. Default: 200.
-    #[setting(service, restart = "the spool and its shipper are started with it")]
+    #[setting(service, restart = "the spool and its shipper are started with it", because = not_yet_live)]
     #[serde(default = "default_ship_batch")]
     pub ship_batch: usize,
 
     /// Days the spool keeps records nothing could store before removing them,
     /// since they may name people an erasure has to reach. Default: 30.
-    #[setting(service, restart = "the spool and its shipper are started with it")]
+    #[setting(service, restart = "the spool and its shipper are started with it", because = not_yet_live)]
     #[serde(default = "default_dead_letter_days")]
     pub dead_letter_days: u32,
 }

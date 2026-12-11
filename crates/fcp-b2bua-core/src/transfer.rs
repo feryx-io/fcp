@@ -74,13 +74,13 @@ pub enum TransferResult {
 pub struct TransferConfig {
     /// Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly`
     /// or `AttendedOnly`. A REFER refused here is answered 403.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub policy: TransferPolicy,
 
     /// REFERs one dialog may send within the node's rate window (one second
     /// unless set) before it is answered 429. Must be above zero unless
     /// `policy` is `Deny`. Default: 3 (5 at the SBC).
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub rate_limit_per_dialog: u32,
 
     /// Check the Refer-To URI before forwarding.
@@ -107,7 +107,7 @@ pub struct TransferConfig {
     /// transferred party onto the new leg, parks it for a park code) instead of
     /// relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by
     /// default.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub execute: bool,
 }
 

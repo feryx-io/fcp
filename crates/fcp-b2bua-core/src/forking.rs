@@ -51,23 +51,23 @@ pub struct ForkingConfig {
 
     /// Seconds to wait for any leg to answer before giving up, unless the call
     /// sets its own. Default: 30.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     #[serde(with = "duration_secs")]
     #[schemars(with = "u64")]
     pub timeout: Duration,
 
     /// The most legs one call rings at once. Default: 10.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub max_parallel_legs: usize,
 
     /// Early media from forked legs: `FirstOnly` (the default) relays the first
     /// leg's; `None` relays none.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub early_media_policy: EarlyMediaPolicy,
 
     /// Relay one of each provisional response (such as 180 Ringing) from forked
     /// legs, not one per leg. On by default.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub deduplicate_provisionals: bool,
 
     /// CANCEL the other legs when one answers.

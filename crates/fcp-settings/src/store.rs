@@ -27,7 +27,7 @@
 //! **Resolution.** The code's default, then the platform's value, the
 //! kind's, the node's. Pins (a node's file and environment) are C3.
 
-use crate::catalog::{Apply, Scope, Service, Setting};
+use crate::catalog::{Apply, Scope, Service, Setting, Takes};
 use fcp_core::settings::{Layer, SettingAddress};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -69,7 +69,7 @@ pub fn layers_for(scope: Scope) -> &'static [Layer] {
 }
 
 fn storable(apply: &Apply) -> bool {
-    matches!(apply, Apply::Live | Apply::Restart(_))
+    matches!(apply, Apply::Live(_) | Apply::Restart(_))
 }
 
 /// The key of the outermost list or table of tables `key` is inside, if
@@ -139,7 +139,12 @@ pub fn store_keys(service: &Service) -> Result<Vec<StoreKey>, String> {
                 Apply::Restart(why) => Some(Apply::Restart(why.clone())),
                 _ => None,
             })
-            .unwrap_or(Apply::Live);
+            .or_else(|| {
+                stored.iter().find_map(|s| {
+                    matches!(s.apply, Apply::Live(Takes::ForNew(_))).then(|| s.apply.clone())
+                })
+            })
+            .unwrap_or(Apply::LIVE);
         let schema = collections.get(&key).cloned().unwrap_or(Value::Bool(true));
         keys.push(StoreKey {
             description: format!(
@@ -226,7 +231,7 @@ pub fn not_stored(service: &Service, stored: &[StoreKey]) -> Vec<NotStored> {
                 "content",
                 format!("Records, not settings: they go to {to}."),
             ),
-            Apply::Live | Apply::Restart(_) => continue,
+            Apply::Live(_) | Apply::Restart(_) => continue,
         };
         seen.insert(key.clone());
         out.push(NotStored {

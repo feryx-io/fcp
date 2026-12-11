@@ -61126,12 +61126,26 @@
             "type": "string",
             "description": "`live` or `restart`."
           },
+          "for_new": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A live setting applied to what starts after the change, and what:\n`calls`, `connections`, `requests`, `rooms`, `records` or `passes`.\nNone when applied at once (`docs/LIVE_SETTINGS.md` §2)."
+          },
           "restart_reason": {
             "type": [
               "string",
               "null"
             ],
             "description": "Why it takes a restart."
+          },
+          "restart_because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which of the closed list of reasons it is (`docs/LIVE_SETTINGS.md`\n§3.1): `socket`, `pool`, `directory`, `device`, `lifeline`,\n`counting`, `store`, or `not_yet_live`."
           },
           "secret": {
             "type": "boolean",

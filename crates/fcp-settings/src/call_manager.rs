@@ -174,7 +174,7 @@ pub struct TrunkRoutingSection {
     /// Seconds between re-reads of the tenants' trunks when nothing has
     /// told the node they changed. `system.config_changed` from the API is
     /// the fast path; this is the backstop, for a node that missed it.
-    #[setting(service, restart = "the trunk refresh task is started with it")]
+    #[setting(service, restart = "the trunk refresh task is started with it", because = not_yet_live)]
     #[serde(default = "default_trunk_refresh_secs")]
     pub refresh_secs: u64,
 }
@@ -233,7 +233,7 @@ pub struct ServiceSection {
     /// The tenant a request names none of is taken to be in: a phone whose
     /// registration or call carries no tenant, and the node's own queues,
     /// PBX features and HTTP routes. The nil tenant when unset.
-    #[setting(platform, restart = "handed to every component at startup")]
+    #[setting(platform, restart = "handed to every component at startup", because = not_yet_live)]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -281,7 +281,7 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, restart = "the SIP transport takes its per-source limit once")]
+    #[setting(service, restart = "the SIP transport takes its per-source limit once", because = not_yet_live)]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -310,18 +310,18 @@ pub struct SipSection {
 
     /// SIP over UDP: where it listens. Its port is also the one the node
     /// puts in its own SIP address.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub udp_bind: String,
 
     /// SIP over TCP: where it listens.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
     pub tcp_bind: String,
 
     /// SIP over TLS: where it listens once `tls_cert_path` and
     /// `tls_key_path` are set; without them there is no TLS listener.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sips_bind")]
     pub sips_bind: String,
 
@@ -329,7 +329,7 @@ pub struct SipSection {
     /// `wss_bind`.
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub tls_cert_path: Option<String>,
@@ -338,7 +338,7 @@ pub struct SipSection {
     /// `wss_bind`.
     #[setting(
         node,
-        restart = "the listener's TLS identity is loaded at startup",
+        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
         format = "path"
     )]
     pub tls_key_path: Option<String>,
@@ -349,20 +349,20 @@ pub struct SipSection {
     /// system's roots.
     #[setting(
         node,
-        restart = "the TLS client configuration is loaded into the transport at startup",
+        restart = "the TLS client configuration is loaded into the transport at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
     pub tls_ca_path: Option<String>,
 
     /// SIP over WebSocket: where it listens; unset, it does not.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub ws_bind: Option<String>,
 
     /// SIP over secure WebSocket: where it listens; unset, it does not.
     /// Needs `tls_cert_path` and `tls_key_path`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
     pub wss_bind: Option<String>,
 
@@ -372,7 +372,7 @@ pub struct SipSection {
     /// when that is unset.
     #[setting(
         node,
-        restart = "the transports, the UAC and the local URI are built at startup with it"
+        restart = "the transports, the UAC and the local URI are built at startup with it", because = socket
     )]
     pub local_ip: Option<String>,
 
@@ -380,7 +380,7 @@ pub struct SipSection {
     /// made from `local_ip` (or the bind address) and `udp_bind`'s port.
     #[setting(
         node,
-        restart = "the local URI is built into the handler and the UAC at startup",
+        restart = "the local URI is built into the handler and the UAC at startup", because = socket,
         format = "uri"
     )]
     pub local_uri: Option<String>,
@@ -422,7 +422,7 @@ impl Default for SipSection {
 pub struct RegistrarSection {
     /// Run the SIP registrar on this node. Off, it takes no REGISTERs and,
     /// with `[[trunks]]`, runs as a session manager.
-    #[setting(node, restart = "the registrar is started or not at startup")]
+    #[setting(node, restart = "the registrar is started or not at startup", because = not_yet_live)]
     #[serde(default = "default_true")]
     pub enabled: bool,
 
@@ -513,7 +513,7 @@ pub struct RegistrarSection {
     /// just registered can go unfound here.
     #[setting(
         service,
-        restart = "the registration cache is made at startup with its TTL"
+        restart = "the registration cache is made at startup with its TTL", because = not_yet_live
     )]
     #[serde(default = "default_registration_cache_ttl")]
     pub cache_ttl_secs: u64,
@@ -584,19 +584,19 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, restart = "the read replica is set up with it at startup")]
+    #[setting(service, restart = "the read replica is set up with it at startup", because = not_yet_live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
     /// Connections to PostgreSQL the node may hold.
-    #[setting(node, restart = "the pool is sized when it is made")]
+    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
     /// Seconds a request waits for a database connection before it fails.
     /// A REGISTER or an INVITE that waits longer has been given up on by
     /// the phone. Default: 5.
-    #[setting(node, restart = "the pool is made at startup")]
+    #[setting(node, restart = "the pool is made at startup", because = pool)]
     #[serde(default = "default_acquire_timeout_secs")]
     pub acquire_timeout_secs: u64,
 
@@ -610,7 +610,7 @@ pub struct StorageSection {
     /// Where registrations are kept: `redis` keeps them in `redis_url`'s
     /// Redis and everything else in PostgreSQL. Unset, or `redis` without
     /// a `redis_url`, they are in PostgreSQL.
-    #[setting(service, restart = "the registration store is chosen at startup")]
+    #[setting(service, restart = "the registration store is chosen at startup", because = store)]
     #[serde(default)]
     pub registration_backend: Option<String>,
 }
@@ -652,7 +652,7 @@ impl Default for StorageSection {
 pub struct HttpSection {
     /// Where the node's HTTP API listens: health, status, calls, drain.
     /// Loopback by default; a non-loopback bind needs `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
@@ -752,7 +752,7 @@ pub struct CallsSection {
     /// SDP or none.
     #[setting(
         service,
-        restart = "the media profile is set on the handler at startup"
+        restart = "the media profile is set on the handler at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub enable_sdp: bool,
@@ -788,12 +788,12 @@ impl Default for CallsSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
@@ -807,7 +807,7 @@ pub struct MediaSection {
     /// address.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = socket
     )]
     pub public_ip: Option<String>,
 
@@ -816,7 +816,7 @@ pub struct MediaSection {
     /// speech.
     #[setting(
         service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub tts_engine: Option<String>,
@@ -825,7 +825,7 @@ pub struct MediaSection {
     /// `af_heart` for Kokoro.
     #[setting(
         service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub tts_voice: Option<String>,
@@ -834,7 +834,7 @@ pub struct MediaSection {
     /// without being made again.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_tts_cache_dir")]
@@ -844,7 +844,7 @@ pub struct MediaSection {
     /// `.venv/bin/python3`.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
         format = "path"
     )]
     #[serde(default)]
@@ -854,7 +854,7 @@ pub struct MediaSection {
     /// by a local engine.
     #[setting(
         platform,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
         format = "url"
     )]
     #[serde(default)]
@@ -863,7 +863,7 @@ pub struct MediaSection {
     /// Bearer token for `tts_remote_url`.
     #[setting(
         platform,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
         secret
     )]
     #[serde(default)]
@@ -875,7 +875,7 @@ pub struct MediaSection {
     /// startup.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_prompts_dir")]
@@ -885,7 +885,7 @@ pub struct MediaSection {
     /// step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1).
     #[setting(
         service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub enable_recording: bool,
@@ -897,7 +897,7 @@ pub struct MediaSection {
     /// (`docs/ENTERPRISE_CALLING.md` §3.3).
     #[setting(
         service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup"
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub hold_music: bool,
@@ -906,7 +906,7 @@ pub struct MediaSection {
     /// day.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_recording_dir")]
@@ -917,7 +917,7 @@ pub struct MediaSection {
     /// is read only from here or `recording_dir`.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -929,7 +929,7 @@ pub struct MediaSection {
     /// written here (#343). Unset, `/var/fcp/voicemail/greetings`.
     #[setting(
         node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup",
+        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]
@@ -992,13 +992,13 @@ pub struct RoutingSection {
     /// rules are applied from a file.
     #[setting(
         node,
-        restart = "the routing service is made at startup",
+        restart = "the routing service is made at startup", because = not_yet_live,
         format = "path"
     )]
     pub rules_file: Option<String>,
 
     /// Read `rules_file` again when it changes on disk.
-    #[setting(service, restart = "the routing service is made at startup")]
+    #[setting(service, restart = "the routing service is made at startup", because = not_yet_live)]
     #[serde(default)]
     pub hot_reload: bool,
 }
@@ -1022,7 +1022,7 @@ pub struct EventsSection {
     /// Publish events on the cluster's Redis (`fcp:events` and
     /// `fcp:event_stream`) for the events server and `fcp-jobs` to read.
     /// Needs `[storage] redis_url`.
-    #[setting(service, restart = "the event bus is built at startup")]
+    #[setting(service, restart = "the event bus is built at startup", because = store)]
     #[serde(default)]
     pub use_redis: bool,
 
@@ -1059,7 +1059,7 @@ pub struct EventsSection {
 pub struct ClusterSection {
     /// Join cluster membership through `[storage] redis_url`, so placement,
     /// drain, leases and the other nodes see this one. Off by default.
-    #[setting(service, restart = "membership is joined at startup")]
+    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -1069,7 +1069,7 @@ pub struct ClusterSection {
     /// `docs/MULTI_REGION.md`.
     #[setting(
         node,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default)]
     pub region: Option<String>,
@@ -1081,7 +1081,7 @@ pub struct ClusterSection {
     /// on wherever there is a cluster to count across; turning it off
     /// leaves the per-node count phase 1 shipped. Redis being unreachable
     /// falls back to that count by itself.
-    #[setting(service, restart = "how calls are counted is chosen at startup")]
+    #[setting(service, restart = "how calls are counted is chosen at startup", because = counting)]
     #[serde(default = "default_lease_tenant_calls")]
     pub lease_tenant_calls: bool,
 
@@ -1090,7 +1090,7 @@ pub struct ClusterSection {
     /// carrier sells channels to the platform; counted per node, a
     /// two-node cluster offers a trunk twice them. Redis being
     /// unreachable falls back to the per-node count by itself.
-    #[setting(service, restart = "how calls are counted is chosen at startup")]
+    #[setting(service, restart = "how calls are counted is chosen at startup", because = counting)]
     #[serde(default = "default_lease_tenant_calls")]
     pub lease_trunk_channels: bool,
 
@@ -1109,7 +1109,7 @@ pub struct ClusterSection {
     /// Default: 60.
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_lease_ttl_secs")]
     pub lease_ttl_secs: u64,
@@ -1117,7 +1117,7 @@ pub struct ClusterSection {
     /// Seconds between this node's membership heartbeats. Default: 5.
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
@@ -1126,7 +1126,7 @@ pub struct ClusterSection {
     /// to be gone. Default: 15; keep it a few heartbeats long.
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
@@ -1135,7 +1135,7 @@ pub struct ClusterSection {
     /// Default: 7200 (two hours).
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_call_ttl")]
     pub call_ttl_secs: u64,
@@ -1144,7 +1144,7 @@ pub struct ClusterSection {
     /// `redis_circuit_breaker_cooldown_secs` (with `enabled`).
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_cb_threshold")]
     pub redis_circuit_breaker_threshold: u32,
@@ -1153,7 +1153,7 @@ pub struct ClusterSection {
     /// it tries once more.
     #[setting(
         service,
-        restart = "cluster membership and the registries are started with it"
+        restart = "cluster membership and the registries are started with it", because = not_yet_live
     )]
     #[serde(default = "default_cb_cooldown")]
     pub redis_circuit_breaker_cooldown_secs: u64,

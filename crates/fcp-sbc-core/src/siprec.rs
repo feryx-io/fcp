@@ -36,7 +36,7 @@ pub struct SiprecConfig {
     /// `rules`.
     #[setting(
         service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
     )]
     pub policy: RecordingPolicy,
 
@@ -62,7 +62,7 @@ pub struct SiprecConfig {
     /// media relay. Off by default.
     #[setting(
         service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
     )]
     #[serde(default)]
     pub local_capture_enabled: bool,
@@ -70,7 +70,7 @@ pub struct SiprecConfig {
     /// Where local recordings are written. Default: `./recordings`.
     #[setting(
         node,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks",
+        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = directory,
         format = "path"
     )]
     #[serde(default = "default_recording_dir")]
@@ -79,7 +79,7 @@ pub struct SiprecConfig {
     /// Format of local recordings: `wav` (the default) or `opus`.
     #[setting(
         service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks"
+        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
     )]
     #[serde(default = "default_recording_format")]
     pub recording_format: String,

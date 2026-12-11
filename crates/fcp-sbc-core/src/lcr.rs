@@ -48,7 +48,7 @@ pub struct LcrConfig {
     /// 3600.
     #[setting(
         service,
-        restart = "the trunk quality tracker is made at startup with its window"
+        restart = "the trunk quality tracker is made at startup with its window", because = not_yet_live
     )]
     #[serde(default = "default_quality_window_secs")]
     pub quality_window_secs: u64,

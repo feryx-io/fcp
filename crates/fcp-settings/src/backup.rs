@@ -75,7 +75,7 @@ fn default_node_id() -> String {
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// `/health` and `/ready`, and the admin's API (`/v1/...`).
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_bind")]
     pub bind_address: String,
     /// The bearer token the admin's calls carry; unset, the API answers
@@ -135,7 +135,7 @@ pub struct BackupSection {
     /// Where keys, known hosts and restic's cache are kept.
     #[setting(
         node,
-        restart = "keys and restic's cache are laid out at startup",
+        restart = "keys and restic's cache are laid out at startup", because = directory,
         format = "path"
     )]
     #[serde(default = "default_work_dir")]
@@ -165,7 +165,7 @@ pub struct BackupSection {
     /// `docker-compose.restore.yml` (for a full restore, B3c).
     #[setting(
         node,
-        restart = "what restores can do is decided at startup from what is mounted",
+        restart = "what restores can do is decided at startup from what is mounted", because = not_yet_live,
         format = "path"
     )]
     #[serde(default = "default_docker_socket")]

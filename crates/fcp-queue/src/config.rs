@@ -9,7 +9,7 @@ use std::collections::HashMap;
 #[serde(deny_unknown_fields)]
 pub struct QueueSystemConfig {
     /// Run the queue system on this node. Off by default.
-    #[setting(service, restart = "the queue system is started at startup")]
+    #[setting(service, restart = "the queue system is started at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -42,7 +42,7 @@ pub struct QueueSystemConfig {
     /// `announce_position` says.
     #[setting(
         node,
-        restart = "the queue announcements and music are loaded at startup",
+        restart = "the queue announcements and music are loaded at startup", because = directory,
         format = "path"
     )]
     #[serde(default)]

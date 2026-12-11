@@ -45,12 +45,12 @@ pub enum AdmissionAction {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TrunkCpsLimit {
     /// The trunk this limit applies to, by name.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub trunk_name: String,
 
     /// Calls a second this node may start on that trunk; over it, a call is
     /// refused 503.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_cps: u32,
 }
 
@@ -61,33 +61,33 @@ pub struct TrunkCpsLimit {
 pub struct AdmissionConfig {
     /// Calls this node may start in one second; over it, a call is refused 503.
     /// `0` is no limit. Default: 100.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_cps: u32,
 
     /// Calls this node may carry at once. `0` is no limit. Default: 1000.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_concurrent_calls: u32,
 
     /// Registrations this node may hold. `0` is no limit. Default: 5000.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_concurrent_registrations: u32,
 
     /// REGISTERs a second from one source address (`0`, the default: no limit).
     /// Every REGISTER counts, and a challenged registration is two of them, so
     /// `n` admits `n / 2` registrations a second from one address.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub max_register_cps_per_source: u32,
 
     /// REGISTERs a second for one AOR, across addresses (`0`, the default: no
     /// limit).
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub max_register_cps_per_aor: u32,
 
     /// The longest registration a draining node grants, in seconds
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): a device comes back soon and
     /// is placed on a node that is serving. Zero keeps the expiry the device
     /// asked for. Default: 60.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub drain_register_expiry_secs: u32,
 
     /// Calls a second this node may start per trunk, beside `max_cps`. Empty,
@@ -98,7 +98,7 @@ pub struct AdmissionConfig {
     /// What a call over the limits gets: `Reject` (the default) refuses it 503;
     /// `Queue` holds it up to `queue_timeout_secs` for room, at most
     /// `queue_max_size` calls at once.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub overload_action: AdmissionAction,
 
     /// Whether a 503 carries `Retry-After`.
@@ -107,17 +107,17 @@ pub struct AdmissionConfig {
 
     /// Seconds put in `Retry-After` when a call or registration is refused for
     /// load (1 to 3600). Default: 5.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub retry_after_secs: u64,
 
     /// Calls held at once when `overload_action` is `Queue` (1 to 10,000); one
     /// more is refused 503. Default: 100.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub queue_max_size: u32,
 
     /// Seconds a held call waits for room when `overload_action` is `Queue`
     /// before it is refused 503 (1 to 60). Default: 10.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub queue_timeout_secs: u64,
 }
 
@@ -1895,13 +1895,13 @@ pub const DEFAULT_REGISTER_CPS_PER_SOURCE: u32 = 50;
 #[serde(default, deny_unknown_fields)]
 pub struct AdmissionSection {
     /// Calls this node may start in one second.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_cps: Option<u32>,
     /// Calls this node may carry at once.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_concurrent_calls: Option<u32>,
     /// Registrations this node may hold.
-    #[setting(node, live)]
+    #[setting(node, live = "calls")]
     pub max_concurrent_registrations: Option<u32>,
     /// REGISTERs a second from one source address. A challenged
     /// registration is two REGISTERs, so a limit of `n` admits `n / 2`
@@ -1909,18 +1909,18 @@ pub struct AdmissionSection {
     /// 50 ([`DEFAULT_REGISTER_CPS_PER_SOURCE`]), the one limit on by default
     /// (#314); `0` is none. Peers that carry many devices (an SBC in
     /// front, a site's link, another node) are exempt.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub max_register_cps_per_source: Option<u32>,
     /// REGISTERs a second for one AOR, across addresses.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub max_register_cps_per_aor: Option<u32>,
     /// The longest registration a draining node grants, so a device comes
     /// back soon and is placed on a node that is serving. Zero keeps what
     /// the device asked for; unset is 60 seconds.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub drain_register_expiry_secs: Option<u32>,
     /// Seconds to put in `Retry-After` when refusing.
-    #[setting(service, live)]
+    #[setting(service, live = "calls")]
     pub retry_after_secs: Option<u64>,
 }
 

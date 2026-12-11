@@ -79,8 +79,18 @@ pub struct SettingKeyView {
     pub layers: Vec<Layer>,
     /// `live` or `restart`.
     pub apply: String,
+    /// A live setting applied to what starts after the change, and what:
+    /// `calls`, `connections`, `requests`, `rooms`, `records` or `passes`.
+    /// None when applied at once (`docs/LIVE_SETTINGS.md` §2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_new: Option<String>,
     /// Why it takes a restart.
     pub restart_reason: Option<String>,
+    /// Which of the closed list of reasons it is (`docs/LIVE_SETTINGS.md`
+    /// §3.1): `socket`, `pool`, `directory`, `device`, `lifeline`,
+    /// `counting`, `store`, or `not_yet_live`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_because: Option<String>,
     /// Kept sealed, shown as set or not, never returned.
     pub secret: bool,
     pub format: Option<String>,
@@ -103,9 +113,17 @@ pub struct SettingKeyView {
 
 impl SettingKeyView {
     fn of(service: &fcp_settings::Service, k: &StoreKey) -> Self {
-        let (apply, restart_reason) = match &k.apply {
-            Apply::Restart(why) => ("restart".to_string(), Some(why.clone())),
-            _ => ("live".to_string(), None),
+        let (apply, restart_reason, restart_because) = match &k.apply {
+            Apply::Restart(r) => (
+                "restart".to_string(),
+                Some(r.reason.clone()),
+                Some(r.because.name().to_string()),
+            ),
+            _ => ("live".to_string(), None, None),
+        };
+        let for_new = match &k.apply {
+            Apply::Live(fcp_settings::Takes::ForNew(new)) => Some(new.to_string()),
+            _ => None,
         };
         Self {
             key: k.key.clone(),
@@ -113,7 +131,9 @@ impl SettingKeyView {
             scope: scope_name(k.scope).into(),
             layers: k.layers().to_vec(),
             apply,
+            for_new,
             restart_reason,
+            restart_because,
             secret: k.secret,
             format: k.format.clone(),
             default: k.default.clone(),

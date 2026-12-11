@@ -109,7 +109,7 @@ impl Default for ServiceSection {
 pub struct HttpSection {
     /// Where the speech API (`/v1/synthesize`, `/v1/transcribe`, health)
     /// listens. Loopback by default.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: String,
 }
@@ -159,7 +159,7 @@ pub struct TtsSection {
     /// with, when the tenant has chosen none of its own.
     #[setting(
         service,
-        restart = "the providers are made at startup and the default checked among them"
+        restart = "the providers are made at startup and the default checked among them", because = not_yet_live
     )]
     #[serde(default = "default_provider_name")]
     pub default_provider: String,
@@ -168,7 +168,7 @@ pub struct TtsSection {
     /// provider.
     #[setting(
         node,
-        restart = "every provider's cache is opened at startup, and the beacon measures it",
+        restart = "every provider's cache is opened at startup, and the beacon measures it", because = directory,
         format = "path"
     )]
     #[serde(default = "default_cache_dir")]
@@ -176,14 +176,14 @@ pub struct TtsSection {
 
     /// The most each provider's cache may hold, in megabytes. A tenant's own
     /// account caches under `accounts/<id>` with a tenth of it, at least 50.
-    #[setting(node, restart = "every provider's cache is opened at startup with it")]
+    #[setting(node, restart = "every provider's cache is opened at startup with it", because = not_yet_live)]
     #[serde(default = "default_cache_max_size_mb")]
     pub cache_max_size_mb: usize,
 
     /// The language (BCP 47, e.g. `en-US`) a request naming none is spoken in.
     #[setting(
         service,
-        restart = "the providers are made at startup with it, and the server keeps it"
+        restart = "the providers are made at startup with it, and the server keeps it", because = not_yet_live
     )]
     #[serde(default = "default_language")]
     pub default_language: String,
@@ -192,7 +192,7 @@ pub struct TtsSection {
     /// default.
     #[setting(
         service,
-        restart = "the providers are made at startup with it, and the server keeps it"
+        restart = "the providers are made at startup with it, and the server keeps it", because = not_yet_live
     )]
     #[serde(default)]
     pub default_voice: Option<String>,
@@ -316,12 +316,12 @@ pub struct SttSection {
     /// The recognizer (a key of `providers`) a request naming none is sent to,
     /// when the tenant has chosen none of its own. Needed when there are
     /// several; with one, that one.
-    #[setting(service, restart = "the recognizers are made at startup")]
+    #[setting(service, restart = "the recognizers are made at startup", because = not_yet_live)]
     #[serde(default)]
     pub default_provider: Option<String>,
 
     /// The language (BCP 47) a request naming none is heard in.
-    #[setting(service, restart = "the recognizers are made at startup with it")]
+    #[setting(service, restart = "the recognizers are made at startup with it", because = not_yet_live)]
     #[serde(default = "default_language")]
     pub language: String,
 
@@ -387,7 +387,7 @@ impl Default for LoggingSection {
 pub struct ClusterSection {
     /// Join cluster membership through `redis_url`, so the admin and peers see
     /// this node. Off by default; the service beacon is written either way.
-    #[setting(service, restart = "membership is joined at startup")]
+    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -397,7 +397,7 @@ pub struct ClusterSection {
     /// `docs/MULTI_REGION.md`.
     #[setting(
         node,
-        restart = "membership is joined at startup with it, and the beacon names it"
+        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
     )]
     #[serde(default)]
     pub region: Option<String>,
@@ -407,12 +407,12 @@ pub struct ClusterSection {
     #[serde(default = "default_redis_url")]
     pub redis_url: String,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it")]
+    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

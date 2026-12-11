@@ -19646,8 +19646,20 @@ export interface components {
             layers: components["schemas"]["Layer"][];
             /** @description `live` or `restart`. */
             apply: string;
+            /**
+             * @description A live setting applied to what starts after the change, and what:
+             *     `calls`, `connections`, `requests`, `rooms`, `records` or `passes`.
+             *     None when applied at once (`docs/LIVE_SETTINGS.md` §2).
+             */
+            for_new?: string | null;
             /** @description Why it takes a restart. */
             restart_reason?: string | null;
+            /**
+             * @description Which of the closed list of reasons it is (`docs/LIVE_SETTINGS.md`
+             *     §3.1): `socket`, `pool`, `directory`, `device`, `lifeline`,
+             *     `counting`, `store`, or `not_yet_live`.
+             */
+            restart_because?: string | null;
             /** @description Kept sealed, shown as set or not, never returned. */
             secret: boolean;
             format?: string | null;

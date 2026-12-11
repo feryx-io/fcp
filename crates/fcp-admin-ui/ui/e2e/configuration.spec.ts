@@ -119,7 +119,7 @@ test('a restart key names its nodes, the banner says so, and a node is drained a
   // A restart-only key: the save dialog names the node that needs one.
   await openService(page, 'Registrars', 'sip')
   const bind = page.locator('[data-setting="sip.tcp_bind"]')
-  await expect(bind.getByText('restart', { exact: true })).toBeVisible()
+  await expect(bind.getByText('restart (socket)', { exact: true })).toBeVisible()
   await bind.getByRole('textbox', { name: 'sip.tcp_bind' }).fill('0.0.0.0:5070')
   const dialog = await saveAll(page)
   await expect(dialog.getByText('Needs a restart to take it')).toBeVisible()

@@ -25,10 +25,10 @@ pub enum Scope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "mode", content = "reason")]
 pub enum Apply {
-    /// Taken without a restart.
-    Live,
+    /// Taken without a restart (`docs/LIVE_SETTINGS.md` §2).
+    Live(Takes),
     /// Taken at the next start, and why.
-    Restart(String),
+    Restart(Restart),
     /// Needed before the database is reached: never stored.
     Bootstrap,
     /// Never read, and why: accepted with a warning for one release, then
@@ -37,6 +37,123 @@ pub enum Apply {
     /// A platform's or tenant's records, which move to a table of their
     /// own rather than settings (§2.9), and where.
     Content(String),
+}
+
+impl Apply {
+    /// Live, at once.
+    pub const LIVE: Apply = Apply::Live(Takes::AtOnce);
+
+    pub fn is_live(&self) -> bool {
+        matches!(self, Apply::Live(_))
+    }
+
+    pub fn is_restart(&self) -> bool {
+        matches!(self, Apply::Restart(_))
+    }
+}
+
+/// When a live setting's change is applied (`docs/LIVE_SETTINGS.md` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Takes {
+    /// Read at each use: what is running sees the new value.
+    AtOnce,
+    /// To what starts after the change; what is running keeps the value it
+    /// started with: calls, connections, requests, rooms, records or
+    /// passes.
+    ForNew(&'static str),
+}
+
+impl Takes {
+    fn parse(new: Option<String>) -> Result<Self, String> {
+        match new.as_deref() {
+            None => Ok(Takes::AtOnce),
+            Some(n) => NEW
+                .iter()
+                .find(|x| **x == n)
+                .map(|x| Takes::ForNew(x))
+                .ok_or_else(|| format!("live for new {n}: not one of {}", NEW.join(", "))),
+        }
+    }
+}
+
+/// What a live setting may be applied to when not at once.
+pub const NEW: [&str; 6] = [
+    "calls",
+    "connections",
+    "requests",
+    "rooms",
+    "records",
+    "passes",
+];
+
+/// Why a setting takes a restart: a closed list (`docs/LIVE_SETTINGS.md`
+/// §3.1), held by the macro and the catalog test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Because {
+    /// A SIP address or listener that phones, peers or dialogs hold.
+    Socket,
+    /// A database pool's size or wait.
+    Pool,
+    /// Files are under the old path.
+    Directory,
+    /// A device or thread pool opened once.
+    Device,
+    /// One of the admin's own lifelines (§2.8 of the configuration design).
+    Lifeline,
+    /// How calls are counted across the cluster.
+    Counting,
+    /// Where state lives.
+    Store,
+    /// Not live yet: phases L1–L5 make it live.
+    NotYetLive,
+}
+
+impl Because {
+    pub const ALL: [Because; 8] = [
+        Because::Socket,
+        Because::Pool,
+        Because::Directory,
+        Because::Device,
+        Because::Lifeline,
+        Because::Counting,
+        Because::Store,
+        Because::NotYetLive,
+    ];
+
+    /// As the macro and the API write it: `socket`, `not_yet_live`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Because::Socket => "socket",
+            Because::Pool => "pool",
+            Because::Directory => "directory",
+            Because::Device => "device",
+            Because::Lifeline => "lifeline",
+            Because::Counting => "counting",
+            Because::Store => "store",
+            Because::NotYetLive => "not_yet_live",
+        }
+    }
+
+    /// As `docs/SETTINGS.md` and the page show it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Because::NotYetLive => "not yet live",
+            other => other.name(),
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.name() == name)
+    }
+}
+
+/// A restart-only setting's reason: one of the closed list, and the words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Restart {
+    pub because: Because,
+    pub reason: String,
 }
 
 /// One setting, as the page and `docs/SETTINGS.md` show it.
@@ -341,12 +458,21 @@ impl Walk {
             Apply::Content(to)
         } else {
             match text(field, "x-fcp-apply").as_deref() {
-                Some("live") => Apply::Live,
-                Some("bootstrap") => Apply::Bootstrap,
-                Some("restart") => Apply::Restart(
-                    text(field, "x-fcp-restart")
-                        .ok_or_else(|| format!("{key}: restart without a reason"))?,
+                Some("live") => Apply::Live(
+                    Takes::parse(text(field, "x-fcp-for-new"))
+                        .map_err(|e| format!("{key}: {e}"))?,
                 ),
+                Some("bootstrap") => Apply::Bootstrap,
+                Some("restart") => Apply::Restart(Restart {
+                    reason: text(field, "x-fcp-restart")
+                        .ok_or_else(|| format!("{key}: restart without a reason"))?,
+                    because: text(field, "x-fcp-because")
+                        .as_deref()
+                        .and_then(Because::parse)
+                        .ok_or_else(|| {
+                            format!("{key}: restart without one of the closed list of reasons")
+                        })?,
+                }),
                 _ => {
                     return Err(format!(
                         "{key}: not marked (its struct needs #[fcp_settings_macros::section] \

@@ -65,28 +65,28 @@ impl Default for TurnServerConfig {
 pub struct NatConfig {
     /// Relay media through this SBC (with `rewrite_sdp`) and write
     /// `external_ip` into SDP. On by default.
-    #[setting(service, restart = "the media relay is built at startup")]
+    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
     pub enabled: bool,
 
     /// The public address written into SDP when `enabled`. Unset or empty, the
     /// address the node finds for itself.
     #[setting(
         node,
-        restart = "the media relay is built at startup and its address handed to the call handler"
+        restart = "the media relay is built at startup and its address handed to the call handler", because = not_yet_live
     )]
     pub external_ip: Option<String>,
 
     /// First UDP port of the media relay's range. Default: 10000.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     pub rtp_port_start: u16,
 
     /// Last UDP port of the media relay's range, inclusive. Default: 20000.
-    #[setting(node, restart = "the RTP port range is allocated at startup")]
+    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
     pub rtp_port_end: u16,
 
     /// Rewrite SDP to send media through this SBC; needs `enabled`. Off, media
     /// flows between the endpoints. On by default.
-    #[setting(service, restart = "the media relay is built at startup")]
+    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
     pub rewrite_sdp: bool,
 
     /// STUN servers for finding the public address.
@@ -110,13 +110,13 @@ pub struct NatConfig {
 
     /// Convert between codecs when the two legs share none, in the relay. Off
     /// by default.
-    #[setting(service, restart = "the media relay is built at startup")]
+    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
     #[serde(default)]
     pub enable_transcoding: bool,
 
     /// Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by
     /// default.
-    #[setting(service, restart = "the media relay is built at startup")]
+    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
     #[serde(default)]
     pub enable_dtmf: bool,
 

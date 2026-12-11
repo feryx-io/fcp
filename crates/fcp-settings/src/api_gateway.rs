@@ -99,7 +99,7 @@ impl Default for ServiceConfig {
 #[serde(deny_unknown_fields)]
 pub struct GatewaySettings {
     /// Where the gateway listens: its public address.
-    #[setting(node, restart = "the socket is bound at startup", format = "address")]
+    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
     #[serde(default = "default_bind_address")]
     pub bind_address: SocketAddr,
 
@@ -112,7 +112,7 @@ pub struct GatewaySettings {
     /// Compress responses a client accepts compressed.
     #[setting(
         service,
-        restart = "the compression layer is built into the router at startup"
+        restart = "the compression layer is built into the router at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub compression_enabled: bool,
@@ -383,7 +383,7 @@ pub struct CorsConfig {
     /// Answer browsers' cross-origin requests (CORS).
     #[setting(
         platform,
-        restart = "the CORS layer is built into the router at startup"
+        restart = "the CORS layer is built into the router at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -391,7 +391,7 @@ pub struct CorsConfig {
     /// Answer every origin's preflight; `allowed_origins` is then ignored.
     #[setting(
         platform,
-        restart = "the CORS layer is built into the router at startup"
+        restart = "the CORS layer is built into the router at startup", because = not_yet_live
     )]
     #[serde(default = "default_true")]
     pub allow_all_origins: bool,
@@ -399,7 +399,7 @@ pub struct CorsConfig {
     /// The origins browsers may call from, when `allow_all_origins` is off.
     #[setting(
         platform,
-        restart = "the CORS layer is built into the router at startup"
+        restart = "the CORS layer is built into the router at startup", because = not_yet_live
     )]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
