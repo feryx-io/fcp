@@ -389,3 +389,34 @@ async fn the_gateway_runs_on_settings_the_admin_delivers() {
     admin.stop().await;
     rig.db.drop_db().await;
 }
+
+/// Every live key of the service changed through the admin, and the node
+/// seen to take them all and go on serving (`docs/LIVE_SETTINGS.md` §4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_live_key_is_taken() {
+    let Some(rig) = Rig::new().await else { return };
+    let _admin = rig.admin().await;
+    let http = free_port();
+    let conf = node_config(&rig, http);
+    let health = loopback(http, "/health");
+    let _node = Service::start(KIND, BIN, &conf, &health).await;
+
+    let sweep =
+        fcp_testkit::live_settings::change_every_live_key(&fcp_testkit::live_settings::Sweep {
+            admin: rig.admin_http,
+            admin_token: ADMIN_TOKEN,
+            kind: KIND,
+            node: NODE,
+            keep: &[],
+            healthy: Box::new(move || {
+                let health = health.clone();
+                Box::pin(async move {
+                    smoke::http_request("GET", &health, &[], None)
+                        .await
+                        .is_ok_and(|(code, _)| code == 200)
+                })
+            }),
+        })
+        .await;
+    eprintln!("{sweep:#?}");
+}

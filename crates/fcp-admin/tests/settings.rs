@@ -639,3 +639,33 @@ async fn a_last_known_good_file_from_another_database_does_not_skip_the_import()
     admin.stop().await;
     rig.db.drop_db().await;
 }
+
+/// Every live key of the admin changed through itself, and the admin seen
+/// to take them all and go on serving (`docs/LIVE_SETTINGS.md` §4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_live_key_is_taken() {
+    let Some(rig) = Rig::new().await else { return };
+    let node = "admin-live-1";
+    let http = free_port();
+    let _admin = rig.admin(node, http, &[]).await;
+    let health = loopback(http, "/api/v1/health");
+
+    let sweep =
+        fcp_testkit::live_settings::change_every_live_key(&fcp_testkit::live_settings::Sweep {
+            admin: http,
+            admin_token: ADMIN_TOKEN,
+            kind: "admin",
+            node,
+            keep: &[],
+            healthy: Box::new(move || {
+                let health = health.clone();
+                Box::pin(async move {
+                    smoke::http_request("GET", &health, &[], None)
+                        .await
+                        .is_ok_and(|(code, _)| code == 200)
+                })
+            }),
+        })
+        .await;
+    eprintln!("{sweep:#?}");
+}
