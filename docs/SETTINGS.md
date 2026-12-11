@@ -369,7 +369,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `events.auth_token` | string or none | secret | platform | live | The bearer token the events server takes from services. `FCP_BACKUP_EVENTS_AUTH_TOKEN` wins. |
-| `events.server_url` | string or none (url) |  | platform | live | The events server, for `system.backup_completed` and `system.backup_failed`; unset, none are sent. |
+| `events.server_url` | string or none (url) |  | platform | live | The events server, for `system.backup_completed` and `system.backup_failed`; unset, none are sent. `FCP_BACKUP_EVENTS_SERVER_URL` wins: a node on another network than the services pins its own (the compose stack's bridge). |
 
 ### `[http]`
 
@@ -2624,7 +2624,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `events.auth_token` | string or none | secret | platform | restart: the events client, subscriber and publishers are made at startup | The events server's `[auth] token`; `FCP_ADMIN_EVENTS_AUTH_TOKEN` wins. |
-| `events.server_url` | string or none (url) |  | platform | restart: the events client, subscriber and publishers are made at startup | The events server's ingest endpoint (`http://fcp-events-server:8081/ingest`): this admin's events, people's presence, the Services page's up and down, and sites' events and records are posted there, and the Events pages read from it. Unset, they stay in this process, and sites' events are not forwarded. |
+| `events.server_url` | string or none (url) |  | platform | restart: the events client, subscriber and publishers are made at startup | The events server's ingest endpoint (`http://fcp-events-server:8081/ingest`): this admin's events, people's presence, the Services page's up and down, and sites' events and records are posted there, and the Events pages read from it. Unset, they stay in this process, and sites' events are not forwarded. `FCP_ADMIN_EVENTS_SERVER_URL` wins: an admin on another network than the services pins its own (the compose stack's bridge). |
 
 ### `[link]`
 

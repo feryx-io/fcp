@@ -169,6 +169,16 @@ pub struct Cli {
     )]
     pub events_auth_token: Option<String>,
 
+    /// `[events] server_url` from the environment: a pin, for an admin that
+    /// reaches the events server by another address than the services do
+    /// (the compose stack's bridge network).
+    #[arg(
+        long = "events-server-url",
+        value_name = "URL",
+        env = "FCP_ADMIN_EVENTS_SERVER_URL"
+    )]
+    pub events_server_url: Option<String>,
+
     /// `[call_manager] auth_token` from the environment, for a secret store or a compose
     /// `.env` to inject; wins over the file (`docs/SHIP_AND_OPERATE.md`
     /// phase 2).
