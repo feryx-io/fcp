@@ -1647,6 +1647,77 @@ pub fn validate_config(config: &ConferenceServerConfig) -> Result<()> {
     validate_http_tokens(&config.http)
 }
 
+/// Where video runs and what a room is recorded to, by name: the rules the
+/// conference server also checks with the media stack, here so that the
+/// admin refuses a value every node would (`docs/LIVE_SETTINGS.md` L0b found
+/// `recording_format` and `recording_video_codec` saved by the admin and
+/// refused by the nodes).
+fn validate_recording_and_device(c: &ConferenceSection) -> Result<()> {
+    let device = c.video_device.trim();
+    let device_ok = device.eq_ignore_ascii_case("host")
+        || device.eq_ignore_ascii_case("cpu")
+        || device.split_once(':').is_some_and(|(backend, address)| {
+            ["cuda", "vaapi", "qsv"].contains(&backend.to_ascii_lowercase().as_str())
+                && !address.is_empty()
+        });
+    if !device_ok {
+        anyhow::bail!(
+            "conference.video_device '{}' is not `host` or a device like `cuda:0`",
+            c.video_device
+        );
+    }
+    let format = c.recording_format.to_ascii_lowercase();
+    if !["auto", "wav", "webm", "mp4"].contains(&format.as_str()) {
+        anyhow::bail!(
+            "conference.recording_format '{}' is not one of auto, wav, webm, mp4",
+            c.recording_format
+        );
+    }
+    let codec = match c.recording_video_codec.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => None,
+        "h264" | "avc" => Some("h264"),
+        "hevc" | "h265" => Some("hevc"),
+        "av1" => Some("av1"),
+        "vp8" => Some("vp8"),
+        "vp9" => Some("vp9"),
+        _ => anyhow::bail!(
+            "conference.recording_video_codec '{}' is not one of auto, h264, hevc, av1, vp8, vp9",
+            c.recording_video_codec
+        ),
+    };
+    let carried: &[&str] = match format.as_str() {
+        "mp4" => &["h264", "hevc", "av1"],
+        "webm" => &["vp8", "vp9"],
+        _ => &[],
+    };
+    if let Some(codec) = codec {
+        if !carried.is_empty() && !carried.contains(&codec) {
+            anyhow::bail!(
+                "conference.recording_video_codec '{}' is not a codec {format} carries ({})",
+                c.recording_video_codec,
+                carried.join(", ")
+            );
+        }
+    }
+    if let Some(res) = &c.recording_resolution {
+        let r = res.trim();
+        let ok = ["180p", "360p", "720p", "1080p"].contains(&r)
+            || r.split_once('x')
+                .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok());
+        if !ok {
+            anyhow::bail!(
+                "conference.recording_resolution '{res}' is not a size like 720p or 1280x720"
+            );
+        }
+    }
+    if c.recording_audio_bitrate < 6_000 || c.recording_audio_bitrate > 510_000 {
+        anyhow::bail!(
+            "conference.recording_audio_bitrate must be between 6000 and 510000 bits per second"
+        );
+    }
+    Ok(())
+}
+
 /// A node's own file as its first-start import is checked
 /// (`Service::with_node_file_check`, `docs/CONFIGURATION_IN_DATABASE.md`
 /// C7): [`validate_config`] without its two rules on `http.auth_token`, a
@@ -1655,6 +1726,7 @@ pub fn validate_config(config: &ConferenceServerConfig) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &ConferenceServerConfig) -> Result<()> {
+    validate_recording_and_device(&config.conference)?;
     // RTP port range
     if config.media.rtp_port_start >= config.media.rtp_port_end {
         anyhow::bail!(
@@ -1820,6 +1892,37 @@ fn load_config_from_file(path: &Path) -> Result<ConferenceServerConfig> {
 
 #[cfg(test)]
 mod tests {
+    /// What the admin takes for a room's recording and the video device is
+    /// what every node takes: a name the media stack does not know is
+    /// refused at the admin, not saved and then refused by every node.
+    #[test]
+    fn the_admin_refuses_what_the_nodes_would() {
+        let base = super::ConferenceServerConfig::default();
+        assert!(super::validate_node_file(&base).is_ok());
+        let with = |f: &dyn Fn(&mut super::ConferenceSection)| {
+            let mut c = super::ConferenceServerConfig::default();
+            f(&mut c.conference);
+            super::validate_node_file(&c)
+        };
+        assert!(with(&|c| c.recording_format = "auto-live".into()).is_err());
+        assert!(with(&|c| c.recording_video_codec = "auto-live".into()).is_err());
+        assert!(with(&|c| {
+            c.recording_format = "webm".into();
+            c.recording_video_codec = "h264".into();
+        })
+        .is_err());
+        assert!(with(&|c| {
+            c.recording_format = "mp4".into();
+            c.recording_video_codec = "hevc".into();
+        })
+        .is_ok());
+        assert!(with(&|c| c.video_device = "cuda:0".into()).is_ok());
+        assert!(with(&|c| c.video_device = "gpu".into()).is_err());
+        assert!(with(&|c| c.recording_resolution = Some("720p".into())).is_ok());
+        assert!(with(&|c| c.recording_resolution = Some("big".into())).is_err());
+        assert!(with(&|c| c.recording_audio_bitrate = 1).is_err());
+    }
+
     /// The settings that belong to a host rather than to the service stay
     /// each node's own when a section every conference node shares is
     /// loaded from the database (`fcp_core::load_section`): two nodes would

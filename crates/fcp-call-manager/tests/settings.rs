@@ -1645,3 +1645,61 @@ endpoint = "{url}"
     admin.stop().await;
     db.drop_db().await;
 }
+
+/// Every live key of the call manager changed through the admin, and the
+/// node seen to take it (`docs/LIVE_SETTINGS.md` §4, L0b).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_live_key_is_taken() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    );
+    let health = loopback(http, "/health");
+    let _cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    let sweep =
+        fcp_testkit::live_settings::change_every_live_key(&fcp_testkit::live_settings::Sweep {
+            admin: admin_http,
+            admin_token: ADMIN_TOKEN,
+            kind: "call-manager",
+            node: NODE,
+            keep: &[],
+            healthy: Box::new(move || {
+                let health = health.clone();
+                Box::pin(async move {
+                    smoke::http_request("GET", &health, &[], None)
+                        .await
+                        .is_ok_and(|(code, _)| code == 200)
+                })
+            }),
+        })
+        .await;
+    eprintln!("{sweep:#?}");
+}

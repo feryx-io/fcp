@@ -24,6 +24,7 @@ pub mod compose;
 pub mod cut;
 pub mod db;
 pub mod key_managers;
+pub mod live_settings;
 pub mod media;
 pub mod oidc;
 pub mod pg_pair;
