@@ -1597,7 +1597,11 @@ async fn object_now(
         "lcr_routes" => {
             let id: fcp_core::LcrRouteId =
                 serde_json::from_value(serde_json::Value::String(id.to_string()))?;
-            same_tenant!(storage.get_lcr_route(&id).await?)
+            // A platform route (no tenant) is nobody's to sync.
+            match storage.get_lcr_route(&id).await? {
+                Some(r) if r.tenant_id == Some(*tenant) => Some(serde_json::to_value(&r)?),
+                _ => None,
+            }
         }
         "trunks" => match id.parse() {
             Ok(id) => match storage.get_trunk(&id).await? {

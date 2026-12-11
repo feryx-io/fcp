@@ -34,7 +34,9 @@ pub struct HealthState {
     pub dialog_manager: Arc<sip_dialog::DialogManager>,
     pub recording_store: Option<Arc<RecordingStore>>,
     pub quality_tracker: Option<Arc<fcp_sbc_core::TrunkQualityTracker>>,
-    pub lcr_routes: Vec<fcp_sbc_core::LcrRouteEntry>,
+    /// What routes the platform's trunks: its least-cost routes are the
+    /// table's and the file's not moved (C9f1).
+    pub trunk_router: Option<Arc<fcp_sbc_core::TrunkRouter>>,
     pub stir_metrics: Option<Arc<StirMetrics>>,
     /// The verifier while `[core.stir_shaken]` is on, made again when it
     /// changes (`docs/CONFIGURATION_IN_DATABASE.md` C6).
@@ -412,7 +414,7 @@ mod tests {
             dialog_manager: Arc::new(sip_dialog::DialogManager::new()),
             recording_store: None,
             quality_tracker: None,
-            lcr_routes: vec![],
+            trunk_router: None,
             stir_metrics: None,
             hmr: Default::default(),
             siprec: None,

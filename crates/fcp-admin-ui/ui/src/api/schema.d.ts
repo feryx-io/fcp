@@ -7807,6 +7807,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/webhooks — by URL. */
+        get: operations["platform_webhooks_list"];
+        put?: never;
+        /** POST /api/v1/system/webhooks — 409 when the URL has one. */
+        post: operations["platform_webhooks_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/webhooks/{id} */
+        get: operations["platform_webhooks_get"];
+        /**
+         * PUT /api/v1/system/webhooks/{id} — replaces it whole, but for a secret
+         *     left out.
+         */
+        put: operations["platform_webhooks_update"];
+        post?: never;
+        /** DELETE /api/v1/system/webhooks/{id} */
+        delete: operations["platform_webhooks_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/lcr-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/lcr-routes — by prefix. */
+        get: operations["lcr_routes_list_platform_lcr_routes"];
+        put?: never;
+        /**
+         * POST /api/v1/system/lcr-routes — 409 when the prefix is priced on the
+         *     trunk already.
+         */
+        post: operations["lcr_routes_create_platform_lcr_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/lcr-routes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/system/lcr-routes/{id} */
+        get: operations["lcr_routes_get_platform_lcr_route"];
+        /** PUT /api/v1/system/lcr-routes/{id} — replaces it whole. */
+        put: operations["lcr_routes_update_platform_lcr_route"];
+        post?: never;
+        /** DELETE /api/v1/system/lcr-routes/{id} */
+        delete: operations["lcr_routes_delete_platform_lcr_route"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/siprec/servers": {
         parameters: {
             query?: never;
@@ -15868,6 +15948,32 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_PlatformLcrRouteResponse: {
+            data: {
+                id: string;
+                prefix: string;
+                /** @description A platform trunk's id: `platform:<name>` for one moved from a file. */
+                trunk_id: string;
+                /** Format: double */
+                cost_per_minute: number;
+                /** Format: int32 */
+                priority: number;
+                enabled: boolean;
+                description?: string | null;
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_PlatformSpeechCap: {
             data: {
                 provider: string;
@@ -15910,6 +16016,36 @@ export interface components {
                  *     `auth_token`); never their values.
                  */
                 secrets_set: string[];
+                /** Format: date-time */
+                created_at: string;
+                /** Format: date-time */
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_PlatformWebhookResponse: {
+            data: {
+                id: string;
+                url: string;
+                /**
+                 * @description Event categories posted (`call`, `queue`, `registration`, …); empty
+                 *     is every event.
+                 */
+                events: string[];
+                enabled: boolean;
+                description?: string | null;
+                /**
+                 * @description Whether deliveries are signed (`X-FCP-Signature`). The secret itself
+                 *     is never shown.
+                 */
+                signed: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -17801,6 +17937,45 @@ export interface components {
             call_ids?: string[];
             classes?: components["schemas"]["DataClass"][];
         };
+        /** @description A platform route, whole: a `PUT` replaces it. */
+        PlatformLcrRouteRequest: {
+            /** @description Digits, with an optional leading `+`; the longest that matches wins. */
+            prefix: string;
+            /** @description One of the platform's trunks, by id. */
+            trunk_id: string;
+            /** Format: double */
+            cost_per_minute: number;
+            /**
+             * Format: int32
+             * @description Breaks a tie in cost at one prefix; lower first. Default 100.
+             */
+            priority?: number | null;
+            /** @description Default true. */
+            enabled?: boolean | null;
+            description?: string | null;
+        };
+        /**
+         * @description One of the platform's least-cost routes: what an SBC's `[core.lcr]
+         *     routes` held (`docs/CONFIGURATION_IN_DATABASE.md` C9f1). It prices one
+         *     of the platform's trunks, by id; an SBC with `[core.lcr] enabled` orders
+         *     the platform's trunks by these.
+         */
+        PlatformLcrRouteResponse: {
+            id: string;
+            prefix: string;
+            /** @description A platform trunk's id: `platform:<name>` for one moved from a file. */
+            trunk_id: string;
+            /** Format: double */
+            cost_per_minute: number;
+            /** Format: int32 */
+            priority: number;
+            enabled: boolean;
+            description?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description The platform's relay, if it has one. */
         PlatformRelay: {
             relay?: components["schemas"]["RelayView"] | null;
@@ -17889,6 +18064,42 @@ export interface components {
             minute_prices?: {
                 [key: string]: number;
             } | null;
+        };
+        /** @description A platform webhook, whole: a `PUT` replaces it, but for its secret. */
+        PlatformWebhookRequest: {
+            /** @description `http` or `https`; one webhook per URL. */
+            url: string;
+            /** @description Event categories; empty or absent is every event. */
+            events?: string[];
+            /** @description Default true. */
+            enabled?: boolean | null;
+            description?: string | null;
+            /**
+             * @description Signs deliveries. Absent keeps the one there is (none, when made);
+             *     an empty string removes it.
+             */
+            secret?: string | null;
+        };
+        /** @description A platform webhook as the API shows it, without its secret. */
+        PlatformWebhookResponse: {
+            id: string;
+            url: string;
+            /**
+             * @description Event categories posted (`call`, `queue`, `registration`, …); empty
+             *     is every event.
+             */
+            events: string[];
+            enabled: boolean;
+            description?: string | null;
+            /**
+             * @description Whether deliveries are signed (`X-FCP-Signature`). The secret itself
+             *     is never shown.
+             */
+            signed: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @description A prompt played into the call. */
         PlayRequest: {
@@ -40991,6 +41202,328 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_webhooks_list: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlatformWebhookResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_webhooks_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformWebhookResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformWebhookResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_webhooks_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformWebhookResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    platform_webhooks_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lcr_routes_list_platform_lcr_routes: {
+        parameters: {
+            query?: {
+                /** @description Only the routes on this trunk. */
+                trunk_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PlatformLcrRouteResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lcr_routes_create_platform_lcr_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformLcrRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformLcrRouteResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lcr_routes_get_platform_lcr_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformLcrRouteResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lcr_routes_update_platform_lcr_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformLcrRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformLcrRouteResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lcr_routes_delete_platform_lcr_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
             204: {
                 headers: {
                     [name: string]: unknown;

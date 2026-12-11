@@ -40,6 +40,7 @@ mod health;
 mod live;
 mod parking;
 mod pbx_groups;
+mod platform_webhooks;
 mod queue_audio;
 mod queue_handler;
 mod queue_recording;
@@ -2337,22 +2338,15 @@ async fn run() -> Result<()> {
         );
     }
 
-    // 21b. Spawn webhook dispatcher tasks (one per configured webhook)
-    for webhook in &config.events.webhooks {
-        let event_bus_clone = Arc::clone(&event_bus);
-        let webhook_clone = webhook.clone();
-        tokio::spawn(async move {
-            if let Err(e) = run_webhook_dispatcher(event_bus_clone, webhook_clone).await {
-                tracing::error!(%e, "Webhook dispatcher task failed");
-            }
-        });
-    }
-    if !config.events.webhooks.is_empty() {
-        info!(
-            count = config.events.webhooks.len(),
-            "Webhook dispatchers started"
-        );
-    }
+    // 21b. The platform's webhooks: the table's (no tenant) and the file's
+    // `[events] webhooks` not moved, kept up to date
+    // (`docs/CONFIGURATION_IN_DATABASE.md` C9f1).
+    platform_webhooks::spawn(
+        Arc::clone(&event_bus),
+        Arc::clone(&dyn_storage),
+        settings.section(|c: &CallManagerConfig| c.events.webhooks.clone()),
+        settings.section(|c: &CallManagerConfig| c.trunk_routing.refresh_secs),
+    );
 
     // 21c. Spawn dedicated queue webhook dispatcher (if configured in queue section)
     // (live: started again when `queue.webhook_url` changes).

@@ -888,6 +888,11 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
             "the platform's settings (docs/CONFIGURATION_IN_DATABASE.md): nodes, keys and changes, no tenant's",
         );
     }
+    if path.starts_with("/system/webhooks/") || path.starts_with("/system/lcr-routes/") {
+        return Some(
+            "the platform's webhooks and least-cost routes (docs/CONFIGURATION_IN_DATABASE.md C9f1): no tenant's",
+        );
+    }
     if path.starts_with("/system/siprec/") {
         return Some(
             "the platform's SIPREC servers and rules (docs/CONFIGURATION_IN_DATABASE.md C9d3): no tenant's",

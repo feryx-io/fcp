@@ -55,6 +55,12 @@ pub enum Table {
     /// `[core.siprec] rules` (SBC) → the platform's `siprec`, as selective
     /// recording rules (C9d3).
     SiprecRules,
+    /// `[events] webhooks` (call manager) → the platform's rows of
+    /// `webhook_endpoints` (no tenant), secrets sealed (C9f1).
+    PlatformWebhooks,
+    /// `[core.lcr] routes` (SBC) → the platform's rows of `lcr_routes` (no
+    /// tenant), each naming a platform trunk by id (C9f1).
+    LcrRoutes,
 }
 
 impl Table {
@@ -71,6 +77,8 @@ impl Table {
             Table::HeaderRules => "header_rules",
             Table::AccessRules => "sip_source_rules",
             Table::SiprecServers | Table::SiprecRules => "siprec",
+            Table::PlatformWebhooks => "webhook_endpoints",
+            Table::LcrRoutes => "lcr_routes",
         }
     }
 }
@@ -231,6 +239,20 @@ pub const MOVED: &[Moved] = &[
         kind: "registrar",
         key: "push.relay",
         table: Table::PushApps,
+        context: &[],
+    },
+    Moved {
+        kind: "call-manager",
+        key: "events.webhooks",
+        table: Table::PlatformWebhooks,
+        context: &[],
+    },
+    // After the SBC's trunks, which its routes name: a node's groups move
+    // in this order.
+    Moved {
+        kind: "sbc",
+        key: "core.lcr.routes",
+        table: Table::LcrRoutes,
         context: &[],
     },
 ];

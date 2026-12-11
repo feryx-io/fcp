@@ -87,6 +87,10 @@ pub struct TrunkSet {
     /// Each tenant's least-cost routes, keyed by trunk id
     /// (`docs/TENANT_TRUNKS.md` §12, phase 6c).
     lcr: RwLock<HashMap<TenantId, Arc<LcrRouteTable>>>,
+    /// The platform's least-cost routes kept in the database, enabled ones,
+    /// keyed by trunk id (`docs/CONFIGURATION_IN_DATABASE.md` C9f1), and a
+    /// count of their changes for a router to build its table again by.
+    platform_lcr: RwLock<(u64, Arc<Vec<LcrRouteEntry>>)>,
     /// What each tenant may carry at once, as of the last refresh
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §5). Absent means no limit.
     call_limits: RwLock<HashMap<TenantId, u32>>,
@@ -134,6 +138,7 @@ impl TrunkSet {
             srv: RwLock::new(HashMap::new()),
             resolver,
             lcr: RwLock::new(HashMap::new()),
+            platform_lcr: RwLock::new((0, Arc::new(Vec::new()))),
             call_limits: RwLock::new(HashMap::new()),
             site: RwLock::new(None),
             link_peers_only: false,
@@ -461,10 +466,56 @@ impl TrunkSet {
         self.lcr.read().ok()?.get(&tenant).cloned()
     }
 
-    /// Replace what is known of the tenants' least-cost routes. A route
+    /// The platform's least-cost routes kept in the database (C9f1): enabled
+    /// ones, each `trunk_name` a trunk id, with a number that changes when
+    /// they do.
+    pub fn platform_lcr(&self) -> (u64, Arc<Vec<LcrRouteEntry>>) {
+        match self.platform_lcr.read() {
+            Ok(held) => (held.0, Arc::clone(&held.1)),
+            Err(_) => (0, Arc::new(Vec::new())),
+        }
+    }
+
+    /// Replace what is known of the platform's least-cost routes; whether
+    /// they changed.
+    pub fn set_platform_lcr(&self, routes: Vec<LcrRouteEntry>) -> bool {
+        match self.platform_lcr.write() {
+            Ok(mut held) => {
+                if *held.1 == routes {
+                    return false;
+                }
+                *held = (held.0 + 1, Arc::new(routes));
+                true
+            }
+            Err(e) => {
+                warn!(error = %e, "Trunk set lock poisoned; platform least-cost routes not refreshed");
+                false
+            }
+        }
+    }
+
+    /// Replace what is known of the least-cost routes. A tenant's route
     /// that is disabled, or names a trunk that is not its own tenant's, is
-    /// not in force. Returns how many are.
+    /// not in force; the platform's (no tenant) are kept apart for the
+    /// router, which uses them under `[lcr] enabled`. Returns how many of
+    /// the tenants' are in force.
     pub fn set_tenant_lcr(&self, routes: Vec<fcp_core::LcrRoute>) -> usize {
+        let (platform, routes): (Vec<_>, Vec<_>) =
+            routes.into_iter().partition(|r| r.tenant_id.is_none());
+        let platform: Vec<LcrRouteEntry> = platform
+            .into_iter()
+            .filter(|r| r.enabled)
+            .map(|r| LcrRouteEntry {
+                prefix: r.prefix,
+                trunk_name: r.trunk_id.to_string(),
+                cost_per_minute: r.cost_per_minute.to_f64().unwrap_or(f64::MAX),
+                priority: r.priority,
+                enabled: true,
+            })
+            .collect();
+        if self.set_platform_lcr(platform) {
+            info!("The platform's least-cost routes changed");
+        }
         let owned: HashSet<(TenantId, String)> = match self.tenants.read() {
             Ok(tenants) => tenants
                 .iter()
@@ -479,7 +530,10 @@ impl TrunkSet {
         };
         let mut by_tenant: HashMap<TenantId, Vec<LcrRouteEntry>> = HashMap::new();
         for route in routes.into_iter().filter(|r| r.enabled) {
-            if !owned.contains(&(route.tenant_id, route.trunk_id.to_string())) {
+            let Some(tenant) = route.tenant_id else {
+                continue;
+            };
+            if !owned.contains(&(tenant, route.trunk_id.to_string())) {
                 debug!(
                     route = %route.id,
                     trunk = %route.trunk_id,
@@ -487,16 +541,13 @@ impl TrunkSet {
                 );
                 continue;
             }
-            by_tenant
-                .entry(route.tenant_id)
-                .or_default()
-                .push(LcrRouteEntry {
-                    prefix: route.prefix,
-                    trunk_name: route.trunk_id.to_string(),
-                    cost_per_minute: route.cost_per_minute.to_f64().unwrap_or(f64::MAX),
-                    priority: route.priority,
-                    enabled: true,
-                });
+            by_tenant.entry(tenant).or_default().push(LcrRouteEntry {
+                prefix: route.prefix,
+                trunk_name: route.trunk_id.to_string(),
+                cost_per_minute: route.cost_per_minute.to_f64().unwrap_or(f64::MAX),
+                priority: route.priority,
+                enabled: true,
+            });
         }
         let count = by_tenant.values().map(Vec::len).sum();
         let tables = by_tenant

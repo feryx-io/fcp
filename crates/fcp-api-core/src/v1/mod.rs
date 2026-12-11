@@ -51,6 +51,7 @@ pub(crate) mod numbers;
 pub mod parking;
 pub mod pbx_groups;
 pub mod phone_numbers;
+pub mod platform_webhooks;
 pub mod presence;
 pub mod prompts;
 pub mod provisioning;
@@ -1613,6 +1614,29 @@ pub fn router() -> Router<ApiState> {
             get(header_rules::get_header_rule)
                 .put(header_rules::update_header_rule)
                 .delete(header_rules::delete_header_rule),
+        )
+        // The platform's webhooks, for every call manager, and least-cost
+        // routes, for every SBC (C9f1).
+        .route(
+            "/system/webhooks",
+            get(platform_webhooks::list_platform_webhooks)
+                .post(platform_webhooks::create_platform_webhook),
+        )
+        .route(
+            "/system/webhooks/:id",
+            get(platform_webhooks::get_platform_webhook)
+                .put(platform_webhooks::update_platform_webhook)
+                .delete(platform_webhooks::delete_platform_webhook),
+        )
+        .route(
+            "/system/lcr-routes",
+            get(lcr_routes::list_platform_lcr_routes).post(lcr_routes::create_platform_lcr_route),
+        )
+        .route(
+            "/system/lcr-routes/:id",
+            get(lcr_routes::get_platform_lcr_route)
+                .put(lcr_routes::update_platform_lcr_route)
+                .delete(lcr_routes::delete_platform_lcr_route),
         )
         // The platform's SIPREC servers and rules, for every SBC (C9d3).
         .route(

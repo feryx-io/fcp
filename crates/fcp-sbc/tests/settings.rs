@@ -12,7 +12,9 @@
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file, with
 //!   the restart key taken at that start;
-//! - a pin from the environment wins over the store.
+//! - a pin from the environment wins over the store;
+//! - its `[core.lcr] routes` move to the platform's rows of `lcr_routes`,
+//!   and a route added in the admin is routed by within seconds (C9f1).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -108,6 +110,14 @@ priority = 1
 [[core.siprec.rules]]
 name = "record-me"
 callee_pattern = "^sip:record-me@"
+
+[core.lcr]
+enabled = true
+
+[[core.lcr.routes]]
+prefix = "+44"
+trunk_name = "carrier"
+cost_per_minute = 0.012
 
 [core.storage]
 enabled = true
@@ -452,6 +462,54 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
     eventually("the added SIPREC server taken", async || {
         names("servers").await == ["backup", "recorder"]
+    })
+    .await;
+
+    // Its least-cost routes moved to the platform's rows of lcr_routes
+    // (C9f1), naming its moved trunk by id; the file's drift, and the SBC
+    // routes by the table's.
+    let routes = get(
+        &loopback(admin_http, "/api/v1/system/lcr-routes"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(routes["data"][0]["prefix"], "+44", "{routes}");
+    assert_eq!(
+        routes["data"][0]["trunk_id"], "platform:carrier",
+        "{routes}"
+    );
+    until_beacon(&redis, "the file's least-cost routes are drift", |s| {
+        lists(s, "drift").iter().any(|d| d == "core.lcr.routes")
+    })
+    .await;
+    let lcr = loopback(http, "/admin/lcr/routes");
+    let prefixes = async || -> Vec<String> {
+        let mut p: Vec<String> = get(&lcr, None)
+            .await
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["prefix"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        p.sort();
+        p
+    };
+    assert_eq!(prefixes().await, ["+44"]);
+    assert_eq!(get(&lcr, None).await[0]["trunk_name"], "carrier");
+    // Live: a route added at the admin is routed by.
+    let res = reqwest::Client::new()
+        .post(loopback(admin_http, "/api/v1/system/lcr-routes"))
+        .bearer_auth(ADMIN_TOKEN)
+        .json(&json!({"prefix": "+1", "trunk_id": "platform:carrier", "cost_per_minute": 0.004}))
+        .send()
+        .await
+        .unwrap();
+    let code = res.status().as_u16();
+    assert_eq!(code, 201, "{}", res.text().await.unwrap_or_default());
+    eventually("the added least-cost route taken", async || {
+        prefixes().await == ["+1", "+44"]
     })
     .await;
 

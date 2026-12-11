@@ -345,10 +345,10 @@ impl SbcConfig {
         self.header_manipulation.validate()?;
         self.stir_shaken.validate()?;
 
+        // A route's trunk is not looked for among `trunks`: the trunks move
+        // to the table (C9a), and a route may price any of the platform's
+        // (C9f1). One naming no trunk this node knows matches nothing.
         self.lcr.validate()?;
-        // Validate LCR route trunk_name references
-        let trunk_names: Vec<String> = self.trunks.iter().map(|t| t.name.clone()).collect();
-        self.lcr.validate_trunk_refs(&trunk_names)?;
 
         for (i, trunk) in self.trunks.iter().enumerate() {
             trunk.validate().map_err(|e| format!("trunks[{i}]: {e}"))?;

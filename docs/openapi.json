@@ -25422,6 +25422,437 @@
         }
       }
     },
+    "/api/v1/system/webhooks": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "GET /api/v1/system/webhooks — by URL.",
+        "operationId": "platform_webhooks_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlatformWebhookResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "POST /api/v1/system/webhooks — 409 when the URL has one.",
+        "operationId": "platform_webhooks_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformWebhookResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/webhooks/{id}": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "GET /api/v1/system/webhooks/{id}",
+        "operationId": "platform_webhooks_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformWebhookResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "PUT /api/v1/system/webhooks/{id} — replaces it whole, but for a secret\nleft out.",
+        "operationId": "platform_webhooks_update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformWebhookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformWebhookResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "DELETE /api/v1/system/webhooks/{id}",
+        "operationId": "platform_webhooks_delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/lcr-routes": {
+      "get": {
+        "tags": [
+          "lcr_routes"
+        ],
+        "summary": "GET /api/v1/system/lcr-routes — by prefix.",
+        "operationId": "lcr_routes_list_platform_lcr_routes",
+        "parameters": [
+          {
+            "name": "trunk_id",
+            "in": "query",
+            "description": "Only the routes on this trunk.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_PlatformLcrRouteResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "lcr_routes"
+        ],
+        "summary": "POST /api/v1/system/lcr-routes — 409 when the prefix is priced on the\ntrunk already.",
+        "operationId": "lcr_routes_create_platform_lcr_route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLcrRouteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformLcrRouteResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/lcr-routes/{id}": {
+      "get": {
+        "tags": [
+          "lcr_routes"
+        ],
+        "summary": "GET /api/v1/system/lcr-routes/{id}",
+        "operationId": "lcr_routes_get_platform_lcr_route",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformLcrRouteResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "lcr_routes"
+        ],
+        "summary": "PUT /api/v1/system/lcr-routes/{id} — replaces it whole.",
+        "operationId": "lcr_routes_update_platform_lcr_route",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlatformLcrRouteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformLcrRouteResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "lcr_routes"
+        ],
+        "summary": "DELETE /api/v1/system/lcr-routes/{id}",
+        "operationId": "lcr_routes_delete_platform_lcr_route",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/siprec/servers": {
       "get": {
         "tags": [
@@ -50473,6 +50904,86 @@
           }
         }
       },
+      "Page_PlatformLcrRouteResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One of the platform's least-cost routes: what an SBC's `[core.lcr]\nroutes` held (`docs/CONFIGURATION_IN_DATABASE.md` C9f1). It prices one\nof the platform's trunks, by id; an SBC with `[core.lcr] enabled` orders\nthe platform's trunks by these.",
+              "required": [
+                "id",
+                "prefix",
+                "trunk_id",
+                "cost_per_minute",
+                "priority",
+                "enabled",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "trunk_id": {
+                  "type": "string",
+                  "description": "A platform trunk's id: `platform:<name>` for one moved from a file."
+                },
+                "cost_per_minute": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "priority": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_PlatformSpeechCap": {
         "type": "object",
         "description": "A page of a list.",
@@ -50577,6 +51088,83 @@
                     "type": "string"
                   },
                   "description": "The secret fields set (`api_key`, `secret_access_key`,\n`auth_token`); never their values."
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_PlatformWebhookResponse": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A platform webhook as the API shows it, without its secret.",
+              "required": [
+                "id",
+                "url",
+                "events",
+                "enabled",
+                "signed",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "events": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Event categories posted (`call`, `queue`, `registration`, …); empty\nis every event."
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "signed": {
+                  "type": "boolean",
+                  "description": "Whether deliveries are signed (`X-FCP-Signature`). The secret itself\nis never shown."
                 },
                 "created_at": {
                   "type": "string",
@@ -56357,6 +56945,104 @@
           }
         }
       },
+      "PlatformLcrRouteRequest": {
+        "type": "object",
+        "description": "A platform route, whole: a `PUT` replaces it.",
+        "required": [
+          "prefix",
+          "trunk_id",
+          "cost_per_minute"
+        ],
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "description": "Digits, with an optional leading `+`; the longest that matches wins."
+          },
+          "trunk_id": {
+            "type": "string",
+            "description": "One of the platform's trunks, by id."
+          },
+          "cost_per_minute": {
+            "type": "number",
+            "format": "double"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Breaks a tie in cost at one prefix; lower first. Default 100.",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default true."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlatformLcrRouteResponse": {
+        "type": "object",
+        "description": "One of the platform's least-cost routes: what an SBC's `[core.lcr]\nroutes` held (`docs/CONFIGURATION_IN_DATABASE.md` C9f1). It prices one\nof the platform's trunks, by id; an SBC with `[core.lcr] enabled` orders\nthe platform's trunks by these.",
+        "required": [
+          "id",
+          "prefix",
+          "trunk_id",
+          "cost_per_minute",
+          "priority",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "trunk_id": {
+            "type": "string",
+            "description": "A platform trunk's id: `platform:<name>` for one moved from a file."
+          },
+          "cost_per_minute": {
+            "type": "number",
+            "format": "double"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "PlatformRelay": {
         "type": "object",
         "description": "The platform's relay, if it has one.",
@@ -56567,6 +57253,96 @@
           }
         },
         "additionalProperties": false
+      },
+      "PlatformWebhookRequest": {
+        "type": "object",
+        "description": "A platform webhook, whole: a `PUT` replaces it, but for its secret.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "`http` or `https`; one webhook per URL."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event categories; empty or absent is every event."
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Default true."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Signs deliveries. Absent keeps the one there is (none, when made);\nan empty string removes it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlatformWebhookResponse": {
+        "type": "object",
+        "description": "A platform webhook as the API shows it, without its secret.",
+        "required": [
+          "id",
+          "url",
+          "events",
+          "enabled",
+          "signed",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event categories posted (`call`, `queue`, `registration`, …); empty\nis every event."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signed": {
+            "type": "boolean",
+            "description": "Whether deliveries are signed (`X-FCP-Signature`). The secret itself\nis never shown."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "PlayRequest": {
         "type": "object",

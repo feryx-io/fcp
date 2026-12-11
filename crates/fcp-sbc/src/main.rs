@@ -915,7 +915,7 @@ async fn run() -> Result<()> {
         dialog_manager: Arc::clone(&dialog_manager_ref),
         recording_store,
         quality_tracker: quality_tracker.clone(),
-        lcr_routes: sbc_config.lcr.routes.clone(),
+        trunk_router: Some(Arc::clone(&trunk_router)),
         stir_metrics: stir_metrics.clone(),
         stir_verifier: stir_verifier.clone(),
         hmr: hmr_engine.clone(),

@@ -87,6 +87,8 @@ const navItems: NavItem[] = [
   { label: 'Header Rules', href: '/admin/header-rules', icon: FileText, section: 'System', platformOnly: true },
   { label: 'Push Apps', href: '/admin/push-apps', icon: BellRing, section: 'System', platformOnly: true },
   { label: 'SIPREC', href: '/admin/siprec', icon: Disc, section: 'System', platformOnly: true },
+  { label: 'Platform Webhooks', href: '/admin/platform-webhooks', icon: Webhook, section: 'System', platformOnly: true },
+  { label: 'Platform LCR', href: '/admin/platform-lcr', icon: Coins, section: 'System', platformOnly: true },
   { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },
   { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System' },
   { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System' },

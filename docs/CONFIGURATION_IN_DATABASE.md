@@ -659,6 +659,7 @@ and routing rules did:
 | `[pbx.cmc]`, `[pbx.fac]` | tables per tenant, with pages |
 | | As built (C9c2): `account_code_policies`, `client_matter_codes`, `authorization_codes` (sealed), and asked for on calls for the first time — see C9c2 in §7 |
 | `[core.lcr] routes` | `lcr_routes` (exists, per tenant), with platform rows |
+| | As built (C9f1): the platform's rows of `lcr_routes` (no tenant), naming platform trunks — see C9f1 in §7 |
 | `[core.header_manipulation] rules` | a `header_rules` table named by trunks |
 | | As built (C9d1): the platform's `header_rules`, for the SBC and the call manager alike — see C9d1 in §7 |
 | `[core.security] signaling_acl`, `[security] acl` | `sip_source_rules` (sign-in security's allow/deny rules) |
@@ -666,6 +667,7 @@ and routing rules did:
 | `[core.siprec] servers`, `rules` | a `siprec` table |
 | | As built (C9d3): the platform's `siprec` rows, servers and rules; the policy stays each SBC's — see C9d3 in §7 |
 | `[events] webhooks` | `webhook_endpoints`, as platform endpoints |
+| | As built (C9f1): the platform's rows of `webhook_endpoints`, posted to by every call manager — see C9f1 in §7 |
 | `[push] apns`, `fcm`, `relay` | a `push_apps` table, keys sealed |
 | | As built (C9e): so it is, the key files read by the node for the move — see C9e in §7 |
 | `[[tts.providers]]`, `[stt.providers]` | `speech_accounts` as platform rows, the shape they already have |
@@ -2187,6 +2189,83 @@ and `rules` move to one table of the platform's, `siprec`.
   deleted and made again at the admin without a restart, a restart moving
   nothing), and units in `fcp-core` (`with_stored`), `fcp-api-core` and
   `fcp-tts-server` (`with_stored`).
+
+**As built (C9f1, v0.25.776): platform webhooks and least-cost routes.**
+C9f is split: C9f1 moves the call manager's `[events] webhooks` and the
+SBC's `[core.lcr] routes`; C9f2 the DID routes and the gateway's E911
+lists. Both C9f1 tables existed per tenant; migration 196 lets each hold
+the platform's rows (`tenant_id` NULL) beside them, one per URL and one per
+prefix and trunk. Neither is journaled (the journal skips rows without a
+tenant): a site's call manager and SBC keep their own, as with platform
+trunks, header rules and SIPREC.
+- **Webhooks: who posts.** The file's webhooks were posted by each call
+  manager from its own event bus — the raw event JSON, `X-FCP-Signature`
+  when a secret is set, one task per URL. They still are: the call manager
+  reads the platform rows (`WebhookStore::list_platform_webhooks`) and
+  runs a dispatcher for each enabled one (`fcp-call-manager/src/
+  platform_webhooks.rs`), and the file's to URLs no row has, until they
+  move. It reads again on `system.config_changed` (`platform_webhook`),
+  on a change to the file and every `[trunk_routing] refresh_secs`; a
+  failed read keeps what runs. The events server's dispatcher, which
+  delivers a tenant's webhooks with logs, rotation and replay, never sees
+  a platform row (it lists by tenant), so the platform's do not change
+  shape, and have none of those.
+- **Webhooks: the row.** `fcp_core::platform_webhook::PlatformWebhook`
+  (`pwh-<uuid>`): the URL (http or https, any host: the platform's own
+  receivers are often private), event categories (the file's eleven, none
+  meaning every event; an unknown one is refused, where the file warned
+  and ignored it), enabled, a description and an optional secret, sealed
+  as a tenant webhook's (`endpoint_json->>secret`, so the rewrap and
+  re-encrypt already reach it) and never returned: the API says `signed`.
+  A tenant's `/api/v1/webhooks` never lists or reads one.
+- **Least-cost routes: the row.** `LcrRoute.tenant_id` is optional; a
+  platform route names a platform trunk by id (`platform:<name>`). The move
+  resolves the file's `trunk_name` to the platform trunk of that name,
+  which the same import moved first (`core.trunks` precedes
+  `core.lcr.routes`), and is refused whole if there is none. The table's
+  prefix rule holds: a file prefix with `*` or `#` refuses the move. The
+  cost is the file's `f64` read as a decimal.
+- **At the SBC.** The trunk refresh already read every route
+  (`list_all_lcr_routes`); `TrunkSet::set_tenant_lcr` now keeps the
+  platform's apart (`platform_lcr`, versioned), and the router builds its
+  platform table from them and, of the file's, those of a prefix and trunk
+  no row has — rebuilt when the version moves, so a route changed at the
+  admin is used within 15 s or at once on `system.config_changed`
+  (`lcr_route`). Entries are keyed by trunk id where they were keyed by
+  name. Only with `[core.lcr] enabled`: the call manager's router has LCR
+  off and is unchanged. `SbcConfig::validate` no longer checks that the
+  file's routes name its trunks (once moved, it has neither).
+  `GET /admin/lcr/routes` on the SBC's health port shows the routes it
+  runs, with `trunk_id`.
+- **The move** (`Table::PlatformWebhooks`, `Table::LcrRoutes`), once per
+  node and key, all or none, as C9a: every entry checked first; one of the
+  same URL (or prefix and trunk) stands, its differences named — a
+  webhook's `events` or `secret` (the secret never shown), a route's
+  `cost_per_minute`, `priority` or `enabled`; the file's are drift after.
+- **API and pages.** `/api/v1/system/webhooks` and
+  `/api/v1/system/lcr-routes` (list — routes by `?trunk_id=` — create,
+  read, replace, delete; platform administrators, `system_config`); a URL
+  or a prefix and trunk taken is 409, a route's trunk must be a platform
+  trunk, not a site's or a link's. A webhook's replace keeps the secret
+  when none is sent and removes it on `""`. System › Platform Webhooks and
+  System › Platform LCR.
+- **Upgrading.** A node of an older release reading `lcr_routes` fails
+  its trunk refresh on a platform row (it reads the tenant as required)
+  and keeps the trunks it held: upgrade every node with a trunk set in
+  one pass (`BACKUP_AND_RESTORE.md` §5.4.1).
+- **Shipped files.** None set `[events] webhooks` or `[core.lcr] routes`.
+- **Proved** by `fcp-call-manager/tests/settings.rs`
+  (`the_call_managers_webhooks_move_to_the_table_and_follow_it`: moved,
+  signed and its secret not shown, drift, a registration posted to it, one
+  added at the admin posted to and the moved one disabled not, nothing
+  moved again on restart), `fcp-sbc/tests/settings.rs` (the route moved
+  naming the moved trunk, drift, the SBC's `/admin/lcr/routes`, a route
+  added at the admin taken live), `api_postgres`'s
+  `platform_webhooks_are_the_platforms_and_move_once` and
+  `platform_lcr_routes_are_the_platforms_and_move_once` (every route, the
+  checks, sealing, a tenant refused and blind to them, a move refused
+  whole, a move once with one standing), and units in `fcp-core` and
+  `fcp-call-manager`.
 
 **C10 — Sites, D8 and the documents:**
 - sites on the store, with the heartbeat's site view;

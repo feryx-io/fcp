@@ -90,6 +90,20 @@
 //! differences named. One failing its check (a rule's pattern that does not
 //! compile included) or two of the file's with one name refuse the key's
 //! move whole. The policy stays each SBC's setting.
+//!
+//! **Platform webhooks (C9f1).** A call manager's `[events] webhooks` become
+//! the platform's rows of `webhook_endpoints` (no tenant), one per URL, the
+//! file's `event_types` as their categories and its secret sealed. One to
+//! that URL already there stands (the same webhook another call manager
+//! moved), its differences named. A URL that does not read, an unknown
+//! category or two of the file's to one URL refuse the key's move whole.
+//!
+//! **Least-cost routes (C9f1).** An SBC's `[core.lcr] routes` become the
+//! platform's rows of `lcr_routes` (no tenant), each naming the platform
+//! trunk of its `trunk_name` by id (moved before them, at the same start).
+//! A route of that prefix and trunk already there stands, its differences
+//! named. A route failing the table's check, naming no platform trunk, or
+//! two of the file's for one prefix and trunk refuse the key's move whole.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -137,6 +151,10 @@ pub async fn move_node_content(
             }
             Table::PushApps => move_push_apps(state, m.kind, m.key, records).await?,
             Table::SpeechProviders => move_speech_providers(state, m.kind, m.key, records).await?,
+            Table::PlatformWebhooks => {
+                move_platform_webhooks(state, m.kind, m.key, records).await?
+            }
+            Table::LcrRoutes => move_lcr_routes(state, m.kind, m.key, records).await?,
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -1390,6 +1408,239 @@ async fn move_speech_providers(
             .await
             .map_err(|e| ApiError::Internal(format!("speech providers: {e}")))?;
         lines.push(format!("{what}: moved to speech_accounts"));
+    }
+    Ok(lines)
+}
+
+/// A webhook as a call manager's `[events] webhooks` sets it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileWebhook {
+    url: String,
+    #[serde(default)]
+    event_types: Vec<String>,
+    #[serde(default)]
+    secret: Option<String>,
+}
+
+async fn move_platform_webhooks(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::platform_webhook::PlatformWebhook;
+    use fcp_core::storage::WebhookStore;
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "platform webhooks are kept in the database, which is not here".into(),
+        )
+    })?;
+    let file: Vec<FileWebhook> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    // Every one checked before any is written.
+    let mut incoming: Vec<PlatformWebhook> = Vec::new();
+    for (i, hook) in file.into_iter().enumerate() {
+        let mut webhook = PlatformWebhook::new(hook.url.trim());
+        webhook.events = PlatformWebhook::categories(&hook.event_types)
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s {key}[{i}]: {e}")))?;
+        webhook.secret = hook.secret.filter(|s| !s.is_empty());
+        webhook
+            .validate()
+            .map_err(|e| ApiError::BadRequest(format!("{kind}'s {key}[{i}]: {e}")))?;
+        if incoming.iter().any(|w| w.url == webhook.url) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two post to {}",
+                webhook.url
+            )));
+        }
+        incoming.push(webhook);
+    }
+    let have = storage
+        .list_platform_webhooks()
+        .await
+        .map_err(storage_error)?;
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for webhook in incoming {
+        let what = format!("webhook {}", webhook.url);
+        match have.iter().find(|h| h.url == webhook.url) {
+            Some(h) => {
+                let mut differs = Vec::new();
+                let sorted = |e: &[String]| {
+                    let mut e = e.to_vec();
+                    e.sort();
+                    e
+                };
+                if sorted(&h.events) != sorted(&webhook.events) {
+                    differs.push("events".to_string());
+                }
+                // Named, never shown.
+                if h.secret != webhook.secret {
+                    differs.push("secret".to_string());
+                }
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › Platform \
+                         Webhooks)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, webhook)),
+        }
+    }
+    let changed = !fresh.is_empty();
+    for (what, webhook) in fresh {
+        storage
+            .put_platform_webhook(&webhook)
+            .await
+            .map_err(storage_error)?;
+        lines.push(format!(
+            "{what}: moved to webhook_endpoints, as the platform's"
+        ));
+    }
+    if changed {
+        crate::v1::platform_webhooks::announce(state, "moved").await;
+    }
+    Ok(lines)
+}
+
+/// A route as an SBC's `[core.lcr] routes` sets it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileLcrRoute {
+    prefix: String,
+    trunk_name: String,
+    cost_per_minute: f64,
+    #[serde(default = "default_lcr_priority")]
+    priority: u32,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+fn default_lcr_priority() -> u32 {
+    fcp_core::lcr_route::DEFAULT_LCR_PRIORITY
+}
+
+fn default_true() -> bool {
+    true
+}
+
+async fn move_lcr_routes(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::LcrRoute;
+    use std::str::FromStr;
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "least-cost routes are kept in the database, which is not here".into(),
+        )
+    })?;
+    let file: Vec<FileLcrRoute> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    // A route names its trunk by name, as the node's trunks were named; the
+    // table names it by id. The node's own trunks moved before this, at the
+    // same start.
+    let platform: Vec<Trunk> = storage
+        .list_all_trunks()
+        .await
+        .map_err(storage_error)?
+        .into_iter()
+        .filter(|t| t.tenant_id.is_none() && t.site_id.is_none() && !t.is_link_peer())
+        .collect();
+    let mut incoming: Vec<LcrRoute> = Vec::new();
+    for (i, r) in file.into_iter().enumerate() {
+        let at = format!("{kind}'s {key}[{i}]");
+        let trunk = platform
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case(r.trunk_name.trim()))
+            .ok_or_else(|| {
+                ApiError::BadRequest(format!(
+                    "{at}: trunk_name {:?} is none of the platform's trunks",
+                    r.trunk_name
+                ))
+            })?;
+        let cost = fcp_core::billing::Decimal::from_str(&r.cost_per_minute.to_string())
+            .map_err(|e| ApiError::BadRequest(format!("{at}: cost_per_minute: {e}")))?;
+        let mut route = LcrRoute::platform(r.prefix.trim(), trunk.trunk_id(), cost);
+        route.priority = r.priority;
+        route.enabled = r.enabled;
+        route
+            .validate()
+            .map_err(|e| ApiError::BadRequest(format!("{at}: {e}")))?;
+        if incoming
+            .iter()
+            .any(|x| x.prefix == route.prefix && x.trunk_id == route.trunk_id)
+        {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two price {:?} on trunk {:?}",
+                route.prefix, trunk.name
+            )));
+        }
+        incoming.push(route);
+    }
+    let have: Vec<LcrRoute> = storage
+        .list_all_lcr_routes()
+        .await
+        .map_err(storage_error)?
+        .into_iter()
+        .filter(|r| r.tenant_id.is_none())
+        .collect();
+    let mut lines = Vec::new();
+    let mut fresh = Vec::new();
+    for route in incoming {
+        let what = format!("route {} on {}", route.prefix, route.trunk_id);
+        match have
+            .iter()
+            .find(|h| h.prefix == route.prefix && h.trunk_id == route.trunk_id)
+        {
+            Some(h) => {
+                let mut differs = Vec::new();
+                if h.cost_per_minute.normalize() != route.cost_per_minute.normalize() {
+                    differs.push("cost_per_minute");
+                }
+                if h.priority != route.priority {
+                    differs.push("priority");
+                }
+                if h.enabled != route.enabled {
+                    differs.push("enabled");
+                }
+                let mut line = format!("{what}: one was there; it stands");
+                if !differs.is_empty() {
+                    line.push_str(&format!(
+                        ", and this node's differs in {} (settle it at System › Platform \
+                         LCR Routes)",
+                        differs.join(", ")
+                    ));
+                }
+                lines.push(line);
+            }
+            None => fresh.push((what, route)),
+        }
+    }
+    let changed = !fresh.is_empty();
+    for (what, route) in fresh {
+        storage.put_lcr_route(route).await.map_err(storage_error)?;
+        lines.push(format!("{what}: moved to lcr_routes, as the platform's"));
+    }
+    if changed {
+        let _ = state
+            .event_bus
+            .publish(fcp_events::PlatformEvent::System(
+                fcp_events::SystemEvent::ConfigChanged {
+                    entity_type: "lcr_route".to_string(),
+                    entity_id: "moved".to_string(),
+                    tenant_id: TenantId::nil(),
+                    timestamp: std::time::SystemTime::now(),
+                },
+            ))
+            .await;
     }
     Ok(lines)
 }
