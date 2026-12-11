@@ -5,11 +5,19 @@
 -- since C2a).
 --
 -- A database whose service rows were never imported into the settings
--- store would lose them: refused, naming the release to run first.
+-- store would lose them: refused, naming the release to run first. The
+-- admin's record of the realm the SIP hashes were made with (`admin`,
+-- `sip`) is not one: migration 197 moved it to `sip_hash_realm`, and up to
+-- v0.25.781 the admin wrote it on a database that had nothing to import
+-- (found by the nightly's upgrade from v0.25.781, which skips v0.25.782).
 DO $$
 BEGIN
     IF to_regclass('config_settings') IS NOT NULL
-       AND EXISTS (SELECT 1 FROM config_settings WHERE tenant_id = '_system')
+       AND EXISTS (
+           SELECT 1 FROM config_settings
+           WHERE tenant_id = '_system'
+             AND NOT (service = 'admin' AND section = 'sip')
+       )
        AND NOT EXISTS (SELECT 1 FROM settings_imports WHERE once = 'config_settings')
     THEN
         RAISE EXCEPTION 'config_settings holds rows the settings store never imported: start the admin of v0.25.782 on this database first (docs/BACKUP_AND_RESTORE.md §5.4.1)';
