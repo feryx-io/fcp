@@ -139,7 +139,8 @@ impl From<SettingsConflict> for SettingsConflictView {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingsImportView {
     pub dry_run: bool,
-    /// `file`, `export` or `config_settings`.
+    /// `file`, `export` or `config_settings` (the admin's once-only import
+    /// of the old store).
     pub source: String,
     /// The import's number; none for a dry run, or one made before.
     pub import_id: Option<i64>,
@@ -173,7 +174,8 @@ pub enum ImportSource<'a> {
         kind: Option<&'a str>,
         node: Option<&'a str>,
     },
-    /// The `config_settings` rows; `once`, at most one time ever.
+    /// The `config_settings` rows, imported once by the admin at its
+    /// first start on an older database (`once`); nothing else reads them.
     ConfigSettings { once: bool },
     /// A node's own file at its first start (C3a): a service's file, of its
     /// kind and node, imported at most once per node.
@@ -312,7 +314,7 @@ pub async fn run_import(
                 });
             }
             let rows: Vec<rules::ConfigRow> = config
-                .list_configs(None, None)
+                .config_settings_rows()
                 .await
                 .map_err(|e| ApiError::Internal(format!("config_settings: {e}")))?
                 .into_iter()
@@ -534,10 +536,10 @@ pub async fn import_config_settings_once(
         return Ok(None);
     }
     let any = config
-        .list_configs(None, Some("_system"))
+        .config_settings_rows()
         .await
         .map_err(|e| anyhow::anyhow!("config_settings: {e}"))?;
-    if any.is_empty() {
+    if !any.iter().any(|row| row.tenant_id == "_system") {
         return Ok(None);
     }
     let outcome = run_import(
@@ -738,8 +740,9 @@ pub async fn reset_setting(
 /// An import.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub struct SettingsImportInput {
-    /// `document` (the default) or `config_settings`, the store before
-    /// this one, read again by §2.7's rules.
+    /// `document`, the only source (the default). `config_settings`, the
+    /// store before this one, is no longer read again (v0.25.782): the
+    /// admin imported it once at its first start on it.
     #[serde(default)]
     pub from: Option<String>,
     /// The TOML: a service's file (with `kind`, and its `node` when it is
@@ -855,9 +858,9 @@ pub async fn export(
     Ok(response)
 }
 
-/// POST /system/settings/import — a service's file, an export, or
-/// `config_settings` read again: what differs from the defaults set by
-/// §2.7's rules, conflicts recorded, all saved as one change.
+/// POST /system/settings/import — a service's file or an export: what
+/// differs from the defaults set by §2.7's rules, conflicts recorded, all
+/// saved as one change.
 #[utoipa::path(
     post,
     path = "/api/v1/system/settings/import",
@@ -887,20 +890,17 @@ pub async fn import(
             node: input.node.as_deref(),
         },
         "config_settings" => {
-            if input.toml.is_some() {
-                return Err(bad("`config_settings` takes no `toml`".into()));
-            }
-            ImportSource::ConfigSettings { once: false }
+            return Err(bad(
+                "`config_settings` is no longer read: the admin imported it once at its first \
+                 start on it (v0.25.782)"
+                    .into(),
+            ))
         }
-        other => {
-            return Err(bad(format!(
-                "`from` is `document` or `config_settings`, not `{other}`"
-            )))
-        }
+        other => return Err(bad(format!("`from` is `document`, not `{other}`"))),
     };
     let outcome = run_import(
         store.as_ref(),
-        state.config_store.as_deref(),
+        None,
         source,
         &ImportOptions {
             dry_run: input.dry_run,

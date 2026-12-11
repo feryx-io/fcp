@@ -3946,7 +3946,6 @@ pub struct DynStorage {
     trunk_store: Arc<dyn TrunkStore>,
     routing_rule_store: Arc<dyn RoutingRuleStore>,
     queue_config_store: Arc<dyn QueueConfigStore>,
-    config_store: Option<Arc<dyn crate::config_store::ConfigStore>>,
     sip_trace_store: Option<Arc<dyn crate::sip_trace::SipTraceStore>>,
     api_token_store: Option<Arc<dyn ApiTokenStore>>,
     /// Sign-in sessions (`docs/IDENTITY_AND_DEVICES.md` phase 1).
@@ -4058,7 +4057,6 @@ impl DynStorage {
             trunk_store,
             routing_rule_store,
             queue_config_store,
-            config_store: None,
             sip_trace_store: None,
             api_token_store: None,
             login_session_store: None,
@@ -4169,7 +4167,6 @@ impl DynStorage {
             trunk_store: storage.clone(),
             routing_rule_store: storage.clone(),
             queue_config_store: storage.clone(),
-            config_store: None,
             sip_trace_store: None,
             api_token_store: None,
             login_session_store: None,
@@ -4256,17 +4253,6 @@ impl DynStorage {
     /// Get the webhook store.
     pub fn webhook_store(&self) -> &Arc<dyn WebhookStore> {
         &self.webhook_store
-    }
-
-    /// Replace the config store with a specific implementation.
-    pub fn with_config_store(mut self, store: Arc<dyn crate::config_store::ConfigStore>) -> Self {
-        self.config_store = Some(store);
-        self
-    }
-
-    /// Get the config store, if one has been set.
-    pub fn config_store(&self) -> Option<&Arc<dyn crate::config_store::ConfigStore>> {
-        self.config_store.as_ref()
     }
 
     /// Replace the SIP trace store with a specific implementation.

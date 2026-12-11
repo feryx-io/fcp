@@ -85,7 +85,6 @@ fn target(class: ExportClass) -> Option<Target> {
         WebinarQuestions => t("webinar_questions", "tenant_id = $1", "id", true),
         WebinarRegistrants => t("webinar_registrants", "tenant_id = $1", "id", true),
         AuditEvents => t("admin_audit_log", "tenant_id = $1", "id::text", true),
-        ConfigChanges => t("config_audit_log", "tenant_id = $1", "id::text", false),
         WebhookDeliveries => t(
             "webhook_delivery_logs",
             "endpoint_id IN (SELECT id FROM webhook_endpoints WHERE tenant_id = $1)",
@@ -109,7 +108,6 @@ fn writable(class: ExportClass, column: &str) -> Option<&'static str> {
         (Cdrs, "custom_data") => Some("jsonb"),
         (EmergencyCalls, "caller_uri" | "caller_username" | "callback_number") => text,
         (AuditEvents, "actor" | "path") => text,
-        (ConfigChanges, "changed_by") => text,
         (Devices | LineBindings, "owner_user_id") => text,
         (Meetings, "owner_id") => text,
         _ => None,

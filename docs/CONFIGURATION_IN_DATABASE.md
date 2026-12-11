@@ -2416,6 +2416,29 @@ numbers.** No migration: both go to tables that exist.
 The project is complete: every binary takes its settings from the store,
 content is in its own tables, and the files are bootstrap.
 
+### After C10: the old tables
+
+Dropped in two releases, as a contraction must be
+(`docs/BACKUP_AND_RESTORE.md` §5.1).
+
+- **v0.25.782: read by nothing but the once-only import.** The realm the
+  admin's stored hashes were made in moved to `sip_hash_realm` (migration
+  197, copied from `admin`/`sip`/`_system`), read and written through
+  `SettingsStore::recorded_sip_realm`/`record_sip_realm`;
+  `sip_realm::resolve` takes the call managers' realm from the settings
+  store alone (the old `call-manager`/`registrar` row is there since the
+  import). `fcp_core::config_store` keeps `ConfigEntry`, a one-method
+  `ConfigStore` (`config_settings_rows`) for the admin's import at its
+  first start, and `is_node_key`/`split_section`; the watcher, the seed
+  reconciliation, `load_section` and the poll loop are gone, and so is
+  `ApiState::config_store`. `POST /system/settings/import` refuses `from =
+  config_settings`. Subject export and erasure lost the `config_changes`
+  class (`config_audit_log`): the history goes with the table (agreed
+  2026-12-11).
+- **v0.25.783: dropped.** `config_settings` and `config_audit_log`, the
+  import's last read with them; the migration refuses a database whose
+  `_system` rows were never imported.
+
 ## 8. Questions
 
 Each has a recommendation.

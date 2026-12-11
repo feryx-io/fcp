@@ -6057,9 +6057,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST /system/settings/import — a service's file, an export, or
-         *     `config_settings` read again: what differs from the defaults set by
-         *     §2.7's rules, conflicts recorded, all saved as one change.
+         * POST /system/settings/import — a service's file or an export: what
+         *     differs from the defaults set by §2.7's rules, conflicts recorded, all
+         *     saved as one change.
          */
         post: operations["settings_import"];
         delete?: never;
@@ -19739,8 +19739,9 @@ export interface components {
         /** @description An import. */
         SettingsImportInput: {
             /**
-             * @description `document` (the default) or `config_settings`, the store before
-             *     this one, read again by §2.7's rules.
+             * @description `document`, the only source (the default). `config_settings`, the
+             *     store before this one, is no longer read again (v0.25.782): the
+             *     admin imported it once at its first start on it.
              */
             from?: string | null;
             /**
@@ -19758,7 +19759,10 @@ export interface components {
         /** @description What an import did, or would do. */
         SettingsImportView: {
             dry_run: boolean;
-            /** @description `file`, `export` or `config_settings`. */
+            /**
+             * @description `file`, `export` or `config_settings` (the admin's once-only import
+             *     of the old store).
+             */
             source: string;
             /**
              * Format: int64

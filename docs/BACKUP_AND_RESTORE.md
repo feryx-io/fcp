@@ -784,6 +784,18 @@ Changes that need something of a configuration the operator keeps:
   the platform's `events.server_url` should be
   `http://127.0.0.1:8081/ingest`; if it is the bridge's address, set it
   there, and settle the import's conflict on it.
+- **v0.25.782: the old configuration store is read by nothing but the
+  admin's once-only import** (`docs/CONFIGURATION_IN_DATABASE.md` §7,
+  after C10). The realm the stored digest hashes were made in moves from
+  `config_settings` to `sip_hash_realm` (migration 197 copies it).
+  `POST /api/v1/system/settings/import` refuses `from = config_settings`
+  (400): the admin imported those rows at its first start on them. A
+  subject export or erasure no longer reads `config_audit_log` (no
+  `config_changes` class). The next release drops `config_settings` and
+  `config_audit_log`, and with them the configuration history from before
+  the settings store (the page's History has every change since C2a): run
+  this release first, so an admin that never started on the store has
+  imported the old rows.
 
 ### 5.5 Proved
 

@@ -531,8 +531,8 @@ fn import(toml: &str, kind: Option<&str>, node: Option<&str>, dry_run: bool) -> 
 /// C2b: a service's file imported by §2.7's rule (what differs from the
 /// default, platform values first come first served, node values per
 /// node, the rest left out with why), a disagreement kept as a conflict
-/// and settled, the whole store exported as TOML and taken back,
-/// and config_settings imported.
+/// and settled, the whole store exported as TOML and taken back; the old
+/// store's rows no longer taken.
 #[tokio::test]
 async fn settings_are_imported_exported_and_their_conflicts_settled() {
     let app = require_app!();
@@ -768,7 +768,8 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
             import("a = 1\n", Some("nobody"), None, false),
             "not a service",
         ),
-        (json!({ "from": "elsewhere" }), "config_settings"),
+        (json!({ "from": "elsewhere" }), "`document`"),
+        (json!({ "from": "config_settings" }), "no longer read"),
     ] {
         let res = app.admin(Method::POST, path, Some(body)).await;
         assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text);
@@ -831,33 +832,6 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     assert_eq!(back.json["source"], "export");
     assert_eq!(back.json["writes"], json!([]), "{}", back.text);
     assert!(back.json["change"].is_null());
-
-    // config_settings, read again by the same rules: a node's own key in
-    // the shared row is never taken.
-    sqlx::query(
-        "INSERT INTO config_settings (service, section, tenant_id, value, version, updated_by)
-         VALUES ('sbc', 'rate_limit', '_system', $1, 1, 'seed')",
-    )
-    .bind(json!({ "enabled": false }))
-    .execute(app.storage.pool())
-    .await
-    .unwrap();
-    let rows = app
-        .admin(
-            Method::POST,
-            path,
-            Some(json!({ "from": "config_settings" })),
-        )
-        .await;
-    assert_eq!(rows.status, StatusCode::OK, "{}", rows.text);
-    assert_eq!(rows.json["source"], "config_settings");
-    assert!(
-        rows.json["writes"]
-            .to_string()
-            .contains("core.rate_limit.enabled"),
-        "{}",
-        rows.text
-    );
 
     // /api/v1/config is gone (C10): the settings are edited here alone.
     for p in ["/api/v1/config", "/api/v1/config/call-manager/b2bua"] {

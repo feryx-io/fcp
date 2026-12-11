@@ -426,7 +426,6 @@ impl App {
             Arc::clone(&dyn_storage),
             Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>,
         ))
-        .with_config_store(Arc::clone(&storage) as Arc<dyn fcp_core::config_store::ConfigStore>)
         .with_managed_by(managed_by)
         .with_conference_server_url(conference_url)
         .with_conference_server_auth_token(Some(CONFERENCE_TOKEN.to_string()))

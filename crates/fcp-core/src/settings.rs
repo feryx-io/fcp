@@ -363,6 +363,13 @@ pub trait SettingsStore: Send + Sync {
         resolution: &str,
         change_id: Option<i64>,
     ) -> anyhow::Result<Option<SettingsConflict>>;
+
+    /// The SIP realm the stored digest hashes were made in, as the admin
+    /// last recorded it (`fcp_api_core::sip_realm`); none before the first.
+    async fn recorded_sip_realm(&self) -> anyhow::Result<Option<String>>;
+
+    /// Record the realm the stored digest hashes are now made in.
+    async fn record_sip_realm(&self, realm: &str) -> anyhow::Result<()>;
 }
 
 #[cfg(test)]

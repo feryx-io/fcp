@@ -135,7 +135,7 @@ async fn settings_command(cli: &Cli, config: &config::AdminConfig) -> Result<()>
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let outcome = settings::run_import(
             store,
-            Some(store as &dyn fcp_core::config_store::ConfigStore),
+            None,
             settings::ImportSource::Document {
                 text: &text,
                 kind: cli.service.as_deref(),
@@ -366,8 +366,8 @@ async fn run() -> Result<()> {
     info!("Storage backend initialized successfully");
 
     // config_settings imported into the settings store, once, after the
-    // upgrade (docs/CONFIGURATION_IN_DATABASE.md §2.7, C2b). Until the
-    // nodes read the store (C3), they keep reading config_settings.
+    // upgrade (docs/CONFIGURATION_IN_DATABASE.md §2.7, C2b): the last read
+    // of the old store, which the next release drops.
     match fcp_api_core::v1::settings_import::import_config_settings_once(
         postgres.as_ref(),
         config_store.as_ref(),
@@ -674,22 +674,17 @@ async fn run() -> Result<()> {
 
     let api_config = api_config_of(&config);
     // The realm digest hashes are computed in, the registrars' (`[sip]
-    // realm`, else the call managers' from the settings store or the old
-    // operational configuration);
+    // realm`, else the call managers' from the settings store);
     // on a change, the stored hashes made again in it. A site's users carry
     // the cloud's hashes, so a site's admin leaves them be.
     let (realm, realm_source) = fcp_api_core::sip_realm::resolve(
         config.sip.realm.as_deref(),
-        Some(config_store.as_ref()),
         storage.settings_store().map(|s| s.as_ref()),
     )
     .await;
     info!(realm = %realm, source = ?realm_source, "SIP realm");
-    let realm_config_store = Arc::clone(&config_store);
-    if config.api.managed_by.is_none() {
-        if let Err(e) =
-            fcp_api_core::sip_realm::adopt(&storage, config_store.as_ref(), &realm).await
-        {
+    if let (None, Some(settings)) = (&config.api.managed_by, storage.settings_store()) {
+        if let Err(e) = fcp_api_core::sip_realm::adopt(&storage, settings.as_ref(), &realm).await {
             warn!(error = %e, "The stored digest hashes could not be brought into the realm");
         }
     }
@@ -894,7 +889,6 @@ async fn run() -> Result<()> {
     .with_conference_server_auth_token(config.conference.auth_token.clone())
     .with_conference_join_secret(config.conference.join_secret.clone())
     .with_conference_gateway_url(config.conference.gateway_url.clone())
-    .with_config_store(config_store)
     .with_trunk_health(trunk_health_map)
     .with_deployment_mode(config.api.deployment_mode)
     .with_managed_by(config.api.managed_by.clone())
@@ -919,12 +913,14 @@ async fn run() -> Result<()> {
 
     // Without `[sip] realm`, the realm follows the call managers' as it
     // changes in the settings store (`sip_realm::follow`).
-    if realm_source != fcp_api_core::sip_realm::RealmSource::Configured {
+    if let (true, Some(settings)) = (
+        realm_source != fcp_api_core::sip_realm::RealmSource::Configured,
+        storage.settings_store().cloned(),
+    ) {
         fcp_api_core::sip_realm::follow(
             api_state.clone(),
             Arc::clone(&storage),
-            Arc::clone(&realm_config_store),
-            storage.settings_store().cloned(),
+            settings,
             config.api.managed_by.is_none(),
         );
     }

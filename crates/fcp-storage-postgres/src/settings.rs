@@ -404,6 +404,25 @@ impl SettingsStore for PostgresStorage {
         Ok(n > 0)
     }
 
+    async fn recorded_sip_realm(&self) -> anyhow::Result<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT realm FROM sip_hash_realm WHERE id")
+                .fetch_optional(self.writes())
+                .await?,
+        )
+    }
+
+    async fn record_sip_realm(&self, realm: &str) -> anyhow::Result<()> {
+        sqlx::query(
+            "INSERT INTO sip_hash_realm (id, realm, recorded_at) VALUES (true, $1, now())
+             ON CONFLICT (id) DO UPDATE SET realm = EXCLUDED.realm, recorded_at = now()",
+        )
+        .bind(realm)
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
     async fn list_settings_conflicts(
         &self,
         open_only: bool,

@@ -72,9 +72,9 @@ def sync_detailed(
     body: SettingsImportInput,
 
 ) -> Response[ErrorResponse | SettingsImportView]:
-    """ POST /system/settings/import — a service's file, an export, or
-    `config_settings` read again: what differs from the defaults set by
-    §2.7's rules, conflicts recorded, all saved as one change.
+    """ POST /system/settings/import — a service's file or an export: what
+    differs from the defaults set by §2.7's rules, conflicts recorded, all
+    saved as one change.
 
     Args:
         body (SettingsImportInput): An import.
@@ -105,9 +105,9 @@ def sync(
     body: SettingsImportInput,
 
 ) -> ErrorResponse | SettingsImportView | None:
-    """ POST /system/settings/import — a service's file, an export, or
-    `config_settings` read again: what differs from the defaults set by
-    §2.7's rules, conflicts recorded, all saved as one change.
+    """ POST /system/settings/import — a service's file or an export: what
+    differs from the defaults set by §2.7's rules, conflicts recorded, all
+    saved as one change.
 
     Args:
         body (SettingsImportInput): An import.
@@ -133,9 +133,9 @@ async def asyncio_detailed(
     body: SettingsImportInput,
 
 ) -> Response[ErrorResponse | SettingsImportView]:
-    """ POST /system/settings/import — a service's file, an export, or
-    `config_settings` read again: what differs from the defaults set by
-    §2.7's rules, conflicts recorded, all saved as one change.
+    """ POST /system/settings/import — a service's file or an export: what
+    differs from the defaults set by §2.7's rules, conflicts recorded, all
+    saved as one change.
 
     Args:
         body (SettingsImportInput): An import.
@@ -166,9 +166,9 @@ async def asyncio(
     body: SettingsImportInput,
 
 ) -> ErrorResponse | SettingsImportView | None:
-    """ POST /system/settings/import — a service's file, an export, or
-    `config_settings` read again: what differs from the defaults set by
-    §2.7's rules, conflicts recorded, all saved as one change.
+    """ POST /system/settings/import — a service's file or an export: what
+    differs from the defaults set by §2.7's rules, conflicts recorded, all
+    saved as one change.
 
     Args:
         body (SettingsImportInput): An import.

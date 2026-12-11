@@ -6,13 +6,12 @@
 //! the realm the deployment's registrars challenge with. The admin takes
 //! `[sip] realm` when it is set, else the call managers' realm: the
 //! settings store's `registrar.realm` (a platform setting, C5 of
-//! `docs/CONFIGURATION_IN_DATABASE.md`), else the row they kept in the old
-//! operational configuration (`call-manager` / `registrar`), else
-//! `fcp.local`. When the realm changes, every hash whose password is kept
+//! `docs/CONFIGURATION_IN_DATABASE.md`), else `fcp.local`. The realm the
+//! stored hashes were made in is recorded beside the settings
+//! (`sip_hash_realm`). When the realm changes, every hash whose password is kept
 //! (for provisioning) is made again in the new one; the rest cannot be,
 //! and are named so their passwords can be set again.
 
-use fcp_core::config_store::ConfigStore;
 use fcp_core::settings::SettingsStore;
 use fcp_core::storage::{password::compute_ha1, CredentialStore, DeviceStore, TenantStore};
 use fcp_core::DynStorage;
@@ -27,39 +26,16 @@ pub const DEFAULT_REALM: &str = "fcp.local";
 pub enum RealmSource {
     /// `[sip] realm`.
     Configured,
-    /// The call managers' `[registrar] realm`, from the operational
-    /// configuration.
+    /// The call managers' `registrar.realm`, from the settings store.
     CallManagers,
     Default,
 }
 
 /// The call managers' realm: the settings store's platform
-/// `registrar.realm`, where a call manager reads it since C5, else the
-/// old operational configuration's row (`call-manager` / `registrar` /
-/// `_system`), which call managers before C5 wrote.
-pub async fn call_managers_realm(
-    config_store: &dyn ConfigStore,
-    settings: Option<&dyn SettingsStore>,
-) -> Option<String> {
-    if let Some(realm) = match settings {
-        Some(s) => settings_realm(s).await,
-        None => None,
-    } {
-        return Some(realm);
-    }
-    let entry = config_store
-        .get_config("call-manager", "registrar", "_system")
-        .await
-        .ok()??;
-    entry.value["realm"]
-        .as_str()
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-        .map(String::from)
-}
-
-/// The platform's `registrar.realm` in the settings store.
-async fn settings_realm(settings: &dyn SettingsStore) -> Option<String> {
+/// `registrar.realm`, where a call manager reads it since C5 (the old
+/// operational configuration's row is in the store since the admin's
+/// import of it).
+pub async fn call_managers_realm(settings: &dyn SettingsStore) -> Option<String> {
     let rows = settings.list_settings(false).await.ok()?;
     rows.into_iter().find_map(|row| {
         let platform = row.address.layer == fcp_core::settings::Layer::Platform
@@ -78,12 +54,11 @@ async fn settings_realm(settings: &dyn SettingsStore) -> Option<String> {
 /// The realm the admin computes hashes in, and where it came from.
 pub async fn resolve(
     configured: Option<&str>,
-    config_store: Option<&dyn ConfigStore>,
     settings: Option<&dyn SettingsStore>,
 ) -> (String, RealmSource) {
     if let Some(realm) = configured.map(str::trim).filter(|r| !r.is_empty()) {
-        if let Some(store) = config_store {
-            if let Some(theirs) = call_managers_realm(store, settings).await {
+        if let Some(store) = settings {
+            if let Some(theirs) = call_managers_realm(store).await {
                 if !theirs.eq_ignore_ascii_case(realm) {
                     warn!(
                         admin = realm,
@@ -96,8 +71,8 @@ pub async fn resolve(
         }
         return (realm.to_string(), RealmSource::Configured);
     }
-    if let Some(store) = config_store {
-        if let Some(theirs) = call_managers_realm(store, settings).await {
+    if let Some(store) = settings {
+        if let Some(theirs) = call_managers_realm(store).await {
             return (theirs, RealmSource::CallManagers);
         }
     }
@@ -115,19 +90,14 @@ pub struct Rehashed {
     pub unrecoverable: Vec<String>,
 }
 
-const MARK_SERVICE: &str = "admin";
-const MARK_SECTION: &str = "sip";
-const MARK_TENANT: &str = "_system";
-
 /// The realm the stored hashes were made in: the one recorded, else the
 /// one the admin always used before it had a setting.
-pub async fn recorded_realm(config_store: &dyn ConfigStore) -> String {
-    config_store
-        .get_config(MARK_SERVICE, MARK_SECTION, MARK_TENANT)
+pub async fn recorded_realm(settings: &dyn SettingsStore) -> String {
+    settings
+        .recorded_sip_realm()
         .await
         .ok()
         .flatten()
-        .and_then(|e| e.value["realm"].as_str().map(String::from))
         .unwrap_or_else(|| DEFAULT_REALM.to_string())
 }
 
@@ -137,28 +107,14 @@ pub async fn recorded_realm(config_store: &dyn ConfigStore) -> String {
 /// runs once per change. `None` when nothing changed.
 pub async fn adopt(
     storage: &DynStorage,
-    config_store: &dyn ConfigStore,
+    settings: &dyn SettingsStore,
     realm: &str,
 ) -> anyhow::Result<Option<Rehashed>> {
-    let from = recorded_realm(config_store).await;
-    let record = || async {
-        config_store
-            .set_config(
-                MARK_SERVICE,
-                MARK_SECTION,
-                MARK_TENANT,
-                serde_json::json!({ "realm": realm }),
-                Some("admin"),
-            )
-            .await
-    };
+    let from = recorded_realm(settings).await;
+    let record = || settings.record_sip_realm(realm);
     if from == realm {
         // Write it down the first time, so a later change knows.
-        if config_store
-            .get_config(MARK_SERVICE, MARK_SECTION, MARK_TENANT)
-            .await?
-            .is_none()
-        {
+        if settings.recorded_sip_realm().await?.is_none() {
             record().await?;
         }
         return Ok(None);
@@ -230,8 +186,7 @@ pub const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 pub fn follow(
     state: crate::ApiState,
     storage: std::sync::Arc<DynStorage>,
-    config_store: std::sync::Arc<dyn ConfigStore>,
-    settings: Option<std::sync::Arc<dyn SettingsStore>>,
+    settings: std::sync::Arc<dyn SettingsStore>,
     adopt_hashes: bool,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -239,12 +194,12 @@ pub fn follow(
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let (realm, _) = resolve(None, Some(config_store.as_ref()), settings.as_deref()).await;
+            let (realm, _) = resolve(None, Some(settings.as_ref())).await;
             if realm == state.realm() {
                 continue;
             }
             if adopt_hashes {
-                if let Err(e) = adopt(&storage, config_store.as_ref(), &realm).await {
+                if let Err(e) = adopt(&storage, settings.as_ref(), &realm).await {
                     warn!(error = %e, realm = %realm, "The stored digest hashes could not be brought into the new SIP realm; tried again");
                     continue;
                 }

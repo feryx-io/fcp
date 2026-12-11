@@ -32,7 +32,8 @@ class SettingsImportView:
 
         Attributes:
             dry_run (bool):
-            source (str): `file`, `export` or `config_settings`.
+            source (str): `file`, `export` or `config_settings` (the admin's once-only import
+                of the old store).
             writes (list[ImportWriteView]):
             unchanged (list[str]): Keys already set to the value found.
             conflicts (list[SettingsConflictView]): Disagreements left for an administrator to settle.
