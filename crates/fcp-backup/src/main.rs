@@ -50,6 +50,10 @@ struct Cli {
         hide_env_values = true
     )]
     events_auth_token: Option<String>,
+    /// `[events] server_url`, from the environment: a pin, for a node that
+    /// reaches the events server by another address than the services do.
+    #[arg(long = "events-server-url", env = "FCP_BACKUP_EVENTS_SERVER_URL")]
+    events_server_url: Option<String>,
     /// `[http] token`, the admin's bearer token, from the environment.
     #[arg(
         long = "api-token",
@@ -233,6 +237,7 @@ fn pins(cli: &Cli) -> fcp_settings::delivery::Pins {
     let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
     pins.set("storage.database_url", given(&cli.database_url))
         .set("events.auth_token", given(&cli.events_auth_token))
+        .set("events.server_url", given(&cli.events_server_url))
         .set("http.token", given(&cli.api_token))
         .set("settings.admin_url", given(&cli.settings_admin_url))
         .set("settings.token", given(&cli.settings_token));

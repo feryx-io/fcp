@@ -223,6 +223,9 @@ async fn run() -> Result<()> {
     if let Some(v) = &cli.events_auth_token {
         config.events.auth_token = Some(v.clone());
     }
+    if let Some(v) = &cli.events_server_url {
+        config.events.server_url = Some(v.clone());
+    }
     if let Some(v) = &cli.call_manager_auth_token {
         config.call_manager.auth_token = Some(v.clone());
     }
@@ -1515,6 +1518,7 @@ fn admin_pins(
     let mut pins = fcp_settings::delivery::Pins::new();
     pins.set("storage.database_url", cli.database_url.clone())
         .set("events.auth_token", cli.events_auth_token.clone())
+        .set("events.server_url", cli.events_server_url.clone())
         .set(
             "call_manager.auth_token",
             cli.call_manager_auth_token.clone(),

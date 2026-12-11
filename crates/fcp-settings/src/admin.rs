@@ -1053,6 +1053,8 @@ pub struct EventsConfig {
     /// presence, the Services page's up and down, and sites' events and records
     /// are posted there, and the Events pages read from it. Unset, they stay in
     /// this process, and sites' events are not forwarded.
+    /// `FCP_ADMIN_EVENTS_SERVER_URL` wins: an admin on another network than
+    /// the services pins its own (the compose stack's bridge).
     #[setting(
         platform,
         restart = "the events client, subscriber and publishers are made at startup",

@@ -222,6 +222,8 @@ fn default_poll() -> u64 {
 pub struct EventsSection {
     /// The events server, for `system.backup_completed` and
     /// `system.backup_failed`; unset, none are sent.
+    /// `FCP_BACKUP_EVENTS_SERVER_URL` wins: a node on another network than
+    /// the services pins its own (the compose stack's bridge).
     #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub server_url: Option<String>,

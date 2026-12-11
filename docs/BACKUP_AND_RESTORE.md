@@ -772,6 +772,18 @@ Changes that need something of a configuration the operator keeps:
   stored SIP hashes were made in there. A site's heartbeat now carries its
   settings version and its nodes' pending restarts, which the cloud's Sites
   page shows; an older link sends none and the page shows a dash.
+- **v0.25.781: the events server's URL is pinned on the bridge network.**
+  In the compose stack the services on the host's network reach the
+  events server at `127.0.0.1:8081` and the admin and `fcp-backup` at
+  `fcp-events-server:8081`, but `events.server_url` is one platform
+  setting: the upgrade's import kept whichever came first and the other
+  side ran on an address it cannot reach (on D8 the admin's live events
+  were refused). The admin and `fcp-backup` now pin their own
+  (`FCP_ADMIN_EVENTS_SERVER_URL`, `FCP_BACKUP_EVENTS_SERVER_URL`, new
+  overrides set in `docker-compose.yml`) and their seeds no longer set it. After the upgrade, check System › Configuration:
+  the platform's `events.server_url` should be
+  `http://127.0.0.1:8081/ingest`; if it is the bridge's address, set it
+  there, and settle the import's conflict on it.
 
 ### 5.5 Proved
 

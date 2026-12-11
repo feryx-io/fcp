@@ -1602,6 +1602,60 @@ mod tests {
         }
     }
 
+    /// The compose stack's seeds, imported together as its first start
+    /// does, never disagree on a platform key: the first would stand and
+    /// the others' nodes would run on it. An address that differs by
+    /// network (the host's or the bridge's) is pinned by the environment
+    /// of the side that differs, not seeded (v0.25.781: the events
+    /// server's URL).
+    #[test]
+    fn the_shipped_compose_seeds_agree_on_every_platform_key() {
+        let c = catalog();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let seeds = [
+            ("admin", "fcp-admin.toml"),
+            ("api-gateway", "fcp-api-gateway.toml"),
+            ("backup", "fcp-backup.toml"),
+            ("call-manager", "fcp-call-manager.toml"),
+            ("conference", "fcp-conference-server.toml"),
+            ("events", "fcp-events-server.toml"),
+            ("ivr", "fcp-ivr.toml"),
+            ("jobs", "fcp-jobs.toml"),
+            ("media", "fcp-media-server.toml"),
+            ("presence", "fcp-presence-server.toml"),
+            ("registrar", "fcp-registrar.toml"),
+            ("sbc", "fcp-sbc.toml"),
+            ("tts", "fcp-tts-server.toml"),
+            ("voicemail", "fcp-voicemail-server.toml"),
+            ("webrtc-gateway", "fcp-webrtc-gw.toml"),
+        ];
+        let docs: Vec<(&str, String, Value)> = seeds
+            .iter()
+            .map(|(kind, file)| {
+                let path = format!("deploy/docker-compose/configs/settings/{file}");
+                let text = std::fs::read_to_string(root.join(&path))
+                    .expect(&path)
+                    .replace("${HOST_IP}", "192.0.2.10");
+                let doc = parse_document(&text).expect(&path);
+                (*kind, path, doc)
+            })
+            .collect();
+        let nodes: Vec<String> = seeds.iter().map(|(k, _)| format!("{k}-1")).collect();
+        let units: Vec<Unit<'_>> = docs
+            .iter()
+            .zip(&nodes)
+            .map(|((kind, path, doc), node)| Unit {
+                kind,
+                node: Some(node),
+                doc,
+                source: path.clone(),
+                shared_row: false,
+            })
+            .collect();
+        let p = plan(&c, &units, &[]);
+        assert!(p.conflicts.is_empty(), "{:#?}", p.conflicts);
+    }
+
     #[test]
     fn a_shared_key_is_one_platform_row_read_under_each_name() {
         let c = catalog();

@@ -288,8 +288,10 @@ impl ComposeStack {
     }
 
     /// The service's environment as the test runs it: every
-    /// `*_DATABASE_URL` the test database, the containers' paths under
-    /// `dir` as [`ComposeStack::config_for`] puts them.
+    /// `*_DATABASE_URL` the test database, the compose network's names on
+    /// the loopback and the containers' paths under `dir`, as
+    /// [`ComposeStack::config_for`] puts them (an address pinned by the
+    /// environment, such as `FCP_ADMIN_EVENTS_SERVER_URL`, too).
     pub fn env_for(&self, name: &str, database_url: &str, dir: &Path) -> Vec<(String, String)> {
         let d = dir.to_string_lossy().to_string();
         self.service(name)
@@ -301,7 +303,11 @@ impl ComposeStack {
                 } else {
                     (
                         k.clone(),
-                        v.replace("/var/lib/fcp", &format!("{d}/var-lib-fcp")),
+                        v.replace("fcp-events-server:", "127.0.0.1:")
+                            .replace("fcp-admin:", "127.0.0.1:")
+                            .replace("fcp-jobs:", "127.0.0.1:")
+                            .replace("host.docker.internal:", "127.0.0.1:")
+                            .replace("/var/lib/fcp", &format!("{d}/var-lib-fcp")),
                     )
                 }
             })

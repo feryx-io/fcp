@@ -52,5 +52,5 @@ pg_restore = "/usr/lib/postgresql/16/bin/pg_restore"
 drain_secs = 60
 keep_running = ["postgres", "redis", "fcp-backup", "certs"]
 
-[events]
-server_url = "http://fcp-events-server:8081"
+# [events] server_url is pinned by FCP_BACKUP_EVENTS_SERVER_URL in
+# docker-compose.yml (the bridge network's address).

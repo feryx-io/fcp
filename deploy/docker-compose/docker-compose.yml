@@ -222,6 +222,9 @@ services:
       RUST_LOG: info
       FCP_ADMIN_LOG_FORMAT: pretty
       HOST_IP: ${HOST_IP}
+      # A pin: the events server on this bridge network (the services on
+      # the host's network seed the platform's 127.0.0.1).
+      FCP_ADMIN_EVENTS_SERVER_URL: http://fcp-events-server:8081/ingest
       FCP_ADMIN_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
       FCP_ADMIN_AUTH_TOKEN: ${FCP_ADMIN_AUTH_TOKEN}
       # What the nodes fetch their settings with (its [settings] node_token).
@@ -582,6 +585,8 @@ services:
       - media-prompts:/data/media-prompts:ro
       - prompts:/data/prompts:ro
     environment:
+      # A pin: the events server on this bridge network.
+      FCP_BACKUP_EVENTS_SERVER_URL: http://fcp-events-server:8081/ingest
       <<: [*otlp, *encryption, *database]
       RUST_LOG: info
       FCP_BACKUP_DATABASE_URL: postgresql://fcp:$${FCP_DATABASE_PASSWORD}@postgres:5432/fcp
