@@ -42,10 +42,6 @@ pub const EXPECTED_GROWTH: &[(&str, &str)] = &[
         "an audit row per admin write and sign-in, kept for compliance",
     ),
     (
-        "table/config_audit_log",
-        "an audit row per configuration write",
-    ),
-    (
         "table/sync_journal",
         "a journal row per change to a synced resource, read by sites",
     ),

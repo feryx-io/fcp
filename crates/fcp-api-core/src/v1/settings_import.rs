@@ -21,7 +21,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use fcp_core::config_store::ConfigStore;
 use fcp_core::settings::{
     ConflictSeen, Layer, NewSettingsChange, NewSettingsConflict, NewSettingsImport, SettingAddress,
     SettingValue, SettingWrite, SettingsChange, SettingsConflict, SettingsStore,
@@ -30,10 +29,6 @@ use fcp_settings::import::{self as rules, ImportPlan, Skipped};
 use fcp_settings::Apply;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-/// The name the upgrade's import of `config_settings` is saved under, so
-/// it is made once.
-pub const CONFIG_SETTINGS_ONCE: &str = "config_settings";
 
 // ─── Views ───────────────────────────────────────────────────────────────
 
@@ -139,8 +134,8 @@ impl From<SettingsConflict> for SettingsConflictView {
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SettingsImportView {
     pub dry_run: bool,
-    /// `file`, `export` or `config_settings` (the admin's once-only import
-    /// of the old store).
+    /// `file` or `export` (`config_settings` on an import made before
+    /// v0.25.783).
     pub source: String,
     /// The import's number; none for a dry run, or one made before.
     pub import_id: Option<i64>,
@@ -153,8 +148,7 @@ pub struct SettingsImportView {
     pub conflicts: Vec<SettingsConflictView>,
     /// Keys left out, and why: bootstrap, never read, content, a node's
     /// own setting in a shared row, an environment variable, a lifeline
-    /// not confirmed, or (from `config_settings`) a value its service
-    /// would refuse.
+    /// not confirmed.
     pub skipped: Vec<SkippedView>,
     /// The known nodes a restart-only key it writes concerns.
     pub restart: Vec<RestartNoticeView>,
@@ -174,9 +168,6 @@ pub enum ImportSource<'a> {
         kind: Option<&'a str>,
         node: Option<&'a str>,
     },
-    /// The `config_settings` rows, imported once by the admin at its
-    /// first start on an older database (`once`); nothing else reads them.
-    ConfigSettings { once: bool },
     /// A node's own file at its first start (C3a): a service's file, of its
     /// kind and node, imported at most once per node.
     NodeFile {
@@ -219,7 +210,6 @@ fn bad(e: String) -> ApiError {
 /// and (unless dry) save it with its conflicts as one change.
 pub async fn run_import(
     store: &dyn SettingsStore,
-    config: Option<&dyn ConfigStore>,
     source: ImportSource<'_>,
     options: &ImportOptions,
 ) -> Result<ImportOutcome, ApiError> {
@@ -268,7 +258,6 @@ pub async fn run_import(
                         node,
                         doc: &doc,
                         source: label,
-                        shared_row: false,
                     }];
                     (
                         rules::plan(catalog, &units, &existing),
@@ -298,41 +287,6 @@ pub async fn run_import(
             }
         }
         ImportSource::NodeFile { .. } => unreachable!("made a document above"),
-        ImportSource::ConfigSettings { once } => {
-            let config = config.ok_or_else(|| {
-                ApiError::ServiceUnavailable("config_settings is not reachable here".into())
-            })?;
-            if once
-                && store
-                    .settings_import_done(CONFIG_SETTINGS_ONCE)
-                    .await
-                    .map_err(internal)?
-            {
-                return Ok(ImportOutcome {
-                    view: empty_view(options.dry_run, "config_settings", true),
-                    change: None,
-                });
-            }
-            let rows: Vec<rules::ConfigRow> = config
-                .config_settings_rows()
-                .await
-                .map_err(|e| ApiError::Internal(format!("config_settings: {e}")))?
-                .into_iter()
-                .map(|e| rules::ConfigRow {
-                    service: e.service,
-                    section: e.section,
-                    tenant_id: e.tenant_id,
-                    value: e.value,
-                })
-                .collect();
-            (
-                rules::plan_config_rows(catalog, &rows, &existing),
-                "config_settings",
-                None,
-                None,
-                once.then(|| CONFIG_SETTINGS_ONCE.to_string()),
-            )
-        }
     };
     let ImportPlan {
         writes,
@@ -521,44 +475,6 @@ fn empty_view(dry_run: bool, source: &str, already: bool) -> SettingsImportView 
     }
 }
 
-/// The admin's import of `config_settings` after the upgrade
-/// (`docs/CONFIGURATION_IN_DATABASE.md` §2.7): made once, the first time
-/// the admin starts with `_system` rows there; until then each start
-/// looks again. Values a service would refuse are left out and named in
-/// the import's record, rather than holding the rest back. `None` when
-/// there was nothing to do.
-pub async fn import_config_settings_once(
-    store: &dyn SettingsStore,
-    config: &dyn ConfigStore,
-    actor: &str,
-) -> anyhow::Result<Option<SettingsImportView>> {
-    if store.settings_import_done(CONFIG_SETTINGS_ONCE).await? {
-        return Ok(None);
-    }
-    let any = config
-        .config_settings_rows()
-        .await
-        .map_err(|e| anyhow::anyhow!("config_settings: {e}"))?;
-    if !any.iter().any(|row| row.tenant_id == "_system") {
-        return Ok(None);
-    }
-    let outcome = run_import(
-        store,
-        Some(config),
-        ImportSource::ConfigSettings { once: true },
-        &ImportOptions {
-            dry_run: false,
-            confirm_lifelines: false,
-            strict: false,
-            actor: actor.into(),
-            request_id: None,
-        },
-    )
-    .await
-    .map_err(|e| anyhow::anyhow!("{}", e.message()))?;
-    Ok((!outcome.view.already_imported).then_some(outcome.view))
-}
-
 /// Platform rows under a name a shared key is read by
 /// (`fcp_settings::store::SHARED_KEYS`, §2.10, C8b) folded into the
 /// shared name, at each admin start: before C8b the events server's
@@ -741,8 +657,7 @@ pub async fn reset_setting(
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub struct SettingsImportInput {
     /// `document`, the only source (the default). `config_settings`, the
-    /// store before this one, is no longer read again (v0.25.782): the
-    /// admin imported it once at its first start on it.
+    /// store before this one, is gone (v0.25.783).
     #[serde(default)]
     pub from: Option<String>,
     /// The TOML: a service's file (with `kind`, and its `node` when it is
@@ -891,8 +806,8 @@ pub async fn import(
         },
         "config_settings" => {
             return Err(bad(
-                "`config_settings` is no longer read: the admin imported it once at its first \
-                 start on it (v0.25.782)"
+                "`config_settings` is gone (v0.25.783): the admin imported it once at its \
+                 first start on it"
                     .into(),
             ))
         }
@@ -900,7 +815,6 @@ pub async fn import(
     };
     let outcome = run_import(
         store.as_ref(),
-        None,
         source,
         &ImportOptions {
             dry_run: input.dry_run,

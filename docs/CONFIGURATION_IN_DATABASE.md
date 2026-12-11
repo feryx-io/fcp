@@ -2435,9 +2435,16 @@ Dropped in two releases, as a contraction must be
   config_settings`. Subject export and erasure lost the `config_changes`
   class (`config_audit_log`): the history goes with the table (agreed
   2026-12-11).
-- **v0.25.783: dropped.** `config_settings` and `config_audit_log`, the
-  import's last read with them; the migration refuses a database whose
-  `_system` rows were never imported.
+- **v0.25.783: dropped.** `config_settings` and `config_audit_log`
+  (migration 198, with 184's sequence and functions), the admin's
+  once-only import with them (`import_config_settings_once`,
+  `ImportSource::ConfigSettings`, `plan_config_rows`, `CONFIG_SECTIONS`,
+  `Unit::shared_row`, `fcp_core::ConfigStore`); the migration refuses a
+  database whose `_system` rows were never imported, naming v0.25.782.
+  `fcp_core::config_store` keeps `is_node_key` and `split_section`.
+  Proved by `fcp-storage-postgres/tests/old_config_tables.rs` (197's copy,
+  198's refusal and drop) and `fcp-admin/tests/settings_cli.rs` (the
+  tables gone after a start).
 
 ## 8. Questions
 

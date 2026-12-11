@@ -32,15 +32,14 @@ class SettingsImportView:
 
         Attributes:
             dry_run (bool):
-            source (str): `file`, `export` or `config_settings` (the admin's once-only import
-                of the old store).
+            source (str): `file` or `export` (`config_settings` on an import made before
+                v0.25.783).
             writes (list[ImportWriteView]):
             unchanged (list[str]): Keys already set to the value found.
             conflicts (list[SettingsConflictView]): Disagreements left for an administrator to settle.
             skipped (list[SkippedView]): Keys left out, and why: bootstrap, never read, content, a node's
                 own setting in a shared row, an environment variable, a lifeline
-                not confirmed, or (from `config_settings`) a value its service
-                would refuse.
+                not confirmed.
             restart (list[RestartNoticeView]): The known nodes a restart-only key it writes concerns.
             already_imported (bool): The import was made once before and was not made again.
             import_id (int | None | Unset): The import's number; none for a dry run, or one made before.

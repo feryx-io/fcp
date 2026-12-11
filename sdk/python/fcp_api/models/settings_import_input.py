@@ -26,8 +26,7 @@ class SettingsImportInput:
 
         Attributes:
             from_ (None | str | Unset): `document`, the only source (the default). `config_settings`, the
-                store before this one, is no longer read again (v0.25.782): the
-                admin imported it once at its first start on it.
+                store before this one, is gone (v0.25.783).
             toml (None | str | Unset): The TOML: a service's file (with `kind`, and its `node` when it is
                 one node's), or an export.
             kind (None | str | Unset):
