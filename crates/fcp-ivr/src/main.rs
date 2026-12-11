@@ -438,6 +438,44 @@ async fn run() -> Result<()> {
         "IVR flow routes loaded"
     );
 
+    // 17a. Numbers' destinations (`docs/CONFIGURATION_IN_DATABASE.md`
+    // C9f2): every tenant's numbers bound `ivr`, routed to their flow beside
+    // the file's routes (none once they moved), read in the background and
+    // again every 15 s.
+    {
+        let storage = Arc::clone(&dyn_storage);
+        let file = config
+            .flows
+            .routes
+            .iter()
+            .map(|r| (r.did.clone(), r.flow_id.clone()))
+            .collect();
+        fcp_sip::number_routes::spawn(
+            "IVR",
+            Arc::clone(&flow_handler),
+            file,
+            Duration::from_secs(15),
+            move || {
+                let storage = Arc::clone(&storage);
+                async move {
+                    let mut routes = std::collections::HashMap::new();
+                    for (binding, number) in
+                        fcp_sip::number_routes::bound_numbers(&storage, fcp_core::BindingType::Ivr)
+                            .await?
+                    {
+                        let Some(flow) = binding.flow_id.filter(|f| !f.is_empty()) else {
+                            continue;
+                        };
+                        for key in fcp_sip::number_routes::number_keys(&number.e164) {
+                            routes.insert(key, flow.clone());
+                        }
+                    }
+                    Ok(routes)
+                }
+            },
+        );
+    }
+
     // 17b. What this node accepts (`docs/CAPACITY_AND_SURVIVABILITY.md`
     // §5). Every limit is optional: an IVR that writes no `[admission]`
     // section keeps none, as it always did.

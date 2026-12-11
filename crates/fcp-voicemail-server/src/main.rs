@@ -540,6 +540,35 @@ async fn run() -> Result<()> {
         );
     }
 
+    // Numbers' destinations (`docs/CONFIGURATION_IN_DATABASE.md` C9f2):
+    // every tenant's numbers bound `voicemail`, routed to their owner's
+    // mailbox beside the file's routes (none once they moved), read in the
+    // background and again every 15 s.
+    {
+        let storage = Arc::clone(&dyn_storage);
+        let flows = Arc::clone(&flow_store);
+        let (max, beep) = (
+            config.voicemail.max_message_duration,
+            config.voicemail.play_beep,
+        );
+        let file = config
+            .voicemail
+            .routes
+            .iter()
+            .map(|r| (r.did.clone(), format!("vm-flow-{}", r.mailbox_id)))
+            .collect();
+        fcp_sip::number_routes::spawn(
+            "Voicemail",
+            Arc::clone(&flow_handler),
+            file,
+            Duration::from_secs(15),
+            move || {
+                let (storage, flows) = (Arc::clone(&storage), Arc::clone(&flows));
+                async move { voicemail_numbers(&storage, &flows, max, beep).await }
+            },
+        );
+    }
+
     // The number that reaches the voicemail access menu (live).
     route_access_extension(
         &flow_handler,
@@ -1607,6 +1636,46 @@ async fn run_events_subscriber(
         // Reconnect after a short delay
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
+}
+
+/// The numbers bound `voicemail` and the flow of their owner's mailbox
+/// each reaches (`fcp_sip::number_routes`), the flow held for it.
+async fn voicemail_numbers(
+    storage: &Arc<fcp_core::DynStorage>,
+    flows: &Arc<dyn fcp_flow::FlowStore>,
+    max_message_duration: u32,
+    play_beep: bool,
+) -> anyhow::Result<std::collections::HashMap<String, String>> {
+    use fcp_core::storage::VoicemailStore;
+    let mut routes = std::collections::HashMap::new();
+    for (binding, number) in
+        fcp_sip::number_routes::bound_numbers(storage, fcp_core::BindingType::Voicemail).await?
+    {
+        let Some(owner) = binding.owner_user_id else {
+            continue;
+        };
+        let Some(mb) = storage
+            .get_mailbox_by_user(&owner)
+            .await?
+            .filter(|mb| mb.enabled)
+        else {
+            continue;
+        };
+        let flow_id = format!("vm-auto-{}", mb.id);
+        flows
+            .hold_flow(build_voicemail_flow(
+                &flow_id,
+                &mb.id,
+                &mb.extension,
+                max_message_duration,
+                play_beep,
+            ))
+            .await?;
+        for key in fcp_sip::number_routes::number_keys(&number.e164) {
+            routes.insert(key, flow_id.clone());
+        }
+    }
+    Ok(routes)
 }
 
 /// Handle a MailboxCreated (or MailboxUpdated) event: create flow and register routes.

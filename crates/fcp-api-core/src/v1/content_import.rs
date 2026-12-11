@@ -104,6 +104,28 @@
 //! A route of that prefix and trunk already there stands, its differences
 //! named. A route failing the table's check, naming no platform trunk, or
 //! two of the file's for one prefix and trunk refuse the key's move whole.
+//!
+//! **DID routes (C9f2).** The IVR's `[flows] routes` and the voicemail
+//! server's `[voicemail] routes` become numbers' destinations: each route's
+//! `did` (E.164, or its digits without the `+`) is the number in
+//! `phone_numbers` — made, active, in the destination's tenant when there is
+//! none — and its line binding says where it goes: `ivr` naming the flow, or
+//! `voicemail` owned by the mailbox's owner. A flow's tenant is the
+//! number's; a flow without one is given the number's (else the IVR's
+//! default tenant's). A number already bound stands, its differences named.
+//! A voicemail route by a name its mailbox already answers (its id, its
+//! extension, its owner's, its line's number) needs nothing. A `did` that is
+//! no number, a flow or mailbox that is not there, a number of another
+//! tenant than its destination's, a mailbox that is not its owner's, or two
+//! of the file's for one number refuse the key's move whole.
+//!
+//! **The gateway's emergency numbers (C9f2).** The WebRTC gateway's
+//! `[e911]` lists are held by the tenants' `emergency_configs`, which it now
+//! classifies by together with the platform's defaults
+//! (`GET /internal/v1/emergency-numbers`). Nothing is written: each entry
+//! some tenant's list (or the default) holds is named with who holds it,
+//! and one none holds refuses the key's move whole, for an administrator to
+//! give it to the tenants that dial it.
 
 use crate::error::ApiError;
 use crate::state::ApiState;
@@ -155,6 +177,11 @@ pub async fn move_node_content(
                 move_platform_webhooks(state, m.kind, m.key, records).await?
             }
             Table::LcrRoutes => move_lcr_routes(state, m.kind, m.key, records).await?,
+            Table::FlowRoutes => move_flow_routes(state, store, input, m.key, records).await?,
+            Table::VoicemailRoutes => move_voicemail_routes(state, m.kind, m.key, records).await?,
+            Table::EmergencyNumbers => {
+                move_emergency_numbers(state, m.kind, m.key, records).await?
+            }
         };
         store
             .save_settings_import(&NewSettingsImport {
@@ -1641,6 +1668,427 @@ async fn move_lcr_routes(
                 },
             ))
             .await;
+    }
+    Ok(lines)
+}
+
+/// A file route's number as E.164: `+` and digits, or seven digits or more
+/// given their `+`. None for an extension or a name.
+fn route_e164(did: &str) -> Option<String> {
+    let did = did.trim();
+    let digits = did.strip_prefix('+').unwrap_or(did);
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    if !did.starts_with('+') && digits.len() < 7 {
+        return None;
+    }
+    Some(format!("+{digits}"))
+}
+
+/// A number's destination as a route sets it.
+struct Destination {
+    e164: String,
+    tenant: TenantId,
+    binding_type: fcp_core::BindingType,
+    owner: Option<fcp_core::UserId>,
+    flow_id: Option<String>,
+}
+
+impl Destination {
+    fn describe(&self) -> String {
+        match (&self.flow_id, &self.owner) {
+            (Some(flow), _) => format!("{} → flow {flow}", self.binding_type),
+            (None, Some(owner)) => format!("{} of {owner}", self.binding_type),
+            _ => self.binding_type.to_string(),
+        }
+    }
+}
+
+/// What a route needs done: nothing (the binding there stands), or the
+/// number bound, made first when there is none.
+enum Planned {
+    Stands(String),
+    Bind {
+        number: Option<Box<fcp_core::PhoneNumber>>,
+        destination: Destination,
+    },
+}
+
+/// The number of `dest` and its binding: one already there stands, its
+/// differences named.
+async fn plan_destination(
+    storage: &fcp_core::DynStorage,
+    at: &str,
+    dest: Destination,
+) -> Result<Planned, ApiError> {
+    use fcp_core::storage::{LineBindingStore, PhoneNumberStore};
+    let number = storage
+        .get_phone_number_by_e164(&dest.e164)
+        .await
+        .map_err(storage_error)?;
+    let Some(number) = number else {
+        return Ok(Planned::Bind {
+            number: None,
+            destination: dest,
+        });
+    };
+    if number.tenant_id != dest.tenant {
+        return Err(ApiError::BadRequest(format!(
+            "{at}: {} is tenant {}'s, and its destination tenant {}'s",
+            dest.e164, number.tenant_id, dest.tenant
+        )));
+    }
+    let bound = storage
+        .get_line_binding_by_phone_number(&number.id)
+        .await
+        .map_err(storage_error)?;
+    let Some(bound) = bound else {
+        return Ok(Planned::Bind {
+            number: Some(Box::new(number)),
+            destination: dest,
+        });
+    };
+    let same = bound.binding_type == dest.binding_type
+        && match &dest.flow_id {
+            Some(flow) => bound.flow_id.as_deref() == Some(flow.as_str()),
+            None => bound.owner_user_id == dest.owner,
+        };
+    let mut line = format!("number {}: bound already; it stands", dest.e164);
+    if !same {
+        let there = Destination {
+            e164: dest.e164.clone(),
+            tenant: bound.tenant_id,
+            binding_type: bound.binding_type,
+            owner: bound.owner_user_id,
+            flow_id: bound.flow_id.clone(),
+        };
+        line.push_str(&format!(
+            ", and this node's differs: it is {}, the file sent it to {} (settle it at Phone \
+             Numbers)",
+            there.describe(),
+            dest.describe()
+        ));
+    }
+    Ok(Planned::Stands(line))
+}
+
+/// Each planned destination written: the number made (active) where there
+/// was none, then its binding.
+async fn write_destinations(
+    storage: &fcp_core::DynStorage,
+    planned: Vec<Planned>,
+    lines: &mut Vec<String>,
+) -> Result<(), ApiError> {
+    use fcp_core::storage::{LineBindingStore, PhoneNumberStore};
+    for p in planned {
+        let (number, dest) = match p {
+            Planned::Stands(line) => {
+                lines.push(line);
+                continue;
+            }
+            Planned::Bind {
+                number,
+                destination,
+            } => (number, destination),
+        };
+        let (number, made) = match number {
+            Some(number) => (*number, false),
+            None => {
+                let mut number = fcp_core::PhoneNumber::new(dest.e164.clone(), dest.tenant)
+                    .map_err(|e| ApiError::BadRequest(format!("{}: {e}", dest.e164)))?;
+                number.state = fcp_core::NumberState::Active;
+                number.activated_at = Some(std::time::SystemTime::now());
+                storage
+                    .put_phone_number(number.clone())
+                    .await
+                    .map_err(storage_error)?;
+                (number, true)
+            }
+        };
+        let mut binding =
+            fcp_core::LineBinding::new(number.id, dest.owner, dest.binding_type, dest.tenant);
+        binding.flow_id = dest.flow_id.clone();
+        storage
+            .put_line_binding(binding)
+            .await
+            .map_err(storage_error)?;
+        crate::v1::line_bindings::number_follows_its_bindings(storage, &number.id).await?;
+        lines.push(format!(
+            "number {}: {}bound as {}, in tenant {}",
+            dest.e164,
+            if made { "made and " } else { "" },
+            dest.describe(),
+            dest.tenant
+        ));
+    }
+    Ok(())
+}
+
+/// A route as an IVR's `[flows] routes` sets it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileFlowRoute {
+    did: String,
+    flow_id: String,
+}
+
+async fn move_flow_routes(
+    state: &ApiState,
+    store: &dyn SettingsStore,
+    input: &ImportRequest,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::storage::PhoneNumberStore;
+    use std::str::FromStr;
+    let kind = input.service.as_str();
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "numbers' destinations are kept in the database, which is not here".into(),
+        )
+    })?;
+    let flows = state.flow_store.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable("flows are kept in the database, which is not here".into())
+    })?;
+    let file: Vec<FileFlowRoute> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let node_tenant = node_tenant(store, input).await?;
+    // Every one checked before any is written.
+    let mut seen: Vec<String> = Vec::new();
+    let mut planned = Vec::new();
+    // Flows without a tenant, given the tenant of the number they answer.
+    let mut adopted: Vec<(String, TenantId)> = Vec::new();
+    for (i, r) in file.iter().enumerate() {
+        let at = format!("{kind}'s {key}[{i}]");
+        let e164 = route_e164(&r.did).ok_or_else(|| {
+            ApiError::BadRequest(format!(
+                "{at}: {:?} is not a phone number: a number's destination is kept on the number \
+                 (E.164)",
+                r.did
+            ))
+        })?;
+        if seen.contains(&e164) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two route {e164}"
+            )));
+        }
+        seen.push(e164.clone());
+        let flow_id = r.flow_id.trim().to_string();
+        let flow = flows
+            .get_flow(&flow_id)
+            .await
+            .map_err(|e| ApiError::Internal(format!("flows: {e}")))?
+            .ok_or_else(|| ApiError::BadRequest(format!("{at}: names no flow {flow_id:?}")))?;
+        let number_tenant = storage
+            .get_phone_number_by_e164(&e164)
+            .await
+            .map_err(storage_error)?
+            .map(|n| n.tenant_id);
+        let given = adopted.iter().find(|(f, _)| *f == flow_id).map(|(_, t)| *t);
+        let tenant = match (flow.tenant_id.as_deref(), given) {
+            (Some(t), _) => TenantId::from_str(t).map_err(|e| {
+                ApiError::BadRequest(format!("{at}: flow {flow_id}'s tenant {t:?}: {e}"))
+            })?,
+            (None, Some(t)) => t,
+            (None, None) => {
+                let t = number_tenant.unwrap_or(node_tenant);
+                adopted.push((flow_id.clone(), t));
+                t
+            }
+        };
+        planned.push(
+            plan_destination(
+                storage,
+                &at,
+                Destination {
+                    e164,
+                    tenant,
+                    binding_type: fcp_core::BindingType::Ivr,
+                    owner: None,
+                    flow_id: Some(flow_id),
+                },
+            )
+            .await?,
+        );
+    }
+    let mut lines = Vec::new();
+    for (flow_id, tenant) in adopted {
+        flows
+            .assign_flow_tenant(&flow_id, &tenant.to_string())
+            .await
+            .map_err(|e| ApiError::Internal(format!("flows: {e}")))?;
+        lines.push(format!(
+            "flow {flow_id}: had no tenant; given tenant {tenant}, its number's"
+        ));
+    }
+    write_destinations(storage, planned, &mut lines).await?;
+    Ok(lines)
+}
+
+/// A route as a voicemail server's `[voicemail] routes` sets it.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileVoicemailRoute {
+    did: String,
+    mailbox_id: String,
+}
+
+async fn move_voicemail_routes(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, VoicemailStore};
+    let storage = state.storage.as_ref().ok_or_else(|| {
+        ApiError::ServiceUnavailable(
+            "numbers' destinations are kept in the database, which is not here".into(),
+        )
+    })?;
+    let file: Vec<FileVoicemailRoute> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let mut seen: Vec<String> = Vec::new();
+    let mut planned = Vec::new();
+    for (i, r) in file.iter().enumerate() {
+        let at = format!("{kind}'s {key}[{i}]");
+        let did = r.did.trim().to_string();
+        if did.is_empty() || seen.contains(&did) {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: {did:?} is routed twice, or is empty"
+            )));
+        }
+        seen.push(did.clone());
+        let mailbox = storage
+            .get_mailbox(r.mailbox_id.trim())
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                ApiError::BadRequest(format!("{at}: names no mailbox {:?}", r.mailbox_id))
+            })?;
+        // The names the voicemail server routes the mailbox by already.
+        let mut names = vec![mailbox.id.clone(), mailbox.extension.clone()];
+        if let Ok(Some(user)) = storage.get_user_by_id(&mailbox.user_id).await {
+            names.push(user.sip_name().to_string());
+            names.extend(user.extension.clone());
+        }
+        if let Some(line) = &mailbox.line_binding_id {
+            if let Ok(Some(lb)) = storage.get_line_binding(line).await {
+                if let Ok(Some(pn)) = storage.get_phone_number(&lb.phone_number_id).await {
+                    names.extend(pn.e164.strip_prefix('+').map(str::to_string));
+                    names.push(pn.e164);
+                }
+            }
+        }
+        if names.iter().any(|n| !n.is_empty() && *n == did) {
+            planned.push(Planned::Stands(format!(
+                "{did}: mailbox {} answers it already; nothing to move",
+                mailbox.id
+            )));
+            continue;
+        }
+        let e164 = route_e164(&did).ok_or_else(|| {
+            ApiError::BadRequest(format!(
+                "{at}: {did:?} is neither a phone number (E.164) nor a name mailbox {} answers by",
+                mailbox.id
+            ))
+        })?;
+        if seen
+            .iter()
+            .filter(|d| route_e164(d).as_deref() == Some(&e164))
+            .count()
+            > 1
+        {
+            return Err(ApiError::BadRequest(format!(
+                "{kind}'s {key}: two route {e164}"
+            )));
+        }
+        // A `voicemail` number names a person, and the server finds their
+        // mailbox.
+        let owners = storage
+            .get_mailbox_by_user(&mailbox.user_id)
+            .await
+            .map_err(storage_error)?;
+        if owners.as_ref().map(|m| m.id.as_str()) != Some(mailbox.id.as_str()) {
+            return Err(ApiError::BadRequest(format!(
+                "{at}: mailbox {} is not its owner's mailbox, which a number's destination names",
+                mailbox.id
+            )));
+        }
+        planned.push(
+            plan_destination(
+                storage,
+                &at,
+                Destination {
+                    e164,
+                    tenant: mailbox.tenant_id,
+                    binding_type: fcp_core::BindingType::Voicemail,
+                    owner: Some(mailbox.user_id),
+                    flow_id: None,
+                },
+            )
+            .await?,
+        );
+    }
+    let mut lines = Vec::new();
+    write_destinations(storage, planned, &mut lines).await?;
+    Ok(lines)
+}
+
+async fn move_emergency_numbers(
+    state: &ApiState,
+    kind: &str,
+    key: &str,
+    records: &Value,
+) -> Result<Vec<String>, ApiError> {
+    let store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.emergency_store())
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable(
+                "emergency configurations are kept in the database, which is not here".into(),
+            )
+        })?;
+    let file: Vec<String> = serde_json::from_value(records.clone())
+        .map_err(|e| ApiError::BadRequest(format!("{kind}'s `{key}` does not read: {e}")))?;
+    let pick = |l: &fcp_core::e911::EmergencyNumberLists| -> Vec<String> {
+        match key.rsplit('.').next() {
+            Some("test_numbers") => l.test_numbers.clone(),
+            Some("dial_prefixes") => l.dial_prefixes.clone(),
+            _ => l.emergency_numbers.clone(),
+        }
+    };
+    let tenants = store
+        .list_emergency_number_lists()
+        .await
+        .map_err(|e| ApiError::Internal(format!("emergency configurations: {e}")))?;
+    let defaults = pick(&fcp_core::e911::EmergencyNumberLists::defaults());
+    let mut lines = Vec::new();
+    let mut missing = Vec::new();
+    for entry in file.iter().map(|e| e.trim()).filter(|e| !e.is_empty()) {
+        let holders: Vec<String> = tenants
+            .iter()
+            .filter(|(_, l)| pick(l).iter().any(|n| n == entry))
+            .map(|(t, _)| t.to_string())
+            .collect();
+        if defaults.iter().any(|n| n == entry) {
+            lines.push(format!("{entry}: the platform's default; nothing to move"));
+        } else if !holders.is_empty() {
+            lines.push(format!(
+                "{entry}: held by the emergency configuration of {}; nothing to move",
+                holders.join(", ")
+            ));
+        } else {
+            missing.push(entry.to_string());
+        }
+    }
+    if !missing.is_empty() {
+        return Err(ApiError::BadRequest(format!(
+            "{kind}'s {key}: {} in no tenant's emergency configuration: give it to the tenants \
+             that dial it (Emergency › Configuration), or take it out of the file",
+            missing.join(", ")
+        )));
     }
     Ok(lines)
 }

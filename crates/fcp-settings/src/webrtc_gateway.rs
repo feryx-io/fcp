@@ -150,13 +150,12 @@ impl Default for E911Section {
 }
 
 impl E911Section {
-    /// The classifier these numbers make.
-    pub fn classifier(&self) -> fcp_core::e911::EmergencyConfig {
-        fcp_core::e911::EmergencyConfig {
+    /// These lists, as every tenant's are classified with them (C9f2).
+    pub fn lists(&self) -> fcp_core::e911::EmergencyNumberLists {
+        fcp_core::e911::EmergencyNumberLists {
             emergency_numbers: self.emergency_numbers.clone(),
             test_numbers: self.test_numbers.clone(),
             dial_prefixes: self.dial_prefixes.clone(),
-            ..fcp_core::e911::EmergencyConfig::defaults(fcp_core::TenantId::nil())
         }
     }
 }

@@ -10,6 +10,9 @@
 //!   the node's file was imported. `304` when `since` is the version.
 //! - `POST /internal/v1/settings/import`: the node's own file, imported once
 //!   per node by §2.7's rules (`settings_import::ImportSource::NodeFile`).
+//! - `GET /internal/v1/emergency-numbers`: every tenant's emergency number
+//!   lists together with the platform's defaults, for the WebRTC gateway,
+//!   which serves every tenant and has no database (C9f2).
 //!
 //! The store's version is told to every node through Redis
 //! (`fcp:settings:version`) by [`SettingsHub`] whenever a change is saved;
@@ -186,6 +189,30 @@ fn answer(view: &SettingsImportView) -> ImportAnswer {
         conflicts: view.conflicts.iter().map(|c| c.key.clone()).collect(),
         moved: Vec::new(),
     }
+}
+
+/// GET /internal/v1/emergency-numbers — every tenant's emergency numbers,
+/// test numbers and dial prefixes together, with the platform's defaults
+/// (`docs/CONFIGURATION_IN_DATABASE.md` C9f2).
+pub async fn emergency_numbers(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+) -> Result<Json<fcp_core::e911::EmergencyNumberLists>, ApiError> {
+    check_node(&state, &headers)?;
+    let store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.emergency_store())
+        .ok_or_else(|| {
+            ApiError::ServiceUnavailable("Emergency configurations are not kept here".into())
+        })?;
+    let lists = store
+        .list_emergency_number_lists()
+        .await
+        .map_err(|e| ApiError::Internal(format!("emergency configurations: {e}")))?;
+    Ok(Json(fcp_core::e911::EmergencyNumberLists::of_every_tenant(
+        lists.iter().map(|(_, l)| l),
+    )))
 }
 
 /// POST /internal/v1/settings/import — a node's own file, once.

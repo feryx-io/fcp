@@ -92,8 +92,9 @@ pub struct SessionConfig {
     pub browser_ice_servers: Vec<IceServer>,
     /// The call manager calls go through (`[sip] outbound_proxy`).
     pub outbound_proxy: Option<String>,
-    /// Which destinations are emergency numbers (`[e911]`).
-    pub emergency: fcp_core::e911::EmergencyConfig,
+    /// Which destinations are emergency numbers: `[e911]` and every
+    /// tenant's (`crate::emergency`, C9f2).
+    pub emergency: crate::emergency::EmergencyNumbers,
 }
 
 /// The tenant user a call is placed for, named by the operator that asks
@@ -782,6 +783,11 @@ impl SessionManager {
     pub fn with_handover(mut self, handover: Arc<dyn HandoverAdvice>) -> Self {
         self.handover = Some(handover);
         self
+    }
+
+    /// Which destinations this node treats as emergency numbers.
+    pub fn emergency(&self) -> &crate::emergency::EmergencyNumbers {
+        &self.cfg.emergency
     }
 
     /// Whether this node is leaving service.

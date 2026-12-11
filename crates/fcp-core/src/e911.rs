@@ -178,6 +178,71 @@ impl EmergencyConfig {
     }
 }
 
+/// The three lists that say which dialed strings are emergency calls, as
+/// one tenant's [`EmergencyConfig`] keeps them — or, made with
+/// [`EmergencyNumberLists::of_every_tenant`], every tenant's together with
+/// the platform's defaults: what a node serving every tenant (the WebRTC
+/// gateway) classifies by (`docs/CONFIGURATION_IN_DATABASE.md` C9f2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmergencyNumberLists {
+    pub emergency_numbers: Vec<String>,
+    pub test_numbers: Vec<String>,
+    pub dial_prefixes: Vec<String>,
+}
+
+impl EmergencyNumberLists {
+    /// The lists a tenant with no stored configuration has.
+    pub fn defaults() -> Self {
+        let config = EmergencyConfig::defaults(TenantId::nil());
+        Self::of(&config)
+    }
+
+    /// One tenant's lists.
+    pub fn of(config: &EmergencyConfig) -> Self {
+        let mut out = Self::default();
+        out.add(&Self {
+            emergency_numbers: config.emergency_numbers.clone(),
+            test_numbers: config.test_numbers.clone(),
+            dial_prefixes: config.dial_prefixes.clone(),
+        });
+        out
+    }
+
+    /// The defaults and every one of `lists`, each entry once.
+    pub fn of_every_tenant<'a>(lists: impl IntoIterator<Item = &'a EmergencyNumberLists>) -> Self {
+        let mut out = Self::defaults();
+        for l in lists {
+            out.add(l);
+        }
+        out
+    }
+
+    /// `other`'s entries this has not, added; blank ones never.
+    pub fn add(&mut self, other: &EmergencyNumberLists) {
+        fn merge(into: &mut Vec<String>, from: &[String]) {
+            for entry in from {
+                let entry = entry.trim();
+                if !entry.is_empty() && !into.iter().any(|e| e == entry) {
+                    into.push(entry.to_string());
+                }
+            }
+        }
+        merge(&mut self.emergency_numbers, &other.emergency_numbers);
+        merge(&mut self.test_numbers, &other.test_numbers);
+        merge(&mut self.dial_prefixes, &other.dial_prefixes);
+    }
+
+    /// The classifier these lists make.
+    pub fn classifier(&self) -> EmergencyConfig {
+        EmergencyConfig {
+            emergency_numbers: self.emergency_numbers.clone(),
+            test_numbers: self.test_numbers.clone(),
+            dial_prefixes: self.dial_prefixes.clone(),
+            ..EmergencyConfig::defaults(TenantId::nil())
+        }
+    }
+}
+
 /// Live emergency call or an address-verification test call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1602,6 +1667,14 @@ pub trait EmergencyStore: Send + Sync {
         tenant_id: &TenantId,
     ) -> anyhow::Result<Option<EmergencyConfig>>;
     async fn put_emergency_config(&self, config: &EmergencyConfig) -> anyhow::Result<()>;
+    /// Every stored tenant's emergency number lists (C9f2): what a node
+    /// serving every tenant classifies by, with the defaults. Defaulted so
+    /// a store without configurations has none.
+    async fn list_emergency_number_lists(
+        &self,
+    ) -> anyhow::Result<Vec<(TenantId, EmergencyNumberLists)>> {
+        Ok(Vec::new())
+    }
     /// Insert a record and return its id.
     async fn insert_emergency_call(&self, record: &EmergencyCallRecord) -> anyhow::Result<i64>;
     async fn list_emergency_calls(
@@ -1740,6 +1813,32 @@ pub trait EmergencyStore: Send + Sync {
 mod tests {
     use super::*;
     use crate::{DeviceType, LocationId, PhoneNumberId, UserId};
+
+    /// Every tenant's lists and the defaults, each entry once (C9f2).
+    #[test]
+    fn every_tenants_lists_are_one_classifier() {
+        let mut uk = EmergencyConfig::defaults(TenantId::new());
+        uk.emergency_numbers = vec!["999".into(), "112".into()];
+        uk.dial_prefixes = vec!["0".into()];
+        let mut eu = EmergencyConfig::defaults(TenantId::new());
+        eu.emergency_numbers = vec![" 112 ".into(), String::new()];
+        let all = EmergencyNumberLists::of_every_tenant(&[
+            EmergencyNumberLists::of(&uk),
+            EmergencyNumberLists::of(&eu),
+        ]);
+        assert_eq!(all.emergency_numbers, ["911", "999", "112"]);
+        assert_eq!(all.test_numbers, ["933"]);
+        assert_eq!(all.dial_prefixes, ["9", "0"]);
+        let c = all.classifier();
+        assert_eq!(c.classify("0999"), Some(EmergencyKind::Live));
+        assert_eq!(c.classify("9112"), Some(EmergencyKind::Live));
+        assert_eq!(c.classify("933"), Some(EmergencyKind::Test));
+        assert_eq!(c.classify("1000"), None);
+        assert_eq!(
+            EmergencyNumberLists::of_every_tenant(&[]),
+            EmergencyNumberLists::defaults()
+        );
+    }
 
     fn addr(line1: &str) -> E911Address {
         E911Address {

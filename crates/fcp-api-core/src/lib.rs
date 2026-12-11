@@ -437,6 +437,12 @@ pub fn create_router_with(
                 "/internal/v1/settings/import",
                 axum::routing::post(v1::settings_delivery::import),
             )
+            // Every tenant's emergency numbers, for the WebRTC gateway
+            // (C9f2), by the same token.
+            .route(
+                "/internal/v1/emergency-numbers",
+                axum::routing::get(v1::settings_delivery::emergency_numbers),
+            )
             // A brand's assets, public by hash (`docs/BRANDING.md` §6).
             .route(
                 "/brand/v1/assets/:sha256",

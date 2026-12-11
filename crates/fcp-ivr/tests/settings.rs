@@ -8,7 +8,9 @@
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file, with
 //!   the restart key taken at that start;
-//! - a pin from the environment wins over the store.
+//! - a pin from the environment wins over the store;
+//! - its `[flows] routes` move to numbers' destinations, and a number bound
+//!   to a flow in the admin is routed within seconds (C9f2).
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -359,6 +361,145 @@ async fn the_ivr_runs_on_settings_the_admin_delivers() {
     .await;
     assert_eq!(api_code(http, "pinned-token").await, 200);
     assert_eq!(api_code(http, "store-token").await, 401);
+    node.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// How long the IVR takes to read numbers' destinations again, and some.
+const BACKSTOP: Duration = Duration::from_secs(35);
+
+async fn within(what: &str, wait: Duration, check: impl AsyncFn() -> bool) {
+    let deadline = tokio::time::Instant::now() + wait;
+    while !check().await {
+        assert!(tokio::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ivrs_routes_move_to_numbers_and_follow_them() {
+    use fcp_core::storage::{LineBindingStore, PhoneNumberStore};
+    use fcp_flow::FlowStore;
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    // The tenant's flow the file routes to.
+    let seed = fcp_testkit::Seed::new(db.url(), "ivr.test").await;
+    let flow: fcp_flow::FlowDefinition = serde_json::from_value(json!({
+        "id": "ivr-menu",
+        "name": "Menu",
+        "version": 1,
+        "initial_node": "answer",
+        "nodes": {
+            "answer": {"id": "answer", "type": "answer", "next": "hangup"},
+            "hangup": {"id": "hangup", "type": "hangup", "reason": "normal"}
+        },
+        "tenant_id": seed.tenant_id.to_string(),
+    }))
+    .unwrap();
+    seed.storage().insert_flow(flow).await.unwrap();
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = format!(
+        "{}\n[[flows.routes]]\ndid = \"+15185550601\"\nflow_id = \"ivr-menu\"\n",
+        node_config(
+            sip,
+            http,
+            dir.path(),
+            db.url(),
+            &redis_url,
+            admin_http,
+            &cache
+        )
+    );
+    let node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "imported", |s| s["imported"] == true).await;
+
+    // Moved: the number made and bound to the flow; the file's route drift.
+    let number = seed
+        .storage()
+        .get_phone_number_by_e164("+15185550601")
+        .await
+        .unwrap()
+        .expect("the number made");
+    let binding = seed
+        .storage()
+        .get_line_binding_by_phone_number(&number.id)
+        .await
+        .unwrap()
+        .expect("bound");
+    assert_eq!(binding.binding_type, fcp_core::BindingType::Ivr);
+    assert_eq!(binding.flow_id.as_deref(), Some("ivr-menu"));
+    until_beacon(&redis, "the file's routes are drift", |s| {
+        lists(s, "drift").iter().any(|d| d == "flows.routes")
+    })
+    .await;
+    // Routed from the table: by its E.164 and its digits.
+    let routed = async |did: &str| {
+        routes(http, "/flows/routes", "file-token")
+            .await
+            .contains(&(did.to_string(), "ivr-menu".to_string()))
+    };
+    within(
+        "the moved number routed from the table",
+        BACKSTOP,
+        async || routed("+15185550601").await && routed("15185550601").await,
+    )
+    .await;
+
+    // A number bound in the admin is routed; its binding gone, it is not.
+    let mut added = fcp_core::PhoneNumber::new("+15185550602".into(), seed.tenant_id).unwrap();
+    added.state = fcp_core::NumberState::Active;
+    seed.storage()
+        .put_phone_number(added.clone())
+        .await
+        .unwrap();
+    let mut line =
+        fcp_core::LineBinding::new(added.id, None, fcp_core::BindingType::Ivr, seed.tenant_id);
+    line.flow_id = Some("ivr-menu".into());
+    seed.storage().put_line_binding(line.clone()).await.unwrap();
+    within("a number bound in the admin routed", BACKSTOP, async || {
+        routed("+15185550602").await
+    })
+    .await;
+    seed.storage().delete_line_binding(&line.id).await.unwrap();
+    within("its binding gone, not routed", BACKSTOP, async || {
+        !routed("+15185550602").await
+    })
+    .await;
+    assert!(routed("+15185550601").await);
+
+    // Restarted, it moves nothing again and routes the table's.
+    node.stop().await;
+    let node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    within("routed again after a restart", BACKSTOP, async || {
+        routed("15185550601").await
+    })
+    .await;
     node.stop().await;
     admin.stop().await;
     db.drop_db().await;

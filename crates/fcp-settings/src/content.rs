@@ -61,6 +61,18 @@ pub enum Table {
     /// `[core.lcr] routes` (SBC) → the platform's rows of `lcr_routes` (no
     /// tenant), each naming a platform trunk by id (C9f1).
     LcrRoutes,
+    /// `[flows] routes` (IVR) → numbers' destinations: each number in
+    /// `phone_numbers` with a line binding of type `ivr` naming the flow
+    /// (C9f2).
+    FlowRoutes,
+    /// `[voicemail] routes` (voicemail server) → numbers' destinations:
+    /// each number with a line binding of type `voicemail` owned by the
+    /// mailbox's owner (C9f2).
+    VoicemailRoutes,
+    /// The WebRTC gateway's `[e911]` lists → the tenants' `emergency_configs`,
+    /// which the gateway classifies by together: the move checks that they
+    /// hold every entry and writes nothing (C9f2).
+    EmergencyNumbers,
 }
 
 impl Table {
@@ -79,6 +91,8 @@ impl Table {
             Table::SiprecServers | Table::SiprecRules => "siprec",
             Table::PlatformWebhooks => "webhook_endpoints",
             Table::LcrRoutes => "lcr_routes",
+            Table::FlowRoutes | Table::VoicemailRoutes => "line_bindings",
+            Table::EmergencyNumbers => "emergency_configs",
         }
     }
 }
@@ -253,6 +267,36 @@ pub const MOVED: &[Moved] = &[
         kind: "sbc",
         key: "core.lcr.routes",
         table: Table::LcrRoutes,
+        context: &[],
+    },
+    Moved {
+        kind: "ivr",
+        key: "flows.routes",
+        table: Table::FlowRoutes,
+        context: &["service.default_tenant_id"],
+    },
+    Moved {
+        kind: "voicemail",
+        key: "voicemail.routes",
+        table: Table::VoicemailRoutes,
+        context: &[],
+    },
+    Moved {
+        kind: "webrtc-gateway",
+        key: "e911.emergency_numbers",
+        table: Table::EmergencyNumbers,
+        context: &[],
+    },
+    Moved {
+        kind: "webrtc-gateway",
+        key: "e911.test_numbers",
+        table: Table::EmergencyNumbers,
+        context: &[],
+    },
+    Moved {
+        kind: "webrtc-gateway",
+        key: "e911.dial_prefixes",
+        table: Table::EmergencyNumbers,
         context: &[],
     },
 ];
