@@ -251,14 +251,6 @@ impl TrunkRouter {
         let mut candidates: Vec<(&Arc<TrunkConfig>, usize, f64, u32)> = Vec::new();
         for route in &matched_routes {
             let Some(trunk) = pool.iter().find(|t| key(t) == route.trunk_name) else {
-                eprintln!(
-                    "DBG route {} trunks {:?} elig {:?}",
-                    route.trunk_name,
-                    pool.iter().map(|t| t.key()).collect::<Vec<_>>(),
-                    pool.iter()
-                        .map(|t| self.is_trunk_eligible(t, direction))
-                        .collect::<Vec<_>>()
-                );
                 continue;
             };
             if !self.is_trunk_eligible(trunk, direction) {
@@ -1184,6 +1176,8 @@ mod tests {
         direction: TrunkDirection,
     ) -> TrunkConfig {
         TrunkConfig {
+            // As a node's own `[[trunks]]` gives it: identified by its name.
+            id: fcp_core::TrunkId::platform(name),
             name: name.into(),
             enabled: true,
             direction,
