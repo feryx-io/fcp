@@ -19740,8 +19740,7 @@ export interface components {
         SettingsImportInput: {
             /**
              * @description `document`, the only source (the default). `config_settings`, the
-             *     store before this one, is no longer read again (v0.25.782): the
-             *     admin imported it once at its first start on it.
+             *     store before this one, is gone (v0.25.783).
              */
             from?: string | null;
             /**
@@ -19760,8 +19759,8 @@ export interface components {
         SettingsImportView: {
             dry_run: boolean;
             /**
-             * @description `file`, `export` or `config_settings` (the admin's once-only import
-             *     of the old store).
+             * @description `file` or `export` (`config_settings` on an import made before
+             *     v0.25.783).
              */
             source: string;
             /**
@@ -19778,8 +19777,7 @@ export interface components {
             /**
              * @description Keys left out, and why: bootstrap, never read, content, a node's
              *     own setting in a shared row, an environment variable, a lifeline
-             *     not confirmed, or (from `config_settings`) a value its service
-             *     would refuse.
+             *     not confirmed.
              */
             skipped: components["schemas"]["SkippedView"][];
             /** @description The known nodes a restart-only key it writes concerns. */

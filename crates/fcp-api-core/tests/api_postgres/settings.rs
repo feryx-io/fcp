@@ -769,7 +769,7 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
             "not a service",
         ),
         (json!({ "from": "elsewhere" }), "`document`"),
-        (json!({ "from": "config_settings" }), "no longer read"),
+        (json!({ "from": "config_settings" }), "is gone"),
     ] {
         let res = app.admin(Method::POST, path, Some(body)).await;
         assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text);

@@ -1,9 +1,8 @@
-//! Settings in and out of the store from the command line, and the
-//! upgrade's import (`docs/CONFIGURATION_IN_DATABASE.md` §2.7, §2.8, C2b),
-//! against a real database:
-//! - the admin, started on a database whose `config_settings` a node of
-//!   the release before wrote, imports it once into the settings store,
-//!   never a node's own key, and not again at its next start;
+//! Settings in and out of the store from the command line
+//! (`docs/CONFIGURATION_IN_DATABASE.md` §2.7, §2.8, C2b), against a real
+//! database:
+//! - the old configuration store is gone once the admin has started
+//!   (v0.25.783);
 //! - `--import-settings` takes a service's file through the API's checks
 //!   (refusing what they refuse), `--export-settings` writes the whole
 //!   store as TOML, secrets left out unless asked for, and
@@ -74,24 +73,8 @@ async fn get(http: u16, path: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn setting<'a>(effective: &'a Value, kind: &str, key: &str) -> &'a Value {
-    effective["services"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["kind"] == kind)
-        .and_then(|s| {
-            s["settings"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|k| k["key"] == key)
-        })
-        .unwrap_or_else(|| panic!("{kind} {key}: {effective}"))
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn settings_are_imported_once_exported_and_reset_from_the_command_line() {
+async fn settings_are_imported_exported_and_reset_from_the_command_line() {
     let Some(db) = TestDatabase::create().await else {
         eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
         return;
@@ -102,8 +85,8 @@ async fn settings_are_imported_once_exported_and_reset_from_the_command_line() {
     std::fs::write(&file, config(http, dir.path(), db.url())).unwrap();
     let health = loopback(http, "/api/v1/health");
 
-    // The first start makes the schema; then a node of the release before
-    // writes its shared sections, as C0 left them, and one stray node key.
+    // The first start makes the schema, without the old configuration
+    // store.
     let admin = Service::start_with(
         "admin",
         BIN,
@@ -116,55 +99,15 @@ async fn settings_are_imported_once_exported_and_reset_from_the_command_line() {
     let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
         .await
         .unwrap();
-    for (service, section, value) in [
-        (
-            "call-manager",
-            "b2bua",
-            json!({"session_timer": {"enabled": true}}),
-        ),
-        ("media", "media", json!({"rtp_port_start": 31000})),
-    ] {
-        sqlx::query(
-            "INSERT INTO config_settings (service, section, tenant_id, value, version, updated_by)
-             VALUES ($1, $2, '_system', $3, 1, 'seed')",
-        )
-        .bind(service)
-        .bind(section)
-        .bind(value)
-        .execute(&mut conn)
-        .await
-        .unwrap();
+    for table in ["config_settings", "config_audit_log"] {
+        let there: Option<String> = sqlx::query_scalar("SELECT to_regclass($1)::text")
+            .bind(table)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(there, None, "{table}");
     }
-
-    // Started again: imported, once.
-    let admin = Service::start_with(
-        "admin",
-        BIN,
-        &std::fs::read_to_string(&file).unwrap(),
-        &health,
-        ENV,
-    )
-    .await;
-    let effective = get(http, "/api/v1/system/settings?service=call-manager").await;
-    let timer = setting(&effective, "call-manager", "b2bua.session_timer.enabled");
-    assert_eq!(timer["value"], true, "{timer}");
-    assert_eq!(timer["source"]["layer"], "service", "{timer}");
-    let media = get(http, "/api/v1/system/settings?service=media").await;
-    let start = setting(&media, "media", "media.rtp_port_start");
-    assert_eq!(
-        start["set"], false,
-        "a node's own key is never taken from the shared row: {start}"
-    );
-    admin.stop().await;
-    let imports = |once: bool| {
-        let sql = if once {
-            "SELECT COUNT(*) FROM settings_imports WHERE once = 'config_settings'"
-        } else {
-            "SELECT COUNT(*) FROM settings_imports"
-        };
-        sqlx::query_scalar::<_, i64>(sql)
-    };
-    assert_eq!(imports(true).fetch_one(&mut conn).await.unwrap(), 1);
+    let imports = || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM settings_imports");
 
     // A service's file, while the admin is down: what differs from the
     // default, a secret sealed, the bootstrap key left out.
@@ -265,8 +208,7 @@ server_url = "http://events:8090/ingest"
     assert_ne!(code, 0);
     assert!(err.contains("not set"), "{err}");
 
-    // The admin's next start does not import config_settings again; the
-    // history has every change, by who made it.
+    // The history has every change, by who made it.
     let admin = Service::start_with(
         "admin",
         BIN,
@@ -288,13 +230,11 @@ server_url = "http://events:8090/ingest"
             "fcp-admin --reset-setting",
             "fcp-admin --reset-setting",
             "fcp-admin --import-settings",
-            "fcp-admin (upgrade import)",
         ],
         "{history}"
     );
     admin.stop().await;
-    assert_eq!(imports(true).fetch_one(&mut conn).await.unwrap(), 1);
-    assert_eq!(imports(false).fetch_one(&mut conn).await.unwrap(), 2);
+    assert_eq!(imports().fetch_one(&mut conn).await.unwrap(), 1);
     drop(conn);
     db.drop_db().await;
 }

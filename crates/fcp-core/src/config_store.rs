@@ -1,38 +1,8 @@
-//! What is left of the old operational configuration (`config_settings`,
-//! `docs/CONFIGURATION_IN_DATABASE.md`): its rows, read once by the admin's
-//! import into the settings store when it first starts on an older
-//! database, and two helpers the settings catalog still judges keys by.
-//! Nothing writes the table and nothing else reads it since v0.25.782; it
-//! is dropped in the next release.
-
-use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-
-use crate::Result;
-
-/// A row of `config_settings`: one section of one service.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConfigEntry {
-    /// Service name (e.g. "call-manager", "admin", "_global").
-    pub service: String,
-    /// Section name within the service (e.g. "registrar", "media", "sip").
-    pub section: String,
-    /// Tenant ID. "_system" for global/default config.
-    pub tenant_id: String,
-    /// The configuration value as JSON.
-    pub value: serde_json::Value,
-    pub version: i64,
-    pub updated_at: DateTime<Utc>,
-    pub updated_by: Option<String>,
-}
-
-/// The old operational configuration, for the admin's once-only import.
-#[async_trait]
-pub trait ConfigStore: Send + Sync {
-    /// Every row of `config_settings`.
-    async fn config_settings_rows(&self) -> Result<Vec<ConfigEntry>>;
-}
+//! How a key was judged a node's own before the catalog marked each one
+//! (`docs/CONFIGURATION_IN_DATABASE.md` C0): by its name. The old
+//! operational configuration this served (`config_settings`) is dropped
+//! (v0.25.783); the settings catalog's tests and its sections still split
+//! a node's own keys from what every node shares by these rules.
 
 /// A key that is true of one machine and not of the service: its
 /// addresses, ports, listeners, directories and files, device, region,
@@ -130,7 +100,7 @@ mod tests {
     use serde_json::json;
 
     /// A media section as two nodes' files give it.
-    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Media {
         rtp_port_start: u16,
         public_ip: Option<String>,
@@ -140,7 +110,7 @@ mod tests {
         archive: Archive,
     }
 
-    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
     struct Archive {
         url: String,
         recordings_dir: String,

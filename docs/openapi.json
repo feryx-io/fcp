@@ -61369,7 +61369,7 @@
               "string",
               "null"
             ],
-            "description": "`document`, the only source (the default). `config_settings`, the\nstore before this one, is no longer read again (v0.25.782): the\nadmin imported it once at its first start on it."
+            "description": "`document`, the only source (the default). `config_settings`, the\nstore before this one, is gone (v0.25.783)."
           },
           "toml": {
             "type": [
@@ -61419,7 +61419,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`file`, `export` or `config_settings` (the admin's once-only import\nof the old store)."
+            "description": "`file` or `export` (`config_settings` on an import made before\nv0.25.783)."
           },
           "import_id": {
             "type": [
@@ -61465,7 +61465,7 @@
             "items": {
               "$ref": "#/components/schemas/SkippedView"
             },
-            "description": "Keys left out, and why: bootstrap, never read, content, a node's\nown setting in a shared row, an environment variable, a lifeline\nnot confirmed, or (from `config_settings`) a value its service\nwould refuse."
+            "description": "Keys left out, and why: bootstrap, never read, content, a node's\nown setting in a shared row, an environment variable, a lifeline\nnot confirmed."
           },
           "restart": {
             "type": "array",

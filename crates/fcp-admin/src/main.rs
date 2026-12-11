@@ -135,7 +135,6 @@ async fn settings_command(cli: &Cli, config: &config::AdminConfig) -> Result<()>
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let outcome = settings::run_import(
             store,
-            None,
             settings::ImportSource::Document {
                 text: &text,
                 kind: cli.service.as_deref(),
@@ -360,33 +359,9 @@ async fn run() -> Result<()> {
         .context("Failed to initialize storage backend")?;
     let storage = storage_result.dyn_storage;
     let flow_store = storage_result.flow_store;
-    let config_store = storage_result.config_store;
     let postgres = storage_result.postgres;
 
     info!("Storage backend initialized successfully");
-
-    // config_settings imported into the settings store, once, after the
-    // upgrade (docs/CONFIGURATION_IN_DATABASE.md §2.7, C2b): the last read
-    // of the old store, which the next release drops.
-    match fcp_api_core::v1::settings_import::import_config_settings_once(
-        postgres.as_ref(),
-        config_store.as_ref(),
-        "fcp-admin (upgrade import)",
-    )
-    .await
-    {
-        Ok(Some(report)) => info!(
-            change = ?report.change.as_ref().map(|c| c.id),
-            written = report.writes.len(),
-            conflicts = report.conflicts.len(),
-            skipped = report.skipped.len(),
-            "config_settings imported into the settings store"
-        ),
-        Ok(None) => {}
-        Err(e) => {
-            warn!(error = %e, "config_settings could not be imported into the settings store; the next start tries again")
-        }
-    }
 
     // Shared keys' other names folded into theirs (§2.10, C8b): a
     // disagreement is a conflict to settle at System › Configuration.

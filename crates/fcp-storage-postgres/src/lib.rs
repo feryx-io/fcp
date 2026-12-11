@@ -36,7 +36,6 @@ mod cdr_archive;
 mod cdr_volume;
 pub mod chat;
 pub mod compliance;
-pub mod config;
 mod contact;
 mod deletion;
 mod device_capture;

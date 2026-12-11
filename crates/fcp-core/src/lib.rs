@@ -114,7 +114,7 @@ pub use crate::config::{
     NodeConfig, ObservabilityConfig, PstnConfig, PstnProvidersConfig, RegistrarConfig,
     StorageBackend, StorageConfig, TransportConfig,
 };
-pub use crate::config_store::{split_section, ConfigEntry, ConfigStore};
+pub use crate::config_store::split_section;
 pub use crate::device::{
     Device, DeviceLine, DeviceType, LineKey, LineKeyKind, LineKind, RegistrationState,
 };

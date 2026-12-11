@@ -796,6 +796,15 @@ Changes that need something of a configuration the operator keeps:
   the settings store (the page's History has every change since C2a): run
   this release first, so an admin that never started on the store has
   imported the old rows.
+- **v0.25.783: `config_settings` and `config_audit_log` are dropped**
+  (migration 198), with migration 184's sequence and functions, and the
+  configuration history from before the settings store with them. The
+  migration refuses a database whose `config_settings` holds service rows
+  the settings store never imported, naming v0.25.782: start that
+  release's admin on it first. An import made before shows `source =
+  config_settings` in the settings' imports still. `POST
+  /system/settings/import` with `from = config_settings` says the store is
+  gone (400).
 
 ### 5.5 Proved
 

@@ -255,7 +255,6 @@ pub async fn import_node_file(
     }
     run_import(
         store_,
-        None,
         ImportSource::NodeFile {
             text: &input.toml,
             kind: &input.service,
