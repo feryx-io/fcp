@@ -82,24 +82,39 @@ done
 sed -i "s|^HOST_IP=.*|HOST_IP=$IP|; s|^FCP_IMAGE_TAG=.*|FCP_IMAGE_TAG=${FCP_IMAGE_TAG:-nightly}|" .env
 chmod 600 .env
 
-# What phones, apps and browsers are told: the name the certificate is for.
-sed -i "s|^provisioning_url = .*|provisioning_url = \"https://$DOMAIN:8444\"|" configs/fcp-call-manager.toml
-# The admin's settings are in its seed, imported at its first start (C8b).
+# The files under configs/ stay as compose ships them: each node's file is
+# its bootstrap and pins, and everything else is in the settings store,
+# imported from configs/settings/ once, at each node's first start
+# (docs/CONFIGURATION_IN_DATABASE.md C5-C9). Edits below go where they
+# stay true: a pin in a node's file (a value naming ${NAME}, resolved by
+# the node at every start) or a seed (imported once; a later change is
+# made at System > Configuration, not here).
+#
+# What phones and apps are told in REGISTER's 200 OK: the name the
+# certificate is for. A pin through D8_DOMAIN, as compose's ${HOST_IP} is:
+# a literal written here would be imported once and then be drift.
+sed -i "s|^provisioning_url = .*|provisioning_url = \"https://\${D8_DOMAIN}:8444\"|" configs/fcp-call-manager.toml
+# The admin's seed (C8b): the join page, what phones register to (the
+# default tenant claims the name, below) and the one public URL. Taken at
+# the admin's first start on the store only.
 sed -i "s|^gateway_url = .*|gateway_url = \"https://$DOMAIN:8095\"|" configs/settings/fcp-admin.toml
-# Phones register to the name (the default tenant claims it, below) and
-# fetch from it.
 sed -i "s|^sip_server = .*|sip_server = \"$DOMAIN\"|; s|^public_url = \"https://\${HOST_IP}:8444\"|public_url = \"https://$DOMAIN:8444\"|" configs/settings/fcp-admin.toml
 
 # Push: the publisher's keys in /opt/d8/push (push.toml naming the files
-# under /var/lib/fcp/push), added to the call manager when present.
+# under /var/lib/fcp/push), added to the call manager's seed when present.
+# The call manager moves the apps into push_apps (System > Push Apps),
+# reading each key file then (C9e); a seed's apps that were never moved
+# are moved at its next start, so adding push.toml later works too.
 mkdir -p $D8/push && chmod 700 $D8/push
 if [ -f $D8/push/push.toml ]; then
-    printf '\n' >> configs/fcp-call-manager.toml
-    cat $D8/push/push.toml >> configs/fcp-call-manager.toml
+    printf '\n' >> configs/settings/fcp-call-manager.toml
+    cat $D8/push/push.toml >> configs/settings/fcp-call-manager.toml
 fi
 cat > docker-compose.override.yml <<YML
 services:
   fcp-call-manager:
+    environment:
+      D8_DOMAIN: $DOMAIN
     volumes:
       - $D8/push:/var/lib/fcp/push:ro
 YML

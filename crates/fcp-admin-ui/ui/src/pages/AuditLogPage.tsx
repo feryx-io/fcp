@@ -13,10 +13,9 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog'
-import { auditLog, config as configApi, tenants, type ConfigAuditEntry } from '@/api/endpoints'
+import { auditLog, tenants } from '@/api/endpoints'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
 import { useCursorPages } from '@/lib/useCursorPages'
-import { SERVICES } from '@/lib/configServices'
 import type {
   AuditEntry, AuditQueryParams, DeletionEntry, DeletionQueryParams,
 } from '@/types'
@@ -53,12 +52,11 @@ const CLASSES = [
   'sip_trace', 'flow_trace', 'audit_event', 'orphan_file',
 ]
 
-type View = 'requests' | 'deletions' | 'config'
+type View = 'requests' | 'deletions'
 
 type Selected =
   | { kind: 'request'; entry: AuditEntry }
   | { kind: 'deletion'; entry: DeletionEntry }
-  | { kind: 'config'; entry: ConfigAuditEntry }
 
 /** Download an export the filters select, as the file the API names. */
 async function download(url: Promise<string>, name: string) {
@@ -110,7 +108,6 @@ export function AuditLogPage() {
   const [view, setView] = useState<View>('requests')
   const [requestFilters, setRequestFilters] = useState<AuditQueryParams>({ limit: 100 })
   const [deletionFilters, setDeletionFilters] = useState<DeletionQueryParams>({ limit: 100 })
-  const [configFilters, setConfigFilters] = useState<{ service?: string; section?: string }>({})
   const [requestDate, setRequestDate] = useState('')
   const [requestUntil, setRequestUntil] = useState('')
   const [deletionDate, setDeletionDate] = useState('')
@@ -120,10 +117,8 @@ export function AuditLogPage() {
   const isPlatformAdmin = useIsPlatformAdmin()
   const requestPages = useCursorPages()
   const deletionPages = useCursorPages()
-  const configPages = useCursorPages()
   useEffect(() => requestPages.reset(), [requestFilters, requestPages.reset])
   useEffect(() => deletionPages.reset(), [deletionFilters, deletionPages.reset])
-  useEffect(() => configPages.reset(), [configFilters, configPages.reset])
 
   // A row is the tenant acted on (docs/TENANT_SCOPE.md §3.3): a platform
   // administrator sees whose, by name.
@@ -145,14 +140,6 @@ export function AuditLogPage() {
     queryFn: () => auditLog.deletions({ ...deletionFilters, cursor: deletionPages.cursor }),
     enabled: view === 'deletions',
   })
-  // The configuration store's history is the platform's (system
-  // configuration), so only a platform administrator has the tab.
-  const configChanges = useQuery({
-    queryKey: ['config-audit-log', configFilters, configPages.cursor],
-    queryFn: () => configApi.auditPage({ ...configFilters, limit: 100, cursor: configPages.cursor }),
-    enabled: view === 'config' && isPlatformAdmin,
-  })
-
   // An entry's link: the deletions one request made, or the request that
   // made one deletion.
   const showDeletionsOf = (apiRequestId: string) => {
@@ -287,46 +274,6 @@ export function AuditLogPage() {
     },
   ]
 
-  const configColumns: ColumnDef<ConfigAuditEntry>[] = [
-    {
-      accessorKey: 'changed_at',
-      header: 'Time',
-      cell: ({ row }) => when(row.original.changed_at),
-    },
-    {
-      id: 'section',
-      header: 'Section',
-      cell: ({ row }) => (
-        <div>
-          <span className="text-sm">{SERVICES.find((s) => s.value === row.original.service)?.label ?? row.original.service}</span>
-          <p className="text-xs text-muted-foreground font-mono">{row.original.section}</p>
-        </div>
-      ),
-    },
-    {
-      accessorKey: 'changed_by',
-      header: 'By',
-      cell: ({ row }) => <span className="text-sm">{row.original.changed_by ?? '-'}</span>,
-    },
-    {
-      accessorKey: 'version',
-      header: 'Version',
-      cell: ({ row }) => (
-        <Badge variant={row.original.old_value == null ? 'success' : 'secondary'}>
-          {row.original.old_value == null ? `v${row.original.version} (new)` : `v${row.original.version}`}
-        </Badge>
-      ),
-    },
-    {
-      id: 'detail',
-      cell: ({ row }) => (
-        <Button variant="ghost" size="sm" onClick={() => setSelected({ kind: 'config', entry: row.original })}>
-          View
-        </Button>
-      ),
-    },
-  ]
-
   // The whole log the filters match, not the page shown.
   const exportRequests = async (format: 'csv' | 'jsonl') => {
     setExportError(null)
@@ -394,16 +341,15 @@ export function AuditLogPage() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Audit Log</h1>
         <p className="text-muted-foreground">
-          Who changed or read what through the API, what was deleted, when, why and by whom
-          {isPlatformAdmin ? ', and how the configuration changed' : ''}.
+          Who changed or read what through the API, what was deleted, when, why and by whom.
           Each request is the tenant's it acted on{isPlatformAdmin ? '; the platform\'s own have no tenant' : ', a platform administrator\'s included'}.
+          {isPlatformAdmin && ' How the configuration changed is System › Configuration\'s history.'}
         </p>
       </div>
 
       <div className="flex gap-2">
         {tab('requests', 'Requests')}
         {tab('deletions', 'Deletions')}
-        {isPlatformAdmin && tab('config', 'Config changes')}
       </div>
 
       {view === 'requests' && (
@@ -521,55 +467,11 @@ export function AuditLogPage() {
         </>
       )}
 
-      {view === 'config' && isPlatformAdmin && (
-        <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4 rounded-lg border bg-card">
-            <div className="space-y-1">
-              <Label className="text-xs">Service</Label>
-              <Select
-                value={configFilters.service ?? '__all__'}
-                onValueChange={(v) => setConfigFilters((f) => ({ ...f, service: v === '__all__' ? undefined : v }))}
-              >
-                <SelectTrigger aria-label="Service"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">Every service</SelectItem>
-                  {SERVICES.map((s) => (
-                    <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label className="text-xs">Section</Label>
-              <Input
-                placeholder="auth"
-                value={configFilters.section ?? ''}
-                onChange={(e) => setConfigFilters((f) => ({ ...f, section: e.target.value || undefined }))}
-              />
-            </div>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            The newest 500 changes to the configuration store, with what each replaced.
-          </p>
-          {configChanges.isLoading ? loading : (
-            <>
-              <DataTable columns={configColumns} data={configChanges.data?.data ?? []} />
-              <Pager
-                pages={configPages}
-                shown={configChanges.data?.data.length ?? 0}
-                size={100}
-                next={configChanges.data?.next_cursor}
-              />
-            </>
-          )}
-        </>
-      )}
-
       <Dialog open={!!selected} onOpenChange={() => setSelected(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              {selected?.kind === 'request' ? 'Request' : selected?.kind === 'deletion' ? 'Deletion' : 'Configuration change'}
+              {selected?.kind === 'request' ? 'Request' : 'Deletion'}
             </DialogTitle>
             <DialogDescription>The full entry.</DialogDescription>
           </DialogHeader>

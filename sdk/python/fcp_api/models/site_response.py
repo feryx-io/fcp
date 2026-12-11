@@ -15,6 +15,7 @@ import datetime
 
 if TYPE_CHECKING:
   from ..models.backup_status import BackupStatus
+  from ..models.site_configuration import SiteConfiguration
   from ..models.site_node import SiteNode
   from ..models.site_registrations_view import SiteRegistrationsView
   from ..models.site_response_versions import SiteResponseVersions
@@ -55,6 +56,7 @@ class SiteResponse:
             trunk_id (None | str | Unset): The site's link trunk, made at enrollment when the cloud names a
                 SIP address for sites (`docs/HYBRID_CONTROL_PLANE.md` §3.6).
             registrations (None | SiteRegistrationsView | Unset):
+            configuration (None | SiteConfiguration | Unset):
      """
 
     id: str
@@ -77,6 +79,7 @@ class SiteResponse:
     sync_behind: int | None | Unset = UNSET
     trunk_id: None | str | Unset = UNSET
     registrations: None | SiteRegistrationsView | Unset = UNSET
+    configuration: None | SiteConfiguration | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -85,6 +88,7 @@ class SiteResponse:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.backup_status import BackupStatus # noqa: PLC0415
+        from ..models.site_configuration import SiteConfiguration # noqa: PLC0415
         from ..models.site_node import SiteNode # noqa: PLC0415
         from ..models.site_registrations_view import SiteRegistrationsView # noqa: PLC0415
         from ..models.site_response_versions import SiteResponseVersions # noqa: PLC0415
@@ -188,6 +192,14 @@ class SiteResponse:
         else:
             registrations = self.registrations
 
+        configuration: dict[str, Any] | None | Unset
+        if isinstance(self.configuration, Unset):
+            configuration = UNSET
+        elif isinstance(self.configuration, SiteConfiguration):
+            configuration = self.configuration.to_dict()
+        else:
+            configuration = self.configuration
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -223,6 +235,8 @@ class SiteResponse:
             field_dict["trunk_id"] = trunk_id
         if registrations is not UNSET:
             field_dict["registrations"] = registrations
+        if configuration is not UNSET:
+            field_dict["configuration"] = configuration
 
         return field_dict
 
@@ -231,6 +245,7 @@ class SiteResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.backup_status import BackupStatus # noqa: PLC0415
+        from ..models.site_configuration import SiteConfiguration # noqa: PLC0415
         from ..models.site_node import SiteNode # noqa: PLC0415
         from ..models.site_registrations_view import SiteRegistrationsView # noqa: PLC0415
         from ..models.site_response_versions import SiteResponseVersions # noqa: PLC0415
@@ -433,6 +448,26 @@ class SiteResponse:
         registrations = _parse_registrations(d.pop("registrations", UNSET))
 
 
+        def _parse_configuration(data: object) -> None | SiteConfiguration | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                configuration_type_0 = SiteConfiguration.from_dict(data)
+
+
+
+                return configuration_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteConfiguration | Unset, data)
+
+        configuration = _parse_configuration(d.pop("configuration", UNSET))
+
+
         site_response = cls(
             id=id,
             tenant_id=tenant_id,
@@ -454,6 +489,7 @@ class SiteResponse:
             sync_behind=sync_behind,
             trunk_id=trunk_id,
             registrations=registrations,
+            configuration=configuration,
         )
 
 

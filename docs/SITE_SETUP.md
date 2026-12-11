@@ -154,8 +154,11 @@ Phone apps that sleep (Anvil on iOS and Android) are woken by a push
 cloud does, and the site's pushes go up the link. To turn it on, put a
 long random token in `.env` as `FCP_PUSH_RELAY_TOKEN`, pass it to the
 link (`FCP_LINK_PUSH_TOKEN`) and to the call manager, and uncomment the
-`[push.relay]` block and the apps in `configs/fcp-call-manager.toml` —
-the same team, topics and projects as the cloud's `[push]`, without keys.
+`[push.relay]` block and the apps in `configs/settings/fcp-call-manager.toml`
+before the site's first start — the same team, topics and projects as the
+cloud's push apps, without keys. They move into the site's `push_apps` at
+the call manager's first start; on a site that already ran, add them at
+the site admin's System › Push Apps instead.
 The cloud's call managers must have `[push]` and its admin a
 `[call_manager]` to reach them. While the cloud cannot be reached no app
 is woken; awake phones ring as before.
@@ -173,8 +176,17 @@ cloud owns is refused:
 403 users are managed by the cloud at https://cloud.example.com:8444; make this change there and the link brings it here
 ```
 
-`[api] managed_by` in `configs/fcp-admin.toml` (from
-`FCP_CLOUD_ADMIN_URL`) is what makes it say so.
+`[api] managed_by` (from `FCP_CLOUD_ADMIN_URL`, in the admin's seed
+`configs/settings/fcp-admin.toml`) is what makes it say so.
+
+The site's own settings are in the site admin's settings store, edited at
+its System › Configuration, as the cloud's are (`deploy/docker-compose/README.md`
+"Change it"): the files under `configs/` are bootstrap, the seeds under
+`configs/settings/` are imported once at each service's first start, and
+`.env`'s `FCP_*` values are pins. The cloud does not manage them; it sends
+down only what it dictates (sign-in security, the PIN policy, the
+platform's email relay) and shows the site's configuration version and
+pending restarts, read-only, on its Sites page.
 
 ## 5. When the cloud cannot be reached
 

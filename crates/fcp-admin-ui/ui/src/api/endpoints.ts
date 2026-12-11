@@ -1355,27 +1355,6 @@ export const webhooks = {
     ),
 }
 
-// Configuration Management
-export type ConfigEntry = components['schemas']['ConfigEntryResponse']
-
-export type ConfigAuditEntry = components['schemas']['AuditEntryResponse']
-
-export type UpdateConfigResponse = components['schemas']['UpdateConfigResponse']
-
-export const config = {
-  get: (service: string, section: string, tenant_id = '_system') =>
-    apiClient.get<ConfigEntry>(`/config/${encodeURIComponent(service)}/${encodeURIComponent(section)}?tenant_id=${encodeURIComponent(tenant_id)}`),
-  update: (service: string, section: string, value: Record<string, unknown>, tenant_id = '_system', updated_by?: string) =>
-    apiClient.put<UpdateConfigResponse>(`/config/${encodeURIComponent(service)}/${encodeURIComponent(section)}`, {
-      value,
-      tenant_id,
-      updated_by,
-    }),
-  /** One page of the configuration's changes: every service's without `service`. */
-  auditPage: (params: { service?: string; section?: string; limit?: number; cursor?: string }) =>
-    apiClient.getPage<ConfigAuditEntry>(`/config/audit${query(params)}`),
-}
-
 // Self-service (end-user portal)
 export const me = {
   /** The tenant's people and extensions, while it shows them to its users (403 otherwise). */

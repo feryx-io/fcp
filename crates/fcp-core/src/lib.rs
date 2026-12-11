@@ -237,8 +237,9 @@ pub use crate::service::{Service, ServiceManager};
 pub use crate::sip_trace::{SipTraceMessage, SipTraceStore};
 pub use crate::site::{
     EnrollmentToken, ShippedAnswer, ShippedDeletion, ShippedEvents, ShippedRecord, ShippedRecords,
-    Site, SiteHeartbeat, SiteNode, SiteRegistration, SiteRegistrations, SiteRequest,
-    SiteRequestKind, SiteRequestOutcome, SiteStatus, SiteStore, SiteSync, SITE_REGISTRATIONS_CAP,
+    Site, SiteConfiguration, SiteConfigurationNode, SiteHeartbeat, SiteNode, SiteRegistration,
+    SiteRegistrations, SiteRequest, SiteRequestKind, SiteRequestOutcome, SiteStatus, SiteStore,
+    SiteSync, SITE_REGISTRATIONS_CAP,
 };
 pub use crate::site_location::SiteLocation;
 pub use crate::storage::{
