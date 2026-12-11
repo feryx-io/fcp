@@ -1,6 +1,6 @@
 # Live settings
 
-Status: **proposed 2026-12-11**, questions open (§8).
+Status: **agreed 2026-12-11** on every recommendation (§8). L0a (v0.25.785) gave every restart setting its reason: §3.4 is as counted.
 
 The configuration project (`docs/CONFIGURATION_IN_DATABASE.md`, C0–C10) moved
 every setting into the admin's store and applies a change to the nodes within
@@ -167,18 +167,20 @@ them.
 
 ### 3.4 What stays restart, and why
 
-| Why | Keys | Rows (estimate) |
+| Why | Keys | Rows (L0a) |
 |---|---|---|
-| `Socket` | SIP binds, `local_ip`, `local_uri`, `media.public_ip`, XDP | ~75 |
-| `Pool` | `storage.max_connections`, `acquire_timeout_secs` (Q4) | ~20 |
-| `Directory` | recordings, prompts, greetings, exports, queue audio, TTS cache, announcements (Q3) | ~30 |
-| `Device` | `video_device`, `video_codec_threads`, `video_benchmark_seconds`, XDP mode | ~6 |
+| `Socket` | SIP binds, `local_ip`, `local_uri`, `public_ip` | 48 |
+| `Pool` | `storage.max_connections`, `acquire_timeout_secs` (Q4) | 12 |
+| `Directory` | recordings, prompts, greetings, exports, queue audio, TTS cache, announcements, the media server's base and jail (Q3) | 25 |
+| `Device` | `video_device`, `video_codec_threads`, `video_benchmark_seconds`, the XDP socket | 6 |
 | `Lifeline` | the admin's four, plus `api.bind_address` | 5 |
 | `Counting` | `cluster.lease_tenant_calls`, `lease_trunk_channels` (Q9) | 2 |
-| `Store` | `storage.registration_backend`, `events.use_redis` (Q9) | ~10 |
+| `Store` | `storage.registration_backend`, `events.use_redis`, Redis key prefixes (Q9) | 7 |
+| `NotYetLive` | everything L1–L5 make live | 368 |
 
-About **150 rows stay restart and about 320 become live**. Notes on three of
-the rows above:
+**105 rows stay restart and 368 become live** (the estimate before L0a was
+150 and 320). The B2BUA's and admission's sections, live already, are marked
+live for new calls (171 rows). Notes on three of the rows above:
 
 - **`max_replica_lag_secs`** is a threshold. It is read on each health check,
   so it becomes live; the reason "the replica is set up with it" is a detail
@@ -203,15 +205,17 @@ For example, a queued caller stays in the queue until answered or abandoned
 
 ## 4. Proving it
 
-- **Every live key is applied.** One generic test runs per binary, using the
+- **Every live key is taken.** One generic test runs per binary, using the
   `tests/settings.rs` each binary already has. For every key the catalog
   marks live, it saves a changed, valid value through the store and checks
-  that the node applies it with nothing pending and no error on the beacon.
-  The catalog makes the values: the next integer, a flipped switch, a second
-  URL from the same stand-in.
+  that the node takes it with nothing pending, no error on the beacon, and
+  still serving. The catalog makes the values: the next integer, a flipped
+  switch, a second URL from the same stand-in.
 
-  This catches a key marked live that the binary still holds back. It does
-  not prove the value has an effect.
+  This catches a live key whose change the binary refuses, fails on, or
+  holds back. A key the binary reads only at startup and then ignores looks
+  the same as one it applies, so it does not prove the value has an effect:
+  the tests of each mechanism do.
 - **Each mechanism has a test of its effect**:
   - a certificate renewed on disk is presented by the next handshake, while an
     established connection keeps the old one;
@@ -231,7 +235,7 @@ For example, a queued caller stays in the queue until answered or abandoned
 
 | Phase | What |
 |---|---|
-| **L0** | The catalog: `Live(Takes)` and `Restart(Why)`; SETTINGS.md and the page showing both; the closed-list test; every current restart key given a `Why` (most marked "to be made live", which L1–L5 clear). The generic "every live key is applied" test, run per binary. |
+| **L0** | L0a (v0.25.785): the catalog: `Live(Takes)` and `Restart(Why)`; SETTINGS.md and the page showing both; the closed-list test; every current restart key given a `Why` (most marked "to be made live", which L1–L5 clear). L0b: the generic "every live key is taken" test, run per binary. |
 | **L1** | TLS that reloads (§3.2.3), on every TLS listener and client in every binary, with the file watch. The single most useful phase, so it comes first. |
 | **L2** | `Slot<T>` and the supervised task; the call manager (media manager parts, TTS, STT, PBX/queue/presence/registrar switches, routing service, trunk refresh, CDR spool and sink, `default_tenant_id`, replica lag, registration cache TTL). |
 | **L3** | Conference (bridge for new rooms, speech, recording tasks, video budget, trunk tasks), IVR, voicemail, media server, WebRTC gateway. |
