@@ -2012,14 +2012,14 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `ai.allowed_endpoints` | list of string | (see the description) | service | restart (not yet live): forge-api's server is built with it at startup | The AI services' URLs an AI session may connect to; any other is refused. Default: forge-core's list. |
+| `ai.allowed_endpoints` | list of string | (see the description) | service | live, for new requests | The AI services' URLs an AI session may connect to; any other is refused. Default: forge-core's list. |
 
 ### `[auth]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `auth.disable_auth` | boolean | `false` | service | restart (not yet live): forge-api's server is built with it at startup | Let the server start with no `tokens`, which leaves the API open to anyone: for local development only. Without it, a server with no token is refused at startup; with tokens set, it changes nothing. |
-| `auth.tokens` | list of string | secret | service | restart (not yet live): forge-api's server is built with it at startup | Bearer tokens a caller must present. None by default: a server with auth on and no token is refused at startup (#367). |
+| `auth.disable_auth` | boolean | `false` | service | live, for new requests | Let the server start with no `tokens`, which leaves the API open to anyone: for local development only. Without it, a server with no token is refused at startup; with tokens set, it changes nothing. |
+| `auth.tokens` | list of string | secret | service | live, for new requests | Bearer tokens a caller must present. None by default: a server with auth on and no token is refused at startup (#367). |
 
 ### `[cluster]`
 
@@ -2034,11 +2034,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.allowed_origins` | list of string | `[]` | service | restart (not yet live): forge-api's server is built with it at startup | The origins a browser may call the API from, with `enable_cors`. |
+| `http.allowed_origins` | list of string | `[]` | service | live, for new requests | The origins a browser may call the API from, with `enable_cors`. |
 | `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart (not yet live): the socket is bound at startup | Where the API listens. Default: `0.0.0.0:8080`. |
-| `http.enable_cors` | boolean | `false` | service | restart (not yet live): forge-api's server is built with it at startup | Answer cross-origin requests from `allowed_origins`. Off by default. |
-| `http.rate_limit_requests` | integer | `120` | service | restart (not yet live): forge-api's server is built with it at startup | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
-| `http.rate_limit_window_secs` | integer | `60` | service | restart (not yet live): forge-api's server is built with it at startup | The rate limit's window, in seconds. Default: 60. |
+| `http.enable_cors` | boolean | `false` | service | live, for new requests | Answer cross-origin requests from `allowed_origins`. Off by default. |
+| `http.rate_limit_requests` | integer | `120` | service | live, for new requests | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
+| `http.rate_limit_window_secs` | integer | `60` | service | live, for new requests | The rate limit's window, in seconds. Default: 60. |
 
 ### `[logging]`
 
@@ -2051,7 +2051,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.mixer_max_buffer_frames` | integer | `50` | service | restart (not yet live): forge-api's server is built with it at startup | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
+| `media.mixer_max_buffer_frames` | integer | `50` | service | live, for new rooms | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
 | `media.public_ip` | string or none |  |  | never read: forge-api is never given it: its SDP addresses are its own | Public IP for RTP. |
 | `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
@@ -2099,9 +2099,9 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `tls.bind` | string or none (address) |  | node | restart (not yet live): the socket is bound at startup | Where HTTPS listens, beside HTTP on `[http] bind_address`; it must differ from it. |
-| `tls.cert` | string or none (path) |  | node | restart (not yet live): the listener's TLS identity is loaded at startup | The HTTPS certificate (PEM). |
+| `tls.cert` | string or none (path) |  | node | live, for new connections | The HTTPS certificate (PEM). |
 | `tls.enabled` | boolean | `false` | node | restart (not yet live): the HTTPS listener is started, or not, at startup | Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and `key`. |
-| `tls.key` | string or none (path) |  | node | restart (not yet live): the listener's TLS identity is loaded at startup | The HTTPS private key (PEM). |
+| `tls.key` | string or none (path) |  | node | live, for new connections | The HTTPS private key (PEM). |
 
 ## webrtc-gateway
 
