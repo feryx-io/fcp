@@ -32,7 +32,6 @@ pub struct Migration {
     pub registry: fcp_cluster::ConferenceRegistry,
     pub members: Arc<dashmap::DashMap<String, fcp_cluster::ClusterMember>>,
     pub local_region: Option<String>,
-    pub timeout: Duration,
 }
 
 /// The callers this node is carrying.
@@ -98,7 +97,7 @@ impl DrainTarget for Callers {
                 &migration.registry,
                 &migration.members,
                 migration.local_region.as_deref(),
-                migration.timeout,
+                self.handler.migration_timeout(),
             )
             .await;
         }
