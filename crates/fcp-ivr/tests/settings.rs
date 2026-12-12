@@ -561,3 +561,87 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+/// The node's `rebuild` check as its beacon has it.
+async fn rebuild_check(redis: &fcp_storage_redis::RedisStorage) -> Value {
+    let b = beacon(redis).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "rebuild").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/LIVE_SETTINGS.md` L3: the IVR's speech service made again when
+/// `[flows] tts_*` changes. A provider that cannot start keeps the one in
+/// use and fails the beacon's `rebuild` check; one that starts clears it;
+/// nothing waits for a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ivrs_speech_is_made_again() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+    let provider = |name: &'static str| {
+        save(
+            admin_http,
+            json!([{"layer": "service", "service": KIND, "key": "flows.tts_provider", "value": name}]),
+        )
+    };
+
+    // A local worker that is not installed: refused, on the beacon.
+    provider("local").await;
+    eventually("the refused speech service is on the beacon", async || {
+        rebuild_check(&redis).await["ok"] == json!(false)
+    })
+    .await;
+    // The shared server: made, and the check cleared.
+    provider("remote").await;
+    eventually("a service that starts clears the check", async || {
+        rebuild_check(&redis).await["ok"] == json!(true)
+    })
+    .await;
+
+    let b = beacon(&redis).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}

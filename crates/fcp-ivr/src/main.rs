@@ -389,14 +389,13 @@ async fn run() -> Result<()> {
         config.media.rtp_port_start,
     );
 
-    // Wire TTS service so Gather/Say nodes can synthesize prompts at runtime.
-    let flow_handler = if let Some(tts) = media_manager.tts_service() {
-        info!("TTS service wired to IVR flow engine for Gather/Say prompts");
-        flow_handler.with_tts_service(tts)
-    } else {
+    // Wire TTS service so Gather/Say nodes can synthesize prompts at runtime:
+    // the media manager's slot, made again when `[flows] tts_*` changes
+    // (`docs/LIVE_SETTINGS.md` L3).
+    if media_manager.tts_service().is_none() {
         warn!("No TTS service — Gather/Say TTS prompts will be silent");
-        flow_handler
-    };
+    }
+    let flow_handler = flow_handler.with_tts_slot(media_manager.tts_slot().clone());
 
     // Wire PromptService so the flow engine can resolve /api/v1/prompts/... URLs
     // to local audio files (same mechanism as the call-manager).
@@ -753,6 +752,8 @@ async fn run() -> Result<()> {
     tokio::spawn(apply_live(
         settings.subscribe(),
         LiveParts {
+            media: Arc::clone(&media_manager),
+            replica: replica_health.clone(),
             admission: Arc::clone(&admission),
             handler: Arc::clone(&handler),
             flow_handler: Arc::clone(&flow_handler),
@@ -930,10 +931,9 @@ fn create_local_uri(config: &IvrConfig) -> Result<SipUri> {
         .ok_or_else(|| anyhow::anyhow!("Not a SIP URI"))
 }
 
-/// Create a media manager from configuration.
-async fn create_media_manager(config: &IvrConfig) -> Result<Arc<fcp_media::MediaManager>> {
-    // Create shared TTS service.  Prefer "remote" provider (shared fcp-tts
-    // service) when configured; fall back to local Kokoro subprocess.
+/// The speech service `[flows] tts_*` names, if any: made at startup and
+/// again when they change (`docs/LIVE_SETTINGS.md` L3).
+async fn build_tts(config: &IvrConfig) -> Result<Option<Arc<fcp_media::TtsService>>> {
     info!(tts_provider = %config.flows.tts_provider, "IVR TTS provider from config");
     let tts_provider_config = match config.flows.tts_provider.as_str() {
         "remote" => {
@@ -967,19 +967,29 @@ async fn create_media_manager(config: &IvrConfig) -> Result<Arc<fcp_media::Media
             default_language: config.flows.tts_language.clone(),
             default_voice: config.flows.tts_voice.clone(),
         };
-        match fcp_media::TtsService::new(tts_config).await {
-            Ok(svc) => {
-                let svc = Arc::new(svc);
-                info!(provider = %svc.provider_name(), "TTS service created for IVR");
-                Some(svc)
-            }
-            Err(e) => {
-                warn!(error = %e, "Failed to create TTS service — Gather/Say prompts will be silent");
-                None
-            }
-        }
+        let svc = Arc::new(
+            fcp_media::TtsService::new(tts_config)
+                .await
+                .map_err(|e| anyhow::anyhow!("speech service: {e}"))?,
+        );
+        info!(provider = %svc.provider_name(), "TTS service created for IVR");
+        Some(svc)
     } else {
         None
+    };
+    Ok(tts_service)
+}
+
+/// Create a media manager from configuration.
+async fn create_media_manager(config: &IvrConfig) -> Result<Arc<fcp_media::MediaManager>> {
+    // Create shared TTS service.  Prefer "remote" provider (shared fcp-tts
+    // service) when configured; fall back to local Kokoro subprocess.
+    let tts_service = match build_tts(config).await {
+        Ok(tts) => tts,
+        Err(e) => {
+            warn!(error = %e, "Failed to create TTS service — Gather/Say prompts will be silent");
+            None
+        }
     };
 
     let media_config = MediaConfig {
@@ -1023,6 +1033,8 @@ type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
 
 /// What the node holds that a live change is applied to.
 struct LiveParts {
+    media: Arc<fcp_media::MediaManager>,
+    replica: fcp_storage_postgres::ReplicaHealth,
     admission: Arc<fcp_sbc_core::AdmissionController>,
     handler: Arc<SipMessageHandler>,
     flow_handler: Arc<FlowCallHandler>,
@@ -1069,6 +1081,24 @@ async fn apply_live(mut settings: tokio::sync::watch::Receiver<Arc<IvrConfig>>, 
                 warn!(error = %e, "[sip] trusted_sources not applied");
             }
         }
+        if (
+            &was.flows.tts_provider,
+            &was.flows.tts_language,
+            &was.flows.tts_voice,
+            &was.flows.tts_remote_url,
+            &was.flows.tts_remote_token,
+        ) != (
+            &now.flows.tts_provider,
+            &now.flows.tts_language,
+            &now.flows.tts_voice,
+            &now.flows.tts_remote_url,
+            &now.flows.tts_remote_token,
+        ) {
+            parts.media.tts_slot().rebuild("tts", build_tts(&now)).await;
+        }
+        parts
+            .replica
+            .set_max_lag(Duration::from_secs(now.storage.max_replica_lag_secs));
         parts.drain.set_wait_secs(now.service.drain_wait_secs);
         was = now;
     }

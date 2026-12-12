@@ -105,7 +105,7 @@ pub struct ServiceSection {
     /// tenant unless set.
     #[setting(
         platform,
-        restart = "the SIP handler and the default flow's discovery are made with it at startup", because = not_yet_live
+        restart = "where tenantless calls and flows are filed: what is already under it stays there", because = store
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
@@ -256,10 +256,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(
-        service,
-        restart = "the replica is set up with it when the pool is made", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -451,7 +448,7 @@ pub struct FlowsSection {
     /// How flows speak text: `remote` (the shared `fcp-tts-server` at
     /// `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node),
     /// or `none` (the default: Say and Gather prompts are silent).
-    #[setting(service, restart = "the speech service is made, or not, at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_tts_provider")]
     pub tts_provider: String,
 
@@ -463,38 +460,24 @@ pub struct FlowsSection {
 
     /// The language (BCP 47) flows speak in when a node names none. Default:
     /// `en-US`.
-    #[setting(
-        service,
-        restart = "the media manager's speech service is made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_tts_language")]
     pub tts_language: String,
 
     /// The voice flows speak in when a node names none; unset, the provider's
     /// default.
-    #[setting(
-        service,
-        restart = "the media manager's speech service is made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     pub tts_voice: Option<String>,
 
     /// The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset,
     /// `http://localhost:8093`.
-    #[setting(
-        platform,
-        restart = "the media manager's speech service is made with it at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live = "calls", format = "url")]
     #[serde(default)]
     pub tts_remote_url: Option<String>,
 
     /// Bearer token for the shared `fcp-tts-server` (one of its `[auth]
     /// tokens`).
-    #[setting(
-        platform,
-        restart = "the media manager's speech service is made with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(platform, live = "calls", secret)]
     #[serde(default)]
     pub tts_remote_token: Option<String>,
 

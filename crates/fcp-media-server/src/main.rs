@@ -219,6 +219,17 @@ async fn run() -> Result<()> {
             None
         };
 
+    // The replica's lag threshold, taken when it changes
+    // (`docs/LIVE_SETTINGS.md` L3); forge-api's server is built once.
+    if let Some(database) = database.clone() {
+        let mut lag = settings.section(|c: &MediaServerConfig| c.storage.max_replica_lag_secs);
+        tokio::spawn(async move {
+            while lag.changed().await.is_ok() {
+                database.set_max_replica_lag(Duration::from_secs(*lag.get()));
+            }
+        });
+    }
+
     // 6. Convert to ApiServerConfig
     let api_config = config::to_api_server_config(&config);
 
