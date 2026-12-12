@@ -36,7 +36,7 @@ pub struct RealTransportDispatcher {
 
     /// TLS configuration for secure connections
     #[cfg(feature = "tls")]
-    tls_config: Option<Arc<tokio_rustls::rustls::ClientConfig>>,
+    tls_config: Option<Arc<arc_swap::ArcSwap<tokio_rustls::rustls::ClientConfig>>>,
 
     /// TLS connection pool. Keeps outbound TLS connections open so the
     /// responses to a request we sent (and in-dialog requests the peer
@@ -52,6 +52,21 @@ pub struct RealTransportDispatcher {
     /// Told of every message once it is sent (`crate::wire_trace`).
     tap: std::sync::OnceLock<Arc<dyn crate::wire_trace::WireTap>>,
 }
+
+/// The files an outbound TLS configuration is made from: the private CA
+/// cluster peers chain to, and this node's own certificate and key for a
+/// server that asks for one.
+#[cfg(feature = "tls")]
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TlsClientFiles {
+    pub private_ca: Option<String>,
+    pub cert: Option<String>,
+    pub key: Option<String>,
+}
+
+/// An outbound TLS configuration kept current with its files.
+#[cfg(feature = "tls")]
+pub type ReloadingClientConfig = fcp_core::tls::Reloading<tokio_rustls::rustls::ClientConfig>;
 
 impl RealTransportDispatcher {
     /// Create a new dispatcher with optional UDP socket.
@@ -119,8 +134,46 @@ impl RealTransportDispatcher {
     /// Set TLS client configuration for secure connections.
     #[cfg(feature = "tls")]
     pub fn with_tls_config(mut self, config: Arc<tokio_rustls::rustls::ClientConfig>) -> Self {
-        self.tls_config = Some(config);
+        self.tls_config = Some(Arc::new(arc_swap::ArcSwap::new(config)));
         self
+    }
+
+    /// Set a TLS client configuration that reloads
+    /// ([`Self::reloading_tls_client_config`]): each new connection takes
+    /// the configuration as it is then; a pooled one keeps its own.
+    #[cfg(feature = "tls")]
+    pub fn with_reloading_tls_config(mut self, config: &ReloadingClientConfig) -> Self {
+        self.tls_config = Some(config.swappable());
+        self
+    }
+
+    /// The outbound TLS configuration made from `source`'s files
+    /// ([`Self::load_tls_client_config_with`]) and made again when they or
+    /// their paths change (`docs/LIVE_SETTINGS.md` L1).
+    #[cfg(feature = "tls")]
+    pub fn reloading_tls_client_config(
+        name: &str,
+        source: impl Fn() -> TlsClientFiles + Send + Sync + 'static,
+    ) -> Result<ReloadingClientConfig> {
+        fcp_core::tls::Reloading::new(
+            name,
+            source,
+            |f: &TlsClientFiles| {
+                [&f.private_ca, &f.cert, &f.key]
+                    .into_iter()
+                    .flatten()
+                    .map(std::path::PathBuf::from)
+                    .collect()
+            },
+            |f: &TlsClientFiles| {
+                let identity = match (&f.cert, &f.key) {
+                    (Some(c), Some(k)) => Some((c.as_str(), k.as_str())),
+                    _ => None,
+                };
+                Self::load_tls_client_config_with(f.private_ca.as_deref(), identity)
+                    .map(Arc::unwrap_or_clone)
+            },
+        )
     }
 
     /// This host does not reach `advertised`, the address its services
@@ -461,7 +514,7 @@ impl RealTransportDispatcher {
                         };
 
                         self.tls_pool
-                            .send_tls(peer, server_name, tls_config.clone(), payload)
+                            .send_tls(peer, server_name, tls_config.load_full(), payload)
                             .await?;
                     } else {
                         error!("TLS configuration not set");

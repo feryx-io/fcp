@@ -53,6 +53,125 @@ pub struct ListenerConfig {
 
     /// Secure WebSocket bind address
     pub wss_bind: Option<SocketAddr>,
+
+    /// Where the TLS identity's files are now: read at every reload check
+    /// (`fcp_core::tls`), so a node whose settings move the paths takes
+    /// them. `None` keeps the paths above; their files are still watched,
+    /// so a certificate renewed in place is taken either way.
+    #[cfg(feature = "tls")]
+    pub tls_source: Option<TlsSource>,
+}
+
+/// The files a TLS-family listener's identity is made from.
+#[cfg(feature = "tls")]
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TlsFiles {
+    pub cert: Option<String>,
+    pub key: Option<String>,
+    pub client_ca: Option<String>,
+    pub client_auth: Option<sip_transport::ClientAuthMode>,
+}
+
+/// A node's current [`TlsFiles`], from its settings.
+#[cfg(feature = "tls")]
+#[derive(Clone)]
+pub struct TlsSource(Arc<dyn Fn() -> TlsFiles + Send + Sync>);
+
+#[cfg(feature = "tls")]
+impl TlsSource {
+    pub fn new(f: impl Fn() -> TlsFiles + Send + Sync + 'static) -> Self {
+        Self(Arc::new(f))
+    }
+
+    pub fn files(&self) -> TlsFiles {
+        (self.0)()
+    }
+}
+
+#[cfg(feature = "tls")]
+impl std::fmt::Debug for TlsSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("TlsSource").field(&self.files()).finish()
+    }
+}
+
+/// The TLS and WSS listeners' server configuration, rebuilt when its files
+/// or their paths change (`docs/LIVE_SETTINGS.md` L1).
+#[cfg(feature = "tls")]
+pub type ReloadingServerConfig = fcp_core::tls::Reloading<tokio_rustls::rustls::ServerConfig>;
+
+/// Build the listeners' reloading server configuration: the certificate,
+/// plus client-certificate verification against `client_ca` when set.
+#[cfg(feature = "tls")]
+pub fn reloading_server_config(name: &str, source: TlsSource) -> Result<ReloadingServerConfig> {
+    fcp_core::tls::Reloading::new(
+        name,
+        move || source.files(),
+        |f: &TlsFiles| {
+            [&f.cert, &f.key, &f.client_ca]
+                .into_iter()
+                .flatten()
+                .map(std::path::PathBuf::from)
+                .collect()
+        },
+        |f: &TlsFiles| {
+            let (Some(cert), Some(key)) = (&f.cert, &f.key) else {
+                anyhow::bail!("no certificate and key are set");
+            };
+            server_config(cert, key, f.client_ca.as_deref(), f.client_auth)
+        },
+    )
+}
+
+/// An HTTPS listener's configuration from a certificate and key (ALPN for
+/// HTTP/2 and HTTP/1.1, as axum-server makes it), kept current with
+/// `source` and the files it names (`docs/LIVE_SETTINGS.md` L1).
+#[cfg(feature = "tls")]
+pub fn reloading_https_config(
+    name: &str,
+    source: impl Fn() -> (Option<String>, Option<String>) + Send + Sync + 'static,
+) -> Result<ReloadingServerConfig> {
+    fcp_core::tls::Reloading::new(
+        name,
+        source,
+        |(cert, key): &(Option<String>, Option<String>)| {
+            [cert, key]
+                .into_iter()
+                .flatten()
+                .map(std::path::PathBuf::from)
+                .collect()
+        },
+        |(cert, key): &(Option<String>, Option<String>)| {
+            let (Some(cert), Some(key)) = (cert, key) else {
+                anyhow::bail!("no certificate and key are set");
+            };
+            let mut config = server_config(cert, key, None, None)?;
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            Ok(config)
+        },
+    )
+}
+
+#[cfg(feature = "tls")]
+fn server_config(
+    cert_path: &str,
+    key_path: &str,
+    client_ca: Option<&str>,
+    client_auth: Option<sip_transport::ClientAuthMode>,
+) -> Result<tokio_rustls::rustls::ServerConfig> {
+    crate::transport::ensure_crypto_provider();
+    let config = match client_ca {
+        Some(client_ca) => {
+            let mode = client_auth.unwrap_or(sip_transport::ClientAuthMode::Required);
+            sip_transport::load_rustls_server_config_with_client_auth(
+                cert_path, key_path, client_ca, mode,
+            )
+            .context("Failed to load the TLS server config with client auth")?
+        }
+        None => sip_transport::load_rustls_server_config(cert_path, key_path)
+            .context("Failed to load the TLS server config")?,
+    };
+    Ok(Arc::unwrap_or_clone(config))
 }
 
 /// Handler trait for processing incoming SIP messages.
@@ -109,6 +228,11 @@ pub struct TransportListener {
 
     /// Shutdown signal sender (broadcast to all listeners)
     shutdown_tx: Option<tokio::sync::broadcast::Sender<()>>,
+
+    /// The TLS and WSS listeners' identity, made at the first of them to
+    /// start and shared.
+    #[cfg(feature = "tls")]
+    tls_identity: Option<ReloadingServerConfig>,
 }
 
 impl TransportListener {
@@ -127,6 +251,8 @@ impl TransportListener {
             #[cfg(all(feature = "ws", feature = "tls"))]
             wss_task: None,
             shutdown_tx: None,
+            #[cfg(feature = "tls")]
+            tls_identity: None,
         }
     }
 
@@ -201,11 +327,12 @@ impl TransportListener {
         // Start TLS listener
         #[cfg(feature = "tls")]
         if let Some(tls_bind) = self.config.tls_bind {
-            if let (Some(cert_path), Some(key_path)) = (&self.config.tls_cert, &self.config.tls_key)
+            if let (Some(cert_path), Some(key_path)) =
+                (self.config.tls_cert.clone(), self.config.tls_key.clone())
             {
                 info!(%tls_bind, "Starting TLS listener");
 
-                let tls_config = self.load_server_config(cert_path, key_path, "TLS")?;
+                let tls_config = self.identity(&cert_path, &key_path)?.swappable();
 
                 let handler = Arc::clone(&self.handler);
 
@@ -250,11 +377,12 @@ impl TransportListener {
         // Start WSS listener
         #[cfg(all(feature = "ws", feature = "tls"))]
         if let Some(wss_bind) = self.config.wss_bind {
-            if let (Some(cert_path), Some(key_path)) = (&self.config.tls_cert, &self.config.tls_key)
+            if let (Some(cert_path), Some(key_path)) =
+                (self.config.tls_cert.clone(), self.config.tls_key.clone())
             {
                 info!(%wss_bind, "Starting WSS listener");
 
-                let tls_config = self.load_server_config(cert_path, key_path, "WSS")?;
+                let tls_config = self.identity(&cert_path, &key_path)?.swappable();
 
                 let handler = Arc::clone(&self.handler);
 
@@ -359,39 +487,40 @@ impl TransportListener {
         Ok(())
     }
 
-    /// Build the rustls `ServerConfig` for a TLS-family listener: the
-    /// listener's own certificate, plus client-certificate verification
-    /// against `tls_client_ca` when configured (mutual TLS).
+    /// The TLS-family listeners' identity: from `tls_source` when set,
+    /// else the configured paths; made once and kept current.
     #[cfg(feature = "tls")]
-    fn load_server_config(
-        &self,
-        cert_path: &str,
-        key_path: &str,
-        what: &str,
-    ) -> Result<Arc<tokio_rustls::rustls::ServerConfig>> {
-        crate::transport::ensure_crypto_provider();
-        match &self.config.tls_client_ca {
-            Some(client_ca) => {
-                let mode = self
-                    .config
-                    .tls_client_auth
-                    .unwrap_or(sip_transport::ClientAuthMode::Required);
-                info!(client_ca = %client_ca, %mode, "{what} listener verifies client certificates (mutual TLS)");
-                sip_transport::load_rustls_server_config_with_client_auth(
-                    cert_path, key_path, client_ca, mode,
-                )
-                .with_context(|| format!("Failed to load {what} server config with client auth"))
-            }
-            None => sip_transport::load_rustls_server_config(cert_path, key_path)
-                .with_context(|| format!("Failed to load {what} server config")),
+    fn identity(&mut self, cert_path: &str, key_path: &str) -> Result<ReloadingServerConfig> {
+        if let Some(identity) = &self.tls_identity {
+            return Ok(identity.clone());
         }
+        let source = self.config.tls_source.clone().unwrap_or_else(|| {
+            let files = TlsFiles {
+                cert: Some(cert_path.to_string()),
+                key: Some(key_path.to_string()),
+                client_ca: self.config.tls_client_ca.clone(),
+                client_auth: self.config.tls_client_auth,
+            };
+            TlsSource::new(move || files.clone())
+        });
+        if let Some(client_ca) = source.files().client_ca {
+            let mode = self
+                .config
+                .tls_client_auth
+                .unwrap_or(sip_transport::ClientAuthMode::Required);
+            info!(client_ca = %client_ca, %mode, "TLS listeners verify client certificates (mutual TLS)");
+        }
+        let identity = reloading_server_config("sip", source)
+            .context("Failed to load the SIP listeners' TLS identity")?;
+        self.tls_identity = Some(identity.clone());
+        Ok(identity)
     }
 
     /// Run TLS listener loop.
     #[cfg(feature = "tls")]
     async fn run_tls_listener(
         bind_addr: SocketAddr,
-        tls_config: Arc<tokio_rustls::rustls::ServerConfig>,
+        tls_config: Arc<arc_swap::ArcSwap<tokio_rustls::rustls::ServerConfig>>,
         handler: Arc<dyn InboundMessageHandler>,
         lanes: CallLanes,
         shutdown: &mut tokio::sync::broadcast::Receiver<()>,
@@ -401,7 +530,9 @@ impl TransportListener {
         // Spawn siphon-rs TLS accept loop
         let bind_str = bind_addr.to_string();
         tokio::spawn(async move {
-            if let Err(e) = sip_transport::run_tls(&bind_str, tls_config, tx).await {
+            if let Err(e) =
+                sip_transport::run_tls_with_swappable_config(&bind_str, tls_config, tx).await
+            {
                 error!("TLS accept loop error: {}", e);
             }
         });
@@ -472,7 +603,7 @@ impl TransportListener {
     #[cfg(all(feature = "ws", feature = "tls"))]
     async fn run_wss_listener(
         bind_addr: SocketAddr,
-        tls_config: Arc<tokio_rustls::rustls::ServerConfig>,
+        tls_config: Arc<arc_swap::ArcSwap<tokio_rustls::rustls::ServerConfig>>,
         handler: Arc<dyn InboundMessageHandler>,
         lanes: CallLanes,
         shutdown: &mut tokio::sync::broadcast::Receiver<()>,
@@ -481,7 +612,9 @@ impl TransportListener {
 
         let bind_str = bind_addr.to_string();
         tokio::spawn(async move {
-            if let Err(e) = sip_transport::run_wss(&bind_str, tls_config, tx).await {
+            if let Err(e) =
+                sip_transport::run_wss_with_swappable_config(&bind_str, tls_config, tx).await
+            {
                 error!("WSS accept loop error: {}", e);
             }
         });
@@ -665,6 +798,8 @@ mod tests {
             tls_client_auth: None,
             ws_bind: None,
             wss_bind: None,
+            #[cfg(feature = "tls")]
+            tls_source: None,
         }
     }
 

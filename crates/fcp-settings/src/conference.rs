@@ -360,20 +360,12 @@ pub struct SipSection {
     pub wss_bind: Option<String>,
 
     /// The secure listeners' TLS certificate (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_cert_path: Option<String>,
 
     /// The secure listeners' TLS private key (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_key_path: Option<String>,
 
@@ -400,40 +392,25 @@ pub struct SipSection {
     /// the TLS and WSS listeners must chain to and (b) the certificates
     /// of peer nodes this node dials over TLS are accepted under. This is
     /// the cluster CA; it is what authenticates a trunk INVITE.
-    #[setting(
-        node,
-        restart = "the TLS listeners' client-certificate check is built at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_client_ca_path: Option<String>,
 
     /// With `tls_client_ca_path`: `required` (default) refuses a TLS peer
     /// without a client certificate at the handshake; `optional` admits
     /// it with no identity, which a trunk INVITE is then rejected for.
-    #[setting(
-        service,
-        restart = "the TLS listeners' client-certificate check is built at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "connections")]
     #[serde(default = "default_tls_client_auth")]
     pub tls_client_auth: String,
 
     /// Certificate this node presents on outbound TLS (its identity to
     /// peers). Defaults to `tls_cert_path` / `tls_key_path`.
-    #[setting(
-        node,
-        restart = "this node's outbound TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_client_cert_path: Option<String>,
 
     /// The private key of `tls_client_cert_path`.
-    #[setting(
-        node,
-        restart = "this node's outbound TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_client_key_path: Option<String>,
 

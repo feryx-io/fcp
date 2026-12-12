@@ -802,6 +802,12 @@ async fn run() -> Result<()> {
             pushes: None,
             services: None,
             logs: None,
+            // `[link] cert` and `key`, and the files they name (L1).
+            identity: Some({
+                let link = settings
+                    .section(|c: &config::AdminConfig| (c.link.cert.clone(), c.link.key.clone()));
+                Arc::new(move || (*link.get()).clone())
+            }),
         })
     } else {
         info!("Sites cannot enroll here ([link] enabled is false)");

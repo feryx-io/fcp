@@ -5,12 +5,11 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use sip_transaction::{TransportContext, TransportDispatcher, TransportKind};
 use sip_transport::{
-    pool::ConnectionPool, run_tcp, run_tls, run_udp, send_stream, send_udp, DefaultTransportPolicy,
+    pool::ConnectionPool, run_tcp, run_udp, send_stream, send_udp, DefaultTransportPolicy,
     InboundPacket, TransportPolicy,
 };
 use std::sync::Arc;
 use tokio::{net::UdpSocket, sync::mpsc};
-use tokio_rustls::rustls::ServerConfig;
 use tracing::info;
 
 #[derive(Debug, Clone)]
@@ -22,6 +21,10 @@ pub struct RegistrarTransportConfig {
     pub wss_bind: Option<String>,
     pub tls_cert_path: Option<String>,
     pub tls_key_path: Option<String>,
+    /// Where the identity's files are now (the node's settings), read at
+    /// every reload check (`docs/LIVE_SETTINGS.md` L1); `None` keeps the
+    /// paths above, their files still watched.
+    pub tls_source: Option<fcp_sip::listener::TlsSource>,
 }
 
 /// Start the configured SIP transport layers.
@@ -64,16 +67,21 @@ pub async fn start_transports(
         }
     });
 
-    if let Some(ref bind) = config.tls_bind {
-        let server_config = load_tls_server_config(
-            config.tls_cert_path.as_deref(),
-            config.tls_key_path.as_deref(),
-        )
-        .context("failed to load TLS server configuration for registrar")?;
+    // The TLS and WSS listeners' identity, one for both, kept current.
+    let identity = if config.tls_bind.is_some() || config.wss_bind.is_some() {
+        Some(identity(config).context("failed to load TLS server configuration for registrar")?)
+    } else {
+        None
+    };
+
+    if let (Some(bind), Some(identity)) = (&config.tls_bind, &identity) {
+        let server_config = identity.swappable();
         let bind = bind.clone();
         let tx = tx.clone();
         tokio::spawn(async move {
-            if let Err(e) = run_tls(&bind, server_config, tx).await {
+            if let Err(e) =
+                sip_transport::run_tls_with_swappable_config(&bind, server_config, tx).await
+            {
                 tracing::error!(%e, "TLS listener exited");
             }
         });
@@ -89,16 +97,14 @@ pub async fn start_transports(
         });
     }
 
-    if let Some(ref bind) = config.wss_bind {
-        let server_config = load_tls_server_config(
-            config.tls_cert_path.as_deref(),
-            config.tls_key_path.as_deref(),
-        )
-        .context("failed to load WSS server configuration for registrar")?;
+    if let (Some(bind), Some(identity)) = (&config.wss_bind, &identity) {
+        let server_config = identity.swappable();
         let bind = bind.clone();
         let tx = tx.clone();
         tokio::spawn(async move {
-            if let Err(e) = sip_transport::run_wss(&bind, server_config, tx).await {
+            if let Err(e) =
+                sip_transport::run_wss_with_swappable_config(&bind, server_config, tx).await
+            {
                 tracing::error!(%e, "WSS listener exited");
             }
         });
@@ -192,13 +198,16 @@ impl TransportDispatcher for RegistrarTransportDispatcher {
     }
 }
 
-fn load_tls_server_config(
-    cert_path: Option<&str>,
-    key_path: Option<&str>,
-) -> Result<Arc<ServerConfig>> {
-    let cert_path = cert_path.ok_or_else(|| anyhow!("TLS certificate path is required"))?;
-    let key_path = key_path.ok_or_else(|| anyhow!("TLS private key path is required"))?;
-    sip_transport::load_rustls_server_config(cert_path, key_path)
+fn identity(config: &RegistrarTransportConfig) -> Result<fcp_sip::listener::ReloadingServerConfig> {
+    let source = config.tls_source.clone().unwrap_or_else(|| {
+        let files = fcp_sip::listener::TlsFiles {
+            cert: config.tls_cert_path.clone(),
+            key: config.tls_key_path.clone(),
+            ..Default::default()
+        };
+        fcp_sip::listener::TlsSource::new(move || files.clone())
+    });
+    fcp_sip::listener::reloading_server_config("sip", source)
 }
 
 fn to_sip_transport(kind: TransportKind) -> sip_transport::TransportKind {

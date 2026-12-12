@@ -354,19 +354,11 @@ pub struct LinkConfig {
     #[serde(default = "default_link_bind")]
     pub bind: SocketAddr,
     /// The link listeners' certificate (PEM). Required when `enabled`.
-    #[setting(
-        node,
-        restart = "the link listeners' TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub cert: Option<String>,
     /// The link listeners' private key (PEM). Required when `enabled`.
-    #[setting(
-        node,
-        restart = "the link listeners' TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub key: Option<String>,
     /// Where the link CA lives (`link-ca.crt`, `link-ca.key`), made on first

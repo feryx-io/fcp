@@ -686,6 +686,21 @@ async fn run() -> Result<()> {
         tls_client_auth: None,
         ws_bind: ws_bind_addr,
         wss_bind: wss_bind_addr,
+        // `[core] tls_cert` and `tls_key`, and the files they name (L1).
+        #[cfg(feature = "tls")]
+        tls_source: Some({
+            let core = settings.section(|c: &config::SbcDeployConfig| {
+                (c.core.tls_cert.clone(), c.core.tls_key.clone())
+            });
+            fcp_sip::listener::TlsSource::new(move || {
+                let (cert, key) = (*core.get()).clone();
+                fcp_sip::listener::TlsFiles {
+                    cert,
+                    key,
+                    ..Default::default()
+                }
+            })
+        }),
     };
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c): installed now,

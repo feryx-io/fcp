@@ -165,6 +165,9 @@ pub struct LinkState {
     /// Where a site's warnings and errors are kept for the Logs page
     /// (`docs/LOG_VIEWER.md` §5): the cloud's Redis.
     pub logs: Option<crate::logs::LogsApiState>,
+    /// Where the listeners' certificate and key are now (the admin's
+    /// settings); `None` keeps `config`'s, their files still watched.
+    pub identity: Option<LinkIdentitySource>,
 }
 
 /// `POST /link/v1/enroll`.
@@ -1945,21 +1948,20 @@ fn read_pem_key(path: &Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>
 
 /// TLS for the enroll listener: this process's certificate, no client
 /// certificate asked for.
-pub fn enroll_tls(config: &LinkConfig) -> Result<RustlsConfig> {
-    let certs = read_pem_certs(Path::new(config.cert.as_deref().unwrap_or_default()))?;
-    let key = read_pem_key(Path::new(config.key.as_deref().unwrap_or_default()))?;
-    let server = rustls::ServerConfig::builder()
+fn enroll_server(cert: &str, key: &str) -> Result<rustls::ServerConfig> {
+    let certs = read_pem_certs(Path::new(cert))?;
+    let key = read_pem_key(Path::new(key))?;
+    rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)
-        .context("the enroll listener's certificate")?;
-    Ok(RustlsConfig::from_config(Arc::new(server)))
+        .context("the enroll listener's certificate")
 }
 
 /// TLS for the link listener: this process's certificate, and a client
 /// certificate from the link CA required of every connection.
-pub fn link_tls(config: &LinkConfig, ca: &LinkCa) -> Result<RustlsConfig> {
-    let certs = read_pem_certs(Path::new(config.cert.as_deref().unwrap_or_default()))?;
-    let key = read_pem_key(Path::new(config.key.as_deref().unwrap_or_default()))?;
+fn link_server(cert: &str, key: &str, ca: &LinkCa) -> Result<rustls::ServerConfig> {
+    let certs = read_pem_certs(Path::new(cert))?;
+    let key = read_pem_key(Path::new(key))?;
     let mut roots = rustls::RootCertStore::empty();
     let ca_certs = rustls_pemfile::certs(&mut ca.cert_pem.as_bytes())
         .collect::<std::result::Result<Vec<_>, _>>()
@@ -1972,17 +1974,68 @@ pub fn link_tls(config: &LinkConfig, ca: &LinkCa) -> Result<RustlsConfig> {
     let verifier = rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
         .build()
         .context("the link listener's client verifier")?;
-    let server = rustls::ServerConfig::builder()
+    rustls::ServerConfig::builder()
         .with_client_cert_verifier(verifier)
         .with_single_cert(certs, key)
-        .context("the link listener's certificate")?;
-    Ok(RustlsConfig::from_config(Arc::new(server)))
+        .context("the link listener's certificate")
+}
+
+/// Where the link listeners' certificate and key are now: `[link] cert`
+/// and `key` from the admin's settings.
+pub type LinkIdentitySource = Arc<dyn Fn() -> (Option<String>, Option<String>) + Send + Sync>;
+
+/// A listener's `RustlsConfig`, kept current with `source` and the files it
+/// names (`docs/LIVE_SETTINGS.md` L1): new connections get a renewed
+/// certificate, established links keep theirs.
+fn reloading(
+    name: &str,
+    source: LinkIdentitySource,
+    build: impl Fn(&str, &str) -> Result<rustls::ServerConfig> + Send + Sync + 'static,
+) -> Result<RustlsConfig> {
+    let reloading = fcp_core::tls::Reloading::new(
+        name,
+        move || source(),
+        |(cert, key): &(Option<String>, Option<String>)| {
+            [cert, key]
+                .into_iter()
+                .flatten()
+                .map(std::path::PathBuf::from)
+                .collect()
+        },
+        move |(cert, key): &(Option<String>, Option<String>)| {
+            build(
+                cert.as_deref().unwrap_or_default(),
+                key.as_deref().unwrap_or_default(),
+            )
+        },
+    )?;
+    let config = RustlsConfig::from_config(reloading.current());
+    let swap = config.clone();
+    reloading
+        .on_swap(move |c| swap.reload_from_config(c))
+        .keep_for_process();
+    Ok(config)
+}
+
+/// The enroll listener's TLS, reloading.
+pub fn enroll_tls(source: LinkIdentitySource) -> Result<RustlsConfig> {
+    reloading("link enroll", source, enroll_server)
+}
+
+/// The link listener's TLS, reloading; the link CA is the one loaded at
+/// startup (`[link] ca_dir` stays restart).
+pub fn link_tls(source: LinkIdentitySource, ca: Arc<LinkCa>) -> Result<RustlsConfig> {
+    reloading("link", source, move |cert, key| link_server(cert, key, &ca))
 }
 
 /// Start both listeners and the sweep. Returns when either listener ends.
 pub async fn serve(state: LinkState) -> Result<()> {
-    let enroll_tls = enroll_tls(&state.config)?;
-    let link_tls = link_tls(&state.config, &state.ca)?;
+    let source = state.identity.clone().unwrap_or_else(|| {
+        let fixed = (state.config.cert.clone(), state.config.key.clone());
+        Arc::new(move || fixed.clone())
+    });
+    let enroll_tls = enroll_tls(source.clone())?;
+    let link_tls = link_tls(source, state.ca.clone())?;
     let enroll_bind = state.config.enroll_bind;
     let link_bind = state.config.bind;
     let _sweep = spawn_sweep(state.clone());

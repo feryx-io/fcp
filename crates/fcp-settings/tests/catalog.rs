@@ -219,7 +219,7 @@ fn restart_rows() -> Vec<(String, String, fcp_settings::Because)> {
 /// setting names one of the seven reasons that are real, or raises this in
 /// plain sight; each phase lowers it to what it leaves
 /// (`docs/LIVE_SETTINGS.md` §3.1, §5).
-const NOT_YET_LIVE_AT_MOST: usize = 368;
+const NOT_YET_LIVE_AT_MOST: usize = 345;
 
 #[test]
 fn restart_is_kept_for_its_reasons() {

@@ -43,3 +43,29 @@ pub fn client_config(ca_pem: &Path) -> anyhow::Result<Arc<ClientConfig>> {
             .with_no_client_auth(),
     ))
 }
+
+/// A TLS handshake with `addr` as `name`, trusting `ca_pem` alone: the
+/// connection, kept open, and the leaf certificate the server presented
+/// (`docs/LIVE_SETTINGS.md` L1's tests of a renewed identity).
+pub async fn handshake(
+    addr: std::net::SocketAddr,
+    ca_pem: &Path,
+    name: &str,
+) -> anyhow::Result<(
+    tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
+    CertificateDer<'static>,
+)> {
+    let config = client_config(ca_pem)?;
+    let stream = tokio::net::TcpStream::connect(addr).await?;
+    let server_name = tokio_rustls::rustls::pki_types::ServerName::try_from(name.to_string())?;
+    let tls = tokio_rustls::TlsConnector::from(config)
+        .connect(server_name, stream)
+        .await?;
+    let leaf = tls
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|c| c.first().cloned())
+        .ok_or_else(|| anyhow::anyhow!("no certificate presented"))?;
+    Ok((tls, leaf))
+}

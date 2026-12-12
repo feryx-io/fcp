@@ -348,7 +348,12 @@ async fn run() -> Result<()> {
     // stream, as an inter-node conference trunk's is — must reach the
     // inbound pipeline too; the dispatcher wires its TLS pool as well as
     // the shared TCP one.
-    let dispatcher = create_transport_dispatcher(&config, Arc::clone(&tcp_pool)).await?;
+    let dispatcher = create_transport_dispatcher(
+        &config,
+        Arc::clone(&tcp_pool),
+        settings.section(|c: &ConferenceServerConfig| c.sip.clone()),
+    )
+    .await?;
     if let Some(ip) = unreachable_ip {
         dispatcher.advertise_to_siblings(ip);
     }
@@ -1555,6 +1560,21 @@ async fn run() -> Result<()> {
         tls_client_auth,
         ws_bind,
         wss_bind,
+        // `[sip] tls_cert_path` and `tls_key_path`, and the files they
+        // name (L1).
+        #[cfg(feature = "tls")]
+        tls_source: Some({
+            let sip = settings.section(|c: &ConferenceServerConfig| c.sip.clone());
+            fcp_sip::listener::TlsSource::new(move || {
+                let sip = sip.get();
+                fcp_sip::listener::TlsFiles {
+                    cert: sip.tls_cert_path.clone(),
+                    key: sip.tls_key_path.clone(),
+                    client_ca: sip.tls_client_ca_path.clone(),
+                    client_auth: sip.tls_client_auth.parse().ok(),
+                }
+            })
+        }),
     };
 
     // What one source may send, and the peers that carry many parties'
@@ -2127,6 +2147,9 @@ async fn run() -> Result<()> {
 async fn create_transport_dispatcher(
     config: &ConferenceServerConfig,
     tcp_pool: Arc<ConnectionPool>,
+    #[allow(unused_variables)] sip: fcp_settings::client::Settings<
+        fcp_settings::conference::SipSection,
+    >,
 ) -> Result<Arc<fcp_sip::transport::RealTransportDispatcher>> {
     use fcp_sip::transport::RealTransportDispatcher;
 
@@ -2155,14 +2178,22 @@ async fn create_transport_dispatcher(
     // Outbound TLS: system roots plus the cluster CA (peers dialed by
     // address are accepted under the name their certificate carries), and
     // this node's certificate presented to peers that ask (mutual TLS).
+    // Kept current with the settings and the files they name (L1), so a
+    // CA or identity set later is taken too.
     #[cfg(feature = "tls")]
-    if config.sip.tls_client_ca_path.is_some() || config.sip.tls_client_identity().is_some() {
-        let tls_client = RealTransportDispatcher::load_tls_client_config_with(
-            config.sip.tls_client_ca_path.as_deref(),
-            config.sip.tls_client_identity(),
-        )
-        .context("Failed to build outbound TLS client config")?;
-        dispatcher = dispatcher.with_tls_config(tls_client);
+    {
+        let tls_client =
+            RealTransportDispatcher::reloading_tls_client_config("sip client", move || {
+                let sip = sip.get();
+                let identity = sip.tls_client_identity();
+                fcp_sip::transport::TlsClientFiles {
+                    private_ca: sip.tls_client_ca_path.clone(),
+                    cert: identity.map(|(c, _)| c.to_string()),
+                    key: identity.map(|(_, k)| k.to_string()),
+                }
+            })
+            .context("Failed to build outbound TLS client config")?;
+        dispatcher = dispatcher.with_reloading_tls_config(&tls_client);
         info!(
             client_ca = ?config.sip.tls_client_ca_path,
             client_cert = ?config.sip.tls_client_identity().map(|(c, _)| c.to_string()),
