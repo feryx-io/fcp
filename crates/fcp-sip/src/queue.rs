@@ -19,6 +19,13 @@ pub trait QueueHandler: Send + Sync {
     async fn can_handle(&self, request: &sip_core::Request, tenant_id: &fcp_core::TenantId)
         -> bool;
 
+    /// Whether the node runs its queues now (`[queue] enabled`, live:
+    /// `docs/LIVE_SETTINGS.md` L2). Off, agents cannot log in or out here;
+    /// the calls already queued finish.
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
     /// Handle an INVITE for a queue extension.
     ///
     /// The implementor is responsible for:

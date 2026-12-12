@@ -2004,3 +2004,166 @@ async fn the_call_managers_components_are_made_again() {
         "nothing waits for a restart: {b}"
     );
 }
+
+/// `docs/LIVE_SETTINGS.md` L2: the registrar, PBX features, queues and
+/// presence switched off and on again without a restart — each answers
+/// new requests as a node started without it, then as one with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_features_are_switched_live() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    );
+    let health = loopback(http, "/health");
+    let _cm = Service::start("call-manager", BIN, &conf, &health).await;
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(phone.register().await.unwrap(), 200);
+    let bob_phone = Phone::new(&bob.username, &bob.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+
+    // The registrar: off, REGISTER is not taken here (a session manager).
+    let registrar = |on: bool| {
+        save(
+            admin_http,
+            json!([{"layer": "node", "service": "call-manager", "target": NODE,
+                    "key": "registrar.enabled", "value": on}]),
+        )
+    };
+    registrar(false).await;
+    eventually("REGISTER is refused with the registrar off", || async {
+        match phone.register().await {
+            Ok(501) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await;
+    registrar(true).await;
+    eventually("REGISTER is taken again", || async {
+        match phone.register().await {
+            Ok(200) => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await;
+
+    // Presence: off, a presence SUBSCRIBE is a bad event here.
+    let presence_code = || async {
+        phone
+            .subscribe(
+                &format!("sip:{}@{REALM}", bob.username),
+                "presence",
+                60,
+                None,
+            )
+            .await
+            .map(|s| s.code)
+            .unwrap_or(0)
+    };
+    service(admin_http, "presence.enabled", json!(false)).await;
+    until_true("presence is off", || async { presence_code().await == 489 }).await;
+    service(admin_http, "presence.enabled", json!(true)).await;
+    until_true("presence is on", || async {
+        (200..300).contains(&presence_code().await)
+    })
+    .await;
+
+    // Queues and the PBX features, switched in one change: off, the node
+    // says it runs no queues (which shows the change has landed) and *78
+    // is not a feature code here.
+    let queues_on = || async {
+        let (_, body) = smoke::http_request(
+            "GET",
+            &loopback(http, "/queues"),
+            &[("Authorization", "Bearer file-token")],
+            None,
+        )
+        .await
+        .unwrap_or_default();
+        serde_json::from_str::<Value>(&body).unwrap_or(Value::Null)["error"].is_null()
+    };
+    let switch = |on: bool| {
+        save(
+            admin_http,
+            json!([
+                {"layer": "service", "service": "call-manager", "key": "queue.enabled", "value": on},
+                {"layer": "service", "service": "call-manager", "key": "pbx.enabled", "value": on},
+            ]),
+        )
+    };
+    let dial_dnd = || async {
+        if let Ok(call) = phone.call("*78").await {
+            let _ = call.answered(SOON).await;
+            let _ = call.ended(Duration::from_secs(10)).await;
+        }
+    };
+    switch(true).await;
+    until_true("queues are on", || async { queues_on().await }).await;
+    switch(false).await;
+    until_true("queues are off", || async { !queues_on().await }).await;
+    dial_dnd().await;
+    assert!(
+        !dnd(&seed, &alice.username).await,
+        "*78 does nothing with the PBX features off"
+    );
+    switch(true).await;
+    until_true("queues are on", || async { queues_on().await }).await;
+    eventually("*78 sets do not disturb again", || async {
+        dial_dnd().await;
+        if dnd(&seed, &alice.username).await {
+            Ok(())
+        } else {
+            Err("not in do not disturb".to_string())
+        }
+    })
+    .await;
+
+    let b = beacon(&redis, NODE).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}

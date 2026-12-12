@@ -188,14 +188,12 @@ impl ParkingManager {
             .clone()
     }
 
-    /// Change the node's range and timeout, for the calls parked from now
-    /// on (a call parked already keeps its slot and timeout). Whether
-    /// parking is on stays as the node started: the timeout sweep is
-    /// started with it.
+    /// Change the node's range, timeout and switch, for the calls parked
+    /// from now on (a call parked already keeps its slot and timeout); the
+    /// timeout sweep reads the switch at each pass
+    /// (`docs/LIVE_SETTINGS.md` L2).
     pub fn set_config(&self, config: ParkingConfig) {
-        let mut have = self.config.write().unwrap_or_else(|e| e.into_inner());
-        let enabled = have.enabled;
-        *have = ParkingConfig { enabled, ..config };
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 #[serde(deny_unknown_fields)]
 pub struct QueueSystemConfig {
     /// Run the queue system on this node. Off by default.
-    #[setting(service, restart = "the queue system is started at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enabled: bool,
 

@@ -1390,7 +1390,7 @@ impl SipMessageHandler {
         peer: SocketAddr,
     ) -> sip_core::Response {
         let (Some(registrar), Some(aor)) = (
-            &self.registrar,
+            self.registrar(),
             crate::registrar::extract_aor_from_request(request),
         ) else {
             return self.store_unavailable(request);
@@ -1525,7 +1525,7 @@ impl SipMessageHandler {
     /// it, the rest left to the nodes holding them.
     pub async fn resync_device(&self, device: &fcp_core::Device, flowless: bool) -> Option<usize> {
         let (Some(uac), Some(registrar), Some(storage)) =
-            (&self.uac, &self.registrar, &self.storage)
+            (&self.uac, self.registrar(), &self.storage)
         else {
             return None;
         };
@@ -1581,7 +1581,7 @@ impl SipMessageHandler {
         Vec<sip_registrar::Binding>,
         Vec<(fcp_core::storage::Registration, bool)>,
     ) {
-        let Some(registrar) = &self.registrar else {
+        let Some(registrar) = self.registrar() else {
             return (contacts, Vec::new());
         };
         let mut rows: std::collections::HashMap<String, Vec<fcp_core::storage::Registration>> =
@@ -1667,7 +1667,7 @@ impl SipMessageHandler {
     /// Push to the bindings a call is to push now: how many the providers
     /// took. One not taken will not come back.
     async fn push_waiting(&self, call_id: fcp_b2bua_core::CallId) -> usize {
-        let (Some(sender), Some(registrar)) = (self.push_sender(), &self.registrar) else {
+        let (Some(sender), Some(registrar)) = (self.push_sender(), self.registrar()) else {
             return 0;
         };
         let Some((targets, message)) = self.push_waits.take_to_push(&call_id) else {
@@ -1703,7 +1703,7 @@ impl SipMessageHandler {
         if calls.is_empty() {
             return;
         }
-        let Some(registrar) = &self.registrar else {
+        let Some(registrar) = self.registrar() else {
             return;
         };
         // From the store: this node's cache learns of the REGISTER from
@@ -1727,7 +1727,8 @@ impl SipMessageHandler {
         let Some((missing, cancel)) = self.push_waits.end(&call_id) else {
             return;
         };
-        let (Some(sender), Some(registrar)) = (self.push_sender(), self.registrar.clone()) else {
+        let (Some(sender), Some(registrar)) = (self.push_sender(), self.registrar().cloned())
+        else {
             return;
         };
         if missing.is_empty() {
@@ -1761,7 +1762,7 @@ impl SipMessageHandler {
         device: &fcp_core::Device,
     ) -> Option<Vec<crate::push::PushResult>> {
         let (Some(push), Some(registrar), Some(storage)) =
-            (self.push_sender(), &self.registrar, &self.storage)
+            (self.push_sender(), self.registrar(), &self.storage)
         else {
             return None;
         };
@@ -1881,6 +1882,25 @@ impl SipMessageHandler {
     /// Change the B2BUA policy for the calls that follow; a call already up
     /// keeps what it was set up with where it copied it. The voicemail and
     /// conference URIs are taken too.
+    /// The registrar, while `[registrar] enabled` is on
+    /// (`docs/LIVE_SETTINGS.md` L2): off, the node is a session manager
+    /// for new requests, as one started without it.
+    fn registrar(&self) -> Option<&Arc<FcpRegistrar>> {
+        self.registrar.as_ref().filter(|r| r.is_enabled())
+    }
+
+    /// The presence handler, while `[presence] enabled` is on
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    fn presence(&self) -> Option<&Arc<dyn crate::presence::PresenceHandler>> {
+        self.presence_handler.as_ref().filter(|p| p.is_enabled())
+    }
+
+    /// The PBX features, while `[pbx] enabled` is on
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    fn pbx(&self) -> Option<&Arc<fcp_pbx::PbxHandler>> {
+        self.pbx_handler.as_ref().filter(|p| p.is_enabled())
+    }
+
     /// The slot `[routing]`'s service is kept in: shared with whoever makes
     /// it again and with the route preview.
     pub fn routing_slot(&self) -> &RoutingSlot {
@@ -2603,7 +2623,7 @@ impl SipMessageHandler {
         request: &sip_core::Request,
         peer_ip: std::net::IpAddr,
     ) -> Option<fcp_core::TenantId> {
-        if let Some(registrar) = &self.registrar {
+        if let Some(registrar) = self.registrar() {
             let from_header = sip_parse::header(request.headers(), "From");
             let from_aor = from_header.and_then(|h| {
                 let s = h.as_str();
@@ -3410,7 +3430,7 @@ impl SipMessageHandler {
                     }
                 }
                 // Check presence handler first (RFC 3856 presence, RFC 4235 dialog/BLF)
-                if let Some(ref pres) = self.presence_handler {
+                if let Some(pres) = self.presence() {
                     if let Ok(()) = pres
                         .handle_subscribe(request, handle, Some(peer.ip()))
                         .await
@@ -3434,7 +3454,7 @@ impl SipMessageHandler {
                     if self.mwi_subscriptions.is_some() {
                         allowed.push("message-summary");
                     }
-                    if self.presence_handler.is_some() {
+                    if self.presence().is_some() {
                         allowed.extend(["presence", "dialog"]);
                     }
                     if self.sca.is_some() {
@@ -3471,7 +3491,7 @@ impl SipMessageHandler {
             }
             Method::Publish => {
                 // RFC 3903 — presence PUBLISH
-                if let Some(ref pres) = self.presence_handler {
+                if let Some(pres) = self.presence() {
                     if let Ok(()) = pres.handle_publish(request, handle, Some(peer.ip())).await {
                         return Ok(());
                     }
@@ -3514,7 +3534,7 @@ impl SipMessageHandler {
                     response.code(),
                     &self.emergency_memory,
                     &self.storage,
-                    &self.registrar,
+                    self.registrar(),
                     crate::registrar::extract_aor_from_request(request),
                 ) {
                     memory.registered(
@@ -4069,7 +4089,7 @@ impl SipMessageHandler {
             || own_leg_tenant.is_some()
             || crate::own_leg::proves(request)
             || self.trusted_edges().contains(peer_ip);
-        let invite_auth = match (&self.registrar, is_trusted_edge, &offline) {
+        let invite_auth = match (self.registrar(), is_trusted_edge, &offline) {
             (Some(registrar), false, Some(memory)) => {
                 let memory = Arc::clone(memory);
                 let tenant = tenant_id;
@@ -4718,7 +4738,7 @@ impl SipMessageHandler {
         }
 
         // Check if this is a PBX feature code (e.g., *8 pickup, *70 park, *81 intercom)
-        if let Some(pbx) = &self.pbx_handler {
+        if let Some(pbx) = self.pbx() {
             if pbx.is_enabled() {
                 // Extract the dialed string from the Request-URI
                 let dialed = request.start_line().uri().to_string();
@@ -5215,7 +5235,7 @@ impl SipMessageHandler {
         // With the store away (an emergency call, #326) nothing is read:
         // the defaults, and no recording nobody asked for.
         let offline = !self.store_answers();
-        let user_prefs = if let (Some(registrar), false) = (&self.registrar, offline) {
+        let user_prefs = if let (Some(registrar), false) = (self.registrar(), offline) {
             let from_aor = sip_parse::header(request.headers(), "From")
                 .and_then(|from| crate::presence::extract_aor(from.as_str()));
 
@@ -6414,7 +6434,7 @@ impl SipMessageHandler {
                                     fcp_core::BindingType::User => {
                                         // The owner's plan rings the binding's devices
                                         // (`docs/ENTERPRISE_CALLING.md` §3.1).
-                                        let contacts = match &self.registrar {
+                                        let contacts = match self.registrar() {
                                             Some(registrar) => {
                                                 crate::ring_plan::contacts_for_binding(
                                                     storage,
@@ -6695,7 +6715,7 @@ impl SipMessageHandler {
                                     self.call_manager.get_call(&call_id).is_some_and(|c| {
                                         c.arrived_on_trunk.is_some() && c.link_site.is_none()
                                     });
-                                if let Some(registrar) = &self.registrar {
+                                if let Some(registrar) = self.registrar() {
                                     match registrar.get_registrations(destination_aor).await {
                                         Ok(bindings) if !bindings.is_empty() => bindings,
                                         _ if from_a_carrier => {
@@ -6793,7 +6813,7 @@ impl SipMessageHandler {
                             "Phone number not in database, trying direct registrar lookup"
                         );
 
-                        if let Some(registrar) = &self.registrar {
+                        if let Some(registrar) = self.registrar() {
                             match registrar.get_registrations(destination_aor).await {
                                 Ok(bindings) if !bindings.is_empty() => bindings,
                                 // This number is nobody's here: the call is
@@ -6863,7 +6883,7 @@ impl SipMessageHandler {
             } else {
                 // No storage available - fall back to direct registrar lookup
                 debug!(call_id = %call_id, "No storage available, using direct registrar lookup");
-                if let Some(registrar) = &self.registrar {
+                if let Some(registrar) = self.registrar() {
                     match registrar.get_registrations(destination_aor).await {
                         Ok(bindings) if !bindings.is_empty() => bindings,
                         _ => {
@@ -7001,7 +7021,7 @@ impl SipMessageHandler {
                 .unwrap_or(&normalized_aor);
 
             // Check if this extension is a PBX hunt group
-            if let Some(pbx) = &self.pbx_handler {
+            if let Some(pbx) = self.pbx() {
                 if pbx.is_enabled() {
                     let caller_tenant = self
                         .call_tenant(&call_id)
@@ -7125,7 +7145,7 @@ impl SipMessageHandler {
 
                                                 // The owner's plan rings the binding's
                                                 // devices (`docs/ENTERPRISE_CALLING.md` §3.1).
-                                                let contacts = match &self.registrar {
+                                                let contacts = match self.registrar() {
                                                     Some(registrar) => {
                                                         crate::ring_plan::contacts_for_binding(
                                                             storage,
@@ -7185,7 +7205,7 @@ impl SipMessageHandler {
                                 );
                                 // The user's plan rings every device they own
                                 // (`docs/ENTERPRISE_CALLING.md` §3.1).
-                                let contacts = match &self.registrar {
+                                let contacts = match self.registrar() {
                                     Some(registrar) => {
                                         crate::ring_plan::contacts_for_user(
                                             storage,
@@ -7244,7 +7264,7 @@ impl SipMessageHandler {
 
                                         if let Some(sip_uri) = &device.sip_uri {
                                             // Look up device registrations
-                                            if let Some(registrar) = &self.registrar {
+                                            if let Some(registrar) = self.registrar() {
                                                 match registrar
                                                     .get_registrations_for_device(
                                                         &tenant_id,
@@ -7735,7 +7755,7 @@ impl SipMessageHandler {
                 // Fall back to direct registrar lookup (existing behavior)
                 debug!(call_id = %call_id, destination = %destination_aor, "No extension found, using direct registrar lookup");
 
-                if let Some(registrar) = &self.registrar {
+                if let Some(registrar) = self.registrar() {
                     let found = match registrar.get_registrations(destination_aor).await {
                         Ok(bindings) if !bindings.is_empty() => Ok(bindings),
                         other => {
@@ -12870,7 +12890,7 @@ impl SipMessageHandler {
             }
         };
 
-        match &self.registrar {
+        match self.registrar() {
             Some(registrar) => {
                 // For TLS connections with a stream, register a flow token (RFC 5626)
                 let flow_token = if transport == sip_transaction::TransportKind::Tls {
@@ -14620,7 +14640,7 @@ impl SipMessageHandler {
         handle: &ServerTransactionHandle,
         call_id: &fcp_b2bua_core::CallId,
     ) -> Result<()> {
-        let pbx = match self.pbx_handler.as_ref() {
+        let pbx = match self.pbx() {
             Some(p) => p,
             None => {
                 let response = self.create_simple_response(request, 500, "PBX Not Configured");
@@ -14669,7 +14689,7 @@ impl SipMessageHandler {
         call_id: &fcp_b2bua_core::CallId,
         target_extension: &str,
     ) -> Result<()> {
-        let pbx = match self.pbx_handler.as_ref() {
+        let pbx = match self.pbx() {
             Some(p) => p,
             None => {
                 let response = self.create_simple_response(request, 500, "PBX Not Configured");
@@ -14971,7 +14991,7 @@ impl SipMessageHandler {
         // in the next free slot; a slot itself: in that one, a directed
         // park (`docs/PARKING.md` §3).
         if target.replaces.is_none() {
-            if let Some(pbx) = self.pbx_handler.as_ref().filter(|p| p.is_enabled()) {
+            if let Some(pbx) = self.pbx() {
                 let park_in = if matches!(
                     pbx.parse_feature_code(&target.user),
                     Some(fcp_pbx::FeatureCodeAction::ParkCall)
@@ -16443,7 +16463,7 @@ impl SipMessageHandler {
         handle: &ServerTransactionHandle,
         call_id: &fcp_b2bua_core::CallId,
     ) -> Result<()> {
-        let pbx = match self.pbx_handler.as_ref() {
+        let pbx = match self.pbx() {
             Some(p) => p,
             None => {
                 let response = self.create_simple_response(request, 500, "PBX Not Configured");
@@ -16554,7 +16574,7 @@ impl SipMessageHandler {
         call_id: &fcp_b2bua_core::CallId,
         slot: &str,
     ) -> Result<()> {
-        let pbx = match self.pbx_handler.as_ref() {
+        let pbx = match self.pbx() {
             Some(p) => p,
             None => {
                 let response = self.create_simple_response(request, 500, "PBX Not Configured");
@@ -16851,7 +16871,7 @@ impl SipMessageHandler {
     /// The tenant's calls parked on this node, as `GET /parking/calls`
     /// lists them (`docs/PARKING.md` §4).
     pub fn parked_calls(&self, tenant_id: &fcp_core::TenantId) -> Vec<serde_json::Value> {
-        let Some(pbx) = self.pbx_handler.as_ref() else {
+        let Some(pbx) = self.pbx() else {
             return Vec::new();
         };
         pbx.parking_manager()
@@ -16987,7 +17007,7 @@ impl SipMessageHandler {
         target_extension: &str,
         mode: fcp_pbx::IntercomMode,
     ) -> Result<()> {
-        let pbx = match self.pbx_handler.as_ref() {
+        let pbx = match self.pbx() {
             Some(p) => p,
             None => {
                 let response = self.create_simple_response(request, 500, "PBX Not Configured");
@@ -17038,7 +17058,7 @@ impl SipMessageHandler {
         handle: &ServerTransactionHandle,
         call_id: &fcp_b2bua_core::CallId,
     ) -> Result<()> {
-        let queue_handler = match self.queue_handler.as_ref() {
+        let queue_handler = match self.queue_handler.as_ref().filter(|q| q.is_enabled()) {
             Some(q) => q,
             None => {
                 let response = self.create_simple_response(request, 500, "Queue Not Configured");
@@ -17104,7 +17124,7 @@ impl SipMessageHandler {
         handle: &ServerTransactionHandle,
         call_id: &fcp_b2bua_core::CallId,
     ) -> Result<()> {
-        let queue_handler = match self.queue_handler.as_ref() {
+        let queue_handler = match self.queue_handler.as_ref().filter(|q| q.is_enabled()) {
             Some(q) => q,
             None => {
                 let response = self.create_simple_response(request, 500, "Queue Not Configured");
@@ -17750,7 +17770,7 @@ impl SipMessageHandler {
 
             // Resolve member extensions to registered contacts
             let mut contacts = Vec::new();
-            if let Some(registrar) = &self.registrar {
+            if let Some(registrar) = self.registrar() {
                 for member in &phase.members {
                     if self.member_in_dnd(&call_id, member).await {
                         debug!(call_id = %call_id, member = %member, "Hunt group member in do not disturb, skipping");
@@ -17786,7 +17806,7 @@ impl SipMessageHandler {
             // Filter out busy/DND members if skip_busy is enabled
             if plan.skip_busy {
                 let tenant_id = self.call_manager.get_call(&call_id).map(|c| c.tenant_id);
-                if let (Some(presence), Some(tenant_id)) = (&self.presence_handler, tenant_id) {
+                if let (Some(presence), Some(tenant_id)) = (self.presence(), tenant_id) {
                     let before = contacts.len();
                     contacts.retain(|(member, _)| {
                         let busy = presence.is_busy(&tenant_id, member);
@@ -18355,7 +18375,7 @@ impl SipMessageHandler {
             let mut uris: Vec<(String, bool)> = Vec::new();
             for target in &step.targets {
                 let contacts_of = |user: fcp_core::UserId| async move {
-                    match (&self.storage, &self.registrar) {
+                    match (&self.storage, self.registrar()) {
                         (Some(storage), Some(registrar)) => {
                             crate::ring_plan::contacts_for_user(
                                 storage,
@@ -19252,7 +19272,7 @@ impl SipMessageHandler {
         own: &[sip_registrar::Binding],
     ) -> Option<Vec<sip_registrar::Binding>> {
         let handling = settings.executive.as_ref()?;
-        let (storage, registrar) = (self.storage.as_ref()?, self.registrar.as_ref()?);
+        let (storage, registrar) = (self.storage.as_ref()?, self.registrar()?);
         let call = self.call_manager.get_call(&call_id)?;
         // A call an assistant pushed here rings the executive.
         if let Some(from) = sip_parse::header(request.headers(), TRANSFERRED_FROM_HEADER) {
@@ -19958,7 +19978,7 @@ impl SipMessageHandler {
         destination_aor: &str,
     ) -> Vec<sip_registrar::Binding> {
         use fcp_core::storage::{CredentialStore, TenantStore};
-        let (Some(storage), Some(registrar)) = (&self.storage, &self.registrar) else {
+        let (Some(storage), Some(registrar)) = (&self.storage, self.registrar()) else {
             return Vec::new();
         };
         let Some(tenant_id) = self.call_manager.get_call(call_id).map(|c| c.tenant_id) else {
@@ -20087,7 +20107,7 @@ impl SipMessageHandler {
         if to.starts_with("sip:") || to.starts_with("sips:") {
             return Ok(to.to_string());
         }
-        let (Some(storage), Some(registrar)) = (&self.storage, &self.registrar) else {
+        let (Some(storage), Some(registrar)) = (&self.storage, self.registrar()) else {
             anyhow::bail!("no registrar here to find {to} in");
         };
         let user = crate::ring_plan::user_of(storage, tenant_id, to)

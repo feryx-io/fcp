@@ -410,7 +410,7 @@ impl Default for SipSection {
 pub struct RegistrarSection {
     /// Run the SIP registrar on this node. Off, it takes no REGISTERs and,
     /// with `[[trunks]]`, runs as a session manager.
-    #[setting(node, restart = "the registrar is started or not at startup", because = not_yet_live)]
+    #[setting(node, live = "requests")]
     #[serde(default = "default_true")]
     pub enabled: bool,
 

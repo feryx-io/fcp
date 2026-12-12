@@ -819,6 +819,11 @@ pub struct FcpRegistrar {
     /// This node's name, recorded on every binding it takes (the
     /// Registrations page's Node): `node_id` where that is set.
     node_label: Option<String>,
+
+    /// `[registrar] enabled`, live (`docs/LIVE_SETTINGS.md` L2): off, the
+    /// node that holds this registrar treats new requests as one started
+    /// without it. Bindings already taken stay until they expire.
+    enabled: std::sync::atomic::AtomicBool,
 }
 
 /// What a REGISTER says about its phone beyond the binding siphon-rs keeps.
@@ -836,6 +841,17 @@ pub(crate) struct BindingDetails {
 }
 
 impl FcpRegistrar {
+    /// Whether the registrar is on (`[registrar] enabled`).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Switch the registrar on or off for new requests.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Create a new registrar.
     ///
     /// # Arguments
@@ -873,6 +889,7 @@ impl FcpRegistrar {
             push: std::sync::RwLock::new(None),
             node_id: None,
             node_label: None,
+            enabled: std::sync::atomic::AtomicBool::new(true),
         };
         registrar.refresh_authenticator();
         registrar

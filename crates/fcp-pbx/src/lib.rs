@@ -53,6 +53,9 @@ pub struct PbxHandler {
     /// Pickup groups by tenant, live.
     pickup_groups: std::sync::RwLock<HashMap<fcp_core::TenantId, Arc<PickupGroups>>>,
     parking_manager: ParkingManager,
+    /// `[pbx] enabled`, live (`docs/LIVE_SETTINGS.md` L2): off, the node
+    /// takes no feature codes or groups for new calls.
+    enabled: std::sync::atomic::AtomicBool,
 }
 
 /// The groups a node runs: hunt groups by tenant and number, pickup groups
@@ -98,6 +101,7 @@ impl PbxHandler {
             hunt_groups: Default::default(),
             pickup_groups: Default::default(),
             parking_manager,
+            enabled: std::sync::atomic::AtomicBool::new(config.enabled),
             config,
         };
         handler.set_groups(Groups::from_file(&handler.config, default_tenant));
@@ -273,7 +277,13 @@ impl PbxHandler {
 
     /// Whether PBX features are enabled.
     pub fn is_enabled(&self) -> bool {
-        self.config.enabled
+        self.enabled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Switch the PBX features on or off for new calls.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

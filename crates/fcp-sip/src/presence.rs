@@ -20,6 +20,13 @@ use anyhow::Result;
 /// - Send NOTIFY to all watchers when state changes
 #[async_trait::async_trait]
 pub trait PresenceHandler: Send + Sync {
+    /// Whether the node takes presence now (`[presence] enabled`, live:
+    /// `docs/LIVE_SETTINGS.md` L2). Off, SUBSCRIBE and PUBLISH for
+    /// presence and dialog are answered as by a node without it.
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
     /// Handle an out-of-dialog SUBSCRIBE for `event: presence` or `event: dialog`.
     ///
     /// The implementor is responsible for:
@@ -1319,6 +1326,10 @@ async fn deliver(uac: &Arc<SipUserAgentClient>, presence: &PresenceManager, d: &
 
 #[async_trait::async_trait]
 impl PresenceHandler for SipPresenceHandler {
+    fn is_enabled(&self) -> bool {
+        self.presence.is_enabled()
+    }
+
     async fn handle_subscribe(
         &self,
         request: &sip_core::Request,
