@@ -805,6 +805,14 @@ Changes that need something of a configuration the operator keeps:
   config_settings` in the settings' imports still. `POST
   /system/settings/import` with `from = config_settings` says the store is
   gone (400).
+- **v0.25.787: migration 198 corrected before any deployment ran it.** As
+  first released (v0.25.783) its guard counted the admin's record of the
+  SIP realm, which migration 197 moves, so a database started fresh on
+  v0.25.781 was refused unless v0.25.782 ran between. The guard now leaves
+  that row out. Migration 198 was edited in place: no deployment had run
+  it (the nightly's upgrade found it, and D8 was held at v0.25.781), and a
+  database that had would be refused by the edited checksum. Upgrade from
+  v0.25.781 to v0.25.787 or later, never to v0.25.783–786.
 
 ### 5.5 Proved
 

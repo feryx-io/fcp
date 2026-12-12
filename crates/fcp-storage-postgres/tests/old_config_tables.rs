@@ -113,4 +113,27 @@ async fn the_realm_moves_out_and_the_tables_go_once_imported() {
         .unwrap();
     sqlx::raw_sql(DROP).execute(store.pool()).await.unwrap();
     assert!(!exists(&store, "config_settings").await);
+
+    // A database of v0.25.781 started fresh: the admin recorded its realm
+    // in the old store after its first start had nothing to import. The
+    // realm moves out, and the tables go without v0.25.782 between.
+    old_table(&store).await;
+    sqlx::query("DELETE FROM sip_hash_realm")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO config_settings (service, section, tenant_id, value) \
+         VALUES ('admin', 'sip', '_system', '{\"realm\": \"fresh.example\"}')",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
+    sqlx::raw_sql(REALM).execute(store.pool()).await.unwrap();
+    sqlx::raw_sql(DROP).execute(store.pool()).await.unwrap();
+    assert!(!exists(&store, "config_settings").await);
+    assert_eq!(
+        store.recorded_sip_realm().await.unwrap().as_deref(),
+        Some("fresh.example")
+    );
 }
