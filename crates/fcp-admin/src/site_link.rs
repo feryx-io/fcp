@@ -150,7 +150,7 @@ pub struct LinkState {
     pub processor: Option<Arc<fcp_cdr::Processor>>,
     /// The events server's ingest, which a site's events are posted to
     /// under the site's name; none without `[events] server_url`.
-    pub ingest: Option<crate::site_files::IngestPublisher>,
+    pub ingest: crate::site_files::LiveIngest,
     /// What the cloud asks of sites, and their answers.
     pub requests: Arc<crate::site_files::SiteRequests>,
     /// Firmware images, which a site's link fetches for the targets it
@@ -1009,7 +1009,7 @@ async fn events(
     Json(batches): Json<Vec<fcp_core::ShippedEvents>>,
 ) -> Result<Json<fcp_core::ShippedAnswer>, LinkError> {
     let site = site_of(&state, &headers).await?;
-    let Some(ingest) = &state.ingest else {
+    let Some(ingest) = state.ingest.get() else {
         return Err(LinkError(
             StatusCode::SERVICE_UNAVAILABLE,
             "this cloud has no events server to forward to ([events] server_url)".to_string(),
@@ -2038,7 +2038,14 @@ pub async fn serve(state: LinkState) -> Result<()> {
     let link_tls = link_tls(source, state.ca.clone())?;
     let enroll_bind = state.config.enroll_bind;
     let link_bind = state.config.bind;
-    let _sweep = spawn_sweep(state.clone());
+    // Aborted with the listeners (`docs/LIVE_SETTINGS.md` L4).
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _sweep = AbortOnDrop(spawn_sweep(state.clone()));
     info!(
         enroll = %enroll_bind,
         link = %link_bind,

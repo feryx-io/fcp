@@ -281,6 +281,32 @@ impl SiteFileRemover for SiteRequests {
 /// The events server's `/ingest`, as a publisher: what this admin says
 /// about records it stores for a site (`cdr.written`), and the site's own
 /// events, go onto the cloud's stream through it, under the site's name.
+/// The events server's `/ingest` as `[events]` says now
+/// (`docs/LIVE_SETTINGS.md` L4): what is published while there is none is
+/// let go, as without a server.
+#[derive(Clone, Default)]
+pub struct LiveIngest(fcp_core::live::Slot<Option<IngestPublisher>>);
+
+impl LiveIngest {
+    pub fn set(&self, ingest: Option<IngestPublisher>) {
+        self.0.set(ingest);
+    }
+
+    pub fn get(&self) -> Option<IngestPublisher> {
+        self.0.get()
+    }
+}
+
+#[async_trait::async_trait]
+impl EventPublisher for LiveIngest {
+    async fn publish(&self, event: PlatformEvent) -> Result<()> {
+        match self.get() {
+            Some(ingest) => ingest.publish(event).await,
+            None => Ok(()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct IngestPublisher {
     client: reqwest::Client,

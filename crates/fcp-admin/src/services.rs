@@ -425,7 +425,7 @@ impl ServiceRegistry {
         self: Arc<Self>,
         redis: fcp_storage_redis::RedisConfig,
         node_id: String,
-        forget_after: Duration,
+        forget_after: Box<dyn Fn() -> Duration + Send + Sync>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut storage: Option<fcp_storage_redis::RedisStorage> = None;
@@ -483,7 +483,7 @@ impl ServiceRegistry {
                     last_forget = now;
                     match self
                         .store
-                        .forget_service_instances_down_before(now - forget_after)
+                        .forget_service_instances_down_before(now - forget_after())
                         .await
                     {
                         Ok(0) => {}

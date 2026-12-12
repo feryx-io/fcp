@@ -1048,18 +1048,12 @@ pub struct PstnConfig {
     /// (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the
     /// proxy in front of the call managers (§3.3). No connection is made
     /// without it.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default)]
     pub edge_uris: Vec<String>,
     /// TLS and SRTP to providers. Unset, on when every edge URI asks for TLS
     /// (Q4); an account's own `tls` overrides either.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default)]
     pub tls: Option<bool>,
     /// The providers' signalling ranges (`[pstn.ranges]`), in place of the
@@ -1077,20 +1071,12 @@ pub struct PstnConfig {
 pub struct PstnRangesConfig {
     /// Where Twilio's calls come from, as CIDRs or addresses; unset, the
     /// built-in list.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "cidr"
-    )]
+    #[setting(platform, live, format = "cidr")]
     #[serde(default)]
     pub twilio: Option<Vec<String>>,
     /// Where Telnyx's calls come from, as CIDRs or addresses; unset, the
     /// built-in list.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "cidr"
-    )]
+    #[setting(platform, live, format = "cidr")]
     #[serde(default)]
     pub telnyx: Option<Vec<String>>,
 }
@@ -1144,35 +1130,19 @@ impl PstnConfig {
 pub struct PstnProvidersConfig {
     /// Twilio's 2010-04-01 API (accounts, numbers, addresses, credential
     /// lists).
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_api_url")]
     pub twilio_api_url: String,
     /// Twilio's Elastic SIP Trunking API.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_trunking_url")]
     pub twilio_trunking_url: String,
     /// Twilio's Pricing API.
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_twilio_pricing_url")]
     pub twilio_pricing_url: String,
     /// Telnyx's API (requests go to `/v2/…` under it).
-    #[setting(
-        platform,
-        restart = "the provider connections and their sweeps are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     #[serde(default = "default_telnyx_api_url")]
     pub telnyx_api_url: String,
 }
