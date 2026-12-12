@@ -2129,12 +2129,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool is started at startup, and only when set | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
-| `cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool is started at startup, and only when set | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
-| `cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool is started at startup, and only when set | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
-| `cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool is started at startup, and only when set | Records shipped per batch. Default: 200. |
-| `cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the spool is started at startup, and only when set | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
-| `cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is started at startup, and only when set | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+| `cdr.dead_letter_days` | integer | `30` | service | live, for new passes | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `cdr.fsync_interval_ms` | integer | `100` | service | live, for new records | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `cdr.segment_bytes` | integer | `16777216` | service | live, for new records | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `cdr.ship_batch` | integer | `200` | service | live, for new records | Records shipped per batch. Default: 200. |
+| `cdr.sink` | one of local, stream | `local` | service | live, for new records | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `cdr.spool_dir` | string or none (path) |  | node | live, for new records | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
 
 ### `[cluster]`
 
@@ -2149,11 +2149,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `conference.invite_timeout_secs` | integer | `30` | service | restart (not yet live): the session manager is made with it at startup | Seconds to wait for the conference server's final answer to a join's INVITE before giving up. Default: 30. |
-| `conference.node_capacity` | integer | `100` | service | restart (not yet live): the conference placement is made with it at startup | Participants a conference node is assumed to take before placement prefers another. Set it to the call managers' `[b2bua] conference_node_capacity`, so both place alike. Default: 100. |
-| `conference.server_uri` | string or none |  | service | restart (not yet live): the conference placement is made with it at startup | The conference server a room join INVITEs when cluster placement is off or finds no node: a host, `host:port`, or a `sip:` URI whose host part is used. Without it, and without a cluster, room joins fail with a clear error. |
-| `conference.srtp` | boolean | `true` | service | restart (not yet live): the session manager is made with it at startup | Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server with `enable_srtp` answers with its key; one without ignores the offer and the leg runs plain RTP. |
-| `conference.tenant_id` | string or none |  | service | restart (not yet live): the conference placement and the session records are made with it at startup | The tenant whose rooms this gateway joins, as the conference registry keys them. Lets placement send a join to the node already hosting the room; without it placement goes by load and region alone. |
+| `conference.invite_timeout_secs` | integer | `30` | service | live, for new calls | Seconds to wait for the conference server's final answer to a join's INVITE before giving up. Default: 30. |
+| `conference.node_capacity` | integer | `100` | service | live, for new calls | Participants a conference node is assumed to take before placement prefers another. Set it to the call managers' `[b2bua] conference_node_capacity`, so both place alike. Default: 100. |
+| `conference.server_uri` | string or none |  | service | live, for new calls | The conference server a room join INVITEs when cluster placement is off or finds no node: a host, `host:port`, or a `sip:` URI whose host part is used. Without it, and without a cluster, room joins fail with a clear error. |
+| `conference.srtp` | boolean | `true` | service | live, for new calls | Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server with `enable_srtp` answers with its key; one without ignores the offer and the leg runs plain RTP. |
+| `conference.tenant_id` | string or none |  | service | live, for new calls | The tenant whose rooms this gateway joins, as the conference registry keys them. Lets placement send a join to the node already hosting the room; without it placement goes by load and region alone. |
 
 ### `[e911]`
 
@@ -2167,13 +2167,13 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.allowed_origins` | list of string | `[]` | service | restart (not yet live): the HTTP routes and their CORS layer are made at startup | The origins a browser may call the API from, with `enable_cors`. |
+| `http.allowed_origins` | list of string | `[]` | service | live, for new requests | The origins a browser may call the API from, with `enable_cors`. |
 | `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart (not yet live): the socket is bound at startup | Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default: `0.0.0.0:8080`. |
-| `http.enable_cors` | boolean | `false` | service | restart (not yet live): the HTTP routes and their CORS layer are made at startup | Answer cross-origin requests from `allowed_origins`. Off by default. |
+| `http.enable_cors` | boolean | `false` | service | live, for new requests | Answer cross-origin requests from `allowed_origins`. Off by default. |
 | `http.public_join` | boolean | `false` | service | live | Let `POST /v1/rooms/{room}/join` be called without an operator token. The join token inside the request is what admits the caller (the conference server verifies it); the rate limit bounds abuse. |
 | `http.public_url` | string or none (url) |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
-| `http.rate_limit_requests` | integer | `120` | service | restart (not yet live): the rate limiter is made at startup | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
-| `http.rate_limit_window_secs` | integer | `60` | service | restart (not yet live): the rate limiter is made at startup | The rate limit's window, in seconds. Default: 60. |
+| `http.rate_limit_requests` | integer | `120` | service | live, for new requests | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
+| `http.rate_limit_window_secs` | integer | `60` | service | live, for new requests | The rate limit's window, in seconds. Default: 60. |
 | `http.serve_join_page` | boolean | `false` | service | live | Serve the built-in join page at `/join` (no credential needed to load it; joining still needs `public_join` or an operator token). |
 | `http.trusted_proxies` | list of string | `[]` | service | live | Proxies whose `X-Forwarded-For` names the real client. With none, the connection's own address is the client's — which behind a proxy is the proxy's (`docs/E911_BLOCK_2.md` §6.2). |
 
@@ -2217,7 +2217,7 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC and the session manager are made with it at startup | The address this node puts in its Contact and SDP, behind NAT. Unset, it is detected. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the session manager is made with it at startup | This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and Contact. |
 | `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
-| `sip.outbound_proxy` | string or none |  | service | restart (not yet live): the session manager is made with it at startup | The call manager calls go through (`host:port`). A bare destination (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and an emergency call always is; without it the gateway refuses emergency calls. |
+| `sip.outbound_proxy` | string or none |  | service | live, for new calls | The call manager calls go through (`host:port`). A bare destination (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and an emergency call always is; without it the gateway refuses emergency calls. |
 | `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. |
 
@@ -2239,26 +2239,26 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.browser_ice_servers[].credential` | string or none | secret | service | restart (not yet live): the session manager is made with it at startup | The TURN server's credential for browsers. |
-| `webrtc.browser_ice_servers[].urls` | list of string |  | service | restart (not yet live): the session manager is made with it at startup | `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`. |
-| `webrtc.browser_ice_servers[].username` | string or none |  | service | restart (not yet live): the session manager is made with it at startup | The TURN server's username for browsers. |
+| `webrtc.browser_ice_servers[].credential` | string or none | secret | service | live, for new calls | The TURN server's credential for browsers. |
+| `webrtc.browser_ice_servers[].urls` | list of string |  | service | live, for new calls | `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`. |
+| `webrtc.browser_ice_servers[].username` | string or none |  | service | live, for new calls | The TURN server's username for browsers. |
 
 ### `[webrtc]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.gather_timeout_ms` | integer | `1500` | service | restart (not yet live): the session manager is made with it at startup | Milliseconds to wait for candidate gathering (the STUN round trip) before the offer is built, so server-reflexive candidates ride in the offer rather than being trickled: the browser never fetches the gateway's candidates after the offer. Default: 1500. |
-| `webrtc.ice_timeout_secs` | integer | `30` | service | restart (not yet live): the session manager is made with it at startup | Seconds a browser has to complete ICE and DTLS after the offer before the session is failed. Default: 30. |
-| `webrtc.inactivity_timeout_secs` | integer | `30` | service | restart (not yet live): the session manager is made with it at startup | Seconds a connected browser may send nothing (no RTP, no RTCP) before its session is ended as gone. Default: 30. |
-| `webrtc.stun_servers` | list of string | `["stun:stun.l.google.com:19302"]` | service | restart (not yet live): the session manager is made with it at startup | STUN servers (`stun:host:port`) the gateway's own ICE agent asks for a server-reflexive candidate — what a browser on the far side of a NAT reaches when the gateway has no public interface. |
+| `webrtc.gather_timeout_ms` | integer | `1500` | service | live, for new calls | Milliseconds to wait for candidate gathering (the STUN round trip) before the offer is built, so server-reflexive candidates ride in the offer rather than being trickled: the browser never fetches the gateway's candidates after the offer. Default: 1500. |
+| `webrtc.ice_timeout_secs` | integer | `30` | service | live, for new calls | Seconds a browser has to complete ICE and DTLS after the offer before the session is failed. Default: 30. |
+| `webrtc.inactivity_timeout_secs` | integer | `30` | service | live, for new calls | Seconds a connected browser may send nothing (no RTP, no RTCP) before its session is ended as gone. Default: 30. |
+| `webrtc.stun_servers` | list of string | `["stun:stun.l.google.com:19302"]` | service | live, for new calls | STUN servers (`stun:host:port`) the gateway's own ICE agent asks for a server-reflexive candidate — what a browser on the far side of a NAT reaches when the gateway has no public interface. |
 
 ### `[webrtc.turn_servers[]]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webrtc.turn_servers[].password` | string | secret | service | restart (not yet live): the session manager is made with it at startup | The password of the TURN server's long-term credential. |
-| `webrtc.turn_servers[].uri` | string |  | service | restart (not yet live): the session manager is made with it at startup | `turn:host:port` (UDP). |
-| `webrtc.turn_servers[].username` | string |  | service | restart (not yet live): the session manager is made with it at startup | The username of the TURN server's long-term credential. |
+| `webrtc.turn_servers[].password` | string | secret | service | live, for new calls | The password of the TURN server's long-term credential. |
+| `webrtc.turn_servers[].uri` | string |  | service | live, for new calls | `turn:host:port` (UDP). |
+| `webrtc.turn_servers[].username` | string |  | service | live, for new calls | The username of the TURN server's long-term credential. |
 
 ## tts
 

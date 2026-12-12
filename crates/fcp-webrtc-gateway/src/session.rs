@@ -709,8 +709,13 @@ pub struct SessionManager {
     webrtc: Arc<WebRtcManager>,
     ports: PortPool,
     placement: Arc<ConferencePlacement>,
-    cfg: SessionConfig,
-    cdr: Option<CdrSettings>,
+    /// The settings a session takes when it starts: made again when they
+    /// change (`docs/LIVE_SETTINGS.md` L3); a session keeps what it
+    /// started with.
+    cfg: fcp_core::live::Slot<SessionConfig>,
+    /// Where session records go, set again when `[cdr]` changes
+    /// (`docs/LIVE_SETTINGS.md` L3): a session ending takes what is here.
+    cdr: fcp_core::live::Slot<Option<CdrSettings>>,
     /// What this node accepts, and whether it is leaving service
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §5, §6).
     admission: Option<Arc<dyn fcp_sip::admission::NodeAdmission>>,
@@ -766,8 +771,8 @@ impl SessionManager {
             webrtc,
             ports,
             placement,
-            cfg,
-            cdr: None,
+            cfg: fcp_core::live::Slot::new(cfg),
+            cdr: fcp_core::live::Slot::default(),
             admission: None,
             handover: None,
         }
@@ -786,8 +791,13 @@ impl SessionManager {
     }
 
     /// Which destinations this node treats as emergency numbers.
-    pub fn emergency(&self) -> &crate::emergency::EmergencyNumbers {
-        &self.cfg.emergency
+    pub fn emergency(&self) -> crate::emergency::EmergencyNumbers {
+        self.cfg.load().emergency.clone()
+    }
+
+    /// The settings new sessions take from now on.
+    pub fn set_config(&self, cfg: SessionConfig) {
+        self.cfg.set(cfg);
     }
 
     /// Whether this node is leaving service.
@@ -821,6 +831,8 @@ impl SessionManager {
         }
         let tenant = self
             .cdr
+            .load()
+            .as_ref()
             .as_ref()
             .and_then(|c| c.default_tenant)
             .unwrap_or_else(fcp_core::TenantId::nil);
@@ -855,14 +867,24 @@ impl SessionManager {
     }
 
     /// Where session records go, when they go anywhere.
-    pub fn cdr_writer(&self) -> Option<&fcp_sip::CdrWriter> {
-        self.cdr.as_ref().map(|c| &c.writer)
+    pub fn cdr_writer(&self) -> Option<fcp_sip::CdrWriter> {
+        self.cdr.load().as_ref().as_ref().map(|c| c.writer.clone())
+    }
+
+    /// Where session records go now, if anywhere.
+    pub fn cdr(&self) -> Option<CdrSettings> {
+        self.cdr.get()
     }
 
     /// Write a record of every session that ends.
-    pub fn with_cdr(mut self, settings: CdrSettings) -> Self {
-        self.cdr = Some(settings);
+    pub fn with_cdr(self, settings: CdrSettings) -> Self {
+        self.cdr.set(Some(settings));
         self
+    }
+
+    /// Write records with `settings` from now on, or none.
+    pub fn set_cdr(&self, settings: Option<CdrSettings>) {
+        self.cdr.set(settings);
     }
 
     /// Join a room: a new peer connection with an audio (and, if asked,
@@ -951,7 +973,8 @@ impl SessionManager {
                 ));
             }
         }
-        let emergency = self.cfg.emergency.classify(destination);
+        let cfg = self.cfg.load();
+        let emergency = cfg.emergency.classify(destination);
         let target = match emergency {
             Some(kind) => {
                 if caller.is_none() {
@@ -962,7 +985,7 @@ impl SessionManager {
                             .into(),
                     ));
                 }
-                let Some(proxy) = self.cfg.outbound_proxy.as_deref() else {
+                let Some(proxy) = cfg.outbound_proxy.as_deref() else {
                     warn!(destination = %destination, "refusing an emergency call: no outbound_proxy");
                     return Err(SessionError::Unavailable(
                         "emergency calls are not available here: the gateway has no call manager \
@@ -974,7 +997,7 @@ impl SessionManager {
                 info!(dialed = %dialed, kind = %kind, "emergency call from a browser");
                 format!("sip:{dialed}@{proxy}")
             }
-            None => route_destination(destination, self.cfg.outbound_proxy.as_deref()),
+            None => route_destination(destination, cfg.outbound_proxy.as_deref()),
         };
         let kind = SessionKind::Call {
             destination: target,
@@ -1051,7 +1074,7 @@ impl SessionManager {
             .await
             .map_err(|e| SessionError::Internal(format!("no media port for ICE: {e}")))?;
         let cfg = PeerConfig {
-            stun_servers: self.cfg.stun_servers.clone(),
+            stun_servers: self.cfg.load().stun_servers.clone(),
             direction: Direction::SendRecv,
             codecs: browser_audio_codecs(),
             dtmf: true,
@@ -1072,7 +1095,7 @@ impl SessionManager {
                 ..VideoConfig::default()
             }),
             transport: TransportConfig {
-                turn_servers: self.cfg.turn_servers.clone(),
+                turn_servers: self.cfg.load().turn_servers.clone(),
                 local_port: ice_ports.rtp_port,
                 ..TransportConfig::default()
             },
@@ -1124,7 +1147,7 @@ impl SessionManager {
         mut events: mpsc::Receiver<PeerEvent>,
         offer: String,
     ) -> (String, mpsc::Receiver<PeerEvent>) {
-        let deadline = tokio::time::Instant::now() + self.cfg.gather_timeout;
+        let deadline = tokio::time::Instant::now() + self.cfg.load().gather_timeout;
         loop {
             match tokio::time::timeout_at(deadline, events.recv()).await {
                 Ok(Some(PeerEvent::GatheringComplete)) => break,
@@ -1221,7 +1244,7 @@ impl SessionManager {
             sdp_offer: conn.offer,
             dtls_fingerprint: conn.fingerprint,
             session_token,
-            ice_servers: self.cfg.browser_ice_servers.clone(),
+            ice_servers: self.cfg.load().browser_ice_servers.clone(),
         }
     }
 
@@ -1398,21 +1421,25 @@ impl SessionManager {
                 }
             }
         }
-        let final_response =
-            match tokio::time::timeout(self.cfg.invite_timeout, handle.await_final()).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(e)) => {
-                    self.finish(&session, &peer, Some(format!("INVITE failed: {e}")))
-                        .await;
-                    return;
-                }
-                Err(_) => {
-                    let _ = handle.cancel().await;
-                    self.finish(&session, &peer, Some("no answer from the far end".into()))
-                        .await;
-                    return;
-                }
-            };
+        let final_response = match tokio::time::timeout(
+            self.cfg.load().invite_timeout,
+            handle.await_final(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                self.finish(&session, &peer, Some(format!("INVITE failed: {e}")))
+                    .await;
+                return;
+            }
+            Err(_) => {
+                let _ = handle.cancel().await;
+                self.finish(&session, &peer, Some("no answer from the far end".into()))
+                    .await;
+                return;
+            }
+        };
         let code = final_response.start_line().code();
         if !(200..300).contains(&code) {
             let why = if session.read().await.is_over() {
@@ -1506,7 +1533,7 @@ impl SessionManager {
                 (Some(sender), Some(_), Some(c)) => Some((sender, c.payload_type)),
                 _ => None,
             },
-            inactivity_timeout: self.cfg.inactivity_timeout,
+            inactivity_timeout: self.cfg.load().inactivity_timeout,
             streams: if forwarding.is_some() {
                 stream_senders
             } else {
@@ -1552,7 +1579,7 @@ impl SessionManager {
         if peer.lock().await.get_state() == ConnectionState::Connected {
             return Ok(events);
         }
-        let deadline = tokio::time::Instant::now() + self.cfg.ice_timeout;
+        let deadline = tokio::time::Instant::now() + self.cfg.load().ice_timeout;
         loop {
             tokio::select! {
                 _ = stop.notified() => return Ok(events),
@@ -1564,7 +1591,7 @@ impl SessionManager {
                     Ok(None) => return Err("browser connection went away".into()),
                     Err(_) => return Err(format!(
                         "the browser did not connect within {} s",
-                        self.cfg.ice_timeout.as_secs()
+                        self.cfg.load().ice_timeout.as_secs()
                     )),
                 }
             }
@@ -1589,7 +1616,12 @@ impl SessionManager {
                     offered_video = Some(OfferedVideo {
                         negotiated: v,
                         ports,
-                        srtp: self.cfg.srtp.then(|| SrtpOffer::generate().ok()).flatten(),
+                        srtp: self
+                            .cfg
+                            .load()
+                            .srtp
+                            .then(|| SrtpOffer::generate().ok())
+                            .flatten(),
                     });
                 }
                 Err(e) => {
@@ -1603,7 +1635,12 @@ impl SessionManager {
                     offered_content = Some(OfferedVideo {
                         negotiated: c,
                         ports,
-                        srtp: self.cfg.srtp.then(|| SrtpOffer::generate().ok()).flatten(),
+                        srtp: self
+                            .cfg
+                            .load()
+                            .srtp
+                            .then(|| SrtpOffer::generate().ok())
+                            .flatten(),
                     });
                 }
                 Err(e) => {
@@ -1611,7 +1648,7 @@ impl SessionManager {
                 }
             }
         }
-        let audio_srtp = if self.cfg.srtp {
+        let audio_srtp = if self.cfg.load().srtp {
             SrtpOffer::generate().ok()
         } else {
             None
@@ -1641,7 +1678,7 @@ impl SessionManager {
         let video_section = offered_video.as_ref().map(|o| section_of(o, tcc));
         let content_section = offered_content.as_ref().map(|o| section_of(o, tcc));
         let built = construct_offer(&OfferOptions {
-            server_ip: &self.cfg.public_ip,
+            server_ip: &self.cfg.load().public_ip,
             origin_id: &id[5..13.min(id.len())],
             session_name: "fcp-webrtc-gw",
             audio: AudioOfferSection {
@@ -1748,7 +1785,7 @@ impl SessionManager {
             }
         };
         let mut dialog = old_dialog.clone();
-        if let Ok(local) = SipUri::parse(&self.cfg.local_uri) {
+        if let Ok(local) = SipUri::parse(&self.cfg.load().local_uri) {
             if let Err(e) = report_refer_outcome(&self.uac, &local, &mut dialog, code, reason).await
             {
                 debug!(session = %id, error = %e, "refer NOTIFY failed");
@@ -1804,7 +1841,7 @@ impl SessionManager {
         if let Some(name) = display_name {
             if let Err(e) = headers.push(
                 "P-Asserted-Identity",
-                format!("\"{name}\" <{}>", self.cfg.local_uri),
+                format!("\"{name}\" <{}>", self.cfg.load().local_uri),
             ) {
                 {
                     self.drop_new_leg_ports(session, &new_ports).await;
@@ -1834,21 +1871,25 @@ impl SessionManager {
             }
         };
         while handle.await_provisional().await.is_some() {}
-        let final_response =
-            match tokio::time::timeout(self.cfg.invite_timeout, handle.await_final()).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(e)) => {
+        let final_response = match tokio::time::timeout(
+            self.cfg.load().invite_timeout,
+            handle.await_final(),
+        )
+        .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                self.drop_new_leg_ports(session, &new_ports).await;
+                return Err((503, "Service Unavailable", format!("INVITE failed: {e}")));
+            }
+            Err(_) => {
+                let _ = handle.cancel().await;
+                {
                     self.drop_new_leg_ports(session, &new_ports).await;
-                    return Err((503, "Service Unavailable", format!("INVITE failed: {e}")));
+                    return Err((408, "Request Timeout", "no answer from the new node".into()));
                 }
-                Err(_) => {
-                    let _ = handle.cancel().await;
-                    {
-                        self.drop_new_leg_ports(session, &new_ports).await;
-                        return Err((408, "Request Timeout", "no answer from the new node".into()));
-                    }
-                }
-            };
+            }
+        };
         let code = final_response.start_line().code();
         if !(200..300).contains(&code) {
             let reason = match code {
@@ -2014,7 +2055,7 @@ impl SessionManager {
                 headers
                     .push(
                         "P-Asserted-Identity",
-                        format!("\"{display_name}\" <{}>", self.cfg.local_uri),
+                        format!("\"{display_name}\" <{}>", self.cfg.load().local_uri),
                     )
                     .map_err(|e| format!("header: {e}"))?;
                 if let Some(token) = join_token {
@@ -2161,7 +2202,7 @@ impl SessionManager {
     /// it gave the conference node, the browser's time, the relay's
     /// packet counts.
     fn write_record(&self, s: &Session) {
-        let Some(cdr) = &self.cdr else {
+        let Some(cdr) = self.cdr.get() else {
             return;
         };
         let (to_uri, display_name, tenant) = match &s.kind {
