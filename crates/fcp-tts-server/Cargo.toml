@@ -30,6 +30,7 @@ fcp-cluster = { path = "../fcp-cluster", optional = true }
 
 # HTTP framework
 axum = { version = "0.7", features = ["ws"] }
+tower = { version = "0.5", features = ["util"] }
 futures-util = "0.3"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 

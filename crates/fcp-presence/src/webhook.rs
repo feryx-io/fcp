@@ -65,9 +65,12 @@ pub struct WebhookDispatcher {
     endpoints: Arc<RwLock<Vec<WebhookEndpoint>>>,
     retry_queue: Arc<DashMap<String, RetryEntry>>,
     client: reqwest::Client,
-    max_retries: u32,
-    base_delay: Duration,
-    max_delay: Duration,
+    /// Delivering at all, and the retry timings: set again by
+    /// [`WebhookDispatcher::configure`] (`docs/LIVE_SETTINGS.md` L4).
+    enabled: std::sync::atomic::AtomicBool,
+    max_retries: std::sync::atomic::AtomicU32,
+    base_delay_ms: std::sync::atomic::AtomicU64,
+    max_delay_ms: std::sync::atomic::AtomicU64,
 }
 
 impl WebhookDispatcher {
@@ -80,10 +83,42 @@ impl WebhookDispatcher {
                 .timeout(Duration::from_secs(10))
                 .build()
                 .unwrap_or_default(),
-            max_retries,
-            base_delay: Duration::from_millis(base_delay_ms),
-            max_delay: Duration::from_millis(max_delay_ms),
+            enabled: std::sync::atomic::AtomicBool::new(true),
+            max_retries: std::sync::atomic::AtomicU32::new(max_retries),
+            base_delay_ms: std::sync::atomic::AtomicU64::new(base_delay_ms),
+            max_delay_ms: std::sync::atomic::AtomicU64::new(max_delay_ms),
         }
+    }
+
+    /// Deliver or not, and retry with these timings, from now on.
+    pub fn configure(
+        &self,
+        enabled: bool,
+        max_retries: u32,
+        base_delay_ms: u64,
+        max_delay_ms: u64,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.enabled.store(enabled, Relaxed);
+        self.max_retries.store(max_retries, Relaxed);
+        self.base_delay_ms.store(base_delay_ms, Relaxed);
+        self.max_delay_ms.store(max_delay_ms, Relaxed);
+    }
+
+    /// Whether events are delivered.
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn base_delay(&self) -> Duration {
+        Duration::from_millis(
+            self.base_delay_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    fn max_delay(&self) -> Duration {
+        Duration::from_millis(self.max_delay_ms.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// Add or update a webhook endpoint.
@@ -201,7 +236,7 @@ impl WebhookDispatcher {
                 signature: signature.map(|s| s.to_string()),
                 url: url.to_string(),
                 attempts: 0,
-                next_attempt: Instant::now() + self.base_delay,
+                next_attempt: Instant::now() + self.base_delay(),
             },
         );
     }
@@ -219,7 +254,7 @@ impl WebhookDispatcher {
             let key = entry.key().clone();
             let retry = entry.value();
 
-            if retry.attempts >= self.max_retries {
+            if retry.attempts >= self.max_retries.load(std::sync::atomic::Ordering::Relaxed) {
                 warn!(
                     endpoint_id = %retry.endpoint_id,
                     attempts = retry.attempts,
@@ -263,8 +298,8 @@ impl WebhookDispatcher {
             let retry = entry.value_mut();
             if retry.next_attempt <= now {
                 retry.attempts += 1;
-                let backoff = self.base_delay * 2u32.saturating_pow(retry.attempts);
-                retry.next_attempt = now + backoff.min(self.max_delay);
+                let backoff = self.base_delay() * 2u32.saturating_pow(retry.attempts);
+                retry.next_attempt = now + backoff.min(self.max_delay());
             }
         }
     }
@@ -392,6 +427,9 @@ pub fn spawn_webhook_consumer(
                 }
             };
 
+            if !dispatcher.is_enabled() {
+                continue;
+            }
             let endpoints = dispatcher.endpoints.read().await;
             for endpoint in endpoints.iter() {
                 if !endpoint.enabled {

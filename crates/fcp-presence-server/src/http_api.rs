@@ -566,7 +566,7 @@ async fn create_webhook(
     State(state): State<Arc<AppState>>,
     Json(body): Json<fcp_presence::webhook::WebhookEndpoint>,
 ) -> impl IntoResponse {
-    let Some(ref dispatcher) = state.webhook_dispatcher else {
+    let Some(dispatcher) = state.webhook_dispatcher.as_ref().filter(|d| d.is_enabled()) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"error": "Webhooks not enabled"})),
@@ -586,7 +586,7 @@ async fn create_webhook(
 
 #[cfg(feature = "webhook")]
 async fn list_webhooks(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let Some(ref dispatcher) = state.webhook_dispatcher else {
+    let Some(dispatcher) = state.webhook_dispatcher.as_ref().filter(|d| d.is_enabled()) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"error": "Webhooks not enabled"})),
@@ -619,7 +619,7 @@ async fn delete_webhook(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let Some(ref dispatcher) = state.webhook_dispatcher else {
+    let Some(dispatcher) = state.webhook_dispatcher.as_ref().filter(|d| d.is_enabled()) else {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(serde_json::json!({"error": "Webhooks not enabled"})),

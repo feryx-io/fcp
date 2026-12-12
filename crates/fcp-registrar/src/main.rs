@@ -173,6 +173,17 @@ async fn run() -> Result<()> {
         dyn_storage,
         replica: replica_health,
     } = storage::initialize_storage(&config.storage).await?;
+    // The replica's lag threshold, taken when it changes
+    // (`docs/LIVE_SETTINGS.md` L4).
+    {
+        let replica = replica_health.clone();
+        let mut lag = settings.section(|c: &RegistrarConfig| c.storage.max_replica_lag_secs);
+        tokio::spawn(async move {
+            while lag.changed().await.is_ok() {
+                replica.set_max_lag(std::time::Duration::from_secs(*lag.get()));
+            }
+        });
+    }
 
     // 5. Create FcpRegistrar: made again when a setting it holds changes
     // (`registrar.realm`, `digest_uri_check`, `service.default_tenant_id`,

@@ -12,6 +12,7 @@ name = "fcp-jobs"
 path = "src/main.rs"
 
 [dependencies]
+parking_lot = "0.12"
 fcp-settings = { path = "../fcp-settings" }
 # FCP crates
 fcp-core = { path = "../fcp-core" }

@@ -157,10 +157,7 @@ pub struct AuthSection {
 pub struct TtsSection {
     /// The provider (by `name` in `providers`) a request naming none is spoken
     /// with, when the tenant has chosen none of its own.
-    #[setting(
-        service,
-        restart = "the providers are made at startup and the default checked among them", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_provider_name")]
     pub default_provider: String,
 
@@ -176,24 +173,18 @@ pub struct TtsSection {
 
     /// The most each provider's cache may hold, in megabytes. A tenant's own
     /// account caches under `accounts/<id>` with a tenth of it, at least 50.
-    #[setting(node, restart = "every provider's cache is opened at startup with it", because = not_yet_live)]
+    #[setting(node, live = "requests")]
     #[serde(default = "default_cache_max_size_mb")]
     pub cache_max_size_mb: usize,
 
     /// The language (BCP 47, e.g. `en-US`) a request naming none is spoken in.
-    #[setting(
-        service,
-        restart = "the providers are made at startup with it, and the server keeps it", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_language")]
     pub default_language: String,
 
     /// The voice a request naming none is spoken in; unset, the provider's own
     /// default.
-    #[setting(
-        service,
-        restart = "the providers are made at startup with it, and the server keeps it", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub default_voice: Option<String>,
 
@@ -316,12 +307,12 @@ pub struct SttSection {
     /// The recognizer (a key of `providers`) a request naming none is sent to,
     /// when the tenant has chosen none of its own. Needed when there are
     /// several; with one, that one.
-    #[setting(service, restart = "the recognizers are made at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub default_provider: Option<String>,
 
     /// The language (BCP 47) a request naming none is heard in.
-    #[setting(service, restart = "the recognizers are made at startup with it", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_language")]
     pub language: String,
 

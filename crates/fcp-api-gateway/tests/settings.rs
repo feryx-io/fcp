@@ -420,3 +420,57 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+/// What the gateway's CORS answers `origin` with.
+async fn allowed_origin(http: u16, origin: &str) -> Option<String> {
+    reqwest::Client::new()
+        .get(loopback(http, "/gateway/status"))
+        .header("Origin", origin)
+        .send()
+        .await
+        .ok()?
+        .headers()
+        .get("access-control-allow-origin")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// The CORS policy follows `[cors]` without a restart
+/// (`docs/LIVE_SETTINGS.md` L4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gateways_cors_is_taken_live() {
+    let Some(rig) = Rig::new().await else { return };
+    let _admin = rig.admin().await;
+    let http = free_port();
+    let conf = node_config(&rig, http);
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    assert_eq!(
+        allowed_origin(http, "https://a.example").await.as_deref(),
+        Some("*")
+    );
+
+    save(
+        rig.admin_http,
+        json!([
+            {"layer": "platform", "key": "cors.allow_all_origins", "value": false},
+            {"layer": "platform", "key": "cors.allowed_origins", "value": ["https://b.example"]}
+        ]),
+    )
+    .await;
+    eventually("only b allowed", async || {
+        allowed_origin(http, "https://b.example").await.as_deref() == Some("https://b.example")
+    })
+    .await;
+    assert_eq!(allowed_origin(http, "https://a.example").await, None);
+
+    save(
+        rig.admin_http,
+        json!([{"layer": "platform", "key": "cors.enabled", "value": false}]),
+    )
+    .await;
+    eventually("CORS off", async || {
+        allowed_origin(http, "https://b.example").await.is_none()
+    })
+    .await;
+    rig.db.drop_db().await;
+}

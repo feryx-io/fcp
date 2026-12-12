@@ -129,7 +129,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis this registrar's service beacon is written to, so the admin's Services page lists it (`docs/SERVICES.md`). Unset, it is not listed. |
 
@@ -175,17 +175,17 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cors.allow_all_origins` | boolean | `true` | platform | restart (not yet live): the CORS layer is built into the router at startup | Answer every origin's preflight; `allowed_origins` is then ignored. |
+| `cors.allow_all_origins` | boolean | `true` | platform | live, for new requests | Answer every origin's preflight; `allowed_origins` is then ignored. |
 | `cors.allow_credentials` | boolean | `false` |  | never read: the CORS layer never allows credentials | Allow credentials |
-| `cors.allowed_origins` | list of string | `[]` | platform | restart (not yet live): the CORS layer is built into the router at startup | The origins browsers may call from, when `allow_all_origins` is off. |
-| `cors.enabled` | boolean | `true` | platform | restart (not yet live): the CORS layer is built into the router at startup | Answer browsers' cross-origin requests (CORS). |
+| `cors.allowed_origins` | list of string | `[]` | platform | live, for new requests | The origins browsers may call from, when `allow_all_origins` is off. |
+| `cors.enabled` | boolean | `true` | platform | live, for new requests | Answer browsers' cross-origin requests (CORS). |
 
 ### `[gateway]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `gateway.bind_address` | string (address) | `0.0.0.0:8000` | node | restart (not yet live): the socket is bound at startup | Where the gateway listens: its public address. |
-| `gateway.compression_enabled` | boolean | `true` | service | restart (not yet live): the compression layer is built into the router at startup | Compress responses a client accepts compressed. |
+| `gateway.compression_enabled` | boolean | `true` | service | live, for new requests | Compress responses a client accepts compressed. |
 | `gateway.request_timeout` | integer | `30` | service | live | How long a request to a backend may take, in seconds. |
 
 ### `[logging]`
@@ -239,7 +239,7 @@ One platform setting each, stored under its first name and read by each service 
 | `cdr.cache_secs` | integer | `60` | service | live | How long a tenant's rate plan and numbers are cached. |
 | `cdr.claim_idle_secs` | integer | `60` | service | live | An entry a consumer has held this long without acknowledging is taken over: that consumer is gone. |
 | `cdr.database_url` | string (url) | secret |  | bootstrap | The system of record the records are stored in. |
-| `cdr.enabled` | boolean | `false` | service | restart (not yet live): the processor is started at startup | Run the processor in this `fcp-jobs`. |
+| `cdr.enabled` | boolean | `false` | service | live | Run the processor in this `fcp-jobs`. |
 | `cdr.key_prefix` | string | `fcp:` | platform | restart (store): the stream is opened at startup | The nodes' Redis key prefix; the stream is `<prefix>cdrs`. |
 | `cdr.max_connections` | integer | `10` | node | restart (pool): the pool is sized when it is made | Database connections the processor may hold. |
 | `cdr.region` | string or none |  | node | live | Region stamped on the events this processor publishes; falls back to `FCP_REGION`. |
@@ -251,7 +251,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `cdr_archive.database_url` | string (url) | secret |  | bootstrap | The system of record the archive is written from; it must be the primary, not a replica. |
 | `cdr_archive.directory` | string or none (path) |  | node | live | The archive directory when `target = "directory"`. |
-| `cdr_archive.enabled` | boolean | `false` | service | restart (not yet live): the archive is started at startup | Run the CDR archive in this `fcp-jobs`. |
+| `cdr_archive.enabled` | boolean | `false` | service | live | Run the CDR archive in this `fcp-jobs`. |
 | `cdr_archive.every_secs` | integer | `3600` | service | live | How often a run starts. |
 | `cdr_archive.grace_secs` | integer | `7200` | service | live | How long after a UTC day ends it is written. Records reaching the store later cost a second write of the day. |
 | `cdr_archive.key_prefix` | string | `fcp:` | platform | restart (store): the publisher is made at startup | The Redis key prefix `cdr.archived` is published under. |
@@ -287,7 +287,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `health.bind_address` | string (address) | `0.0.0.0:8082` | node | restart (not yet live): the socket is bound at startup | Bind address for `/health` and `/ready`. |
-| `health.enabled` | boolean | `true` | node | restart (not yet live): the listener is started at startup | Serve `/health` and `/ready`. |
+| `health.enabled` | boolean | `true` | node | live | Serve `/health` and `/ready`. |
 
 ### `[logging]`
 
@@ -302,7 +302,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `redis.connection_timeout` | integer | `5` |  | never read: the queue opens one connection, with the client's own timeout | How long connecting to Redis may take, in seconds. |
 | `redis.pool_size` | integer | `20` |  | never read: the queue opens one connection | Connections kept to Redis. |
-| `redis.queue_prefix` | string | `fcp:jobs` | platform | restart (not yet live): the queue's keys are named at startup | Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same. |
+| `redis.queue_prefix` | string | `fcp:jobs` | platform | restart (store): every jobs node and the producers name the queue's keys with it: jobs queued under the old prefix stay there | Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same. |
 | `redis.url` | string (url) | secret |  | bootstrap | The Redis the job queue, beacon and logs use. |
 
 ### `[retry]`
@@ -334,7 +334,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `workers.count` | integer | `the number of CPUs` | node | restart (not yet live): the workers are started at startup | Jobs run at once. |
+| `workers.count` | integer | `the number of CPUs` | node | live | Jobs run at once. |
 | `workers.job_timeout` | integer | `300` | service | live | How long one job may run, in seconds. |
 | `workers.poll_interval` | integer | `5` | service | live | How long a worker waits before looking again at an empty queue, in seconds. |
 | `workers.shutdown_timeout` | integer | `30` | service | live | How long running jobs are given to finish at shutdown, in seconds. |
@@ -346,7 +346,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `backup.docker_socket` | string (path) | `/var/run/docker.sock` | node | restart (not yet live): what restores can do is decided at startup from what is mounted | The Docker socket, present when restores are switched on by `docker-compose.restore.yml` (for a full restore, B3c). |
+| `backup.docker_socket` | string (path) | `/var/run/docker.sock` | node | live, for new requests | The Docker socket, present when restores are switched on by `docker-compose.restore.yml` (for a full restore, B3c). |
 | `backup.key_ring` | string or none (path) |  | node | live | The master key ring, put in a snapshot only for a destination that asks (`include_key`). |
 | `backup.paths` | table | `{}` | node | live | The files backed up, by name: each a directory this service has mounted (read-only), stored under `/files/<name>` in a snapshot. |
 | `backup.pg_dump` | string (path) | `pg_dump` | node | live | `pg_dump`, of the server's major version or newer. |
@@ -434,9 +434,9 @@ One platform setting each, stored under its first name and read by each service 
 | `link.cloud_url` | string (url) | `""` |  | bootstrap | The cloud's enrollment listener, reached over TLS to enroll. |
 | `link.enrollment_token` | string or none | secret |  | bootstrap | The one-time token, in the file or as `${NAME}` from the environment; needed only until the state directory holds a certificate. |
 | `link.enrollment_token_file` | string or none (path) |  |  | bootstrap | A file holding the one-time token, in place of `enrollment_token`. |
-| `link.heartbeat_interval_secs` | integer | `30` | service | restart (not yet live): the heartbeat's first interval is set at startup; the cloud's then rules | Seconds between heartbeats until the cloud says otherwise. |
+| `link.heartbeat_interval_secs` | integer | `30` | service | live | Seconds between heartbeats until the cloud says otherwise. |
 | `link.link_url` | string (url) | `""` |  | bootstrap | The cloud's link listener, reached under mutual TLS once enrolled: heartbeats, the change feed and records shipped up. |
-| `link.request_timeout_secs` | integer | `10` | service | restart (not yet live): the clients to the cloud are made at startup with it | Seconds a request to the cloud may take. |
+| `link.request_timeout_secs` | integer | `10` | service | live | Seconds a request to the cloud may take. |
 | `link.state_dir` | string (path) | `/var/lib/fcp/link` |  | bootstrap | Where enrollment's key, certificate and secret are kept, and the sync cursor. |
 
 ### `[logging]`
@@ -466,28 +466,28 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `site.database_url` | string or none (url) | secret |  | bootstrap | The site's Postgres; without it the link carries no configuration. |
-| `site.feed_wait_secs` | integer | `25` | service | restart (not yet live): the sync is started at startup with it | Seconds the change feed is held open by the cloud before answering empty; the link asks again at once. |
-| `site.file_roots` | list of string | `[]` | node | restart (not yet live): the cloud's requests are taken by a task started with them | The directories holding the site's recordings and voicemail — what the link may send up, or remove, at the cloud's request. A path outside them is refused. Empty: no file leaves or goes. |
+| `site.feed_wait_secs` | integer | `25` | service | live | Seconds the change feed is held open by the cloud before answering empty; the link asks again at once. |
+| `site.file_roots` | list of string | `[]` | node | live | The directories holding the site's recordings and voicemail — what the link may send up, or remove, at the cloud's request. A path outside them is refused. Empty: no file leaves or goes. |
 | `site.firmware_dir` | string or none (path) |  | node | restart (directory): the firmware cache is started at startup, and the beacon measures it | Where the firmware images the tenant's targets name are kept, fetched from the cloud: the site admin's `[api.firmware] directory` (`docs/PROVISIONING.md` §11). Unset, the site's phones get no firmware. |
-| `site.forward_events` | boolean | `true` | service | restart (not yet live): the event forwarder is started, or not, at startup | Forward the site's events (from its Redis stream) to the cloud, so the tenant's webhooks fire there. |
-| `site.forward_logs` | boolean | `true` | service | restart (not yet live): the log forwarder is started, or not, at startup | Carry the site's services' warnings and errors to the cloud, so the platform sees a site's trouble on its Logs page (`docs/LOG_VIEWER.md` §5). Needs `redis_url`. |
-| `site.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): the site's cluster reader is made at startup with it | Seconds a site service's beacon is believed without a new one. |
+| `site.forward_events` | boolean | `true` | service | live | Forward the site's events (from its Redis stream) to the cloud, so the tenant's webhooks fire there. |
+| `site.forward_logs` | boolean | `true` | service | live | Carry the site's services' warnings and errors to the cloud, so the platform sees a site's trouble on its Logs page (`docs/LOG_VIEWER.md` §5). Needs `redis_url`. |
+| `site.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a site service's beacon is believed without a new one. |
 | `site.max_connections` | integer | `4` | node | restart (pool): the pool is sized when it is made | Connections to the site's Postgres the link may hold. |
 | `site.push_token` | string or none | secret | service | live | What the site's call managers carry to the link's `/push` (their `[push.relay] token`), whose pushes the link sends up for the cloud to send (`docs/PUSH.md` §2.4). Unset, the link relays none. |
 | `site.redis_url` | string or none (url) | secret |  | bootstrap | The site's Redis: its services' beacons and event stream. |
-| `site.ship_batch` | integer | `200` | service | restart (not yet live): the shipper is started at startup with it | Records per batch sent up. |
-| `site.ship_interval_secs` | integer | `5` | service | restart (not yet live): the shipper is started at startup with it | How often the site's records are looked at for shipping, when nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3). |
+| `site.ship_batch` | integer | `200` | service | live | Records per batch sent up. |
+| `site.ship_interval_secs` | integer | `5` | service | live | How often the site's records are looked at for shipping, when nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3). |
 
 ### `[voicemail_email]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `voicemail_email.enabled` | boolean | `true` | service | restart (not yet live): the mailer is started at startup | Send the site's voicemail email from this link. |
-| `voicemail_email.files_at` | string or none (path) |  | node | restart (not yet live): the mailer is made at startup with it | ...and where this link reads it. Both unset, a message's path is read as it is. |
-| `voicemail_email.files_from` | string or none (path) |  | node | restart (not yet live): the mailer is made at startup with it | The directory the call managers write messages under, as they name it (their `/app/data`)... |
-| `voicemail_email.interval_secs` | integer | `2` | service | restart (not yet live): the mailer is made at startup with it | How often due emails are sent. |
-| `voicemail_email.public_url` | string or none (url) |  | platform | restart (not yet live): the mailer is made at startup with it | Where people reach the site's admin, for the email's link and logo: in the site's settings store its admin's `api.sso.public_url`, the platform's one public URL (`docs/CONFIGURATION_IN_DATABASE.md` §2.10). |
-| `voicemail_email.transcription_wait_secs` | integer | `60` | service | restart (not yet live): the mailer is made at startup with it | How long an email waits for the message's transcription. |
+| `voicemail_email.enabled` | boolean | `true` | service | live | Send the site's voicemail email from this link. |
+| `voicemail_email.files_at` | string or none (path) |  | node | live | ...and where this link reads it. Both unset, a message's path is read as it is. |
+| `voicemail_email.files_from` | string or none (path) |  | node | live | The directory the call managers write messages under, as they name it (their `/app/data`)... |
+| `voicemail_email.interval_secs` | integer | `2` | service | live | How often due emails are sent. |
+| `voicemail_email.public_url` | string or none (url) |  | platform | live | Where people reach the site's admin, for the email's link and logo: in the site's settings store its admin's `api.sso.public_url`, the platform's one public URL (`docs/CONFIGURATION_IN_DATABASE.md` §2.10). |
+| `voicemail_email.transcription_wait_secs` | integer | `60` | service | live | How long an email waits for the message's transcription. |
 
 ## sbc
 
@@ -2319,8 +2319,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `stt.default_provider` | string or none |  | service | restart (not yet live): the recognizers are made at startup | The recognizer (a key of `providers`) a request naming none is sent to, when the tenant has chosen none of its own. Needed when there are several; with one, that one. |
-| `stt.language` | string | `en-US` | service | restart (not yet live): the recognizers are made at startup with it | The language (BCP 47) a request naming none is heard in. |
+| `stt.default_provider` | string or none |  | service | live, for new requests | The recognizer (a key of `providers`) a request naming none is sent to, when the tenant has chosen none of its own. Needed when there are several; with one, that one. |
+| `stt.language` | string | `en-US` | service | live, for new requests | The language (BCP 47) a request naming none is heard in. |
 | `stt.providers` | records | `{}` |  | content: platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e) | The platform's recognizers, by name: `[stt.providers.<name>]` with a `type` (`deepgram`, `openai`, `local`, `remote`) and that type's keys. |
 
 ### `[tts]`
@@ -2328,10 +2328,10 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `tts.cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | restart (directory): every provider's cache is opened at startup, and the beacon measures it | Where synthesized audio is cached on this node, shared by every provider. |
-| `tts.cache_max_size_mb` | integer | `1000` | node | restart (not yet live): every provider's cache is opened at startup with it | The most each provider's cache may hold, in megabytes. A tenant's own account caches under `accounts/<id>` with a tenth of it, at least 50. |
-| `tts.default_language` | string | `en-US` | service | restart (not yet live): the providers are made at startup with it, and the server keeps it | The language (BCP 47, e.g. `en-US`) a request naming none is spoken in. |
-| `tts.default_provider` | string | `piper` | service | restart (not yet live): the providers are made at startup and the default checked among them | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
-| `tts.default_voice` | string or none |  | service | restart (not yet live): the providers are made at startup with it, and the server keeps it | The voice a request naming none is spoken in; unset, the provider's own default. |
+| `tts.cache_max_size_mb` | integer | `1000` | node | live, for new requests | The most each provider's cache may hold, in megabytes. A tenant's own account caches under `accounts/<id>` with a tenth of it, at least 50. |
+| `tts.default_language` | string | `en-US` | service | live, for new requests | The language (BCP 47, e.g. `en-US`) a request naming none is spoken in. |
+| `tts.default_provider` | string | `piper` | service | live, for new requests | The provider (by `name` in `providers`) a request naming none is spoken with, when the tenant has chosen none of its own. |
+| `tts.default_voice` | string or none |  | service | live, for new requests | The voice a request naming none is spoken in; unset, the provider's own default. |
 | `tts.providers` | records | `[]` |  | content: platform rows of `speech_accounts`, keys sealed, at Speech › Platform providers (C9e) | The platform's speech providers, each `[[tts.providers]]` with a `name`, a `type` (`piper`, `local`/`kokoro`, `openai`, `google_cloud`, `elevenlabs`, `azure`, `aws_polly`) and that type's keys. |
 
 ## presence
@@ -2392,7 +2392,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): handed to the presence handler and the HTTP API at startup | The tenant a request is taken to be in when its domain names none: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where tenantless presence is filed: what is already under it stays there | The tenant a request is taken to be in when its domain names none: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for this node's watchers to subscribe somewhere else before it ends the subscriptions it still holds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining node grants short subscriptions, so they come back within the minute. Zero — the default — is what this binary always did: it stops where it stands, telling every watcher as it goes. |
 | `service.node_id` | string | `presence-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its Pub/Sub identity unless `redis.node_id` says another. |
 | `service.service_type` | string | `presence` |  | bootstrap | The kind of service this node is in cluster membership, `presence`: leave it unset. |
@@ -2433,7 +2433,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -2441,17 +2441,17 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webhooks.base_delay_ms` | integer | `1000` | service | restart (not yet live): the webhook dispatcher is made at startup with it | Milliseconds before a failed delivery's first retry, doubled each time. Default: 1000. |
-| `webhooks.enabled` | boolean | `false` | service | restart (not yet live): the webhook dispatcher is started, or not, at startup | Deliver presence events to the webhooks registered at `/v1/webhooks`. Off by default. |
-| `webhooks.max_delay_ms` | integer | `30000` | service | restart (not yet live): the webhook dispatcher is made at startup with it | The longest wait between retries, in milliseconds. Default: 30000. |
-| `webhooks.max_retries` | integer | `3` | service | restart (not yet live): the webhook dispatcher is made at startup with it | Times a failed delivery is tried again. Default: 3. |
+| `webhooks.base_delay_ms` | integer | `1000` | service | live | Milliseconds before a failed delivery's first retry, doubled each time. Default: 1000. |
+| `webhooks.enabled` | boolean | `false` | service | live | Deliver presence events to the webhooks registered at `/v1/webhooks`. Off by default. |
+| `webhooks.max_delay_ms` | integer | `30000` | service | live | The longest wait between retries, in milliseconds. Default: 30000. |
+| `webhooks.max_retries` | integer | `3` | service | live | Times a failed delivery is tried again. Default: 3. |
 
 ### `[xcap]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `xcap.enabled` | boolean | `true` | service | restart (not yet live): the HTTP routes are made at startup | Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored and XCAP is still served at `/xcap-root`: the setting moves it, it does not turn it off. |
-| `xcap.root_path` | string | `/xcap-root` | service | restart (not yet live): the HTTP routes are made at startup | The path XCAP is served under, on the HTTP API and behind its `api_token`. Default: `/xcap-root`. |
+| `xcap.enabled` | boolean | `true` | service | live, for new requests | Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored and XCAP is still served at `/xcap-root`: the setting moves it, it does not turn it off. |
+| `xcap.root_path` | string | `/xcap-root` | service | live, for new requests | The path XCAP is served under, on the HTTP API and behind its `api_token`. Default: `/xcap-root`. |
 
 ## admin
 

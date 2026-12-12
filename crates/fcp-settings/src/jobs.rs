@@ -115,7 +115,7 @@ pub struct RedisConfig {
     pub connection_timeout: Duration,
 
     /// Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same.
-    #[setting(platform, restart = "the queue's keys are named at startup", because = not_yet_live)]
+    #[setting(platform, restart = "every jobs node and the producers name the queue's keys with it: jobs queued under the old prefix stay there", because = store)]
     #[serde(default = "default_queue_prefix")]
     pub queue_prefix: String,
 }
@@ -153,11 +153,7 @@ impl Default for RedisConfig {
 #[serde(deny_unknown_fields)]
 pub struct WorkerConfig {
     /// Jobs run at once.
-    #[setting(
-        node,
-        restart = "the workers are started at startup", because = not_yet_live,
-        default = "the number of CPUs"
-    )]
+    #[setting(node, live, default = "the number of CPUs")]
     #[serde(default = "default_worker_count")]
     pub count: usize,
 
@@ -268,7 +264,7 @@ impl Default for RetryConfig {
 #[serde(deny_unknown_fields)]
 pub struct HealthConfig {
     /// Serve `/health` and `/ready`.
-    #[setting(node, restart = "the listener is started at startup", because = not_yet_live)]
+    #[setting(node, live)]
     #[serde(default = "default_health_enabled")]
     pub enabled: bool,
 
@@ -417,7 +413,7 @@ mod tests {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CdrConfig {
     /// Run the processor in this `fcp-jobs`.
-    #[setting(service, restart = "the processor is started at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -529,7 +525,7 @@ pub enum TargetKind {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct CdrArchiveConfig {
     /// Run the CDR archive in this `fcp-jobs`.
-    #[setting(service, restart = "the archive is started at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 

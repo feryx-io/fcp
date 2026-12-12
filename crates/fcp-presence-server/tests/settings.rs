@@ -419,3 +419,66 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+async fn code_at(http: u16, path: &str) -> u16 {
+    reqwest::Client::new()
+        .get(loopback(http, path))
+        .bearer_auth("file-token")
+        .send()
+        .await
+        .map(|r| r.status().as_u16())
+        .unwrap_or(0)
+}
+
+/// XCAP's routes follow `[xcap]` without a restart
+/// (`docs/LIVE_SETTINGS.md` L4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_xcap_routes_follow_their_settings() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("presence.settings.json");
+    let conf = presence_config(sip, http, db.url(), &redis_url, admin_http, &cache);
+    let _presence = Service::start("presence", BIN, &conf, &loopback(http, "/health")).await;
+
+    let caps = "/xcap-root/xcap-caps/global/index";
+    assert_eq!(code_at(http, caps).await, 200);
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": "presence", "key": "xcap.enabled", "value": false}]),
+    )
+    .await;
+    eventually("XCAP off", async || code_at(http, caps).await == 404).await;
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": "presence", "key": "xcap.enabled", "value": true},
+            {"layer": "service", "service": "presence", "key": "xcap.root_path", "value": "/xcap"}
+        ]),
+    )
+    .await;
+    eventually("XCAP under its new root", async || {
+        code_at(http, "/xcap/xcap-caps/global/index").await == 200
+    })
+    .await;
+    assert_eq!(code_at(http, caps).await, 404, "the old root gone");
+    assert_eq!(code_at(http, "/health").await, 200);
+    db.drop_db().await;
+}

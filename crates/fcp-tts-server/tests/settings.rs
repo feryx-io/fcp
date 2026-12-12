@@ -387,7 +387,9 @@ async fn every_live_key_is_taken() {
             admin_token: ADMIN_TOKEN,
             kind: KIND,
             node: NODE,
-            keep: &[],
+            // A default naming no provider is refused by a rebuild: its own
+            // test below.
+            keep: &["tts.default_provider", "stt.default_provider"],
             healthy: Box::new(move || {
                 let health = health.clone();
                 Box::pin(async move {
@@ -399,4 +401,56 @@ async fn every_live_key_is_taken() {
         })
         .await;
     eprintln!("{sweep:#?}");
+}
+
+/// The node's `rebuild` check as its beacon has it.
+async fn rebuild_check(redis: &fcp_storage_redis::RedisStorage) -> Value {
+    let b = beacon(redis).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "rebuild").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// The providers made again when their defaults change
+/// (`docs/LIVE_SETTINGS.md` L4): a default naming no provider keeps those
+/// in use and fails the beacon's `rebuild` check; a good change clears it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_speech_providers_are_made_again() {
+    let Some(rig) = Rig::new().await else { return };
+    let _admin = rig.admin().await;
+    let http = free_port();
+    let conf = node_config(&rig, http);
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    let stats = async || get(&loopback(http, "/v1/cache/stats"), Some("file-token")).await;
+    assert_eq!(stats().await["max_size_mb"], 1000, "{}", stats().await);
+
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "tts.default_provider", "value": "missing"}]),
+    )
+    .await;
+    eventually("the rebuild refused", async || {
+        rebuild_check(&rig.redis).await["ok"] == json!(false)
+    })
+    .await;
+    assert_eq!(code(http, API, "file-token").await, 200, "still serving");
+
+    save(
+        rig.admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "tts.default_provider", "value": "stub"},
+            {"layer": "node", "service": KIND, "target": NODE, "key": "tts.cache_max_size_mb", "value": 64}
+        ]),
+    )
+    .await;
+    eventually("made again with the new cache size", async || {
+        stats().await["max_size_mb"] == 64
+    })
+    .await;
+    eventually("the rebuild check clear", async || {
+        rebuild_check(&rig.redis).await["ok"] == json!(true)
+    })
+    .await;
+    rig.db.drop_db().await;
 }
