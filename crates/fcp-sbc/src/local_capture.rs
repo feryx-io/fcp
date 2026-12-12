@@ -9,7 +9,7 @@ use crate::recording_store::{LocalRecordingStatus, RecordingMetadata, RecordingS
 use dashmap::DashMap;
 use fcp_core::CallId;
 use fcp_events::CallDirection;
-use fcp_sbc_core::siprec::{RecordingPolicy, SiprecConfig};
+use fcp_sbc_core::siprec::SiprecConfig;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
@@ -23,7 +23,9 @@ struct PendingCallInfo {
 
 /// Manages local call recording: policy evaluation, file capture, and metadata.
 pub struct LocalCaptureManager {
-    config: SiprecConfig,
+    /// `[core.siprec]` as it is now: `local_capture_enabled` and the format
+    /// are read per call (`docs/LIVE_SETTINGS.md` L4).
+    config: std::sync::RwLock<SiprecConfig>,
     media_manager: Arc<fcp_media::MediaManager>,
     store: Arc<RecordingStore>,
     pending_calls: DashMap<String, PendingCallInfo>,
@@ -35,37 +37,35 @@ pub struct LocalCaptureManager {
 impl LocalCaptureManager {
     /// Create a new local capture manager.
     ///
-    /// Returns `None` if local capture is disabled or the policy is `None`.
-    /// Creates the recording directory at startup if it doesn't exist.
+    /// Made whether or not local capture is on, which is read per call;
+    /// the recording directory is made while it is on.
     pub fn new(
         config: SiprecConfig,
         targets: Arc<crate::siprec::Targets>,
         media_manager: Arc<fcp_media::MediaManager>,
         store: Arc<RecordingStore>,
-    ) -> Option<Self> {
-        if !config.local_capture_enabled {
-            return None;
-        }
-        if config.policy == RecordingPolicy::None {
-            return None;
-        }
-
-        // Create recording directory
-        if let Err(e) = std::fs::create_dir_all(&config.recording_dir) {
-            warn!(
-                dir = %config.recording_dir,
-                error = %e,
-                "Failed to create recording directory"
-            );
-        }
-
-        Some(Self {
-            config,
+    ) -> Self {
+        make_dir(&config);
+        Self {
+            config: std::sync::RwLock::new(config),
             media_manager,
             store,
             pending_calls: DashMap::new(),
             targets,
-        })
+        }
+    }
+
+    /// Take `[core.siprec]` as it is now, for the calls that start from now.
+    pub fn set_config(&self, config: SiprecConfig) {
+        make_dir(&config);
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+    }
+
+    fn config(&self) -> SiprecConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Check whether a call should be recorded based on the configured policy.
@@ -89,7 +89,9 @@ impl LocalCaptureManager {
         direction: &CallDirection,
         trunk_name: Option<&str>,
     ) {
-        if !self.should_record(from, to, direction, trunk_name) {
+        if !self.config().local_capture_enabled
+            || !self.should_record(from, to, direction, trunk_name)
+        {
             return;
         }
         self.pending_calls.insert(
@@ -111,9 +113,10 @@ impl LocalCaptureManager {
         };
 
         let recording_id = Uuid::new_v4().to_string();
+        let config = self.config();
         let file_path = format!(
             "{}/{}.{}",
-            self.config.recording_dir, call_key, self.config.recording_format
+            config.recording_dir, call_key, config.recording_format
         );
 
         let started_at = SystemTime::now()
@@ -128,7 +131,7 @@ impl LocalCaptureManager {
             caller: pending.caller,
             callee: pending.callee,
             file_path: file_path.clone(),
-            format: self.config.recording_format.clone(),
+            format: config.recording_format.clone(),
             started_at,
             completed_at: None,
             status: LocalRecordingStatus::InProgress,
@@ -203,5 +206,19 @@ impl LocalCaptureManager {
     #[allow(dead_code)]
     pub fn store(&self) -> &Arc<RecordingStore> {
         &self.store
+    }
+}
+
+/// The recording directory, made when local capture is on.
+fn make_dir(config: &SiprecConfig) {
+    if !config.local_capture_enabled {
+        return;
+    }
+    if let Err(e) = std::fs::create_dir_all(&config.recording_dir) {
+        warn!(
+            dir = %config.recording_dir,
+            error = %e,
+            "Failed to create recording directory"
+        );
     }
 }

@@ -48,9 +48,11 @@ pub(crate) struct CompiledRecordingRule {
 /// the file's until they move, none after. Replaced whole when the rows
 /// change, shared by the SIPREC recorder and local capture.
 pub struct Targets {
-    /// The settings the SBC started on: the policy, and the file's servers
-    /// and rules.
-    config: SiprecConfig,
+    /// The settings as they are now: the policy, and the file's servers
+    /// and rules (`docs/LIVE_SETTINGS.md` L4).
+    config: std::sync::RwLock<SiprecConfig>,
+    /// The platform's rows as last read, to merge again on a change.
+    stored: std::sync::RwLock<Vec<fcp_core::siprec::StoredSiprec>>,
     current: std::sync::RwLock<Arc<Compiled>>,
 }
 
@@ -75,9 +77,31 @@ impl Targets {
     pub fn new(config: SiprecConfig) -> Self {
         let current = Arc::new(Compiled::new(&config));
         Self {
-            config,
+            config: std::sync::RwLock::new(config),
+            stored: std::sync::RwLock::new(Vec::new()),
             current: std::sync::RwLock::new(current),
         }
+    }
+
+    fn config(&self) -> SiprecConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Take `[core.siprec]` as it is now: the policy at once, the file's
+    /// servers and rules merged again with the platform's rows.
+    pub fn set_config(&self, config: SiprecConfig) {
+        let stored = self
+            .stored
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let (servers, rules) = fcp_core::siprec::split(&stored);
+        let merged = config.with_stored(&servers, &rules);
+        *self.config.write().unwrap_or_else(|e| e.into_inner()) = config;
+        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Compiled::new(&merged));
     }
 
     fn current(&self) -> Arc<Compiled> {
@@ -86,8 +110,9 @@ impl Targets {
 
     /// Take the platform's rows as read; `true` when what runs changed.
     pub fn set_stored(&self, rows: &[fcp_core::siprec::StoredSiprec]) -> bool {
+        *self.stored.write().unwrap_or_else(|e| e.into_inner()) = rows.to_vec();
         let (servers, rules) = fcp_core::siprec::split(rows);
-        let merged = self.config.with_stored(&servers, &rules);
+        let merged = self.config().with_stored(&servers, &rules);
         let mut held = self.current.write().unwrap_or_else(|e| e.into_inner());
         if held.servers == merged.servers && held.rules == merged.rules {
             return false;
@@ -96,9 +121,9 @@ impl Targets {
         true
     }
 
-    /// The policy, fixed at startup.
+    /// The policy as it is now.
     pub fn policy(&self) -> RecordingPolicy {
-        self.config.policy
+        self.config.read().unwrap_or_else(|e| e.into_inner()).policy
     }
 
     /// Whether a call is to be recorded: every call under `All`, one an
@@ -110,7 +135,7 @@ impl Targets {
         direction: &CallDirection,
         trunk_name: Option<&str>,
     ) -> bool {
-        match self.config.policy {
+        match self.policy() {
             RecordingPolicy::None => false,
             RecordingPolicy::All => true,
             RecordingPolicy::Selective => self
@@ -135,7 +160,7 @@ impl Targets {
     pub fn view(&self) -> serde_json::Value {
         let current = self.current();
         serde_json::json!({
-            "policy": format!("{:?}", self.config.policy),
+            "policy": format!("{:?}", self.policy()),
             "servers": current.servers,
             "rules": current.rules,
         })
@@ -190,22 +215,20 @@ pub struct SiprecRecorder {
 }
 
 impl SiprecRecorder {
-    /// Create a new recorder. Returns `None` if the policy is `None`. The
-    /// servers may come later (the platform's rows, C9d3): a call answered
-    /// while there is none is logged and not recorded.
-    pub fn new(targets: Arc<Targets>, uac: Arc<SipUserAgentClient>) -> Option<Self> {
-        if targets.policy() == RecordingPolicy::None {
-            return None;
-        }
-        if targets.select_server().is_none() {
+    /// Create a new recorder. Under the policy `None` it records nothing;
+    /// the policy is live (`docs/LIVE_SETTINGS.md` L4). The servers may
+    /// come later (the platform's rows, C9d3): a call answered while there
+    /// is none is logged and not recorded.
+    pub fn new(targets: Arc<Targets>, uac: Arc<SipUserAgentClient>) -> Self {
+        if targets.policy() != RecordingPolicy::None && targets.select_server().is_none() {
             warn!("SIPREC policy set but no enabled recording server yet: calls are not recorded until one is (System › SIPREC)");
         }
-        Some(Self {
+        Self {
             targets,
             uac,
             pending_calls: DashMap::new(),
             sessions: DashMap::new(),
-        })
+        }
     }
 
     /// Check whether a call should be recorded based on the configured policy.

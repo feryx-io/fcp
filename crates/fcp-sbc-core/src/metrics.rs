@@ -57,10 +57,7 @@ pub struct SbcMetricsConfig {
     /// Track each trunk's answer rate, call length and post-dial delay, which
     /// LCR's `min_asr` and the trunk views use. On by default; LCR turns it on
     /// whatever this says.
-    #[setting(
-        service,
-        restart = "the trunk quality tracker is made, or not, at startup", because = not_yet_live
-    )]
+    #[setting(service, live)]
     pub per_trunk_metrics: bool,
 
     /// Count calls and rejections per source address.

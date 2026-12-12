@@ -824,7 +824,7 @@ async fn download_recording(
 async fn get_quality_metrics(
     State(state): State<Arc<HealthState>>,
 ) -> Json<std::collections::HashMap<String, fcp_sbc_core::TrunkQualitySnapshot>> {
-    match &state.quality_tracker {
+    match state.quality_tracker.as_ref().filter(|t| t.is_enabled()) {
         Some(tracker) => Json(tracker.all_snapshots()),
         None => Json(std::collections::HashMap::new()),
     }
@@ -837,6 +837,7 @@ async fn get_trunk_quality(
     let tracker = state
         .quality_tracker
         .as_ref()
+        .filter(|t| t.is_enabled())
         .ok_or_else(|| admin_err(StatusCode::NOT_FOUND, "quality tracking not enabled"))?;
 
     let snapshot = tracker

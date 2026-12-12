@@ -219,7 +219,7 @@ fn restart_rows() -> Vec<(String, String, fcp_settings::Because)> {
 /// setting names one of the seven reasons that are real, or raises this in
 /// plain sight; each phase lowers it to what it leaves
 /// (`docs/LIVE_SETTINGS.md` §3.1, §5).
-const NOT_YET_LIVE_AT_MOST: usize = 191;
+const NOT_YET_LIVE_AT_MOST: usize = 178;
 
 #[test]
 fn restart_is_kept_for_its_reasons() {
@@ -257,7 +257,8 @@ fn restart_is_kept_for_its_reasons() {
         if *because == Because::Socket {
             let field = key.rsplit('.').next().unwrap_or(key);
             assert!(
-                field.ends_with("_bind") || ["local_ip", "local_uri", "public_ip"].contains(&field),
+                field.ends_with("_bind")
+                    || ["local_ip", "local_uri", "public_ip", "external_ip"].contains(&field),
                 "{kind}.{key}: `socket` is kept for a SIP or media address (§3.3)"
             );
         }

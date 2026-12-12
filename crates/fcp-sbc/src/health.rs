@@ -269,7 +269,7 @@ async fn metrics_snapshot(State(state): State<Arc<HealthState>>) -> impl IntoRes
     );
 
     // Per-trunk quality metrics (if quality tracker is available)
-    if let Some(ref tracker) = state.quality_tracker {
+    if let Some(tracker) = state.quality_tracker.as_ref().filter(|t| t.is_enabled()) {
         let _ = writeln!(buf);
         let _ = writeln!(
             buf,

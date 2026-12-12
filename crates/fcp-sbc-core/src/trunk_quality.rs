@@ -23,7 +23,6 @@ struct CallSample {
 /// Per-trunk quality state with sliding window.
 struct TrunkQualityState {
     samples: VecDeque<CallSample>,
-    window_secs: u64,
     round_robin_counter: AtomicU64,
     concurrent_calls: AtomicU64,
 }
@@ -43,7 +42,10 @@ pub struct TrunkQualitySnapshot {
 /// Per-trunk quality tracker with sliding window metrics.
 pub struct TrunkQualityTracker {
     state: DashMap<String, TrunkQualityState>,
-    _window_secs: u64,
+    /// The window, and whether calls are recorded at all: both set while
+    /// the node runs (`docs/LIVE_SETTINGS.md` L4).
+    window_secs: AtomicU64,
+    enabled: std::sync::atomic::AtomicBool,
 }
 
 impl TrunkQualityTracker {
@@ -55,7 +57,6 @@ impl TrunkQualityTracker {
                 name.clone(),
                 TrunkQualityState {
                     samples: VecDeque::new(),
-                    window_secs,
                     round_robin_counter: AtomicU64::new(0),
                     concurrent_calls: AtomicU64::new(0),
                 },
@@ -63,8 +64,33 @@ impl TrunkQualityTracker {
         }
         Self {
             state,
-            _window_secs: window_secs,
+            window_secs: AtomicU64::new(window_secs),
+            enabled: std::sync::atomic::AtomicBool::new(true),
         }
+    }
+
+    /// The window samples are kept for, from now on.
+    pub fn set_window_secs(&self, window_secs: u64) {
+        self.window_secs.store(window_secs, Ordering::Relaxed);
+    }
+
+    /// Record calls or not (`[core.metrics] per_trunk_metrics`, or LCR on).
+    /// Off, what was recorded ages out of the window.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    fn window(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.window_secs.load(Ordering::Relaxed))
+    }
+
+    fn recording(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Whether calls are being recorded now.
+    pub fn is_enabled(&self) -> bool {
+        self.recording()
     }
 
     /// Start tracking each of `trunk_names` not tracked yet: a platform
@@ -76,7 +102,6 @@ impl TrunkQualityTracker {
                 .entry(name.clone())
                 .or_insert_with(|| TrunkQualityState {
                     samples: VecDeque::new(),
-                    window_secs: self._window_secs,
                     round_robin_counter: AtomicU64::new(0),
                     concurrent_calls: AtomicU64::new(0),
                 });
@@ -85,8 +110,13 @@ impl TrunkQualityTracker {
 
     /// Record that a call attempt was initiated on this trunk.
     pub fn record_call_attempt(&self, trunk: &str) {
+        // Calls up are counted whatever the switch, so a call that spans a
+        // change is let go as it was taken.
         if let Some(mut entry) = self.state.get_mut(trunk) {
             entry.concurrent_calls.fetch_add(1, Ordering::Relaxed);
+            if !self.recording() {
+                return;
+            }
             entry.samples.push_back(CallSample {
                 timestamp: Instant::now(),
                 answered: false,
@@ -99,6 +129,9 @@ impl TrunkQualityTracker {
 
     /// Record that the most recent call on this trunk was answered.
     pub fn record_call_answered(&self, trunk: &str, pdd_ms: u64) {
+        if !self.recording() {
+            return;
+        }
         if let Some(mut entry) = self.state.get_mut(trunk) {
             // Find the most recent unanswered sample and mark it answered
             if let Some(sample) = entry
@@ -136,6 +169,9 @@ impl TrunkQualityTracker {
                 }
             }
 
+            if !self.recording() {
+                return;
+            }
             // Update the most recent answered sample with duration
             if let Some(sample) = entry
                 .samples
@@ -172,6 +208,9 @@ impl TrunkQualityTracker {
                 }
             }
 
+            if !self.recording() {
+                return;
+            }
             // Mark the most recent unanswered sample with the failure code
             if let Some(sample) = entry
                 .samples
@@ -188,7 +227,7 @@ impl TrunkQualityTracker {
     pub fn snapshot(&self, trunk: &str) -> Option<TrunkQualitySnapshot> {
         let entry = self.state.get(trunk)?;
         let now = Instant::now();
-        let window = std::time::Duration::from_secs(entry.window_secs);
+        let window = self.window();
 
         let mut total = 0u64;
         let mut answered = 0u64;
@@ -271,7 +310,7 @@ impl TrunkQualityTracker {
     pub fn prune_expired(&self) {
         let now = Instant::now();
         for mut entry in self.state.iter_mut() {
-            let window = std::time::Duration::from_secs(entry.window_secs);
+            let window = self.window();
             while let Some(front) = entry.samples.front() {
                 if now.duration_since(front.timestamp) > window {
                     entry.samples.pop_front();

@@ -618,7 +618,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): handed to the registrar and the call handler at startup | The tenant a call or registration is taken to be in when it cannot be resolved to a named one. Default: the nil tenant. |
+| `core.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where unresolved calls and registrations are filed: what is already under it stays there | The tenant a call or registration is taken to be in when it cannot be resolved to a named one. Default: the nil tenant. |
 
 ### `[core.e911]`
 
@@ -631,7 +631,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.external_domain` | string | `""` | service | restart (not yet live): the registrar and the sites' link accounts are made with it at startup | The SBC's SIP domain: the realm sites' links register under and the domain the registrar serves. Required; the configuration is reported invalid when empty. |
+| `core.external_domain` | string | `""` | service | live | The SBC's SIP domain: the realm sites' links register under and the domain the registrar serves. Required; the configuration is reported invalid when empty. |
 
 ### `[core.header_manipulation]`
 
@@ -648,7 +648,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.lcr.load_balance_strategy` | one of LeastCost, RoundRobin, WeightedRandom, LeastConnections | `LeastCost` | service | live | How trunks of equal cost are chosen between: `LeastCost` (the default, ties broken by priority then weight), `RoundRobin`, `WeightedRandom` or `LeastConnections`. |
 | `core.lcr.max_failover_attempts` | integer | `2` | service | live | Further trunks tried when one fails a call. `0` uses only the first. Default: 2. |
 | `core.lcr.min_asr` | number | `0.0` | service | live | The lowest answer rate (0.0 to 1.0) a trunk may have and still be chosen. 0.0, the default, is no minimum. |
-| `core.lcr.quality_window_secs` | integer | `3600` | service | restart (not yet live): the trunk quality tracker is made at startup with its window | Seconds of history each trunk's answer rate is measured over. Default: 3600. |
+| `core.lcr.quality_window_secs` | integer | `3600` | service | live | Seconds of history each trunk's answer rate is measured over. Default: 3600. |
 | `core.lcr.routes` | records | `[]` |  | content: `lcr_routes`, with platform rows (§2.9, C9) | Destination prefixes, each with a trunk and its cost per minute. |
 
 ### `[core.metrics]`
@@ -658,20 +658,20 @@ One platform setting each, stored under its first name and read by each service 
 | `core.metrics.enabled` | boolean | `true` |  | never read: metrics are always collected | Whether metrics are collected. |
 | `core.metrics.max_source_ip_entries` | integer | `10000` |  | never read: the runtime metrics are built without per-address tracking | The most source addresses counted. |
 | `core.metrics.per_source_ip_metrics` | boolean | `false` |  | never read: the runtime metrics are built without per-address tracking | Count calls and rejections per source address. |
-| `core.metrics.per_trunk_metrics` | boolean | `true` | service | restart (not yet live): the trunk quality tracker is made, or not, at startup | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
+| `core.metrics.per_trunk_metrics` | boolean | `true` | service | live | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
 | `core.metrics.snapshot_interval_secs` | integer | `60` | service | live | Seconds between snapshots of the SBC's counters (calls a second, calls, registrations) on its admin API (5 to 3600). Default: 60. |
 
 ### `[core.nat]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.nat.enable_dtmf` | boolean | `false` | service | restart (not yet live): the media relay is built at startup | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
+| `core.nat.enable_dtmf` | boolean | `false` | service | live, for new calls | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
 | `core.nat.enable_srtp` | boolean | `false` |  | never read: only logged: SRTP is used when an offer carries `a=crypto` | Encrypt relayed media with SRTP. |
-| `core.nat.enable_transcoding` | boolean | `false` | service | restart (not yet live): the media relay is built at startup | Convert between codecs when the two legs share none, in the relay. Off by default. |
-| `core.nat.enabled` | boolean | `true` | service | restart (not yet live): the media relay is built at startup | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
-| `core.nat.external_ip` | string or none |  | node | restart (not yet live): the media relay is built at startup and its address handed to the call handler | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
+| `core.nat.enable_transcoding` | boolean | `false` | service | live, for new calls | Convert between codecs when the two legs share none, in the relay. Off by default. |
+| `core.nat.enabled` | boolean | `true` | service | live, for new calls | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
+| `core.nat.external_ip` | string or none |  | node | restart (socket): the media relay's sockets are made at startup and every leg's SDP names it | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
 | `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
-| `core.nat.rewrite_sdp` | boolean | `true` | service | restart (not yet live): the media relay is built at startup | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
+| `core.nat.rewrite_sdp` | boolean | `true` | service | live, for new calls | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
 | `core.nat.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | Last UDP port of the media relay's range, inclusive. Default: 20000. |
 | `core.nat.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | First UDP port of the media relay's range. Default: 10000. |
 | `core.nat.stun_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them | STUN servers for finding the public address. |
@@ -744,10 +744,10 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.siprec.include_metadata` | boolean | `true` |  | never read: the SIPREC metadata is always sent | Include call metadata in SIPREC sessions. |
-| `core.siprec.local_capture_enabled` | boolean | `false` | service | restart (not yet live): the recorder and local capture are made at startup and handed to the call hooks | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
-| `core.siprec.policy` | one of None, All, Selective | `None` | service | restart (not yet live): the recorder and local capture are made at startup and handed to the call hooks | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
-| `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart (directory): the recorder and local capture are made at startup and handed to the call hooks | Where local recordings are written. Default: `./recordings`. |
-| `core.siprec.recording_format` | string | `wav` | service | restart (not yet live): the recorder and local capture are made at startup and handed to the call hooks | Format of local recordings: `wav` (the default) or `opus`. |
+| `core.siprec.local_capture_enabled` | boolean | `false` | service | live, for new calls | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
+| `core.siprec.policy` | one of None, All, Selective | `None` | service | live, for new calls | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
+| `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart (directory): a recording's file is under it; what is written stays where it was | Where local recordings are written. Default: `./recordings`. |
+| `core.siprec.recording_format` | string | `wav` | service | live, for new calls | Format of local recordings: `wav` (the default) or `opus`. |
 | `core.siprec.rules` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
 | `core.siprec.servers` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | The SIPREC recording servers calls are sent to, by priority. |
 
@@ -780,7 +780,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `core.storage.database_url` | string (url) | secret |  | bootstrap | The PostgreSQL database, when `enabled`. Default: `postgresql://localhost/fcp`. |
 | `core.storage.enabled` | boolean | `false` |  | bootstrap | Use the database: CDRs are stored or shipped, and trunks and the shared sections are read from it. Off (the default), the SBC runs on its file alone and keeps no records. |
-| `core.storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag in seconds beyond which reads go back to the primary; also the read-after-write window. Default: 5. |
+| `core.storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag in seconds beyond which reads go back to the primary; also the read-after-write window. Default: 5. |
 | `core.storage.read_replica_url` | string or none (url) | secret |  | bootstrap | A streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. Unset, every read goes to the primary (`docs/MULTI_REGION.md`). |
 
 ### `[core]`
