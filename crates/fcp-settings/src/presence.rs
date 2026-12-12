@@ -221,20 +221,12 @@ pub struct SipSection {
     pub wss_bind: Option<String>,
 
     /// The secure WebSocket listener's TLS certificate (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_cert_path: Option<String>,
 
     /// The secure WebSocket listener's TLS private key (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_key_path: Option<String>,
 

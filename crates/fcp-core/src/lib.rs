@@ -90,6 +90,7 @@ pub mod subject_request;
 pub mod sync;
 pub mod tenant;
 pub mod time;
+pub mod tls;
 pub mod totp;
 pub mod transport;
 pub mod trunk;

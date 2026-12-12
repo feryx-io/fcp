@@ -327,31 +327,19 @@ pub struct SipSection {
 
     /// The SIP listener's TLS certificate (PEM), for `sips_bind` and
     /// `wss_bind`.
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     pub tls_cert_path: Option<String>,
 
     /// The SIP listener's TLS private key (PEM), for `sips_bind` and
     /// `wss_bind`.
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     pub tls_key_path: Option<String>,
 
     /// A CA certificate (PEM) trusted for the TLS connections this node
     /// opens — a trunk to a cloud SBC whose certificate is not from a
     /// public CA (`docs/HYBRID_CONTROL_PLANE.md` §3.6) — beside the
     /// system's roots.
-    #[setting(
-        node,
-        restart = "the TLS client configuration is loaded into the transport at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default)]
     pub tls_ca_path: Option<String>,
 

@@ -212,6 +212,19 @@ async fn run() -> Result<()> {
             .and(config.sip.wss_bind.clone()),
         tls_cert_path: config.sip.tls_cert_path.clone(),
         tls_key_path: config.sip.tls_key_path.clone(),
+        tls_source: Some({
+            let sip = settings.section(|c: &RegistrarConfig| {
+                (c.sip.tls_cert_path.clone(), c.sip.tls_key_path.clone())
+            });
+            fcp_sip::listener::TlsSource::new(move || {
+                let (cert, key) = (*sip.get()).clone();
+                fcp_sip::listener::TlsFiles {
+                    cert,
+                    key,
+                    ..Default::default()
+                }
+            })
+        }),
     };
     // What one source may send, and the sources exempt
     // (`docs/DEEP_TESTING.md` D2c).

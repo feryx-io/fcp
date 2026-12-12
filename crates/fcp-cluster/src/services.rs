@@ -590,6 +590,12 @@ impl ServiceBeacon {
         if let Some(kek) = fcp_core::service_health::kek_status() {
             self.health.record("kek", false, kek.kek_status(), now);
         }
+        // TLS identities that reload (L1): a failed reload keeps the old
+        // identity, so it is reported, never taking the node out of `/ready`.
+        if fcp_core::tls::any() {
+            self.health
+                .record("tls", false, fcp_core::tls::status(), now);
+        }
         for (c, outcome) in futures::future::join_all(runs).await {
             if let Err(e) = &outcome {
                 debug!(check = %c.name, error = %e, "Service check failing");

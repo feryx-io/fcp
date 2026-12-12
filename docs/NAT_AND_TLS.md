@@ -110,9 +110,11 @@ phones rarely support it. None of the three is needed for this.
 
 - The call manager listens for SIPS on `[sip] sips_bind` (5061) when
   `tls_cert_path`/`tls_key_path` are set; on D8 with the Let's Encrypt
-  certificate for d8.feryx.io (`deploy/gcp-d8/install-certs.sh`). A
-  renewed certificate needs a restart, which drops every TLS phone's
-  connection.
+  certificate for d8.feryx.io (`deploy/gcp-d8/install-certs.sh`). Since
+  v0.25.788 a renewed certificate is taken without a restart
+  (`docs/LIVE_SETTINGS.md` L1): the files are checked every 5 seconds,
+  new connections get the new certificate and a phone already connected
+  keeps its connection.
 - A REGISTER over TLS gets an RFC 5626 flow; INVITEs to the device, BYE
   and re-INVITE toward a B leg and resync NOTIFYs go down it, and such a
   device is offered SDES-SRTP on anchored calls (`secure_device_offer`).

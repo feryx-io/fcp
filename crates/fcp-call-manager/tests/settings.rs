@@ -21,6 +21,8 @@
 //!   tables in its default tenant and it rings by the table's from then: a
 //!   hunt group's members changed in the admin are the ones rung, before
 //!   and after a restart (C9c);
+//! - its SIP listener's TLS identity reloads: renewed in place, moved in
+//!   the admin, a broken file keeping the old one (L1);
 //! - its `[events] webhooks` move to the platform's rows of
 //!   `webhook_endpoints` and it posts by the table's from then: one added
 //!   in the admin is posted to, the moved one disabled is not (C9f1).
@@ -1702,4 +1704,168 @@ async fn every_live_key_is_taken() {
         })
         .await;
     eprintln!("{sweep:#?}");
+}
+
+/// The `tls` check on the node's beacon: `Some(ok)` once it reports one.
+async fn tls_check(redis: &fcp_storage_redis::RedisStorage) -> Option<(bool, String)> {
+    let b = beacon(redis, NODE).await;
+    b["checks"]
+        .as_array()?
+        .iter()
+        .find(|c| c["name"] == "tls")
+        .map(|c| {
+            (
+                c["ok"].as_bool().unwrap_or(false),
+                c["error"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+}
+
+/// Wait until `check` holds, for up to 20 seconds.
+async fn until_true<F, Fut>(what: &str, check: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !check().await {
+        assert!(tokio::time::Instant::now() < deadline, "{what}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// TLS that reloads (`docs/LIVE_SETTINGS.md` L1): the SIP listener's
+/// certificate renewed in place is presented by the next handshake while a
+/// connection already made keeps its own; `sip.tls_cert_path` and
+/// `tls_key_path` moved in the admin are taken without a restart; a
+/// certificate that will not load keeps the identity in use and says so on
+/// the beacon's `tls` check until it is fixed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_tls_identity_reloads() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let _seed = Seed::new(db.url(), REALM).await;
+
+    let dir = smoke::temp_dir();
+    let certs = dir.path().join("certs");
+    std::fs::create_dir_all(&certs).unwrap();
+    let ca = fcp_testkit::certs::ClusterCa::new(&certs);
+    let first = ca.node("cm-tls");
+
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http, sips) = (free_port(), free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    )
+    .replacen(
+        "local_ip = \"127.0.0.1\"\n",
+        &format!(
+            "local_ip = \"127.0.0.1\"\nsips_bind = \"127.0.0.1:{sips}\"\ntls_cert_path = \"{}\"\ntls_key_path = \"{}\"\n",
+            smoke::toml_path(&first.cert_path),
+            smoke::toml_path(&first.key_path),
+        ),
+        1,
+    );
+    let health = loopback(http, "/health");
+    let _cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    let addr: SocketAddr = format!("127.0.0.1:{sips}").parse().unwrap();
+    let presented = |name: &'static str| {
+        let ca_path = ca.ca_path.clone();
+        async move {
+            fcp_testkit::tls::handshake(addr, &ca_path, name)
+                .await
+                .map(|(_, leaf)| leaf)
+        }
+    };
+    let (held, before) = fcp_testkit::tls::handshake(addr, &ca.ca_path, "cm-tls")
+        .await
+        .expect("the SIPS listener answers with the first certificate");
+
+    // Renewed in place, as certbot or cert-manager does: same paths.
+    ca.node("cm-tls");
+    until_true("the renewed certificate is presented", || async {
+        presented("cm-tls").await.is_ok_and(|leaf| leaf != before)
+    })
+    .await;
+    assert_eq!(
+        held.get_ref().1.peer_certificates().and_then(|c| c.first()),
+        Some(&before),
+        "a connection made before keeps its certificate"
+    );
+    let renewed = presented("cm-tls").await.unwrap();
+
+    // The paths moved in the admin: taken without a restart.
+    let other = ca.node("cm-tls-moved");
+    save(
+        admin_http,
+        json!([
+            {"layer": "node", "service": "call-manager", "target": NODE,
+             "key": "sip.tls_cert_path", "value": other.cert_path.display().to_string()},
+            {"layer": "node", "service": "call-manager", "target": NODE,
+             "key": "sip.tls_key_path", "value": other.key_path.display().to_string()},
+        ]),
+    )
+    .await;
+    until_true("the moved certificate is presented", || async {
+        presented("cm-tls-moved").await.is_ok()
+    })
+    .await;
+    let b = beacon(&redis, NODE).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+    assert_eq!(tls_check(&redis).await.map(|c| c.0), Some(true));
+
+    // A certificate that will not load: the identity in use is kept, and
+    // the beacon says why until the file is good again.
+    std::fs::write(&other.cert_path, "not a certificate").unwrap();
+    until_true("the failed reload is on the beacon", || async {
+        tls_check(&redis).await.is_some_and(|(ok, _)| !ok)
+    })
+    .await;
+    let (_, error) = tls_check(&redis).await.unwrap();
+    assert!(error.contains("sip"), "{error}");
+    assert!(
+        presented("cm-tls-moved").await.is_ok(),
+        "the identity in use is kept"
+    );
+    assert_ne!(presented("cm-tls-moved").await.unwrap(), renewed);
+    ca.node("cm-tls-moved");
+    until_true("the fixed certificate clears the check", || async {
+        tls_check(&redis).await.is_some_and(|(ok, _)| ok)
+    })
+    .await;
 }

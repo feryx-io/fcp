@@ -211,20 +211,12 @@ pub struct SbcConfig {
 
     /// PEM certificate chain the TLS and WSS listeners present. `--tls-cert`
     /// wins over it.
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_cert: Option<String>,
 
     /// PEM private key for `tls_cert`. `--tls-key` wins over it.
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_key: Option<String>,
 

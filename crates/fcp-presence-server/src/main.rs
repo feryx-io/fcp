@@ -433,6 +433,19 @@ async fn run() -> Result<()> {
         tls_client_auth: None,
         ws_bind,
         wss_bind,
+        // `[sip] tls_cert_path` and `tls_key_path`, and the files they
+        // name (L1).
+        tls_source: Some({
+            let sip = settings.section(|c: &PresenceServerConfig| c.sip.clone());
+            fcp_sip::listener::TlsSource::new(move || {
+                let sip = sip.get();
+                fcp_sip::listener::TlsFiles {
+                    cert: sip.tls_cert_path.clone(),
+                    key: sip.tls_key_path.clone(),
+                    ..Default::default()
+                }
+            })
+        }),
     };
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).

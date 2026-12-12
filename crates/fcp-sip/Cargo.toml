@@ -67,6 +67,7 @@ rand = "0.8"
 
 # TLS support (optional) - must match sip-transport's rustls version
 tokio-rustls = { version = "0.26", optional = true }
+arc-swap = "1"
 # Explicit so the aws-lc-rs backend used by ensure_crypto_provider() is a
 # feature this crate owns rather than one inherited from another dependency.
 rustls = { version = "0.23", optional = true }

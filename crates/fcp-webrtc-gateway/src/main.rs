@@ -604,6 +604,7 @@ async fn run() -> Result<()> {
             tls_client_auth: None,
             ws_bind: None,
             wss_bind: None,
+            tls_source: None,
         },
         inbound,
     );
@@ -748,7 +749,11 @@ async fn run() -> Result<()> {
     };
 
     let server_result = if config.tls.enabled {
-        let tls = tls_config(&config).await?;
+        let tls = tls_config(settings.section(|c: &GatewayConfig| {
+            let path = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string());
+            (path(&c.tls.cert), path(&c.tls.key))
+        }))
+        .await?;
         let https_addr = config.http.bind_address;
         info!("HTTPS API listening on {}", https_addr);
 
@@ -819,21 +824,25 @@ fn split_port_range(config: &GatewayConfig) -> Result<(PortPoolConfig, PortPoolC
     Ok((relay, forge))
 }
 
-async fn tls_config(config: &GatewayConfig) -> Result<RustlsConfig> {
-    let cert = config
-        .tls
-        .cert
-        .clone()
+/// HTTPS from `[tls] cert` and `key`, kept current with the settings and
+/// the files they name (`docs/LIVE_SETTINGS.md` L1).
+async fn tls_config(
+    tls: fcp_settings::client::Settings<(Option<String>, Option<String>)>,
+) -> Result<RustlsConfig> {
+    let (cert, key) = (*tls.get()).clone();
+    cert.as_ref()
         .context("tls.enabled is true but tls.cert is not configured")?;
-    let key = config
-        .tls
-        .key
-        .clone()
+    key.as_ref()
         .context("tls.enabled is true but tls.key is not configured")?;
-
-    RustlsConfig::from_pem_file(cert, key)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to load TLS config: {}", e))
+    let reloading =
+        fcp_sip::listener::reloading_https_config("https", move || (*tls.get()).clone())
+            .context("Failed to load TLS config")?;
+    let rustls = RustlsConfig::from_config(reloading.current());
+    let swap = rustls.clone();
+    reloading
+        .on_swap(move |config| swap.reload_from_config(config))
+        .keep_for_process();
+    Ok(rustls)
 }
 
 fn init_tracing(logging: &config::LoggingSection) {

@@ -537,7 +537,12 @@ async fn run() -> Result<()> {
     // stream, as an inter-node conference trunk's is — must reach the
     // inbound pipeline too; the dispatcher wires its TLS pool as well as
     // the shared TCP one.
-    let dispatcher = create_transport_dispatcher(&config, Arc::clone(&tcp_pool)).await?;
+    let dispatcher = create_transport_dispatcher(
+        &config,
+        Arc::clone(&tcp_pool),
+        settings.section(|c: &CallManagerConfig| c.sip.tls_ca_path.clone()),
+    )
+    .await?;
     if let Some(ip) = unreachable_ip {
         dispatcher.advertise_to_siblings(ip);
     }
@@ -2092,6 +2097,22 @@ async fn run() -> Result<()> {
         tls_client_auth: None,
         ws_bind,
         wss_bind,
+        // The listeners' identity follows `[sip] tls_cert_path` and
+        // `tls_key_path`, and the files they name (L1).
+        #[cfg(feature = "tls")]
+        tls_source: Some({
+            let sip = settings.section(|c: &CallManagerConfig| {
+                (c.sip.tls_cert_path.clone(), c.sip.tls_key_path.clone())
+            });
+            fcp_sip::listener::TlsSource::new(move || {
+                let (cert, key) = (*sip.get()).clone();
+                fcp_sip::listener::TlsFiles {
+                    cert,
+                    key,
+                    ..Default::default()
+                }
+            })
+        }),
     };
 
     // What one source may send, and the peers that carry many parties'
@@ -2826,6 +2847,7 @@ fn create_registrar(
 async fn create_transport_dispatcher(
     config: &CallManagerConfig,
     tcp_pool: Arc<ConnectionPool>,
+    tls_ca_path: fcp_settings::client::Settings<Option<String>>,
 ) -> Result<Arc<fcp_sip::transport::RealTransportDispatcher>> {
     use fcp_sip::transport::RealTransportDispatcher;
 
@@ -2854,17 +2876,21 @@ async fn create_transport_dispatcher(
     // The TLS client for the connections this node opens — a TLS trunk,
     // a site's link to its cloud (`docs/HYBRID_CONTROL_PLANE.md` §3.6):
     // the system's roots, and `[sip] tls_ca_path` when set. Loaded whether
-    // or not this node listens on TLS itself.
-    match RealTransportDispatcher::load_tls_client_config_with(
-        config.sip.tls_ca_path.as_deref(),
-        None,
-    ) {
+    // or not this node listens on TLS itself, and kept current with the
+    // setting and the bundle's file (L1).
+    #[cfg(feature = "tls")]
+    match RealTransportDispatcher::reloading_tls_client_config("sip client", move || {
+        fcp_sip::transport::TlsClientFiles {
+            private_ca: (*tls_ca_path.get()).clone(),
+            ..Default::default()
+        }
+    }) {
         Ok(tls_config) => {
             info!(
                 private_ca = config.sip.tls_ca_path.is_some(),
                 "TLS client configuration loaded for outbound SIPS connections"
             );
-            dispatcher = dispatcher.with_tls_config(tls_config);
+            dispatcher = dispatcher.with_reloading_tls_config(&tls_config);
         }
         Err(e) => {
             warn!(

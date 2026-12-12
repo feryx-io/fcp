@@ -146,6 +146,15 @@ every phone and browser must trust the new CA. The CA:
 docker run --rm -v docker-compose_fcp-certs:/certs:ro alpine cat /certs/ca.crt > fcp-ca.crt
 ```
 
+A certificate replaced in the volume (or a path moved in System ›
+Configuration) is taken within seconds without a restart, by every SIP
+TLS and WSS listener, the WebRTC gateway's HTTPS, the admin's link
+listeners and the TLS this node opens: new connections get it, ones
+already open keep theirs. A replacement that does not load leaves the
+certificate in use and turns the service's `tls` check red on the
+Services page. The media server's HTTPS still takes its certificate at
+startup.
+
 Install `fcp-ca.crt` on a phone and register at `HOST_IP:5061` over
 TLS (`sips:`), or on a browser and open `https://HOST_IP:8444/admin/`.
 `curl --cacert fcp-ca.crt https://HOST_IP:8443/api/v1/health` reads the
