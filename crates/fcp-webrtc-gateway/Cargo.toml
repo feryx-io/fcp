@@ -22,6 +22,7 @@ path = "src/main.rs"
 # FCP crates
 fcp-core = { path = "../fcp-core" }
 fcp-settings = { path = "../fcp-settings" }
+parking_lot = "0.12"
 # Secrets named in a secret manager (docs/KEY_MANAGEMENT.md §3.4).
 fcp-crypto = { path = "../fcp-crypto" }
 fcp-cdr = { path = "../fcp-cdr" }
@@ -51,6 +52,7 @@ sip-parse = { package = "siphon-parse", path = "../../external/siphon-rs/crates/
 axum = { version = "0.8", features = ["ws"] }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = "0.5"
+tower-http = { version = "0.7", features = ["cors"] }
 
 # CLI and configuration
 clap = { version = "4", features = ["derive", "env"] }

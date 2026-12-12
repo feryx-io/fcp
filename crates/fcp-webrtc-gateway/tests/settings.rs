@@ -518,3 +518,149 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+/// The node's `rebuild` check as its beacon has it.
+async fn rebuild_check(redis: &fcp_storage_redis::RedisStorage) -> Value {
+    let b = beacon(redis).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "rebuild").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/LIVE_SETTINGS.md` L3: what the gateway made once at startup taken
+/// again — CORS and the rate limit per request, the session records'
+/// spool started when `[cdr]` comes to name one and a spool that cannot be
+/// started refused, keeping the one in use and saying so on the beacon —
+/// with nothing waiting for a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gateways_components_are_made_again() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let health = loopback(http, "/health");
+    let _node = Service::start(KIND, BIN, &conf, &health).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+    // CORS: off, no origin is allowed; on with the origin listed, it is.
+    const ORIGIN: &str = "https://app.example";
+    let allowed = || async {
+        reqwest::Client::new()
+            .get(loopback(http, "/health"))
+            .header("Origin", ORIGIN)
+            .send()
+            .await
+            .ok()
+            .and_then(|r| {
+                r.headers()
+                    .get("access-control-allow-origin")
+                    .map(|v| v.to_str().unwrap_or_default().to_string())
+            })
+    };
+    assert_eq!(allowed().await, None, "CORS starts off");
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "http.enable_cors", "value": true},
+            {"layer": "service", "service": KIND, "key": "http.allowed_origins", "value": [ORIGIN]},
+        ]),
+    )
+    .await;
+    eventually("the origin is allowed", async || {
+        allowed().await.as_deref() == Some(ORIGIN)
+    })
+    .await;
+
+    // The session records' spool: started when `[cdr]` names one, and a
+    // directory that cannot be made refused with the spool kept.
+    let spool = dir.path().join("cdr-spool");
+    save(
+        admin_http,
+        json!([
+            {"layer": "node", "service": KIND, "target": NODE, "key": "cdr.spool_dir",
+             "value": spool.display().to_string()},
+            {"layer": "service", "service": KIND, "key": "cdr.sink", "value": "stream"},
+        ]),
+    )
+    .await;
+    eventually("the spool is started", async || spool.is_dir()).await;
+    let blocker = dir.path().join("a-file");
+    std::fs::write(&blocker, b"not a directory").unwrap();
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "cdr.spool_dir",
+                "value": blocker.join("spool").display().to_string()}]),
+    )
+    .await;
+    eventually("the refused spool is on the beacon", async || {
+        rebuild_check(&redis).await["ok"] == json!(false)
+    })
+    .await;
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "cdr.spool_dir",
+                "value": dir.path().join("cdr-moved").display().to_string()}]),
+    )
+    .await;
+    eventually("a good spool clears the check", async || {
+        rebuild_check(&redis).await["ok"] == json!(true)
+    })
+    .await;
+    assert!(dir.path().join("cdr-moved").is_dir(), "the new spool");
+
+    // The rate limit: two requests a minute, the third refused.
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "http.rate_limit_requests", "value": 2},
+            {"layer": "service", "service": KIND, "key": "http.rate_limit_window_secs", "value": 60},
+        ]),
+    )
+    .await;
+    eventually("the third request in the window is refused", async || {
+        api_code(http, "file-token").await == 429
+    })
+    .await;
+
+    let b = beacon(&redis).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}

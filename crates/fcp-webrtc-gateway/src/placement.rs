@@ -42,16 +42,18 @@ fn static_host(configured: &str) -> Option<String> {
 pub struct ClusterPlacement {
     pub registry: fcp_cluster::ConferenceRegistry,
     pub members: std::sync::Arc<dashmap::DashMap<String, fcp_cluster::ClusterMember>>,
-    pub capacity: usize,
+    pub capacity: parking_lot::RwLock<usize>,
     pub region: Option<String>,
     /// The tenant the registry keys rooms by; without it the hosting-node
     /// lookup is skipped.
-    pub tenant_id: Option<String>,
+    pub tenant_id: parking_lot::RwLock<Option<String>>,
 }
 
 /// Picks the conference host for a room.
 pub struct ConferencePlacement {
-    static_host: Option<String>,
+    /// `[conference] server_uri`'s host, set again when it changes
+    /// (`docs/LIVE_SETTINGS.md` L3).
+    static_host: parking_lot::RwLock<Option<String>>,
     #[cfg(feature = "storage-redis")]
     cluster: Option<ClusterPlacement>,
 }
@@ -60,7 +62,7 @@ impl ConferencePlacement {
     /// Static placement only.
     pub fn static_only(server_uri: Option<&str>) -> Self {
         Self {
-            static_host: server_uri.and_then(static_host),
+            static_host: parking_lot::RwLock::new(server_uri.and_then(static_host)),
             #[cfg(feature = "storage-redis")]
             cluster: None,
         }
@@ -70,7 +72,7 @@ impl ConferencePlacement {
     #[cfg(feature = "storage-redis")]
     pub fn with_cluster(server_uri: Option<&str>, cluster: ClusterPlacement) -> Self {
         Self {
-            static_host: server_uri.and_then(static_host),
+            static_host: parking_lot::RwLock::new(server_uri.and_then(static_host)),
             cluster: Some(cluster),
         }
     }
@@ -81,7 +83,21 @@ impl ConferencePlacement {
         if self.cluster.is_some() {
             return true;
         }
-        self.static_host.is_some()
+        self.static_host.read().is_some()
+    }
+
+    /// Place joins from now on by `[conference]` as it is now: the static
+    /// host, and with a cluster the node capacity and the tenant rooms are
+    /// keyed by.
+    pub fn set(&self, server_uri: Option<&str>, capacity: usize, tenant_id: Option<String>) {
+        *self.static_host.write() = server_uri.and_then(static_host);
+        #[cfg(feature = "storage-redis")]
+        if let Some(cluster) = &self.cluster {
+            *cluster.capacity.write() = capacity;
+            *cluster.tenant_id.write() = tenant_id;
+        }
+        #[cfg(not(feature = "storage-redis"))]
+        let _ = (capacity, tenant_id);
     }
 
     /// The `host[:port]` a join of `room_number` should INVITE, given the
@@ -89,7 +105,9 @@ impl ConferencePlacement {
     pub async fn host_for(&self, room_number: &str, video_codecs: &[String]) -> Option<String> {
         #[cfg(feature = "storage-redis")]
         if let Some(cluster) = &self.cluster {
-            let record = match &cluster.tenant_id {
+            let tenant_id = cluster.tenant_id.read().clone();
+            let capacity = *cluster.capacity.read();
+            let record = match &tenant_id {
                 Some(tenant) => match cluster.registry.room(tenant, room_number).await {
                     Ok(record) => record,
                     Err(e) => {
@@ -109,7 +127,7 @@ impl ConferencePlacement {
                 fcp_cluster::choose_webinar_node(
                     &record,
                     &members,
-                    cluster.capacity,
+                    capacity,
                     WEBINAR_STAGE_SHARE_PERCENT,
                     cluster.region.as_deref(),
                     need.as_ref(),
@@ -118,7 +136,7 @@ impl ConferencePlacement {
                 fcp_cluster::choose_conference_node(
                     &record.hosts,
                     &members,
-                    cluster.capacity,
+                    capacity,
                     cluster.region.as_deref(),
                     need.as_ref(),
                 )
@@ -130,10 +148,11 @@ impl ConferencePlacement {
             debug!(room = %room_number, "no conference node in the cluster; trying the static host");
         }
         let _ = video_codecs;
-        if self.static_host.is_none() {
+        let host = self.static_host.read().clone();
+        if host.is_none() {
             warn!(room = %room_number, "no conference host: set [conference] server_uri or enable the cluster");
         }
-        self.static_host.clone()
+        host
     }
 }
 

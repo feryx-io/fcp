@@ -60,11 +60,7 @@ pub struct GatewayConfig {
     /// keeps no database, so its session records need `spool_dir`,
     /// `sink = "stream"` and `storage.redis_url`, and an `fcp-jobs`
     /// processor to store them.
-    #[setting(
-        section,
-        restart = "the spool is started at startup, and only when set",
-        because = not_yet_live
-    )]
+    #[setting(section)]
     #[serde(default)]
     pub cdr: fcp_cdr::NodeConfig,
 
@@ -231,28 +227,22 @@ pub struct HttpSection {
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
-    #[setting(
-        service,
-        restart = "the HTTP routes and their CORS layer are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub enable_cors: bool,
 
     /// The origins a browser may call the API from, with `enable_cors`.
-    #[setting(
-        service,
-        restart = "the HTTP routes and their CORS layer are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, restart = "the rate limiter is made at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, restart = "the rate limiter is made at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 
@@ -405,7 +395,7 @@ pub struct SipSection {
     /// (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and
     /// an emergency call always is; without it the gateway refuses
     /// emergency calls.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub outbound_proxy: Option<String>,
 }
 
@@ -433,7 +423,7 @@ pub struct WebRtcSection {
     /// STUN servers (`stun:host:port`) the gateway's own ICE agent asks
     /// for a server-reflexive candidate — what a browser on the far side
     /// of a NAT reaches when the gateway has no public interface.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_stun_servers")]
     pub stun_servers: Vec<String>,
 
@@ -454,19 +444,19 @@ pub struct WebRtcSection {
     /// before the offer is built, so server-reflexive candidates ride in the
     /// offer rather than being trickled: the browser never fetches the
     /// gateway's candidates after the offer. Default: 1500.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_gather_timeout_ms")]
     pub gather_timeout_ms: u64,
 
     /// Seconds a browser has to complete ICE and DTLS after the offer before
     /// the session is failed. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_ice_timeout_secs")]
     pub ice_timeout_secs: u64,
 
     /// Seconds a connected browser may send nothing (no RTP, no RTCP) before
     /// its session is ended as gone. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_inactivity_timeout_secs")]
     pub inactivity_timeout_secs: u64,
 }
@@ -477,18 +467,14 @@ pub struct WebRtcSection {
 #[serde(deny_unknown_fields)]
 pub struct BrowserIceServerSection {
     /// `stun:host:port`, `turn:host:port?transport=udp`, `turns:…`.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub urls: Vec<String>,
     /// The TURN server's username for browsers.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub username: Option<String>,
     /// The TURN server's credential for browsers.
-    #[setting(
-        service,
-        restart = "the session manager is made with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(service, live = "calls", secret)]
     #[serde(default)]
     pub credential: Option<String>,
 }
@@ -499,17 +485,13 @@ pub struct BrowserIceServerSection {
 #[serde(deny_unknown_fields)]
 pub struct TurnServerSection {
     /// `turn:host:port` (UDP).
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub uri: String,
     /// The username of the TURN server's long-term credential.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub username: String,
     /// The password of the TURN server's long-term credential.
-    #[setting(
-        service,
-        restart = "the session manager is made with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(service, live = "calls", secret)]
     pub password: String,
 }
 
@@ -551,20 +533,14 @@ pub struct ConferenceSection {
     /// is off or finds no node: a host, `host:port`, or a `sip:` URI whose
     /// host part is used. Without it, and without a cluster, room joins
     /// fail with a clear error.
-    #[setting(
-        service,
-        restart = "the conference placement is made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub server_uri: Option<String>,
 
     /// Participants a conference node is assumed to take before placement
     /// prefers another. Set it to the call managers' `[b2bua]
     /// conference_node_capacity`, so both place alike. Default: 100.
-    #[setting(
-        service,
-        restart = "the conference placement is made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_node_capacity")]
     pub node_capacity: usize,
 
@@ -572,23 +548,20 @@ pub struct ConferenceSection {
     /// registry keys them. Lets placement send a join to the node already
     /// hosting the room; without it placement goes by load and region
     /// alone.
-    #[setting(
-        service,
-        restart = "the conference placement and the session records are made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub tenant_id: Option<String>,
 
     /// Offer SDES SRTP (`a=crypto`) on the SIP leg. A conference server
     /// with `enable_srtp` answers with its key; one without ignores the
     /// offer and the leg runs plain RTP.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_true")]
     pub srtp: bool,
 
     /// Seconds to wait for the conference server's final answer to a join's
     /// INVITE before giving up. Default: 30.
-    #[setting(service, restart = "the session manager is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_invite_timeout_secs")]
     pub invite_timeout_secs: u64,
 }

@@ -17,7 +17,6 @@
 
 use anyhow::{Context, Result};
 use axum::middleware as axum_middleware;
-use axum::Extension;
 use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use fcp_sip::listener::{InboundMessageHandler, ListenerConfig, TransportListener};
@@ -346,9 +345,9 @@ async fn run() -> Result<()> {
                             config.service.node_id.clone(),
                         ),
                         members: Arc::clone(cm.members_map()),
-                        capacity: config.conference.node_capacity,
+                        capacity: parking_lot::RwLock::new(config.conference.node_capacity),
                         region: cm.region().map(str::to_owned),
-                        tenant_id: config.conference.tenant_id.clone(),
+                        tenant_id: parking_lot::RwLock::new(config.conference.tenant_id.clone()),
                     });
                     Some(cm)
                 }
@@ -408,34 +407,7 @@ async fn run() -> Result<()> {
     }
 
     // 9. Sessions: the peer connections, SIP legs and relays.
-    let session_cfg = SessionConfig {
-        public_ip: public_ip.clone(),
-        local_uri: sip_client::local_uri_string(&config),
-        stun_servers: config.webrtc.stun_servers.clone(),
-        turn_servers: config
-            .webrtc
-            .turn_servers
-            .iter()
-            .map(|t| forge_webrtc::TurnServer::new(&t.uri, &t.username, &t.password))
-            .collect(),
-        gather_timeout: Duration::from_millis(config.webrtc.gather_timeout_ms),
-        ice_timeout: Duration::from_secs(config.webrtc.ice_timeout_secs),
-        invite_timeout: Duration::from_secs(config.conference.invite_timeout_secs),
-        inactivity_timeout: Duration::from_secs(config.webrtc.inactivity_timeout_secs),
-        srtp: config.conference.srtp,
-        browser_ice_servers: config
-            .webrtc
-            .browser_ice_servers
-            .iter()
-            .map(|s| fcp_webrtc_gateway::session::IceServer {
-                urls: s.urls.clone(),
-                username: s.username.clone(),
-                credential: s.credential.clone(),
-            })
-            .collect(),
-        outbound_proxy: config.sip.outbound_proxy.clone(),
-        emergency: emergency_numbers.clone(),
-    };
+    let session_cfg = session_config(&config, &public_ip, &emergency_numbers);
     // What this node accepts, and what it refuses
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §5). Every limit is optional:
     // a gateway that writes no `[admission]` section keeps none, as it
@@ -462,7 +434,7 @@ async fn run() -> Result<()> {
         uac,
         app_state.webrtc_manager.clone(),
         PortPool::new(relay_ports),
-        placement,
+        Arc::clone(&placement),
         session_cfg,
     )
     .with_admission(Arc::clone(&admission) as Arc<dyn fcp_sip::admission::NodeAdmission>)
@@ -471,20 +443,7 @@ async fn run() -> Result<()> {
     // Redis stream, the only sink a node without a database has.
     #[cfg(feature = "storage-redis")]
     if let Some(writer) = start_cdr(&config).await? {
-        session_manager = session_manager.with_cdr(fcp_webrtc_gateway::session::CdrSettings {
-            writer,
-            node_id: config.service.node_id.clone(),
-            region: config
-                .cluster
-                .region
-                .clone()
-                .or_else(|| std::env::var("FCP_REGION").ok()),
-            default_tenant: config
-                .conference
-                .tenant_id
-                .as_deref()
-                .and_then(|t| t.parse().ok()),
-        });
+        session_manager = session_manager.with_cdr(cdr_settings(&config, writer));
     }
     let sessions = Arc::new(session_manager);
 
@@ -644,28 +603,70 @@ async fn run() -> Result<()> {
         .merge(gateway_router)
         .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024));
 
-    let rate_limiter = RateLimiter::new(
-        config.http.rate_limit_requests,
-        Duration::from_secs(config.http.rate_limit_window_secs),
-        Vec::new(),
-    );
+    // The rate limiter, made again when its window or count changes
+    // (`docs/LIVE_SETTINGS.md` L3): each request takes the one in the
+    // slot, a new one starting its counts afresh.
+    let new_limiter = |c: &GatewayConfig| {
+        RateLimiter::new(
+            c.http.rate_limit_requests,
+            Duration::from_secs(c.http.rate_limit_window_secs),
+            Vec::new(),
+        )
+    };
+    let rate_limiter = fcp_core::live::Slot::new(new_limiter(&config));
+    {
+        let (rate_limiter, mut limits) = (
+            rate_limiter.clone(),
+            settings.section(|c: &GatewayConfig| {
+                (c.http.rate_limit_requests, c.http.rate_limit_window_secs)
+            }),
+        );
+        tokio::spawn(async move {
+            while limits.changed().await.is_ok() {
+                let (requests, window) = *limits.get();
+                rate_limiter.set(RateLimiter::new(
+                    requests,
+                    Duration::from_secs(window),
+                    Vec::new(),
+                ));
+            }
+        });
+    }
     let middleware_stack = ServiceBuilder::new()
-        .layer(Extension(rate_limiter))
+        .layer(axum_middleware::from_fn(
+            move |mut request: axum::extract::Request, next: axum_middleware::Next| {
+                request.extensions_mut().insert(rate_limiter.get());
+                next.run(request)
+            },
+        ))
         .layer(axum_middleware::from_fn(
             middleware::rate_limit::rate_limit_middleware,
         ))
         .layer(middleware::tracing_layer());
     let mut app = combined_router.layer(middleware_stack);
 
-    if config.http.enable_cors {
-        if config.http.allowed_origins.is_empty() {
-            info!(
-                "CORS enabled with empty allowlist; browser cross-origin requests will be blocked"
-            );
-        } else {
-            app = app.layer(middleware::cors_layer(&config.http.allowed_origins));
-        }
+    // CORS judged per request by `[http] enable_cors` and `allowed_origins`
+    // as they are now (live): off, or an origin not listed, gets no
+    // `Access-Control-Allow-Origin`.
+    if config.http.enable_cors && config.http.allowed_origins.is_empty() {
+        info!("CORS enabled with empty allowlist; browser cross-origin requests will be blocked");
     }
+    let cors =
+        settings.section(|c: &GatewayConfig| (c.http.enable_cors, c.http.allowed_origins.clone()));
+    app = app.layer(
+        tower_http::cors::CorsLayer::new()
+            .allow_origin(tower_http::cors::AllowOrigin::predicate(
+                move |origin: &axum::http::HeaderValue, _| {
+                    let (enabled, origins) = &*cors.get();
+                    *enabled
+                        && origins
+                            .iter()
+                            .any(|o| o == "*" || o.as_bytes() == origin.as_bytes())
+                },
+            ))
+            .allow_methods(tower_http::cors::Any)
+            .allow_headers(tower_http::cors::Any),
+    );
 
     info!(
         http = %config.http.bind_address,
@@ -699,9 +700,15 @@ async fn run() -> Result<()> {
     // gateway holds is told when the admin changes it.
     tokio::spawn(apply_live(
         settings.subscribe(),
-        Arc::clone(&admission),
-        Arc::clone(&drain),
-        Arc::clone(&exemptions),
+        LiveParts {
+            admission: Arc::clone(&admission),
+            drain: Arc::clone(&drain),
+            exemptions: Arc::clone(&exemptions),
+            sessions: Arc::clone(&sessions),
+            placement: Arc::clone(&placement),
+            public_ip: public_ip.clone(),
+            emergency: emergency_numbers.clone(),
+        },
     ));
 
     // 12. Serve with graceful shutdown
@@ -853,6 +860,103 @@ fn init_tracing(logging: &config::LoggingSection) {
     }
 }
 
+/// What a session takes from the settings when it starts: made again when
+/// they change (`docs/LIVE_SETTINGS.md` L3). The public address and the
+/// SIP identity are the node's own, taken at startup.
+fn session_config(
+    config: &GatewayConfig,
+    public_ip: &str,
+    emergency: &fcp_webrtc_gateway::emergency::EmergencyNumbers,
+) -> SessionConfig {
+    SessionConfig {
+        public_ip: public_ip.to_string(),
+        local_uri: sip_client::local_uri_string(config),
+        stun_servers: config.webrtc.stun_servers.clone(),
+        turn_servers: config
+            .webrtc
+            .turn_servers
+            .iter()
+            .map(|t| forge_webrtc::TurnServer::new(&t.uri, &t.username, &t.password))
+            .collect(),
+        gather_timeout: Duration::from_millis(config.webrtc.gather_timeout_ms),
+        ice_timeout: Duration::from_secs(config.webrtc.ice_timeout_secs),
+        invite_timeout: Duration::from_secs(config.conference.invite_timeout_secs),
+        inactivity_timeout: Duration::from_secs(config.webrtc.inactivity_timeout_secs),
+        srtp: config.conference.srtp,
+        browser_ice_servers: config
+            .webrtc
+            .browser_ice_servers
+            .iter()
+            .map(|s| fcp_webrtc_gateway::session::IceServer {
+                urls: s.urls.clone(),
+                username: s.username.clone(),
+                credential: s.credential.clone(),
+            })
+            .collect(),
+        outbound_proxy: config.sip.outbound_proxy.clone(),
+        emergency: emergency.clone(),
+    }
+}
+
+/// What the gateway's session records name besides the writer.
+#[cfg(feature = "storage-redis")]
+fn cdr_settings(
+    config: &GatewayConfig,
+    writer: fcp_sip::CdrWriter,
+) -> fcp_webrtc_gateway::session::CdrSettings {
+    fcp_webrtc_gateway::session::CdrSettings {
+        writer,
+        node_id: config.service.node_id.clone(),
+        region: config
+            .cluster
+            .region
+            .clone()
+            .or_else(|| std::env::var("FCP_REGION").ok()),
+        default_tenant: config
+            .conference
+            .tenant_id
+            .as_deref()
+            .and_then(|t| t.parse().ok()),
+    }
+}
+
+/// `[cdr]` as it is now on the gateway (`docs/LIVE_SETTINGS.md` L3): a
+/// writer started when it comes to name a spool shipping to the stream,
+/// the one running changed in place (a new directory a new spool, the old
+/// shipped out), none from when it stops naming one.
+#[cfg(feature = "storage-redis")]
+async fn follow_cdr(
+    sessions: &fcp_webrtc_gateway::session::SessionManager,
+    config: &GatewayConfig,
+) {
+    let wanted = config.cdr.spool_dir.is_some()
+        && config.cdr.sink == fcp_cdr::SinkKind::Stream
+        && config.storage.redis_url.is_some();
+    let result = match (wanted, sessions.cdr_writer()) {
+        (true, Some(writer)) => fcp_cdr::reconfigure(&writer, &config.cdr)
+            .map(|()| sessions.set_cdr(Some(cdr_settings(config, writer))))
+            .map_err(|e| e.to_string()),
+        (true, None) => match start_cdr(config).await {
+            Ok(Some(writer)) => {
+                sessions.set_cdr(Some(cdr_settings(config, writer)));
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(e) => Err(format!("{e:#}")),
+        },
+        (false, Some(_)) => {
+            sessions.set_cdr(None);
+            info!("[cdr] names no spool now: session records are no longer written");
+            Ok(())
+        }
+        (false, None) => Ok(()),
+    };
+    if let Err(e) = &result {
+        tracing::warn!(error = %e, "[cdr] not applied");
+    }
+    fcp_core::live::report_rebuild("cdr", result.err());
+}
+
 /// The gateway's CDR writer, when `[cdr]` asks for one: a spool shipping
 /// to the Redis stream. Anything else is refused with a warning, since the
 /// gateway has no database to store records itself.
@@ -901,15 +1005,51 @@ fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
 /// sources and the drain's wait. The operator tokens, trusted proxies and
 /// join switches are read per request. Restart-only settings never reach
 /// here changed: the client holds them as the node started.
-async fn apply_live(
-    mut settings: tokio::sync::watch::Receiver<Arc<GatewayConfig>>,
+struct LiveParts {
     admission: Arc<fcp_sbc_core::AdmissionController>,
     drain: Arc<fcp_sip::drain::Drain>,
     exemptions: Exemptions,
+    sessions: Arc<SessionManager>,
+    placement: Arc<ConferencePlacement>,
+    public_ip: String,
+    emergency: fcp_webrtc_gateway::emergency::EmergencyNumbers,
+}
+
+async fn apply_live(
+    mut settings: tokio::sync::watch::Receiver<Arc<GatewayConfig>>,
+    parts: LiveParts,
 ) {
+    let LiveParts {
+        admission,
+        drain,
+        exemptions,
+        sessions,
+        placement,
+        public_ip,
+        emergency,
+    } = parts;
     let mut was = settings.borrow_and_update().clone();
     while settings.changed().await.is_ok() {
         let now = settings.borrow_and_update().clone();
+        // `docs/LIVE_SETTINGS.md` L3: what a session takes when it starts,
+        // where a room join goes, and where session records go.
+        if !same(&was.webrtc, &now.webrtc)
+            || !same(&was.conference, &now.conference)
+            || was.sip.outbound_proxy != now.sip.outbound_proxy
+        {
+            sessions.set_config(session_config(&now, &public_ip, &emergency));
+        }
+        if !same(&was.conference, &now.conference) {
+            placement.set(
+                now.conference.server_uri.as_deref(),
+                now.conference.node_capacity,
+                now.conference.tenant_id.clone(),
+            );
+        }
+        #[cfg(feature = "storage-redis")]
+        if !same(&was.cdr, &now.cdr) || was.conference.tenant_id != now.conference.tenant_id {
+            follow_cdr(&sessions, &now).await;
+        }
         if !same(&was.admission, &now.admission) {
             match admission.update_config(now.admission.resolve()) {
                 Ok(()) => info!("Admission limits changed"),
