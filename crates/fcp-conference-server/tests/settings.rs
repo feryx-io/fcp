@@ -392,3 +392,158 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+/// The node's `rebuild` check as its beacon has it.
+async fn rebuild_check(redis: &fcp_storage_redis::RedisStorage) -> Value {
+    let b = beacon(redis).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "rebuild").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/LIVE_SETTINGS.md` L3: what the conference server made once at
+/// startup is made or set again — the video budget, the room's speech
+/// (a provider that cannot be made keeps the one in use and says so on
+/// the beacon), the HTTP API's body limit and rate limit — with nothing
+/// waiting for a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_conference_servers_components_are_made_again() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let health = loopback(http, "/health");
+    let _node = Service::start(KIND, BIN, &conf, &health).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+    let set = |key: &'static str, value: Value| {
+        save(
+            admin_http,
+            json!([{"layer": "node", "service": KIND, "target": NODE, "key": key, "value": value}]),
+        )
+    };
+    let status = || get_status(http);
+
+    // The video budget: the link and the headroom, from the next join.
+    set("conference.video_egress_mbps", json!(123)).await;
+    eventually("the egress budget", async || {
+        status().await["video_capacity"]["egress"]["total"] == json!(123_000)
+    })
+    .await;
+    let total = |v: &Value| v["video_capacity"]["total"].as_u64().unwrap_or(0);
+    let before = total(&status().await);
+    set("conference.video_budget_headroom", json!(0.4)).await;
+    eventually("the budget at the new headroom", async || {
+        let now = total(&status().await);
+        now > 0 && now < before
+    })
+    .await;
+
+    // The room's speech: a provider that cannot be made keeps the one in
+    // use and fails the `rebuild` check until one can.
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "tts.enabled", "value": true},
+            {"layer": "service", "service": KIND, "key": "tts.provider", "value": "openai"},
+        ]),
+    )
+    .await;
+    eventually("the failed rebuild on the beacon", async || {
+        rebuild_check(&redis).await["ok"] == json!(false)
+    })
+    .await;
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "tts.enabled", "value": false}]),
+    )
+    .await;
+    eventually("speech off clears the check", async || {
+        rebuild_check(&redis).await["ok"] == json!(true)
+    })
+    .await;
+
+    // The body limit, per request.
+    let post = |bytes: usize| async move {
+        reqwest::Client::new()
+            .post(loopback(http, "/meetings"))
+            .bearer_auth("file-token")
+            .header("content-type", "application/json")
+            .body(vec![b' '; bytes])
+            .send()
+            .await
+            .map(|r| r.status().as_u16())
+            .unwrap_or(0)
+    };
+    assert_ne!(post(4096).await, 413, "4 KiB fits the default");
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "http.max_body_size_kb", "value": 1}]),
+    )
+    .await;
+    eventually("4 KiB is refused at 1 KiB", async || {
+        post(4096).await == 413
+    })
+    .await;
+
+    // The rate limit, per request.
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "http.rate_limit_rps", "value": 1}]),
+    )
+    .await;
+    eventually(
+        "a second request within the second is refused",
+        async || {
+            let _ = api_code(http, "file-token").await;
+            api_code(http, "file-token").await == 429
+        },
+    )
+    .await;
+
+    let b = beacon(&redis).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}
+
+async fn get_status(http: u16) -> Value {
+    get(&loopback(http, "/status"), Some("file-token")).await
+}

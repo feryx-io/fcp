@@ -45,12 +45,13 @@ pub struct ConferenceState {
     /// `[http] auth_enabled` and `auth_token`, read per request: live
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C7).
     pub auth: fcp_settings::client::Settings<(bool, Option<String>)>,
-    pub rate_limit_rps: Option<u32>,
+    /// `[http] rate_limit_rps` and `max_body_size_kb`, read per request:
+    /// live (`docs/LIVE_SETTINGS.md` L3).
+    pub limits: fcp_settings::client::Settings<HttpLimits>,
     pub event_subscriber: Arc<InMemoryEventBus>,
     /// Counter for events dropped by the circuit breaker (exposed via /metrics)
     pub events_dropped: Arc<AtomicU64>,
     /// Maximum HTTP request body size in bytes (from config).
-    pub max_body_size_bytes: usize,
     /// Cross-node control: forwards room-wide and participant operations
     /// to the other nodes hosting a room. `None` outside a cluster or
     /// without `cluster.secret`.
@@ -542,18 +543,14 @@ pub async fn run_http_server(
         require_auth(auth.clone(), req, next)
     }));
 
-    if let Some(rps) = state.rate_limit_rps {
-        if rps > 0 {
-            info!(rps = rps, "HTTP API per-IP rate limiting enabled");
-            let rate_limiter = Arc::new(PerIpRateLimiter::new(rps));
-            protected = protected.layer(middleware::from_fn(move |req, next| {
-                let limiter = Arc::clone(&rate_limiter);
-                rate_limit_middleware(limiter, req, next)
-            }));
-        }
-    }
+    // Always in place, and limiting while `rate_limit_rps` is set.
+    let rate_limiter = Arc::new(PerIpRateLimiter::new(state.limits.clone()));
+    protected = protected.layer(middleware::from_fn(move |req, next| {
+        let limiter = Arc::clone(&rate_limiter);
+        rate_limit_middleware(limiter, req, next)
+    }));
 
-    let max_body_size = state.max_body_size_bytes;
+    let limits = state.limits.clone();
     let cors = tower_http::cors::CorsLayer::new()
         .allow_origin(tower_http::cors::Any)
         .allow_methods([
@@ -569,7 +566,10 @@ pub async fn run_http_server(
         .merge(protected)
         .merge(internal_router(Arc::clone(&state)))
         .with_state(state)
-        .layer(DefaultBodyLimit::max(max_body_size))
+        .layer(DefaultBodyLimit::disable())
+        .layer(middleware::from_fn(move |req, next| {
+            body_limit(limits.get().max_body_bytes, req, next)
+        }))
         .layer(cors);
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
@@ -5315,24 +5315,54 @@ async fn sse_events_handler(
 // Rate Limiting
 // =========================================================================
 
+/// The HTTP API's limits as they are now.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HttpLimits {
+    /// Requests a second per address; `None` or 0 for no limit.
+    pub rate_limit_rps: Option<u32>,
+    pub max_body_bytes: usize,
+}
+
+/// A request body over `max` is refused with 413: by its declared length
+/// at once, by what arrives otherwise.
+async fn body_limit(
+    max: usize,
+    req: axum::http::Request<Body>,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let declared = req
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if declared.is_some_and(|n| n > max) {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "Request body too large").into_response();
+    }
+    let req = req.map(|body| Body::new(http_body_util::Limited::new(body, max)));
+    next.run(req).await
+}
+
 /// Per-IP token-bucket rate limiter using DashMap.
 ///
 /// Tracks request counts per source IP within a 1-second sliding window.
 /// Evicts stale entries periodically to prevent unbounded memory growth.
 struct PerIpRateLimiter {
-    max_rps: u32,
+    limits: fcp_settings::client::Settings<HttpLimits>,
     buckets: dashmap::DashMap<std::net::IpAddr, (u64, Instant)>,
 }
 
 impl PerIpRateLimiter {
-    fn new(max_rps: u32) -> Self {
+    fn new(limits: fcp_settings::client::Settings<HttpLimits>) -> Self {
         Self {
-            max_rps,
+            limits,
             buckets: dashmap::DashMap::new(),
         }
     }
 
     fn check(&self, ip: std::net::IpAddr) -> bool {
+        let Some(max_rps) = self.limits.get().rate_limit_rps.filter(|r| *r > 0) else {
+            return true;
+        };
         let now = Instant::now();
 
         // Periodic eviction: if map > 1000 entries, prune stale ones
@@ -5348,7 +5378,7 @@ impl PerIpRateLimiter {
             *count = 1;
             *window_start = now;
             true
-        } else if *count < self.max_rps as u64 {
+        } else if *count < max_rps as u64 {
             *count += 1;
             true
         } else {

@@ -137,48 +137,40 @@ impl ConferenceServerConfig {
 pub struct TtsSection {
     /// Synthesize prompts. Off by default: meetings' spoken prompts are then
     /// silent unless their files exist.
-    #[setting(service, restart = "the speech service is made, or not, at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enabled: bool,
 
     /// Who speaks: `local` or `kokoro` (a Kokoro process on this node),
     /// `openai` or `google_cloud` (with `api_key`). Default: `local`.
-    #[setting(service, restart = "the speech service is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_tts_provider")]
     pub provider: String,
 
     /// The API key of `openai` or `google_cloud`.
-    #[setting(
-        service,
-        restart = "the speech service is made with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(service, live = "calls", secret)]
     #[serde(default)]
     pub api_key: Option<String>,
 
     /// The language (BCP 47) prompts are spoken in when a meeting names none.
     /// Default: `en-US`.
-    #[setting(service, restart = "the speech service is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_tts_language")]
     pub language: String,
 
     /// The voice prompts are spoken in; unset, the provider's default.
-    #[setting(service, restart = "the speech service is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub voice: Option<String>,
 
     /// The Python interpreter Kokoro runs under (e.g. `.venv/bin/python3`),
     /// with `provider = "local"`.
-    #[setting(
-        node,
-        restart = "the speech service is made with it at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "calls", format = "path")]
     #[serde(default)]
     pub python_path: Option<String>,
 
     /// The local engine, with `provider = "local"`. Default: `kokoro`.
-    #[setting(service, restart = "the speech service is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_tts_engine")]
     pub engine: String,
 
@@ -192,7 +184,7 @@ pub struct TtsSection {
     pub cache_dir: String,
 
     /// The most the cache may hold, in megabytes. Default: 100.
-    #[setting(node, restart = "the speech service is made with it at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_tts_cache_max_size_mb")]
     pub cache_max_size_mb: usize,
 }
@@ -250,10 +242,7 @@ pub struct ServiceSection {
 
     /// The tenant a room and its meeting are in when nothing names one: the nil
     /// tenant unless set.
-    #[setting(
-        platform,
-        restart = "the SIP handler, the conference handler and the HTTP API are made with it at startup", because = not_yet_live
-    )]
+    #[setting(platform, restart = "where tenantless state is filed: the rooms and recordings already under it stay there", because = store)]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -523,10 +512,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(
-        service,
-        restart = "the replica is set up with it when the pool is made", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -589,18 +575,12 @@ pub struct HttpSection {
 
     /// Requests a second one source address may make of the protected routes;
     /// unset or 0, no limit.
-    #[setting(
-        service,
-        restart = "the rate limiter is made with the HTTP routes at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub rate_limit_rps: Option<u32>,
 
     /// The largest request body, in kilobytes. Default: 64.
-    #[setting(
-        service,
-        restart = "the body limit is made with the HTTP routes at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_max_body_size_kb")]
     pub max_body_size_kb: usize,
 
@@ -923,7 +903,7 @@ pub struct ConferenceSection {
     /// Days a recording is kept when its tenant has no retention policy of its
     /// own; the tenant's policy wins. Unset or 0, kept for ever. Also how old a
     /// file no row knows must be before the sweep deletes it.
-    #[setting(service, restart = "the recording cleanup task takes it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default)]
     pub recording_retention_days: Option<u32>,
 
@@ -964,10 +944,7 @@ pub struct ConferenceSection {
     /// (`video-vpx`, `video-openh264`, `video-dav1d` + `video-svt-av1`).
     /// Off, the raw test codec answers for every codec — for loopback
     /// tests only, never for a real phone. Default: on.
-    #[setting(
-        service,
-        restart = "the node's video codecs are chosen and priced at startup", because = not_yet_live
-    )]
+    #[setting(service, restart = "the node's video codecs are chosen and priced by a benchmark of the device at startup", because = device)]
     #[serde(default = "default_true")]
     pub video_native_codecs_only: bool,
 
@@ -982,7 +959,7 @@ pub struct ConferenceSection {
     /// Share of the codec pool's time the video budget may commit
     /// (0.05–1.0); the rest absorbs content harder than the benchmark's
     /// and the async side's work. Default: 0.8.
-    #[setting(node, restart = "the video budget is worked out at startup", because = not_yet_live)]
+    #[setting(node, live = "rooms")]
     #[serde(default = "default_video_budget_headroom")]
     pub video_budget_headroom: f64,
 
@@ -991,7 +968,7 @@ pub struct ConferenceSection {
     /// admitted only where its egress fits beside its codec time, and
     /// placement weighs what is left. Set it to the link's speed.
     /// Default: 1000.
-    #[setting(node, restart = "the video budget is worked out at startup", because = not_yet_live)]
+    #[setting(node, live = "rooms")]
     #[serde(default = "default_video_egress_mbps")]
     pub video_egress_mbps: u32,
 
@@ -1075,13 +1052,13 @@ pub struct ConferenceSection {
     /// The session timer (RFC 4028) in seconds: a session not refreshed within
     /// it is taken to be dead and ended. 0 turns session timers off. Default:
     /// 1800.
-    #[setting(service, restart = "the session reaper is started, or not, at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_session_expires_secs")]
     pub session_expires_secs: u64,
 
     /// The largest recording, in megabytes: a recording reaching it is stopped.
     /// 0, no limit. Default: 500.
-    #[setting(service, restart = "the size check is started, or not, at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_max_recording_size_mb")]
     pub max_recording_size_mb: u64,
 
@@ -1109,13 +1086,13 @@ pub struct ConferenceSection {
     pub meeting_cache_max_size: usize,
 
     /// Seconds between retention sweeps of recordings. Default: 3600.
-    #[setting(service, restart = "the recording cleanup task takes it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_recording_cleanup_interval_secs")]
     pub recording_cleanup_interval_secs: u64,
 
     /// Seconds between checks of recordings against `max_recording_size_mb`.
     /// Default: 30.
-    #[setting(service, restart = "the recording size monitor takes it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_recording_size_check_interval_secs")]
     pub recording_size_check_interval_secs: u64,
 
@@ -1516,7 +1493,7 @@ pub struct ClusterSection {
     /// conference registry, in seconds (default: 2). Trunks are also
     /// reconciled immediately on every local join and leave; this bounds
     /// how long a peer that started hosting a room waits to be trunked.
-    #[setting(service, restart = "the inter-node trunk tasks take it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_trunk_reconcile_interval")]
     pub trunk_reconcile_interval_secs: u64,
 
@@ -1525,7 +1502,7 @@ pub struct ClusterSection {
     /// — and is torn down so the reconciler dials it again. Trunks send a
     /// frame every 20 ms even when silent, so this measures liveness, not
     /// speech. Default: 30. `0` disables the check.
-    #[setting(service, restart = "the inter-node trunk tasks take it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_trunk_rtp_timeout")]
     pub trunk_rtp_timeout_secs: u64,
 
@@ -1533,7 +1510,7 @@ pub struct ClusterSection {
     /// keyed over the mutual-TLS signaling. Default: true. A dialing node
     /// that offers SRTP refuses an answer without it, so set the same value
     /// on every conference node.
-    #[setting(service, restart = "the inter-node trunk tasks take it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_trunk_srtp")]
     pub trunk_srtp: bool,
 
@@ -1544,7 +1521,7 @@ pub struct ClusterSection {
     /// or the nodes would decide on stale levels. 0 turns cross-node
     /// speaker agreement off: each node then picks from its own callers
     /// and a peer's tile never wins.
-    #[setting(service, restart = "the cross-node speaker task takes it at startup", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_speaker_interval")]
     pub speaker_interval_ms: u64,
 
@@ -1565,10 +1542,7 @@ pub struct ClusterSection {
     /// the caller is given up on and hung up with the rest
     /// (`docs/DISTRIBUTED_CONFERENCING.md`, phase 5). Default: 15.
     /// Migration needs `secret`.
-    #[setting(
-        service,
-        restart = "membership and the cluster's control are made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_migration_timeout")]
     pub migration_timeout_secs: u64,
 }

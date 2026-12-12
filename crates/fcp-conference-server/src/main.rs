@@ -828,71 +828,20 @@ async fn run() -> Result<()> {
     }
     conference_handler.set_hls_bucket(hls_bucket(&config.conference.hls)?);
 
-    // Initialize TTS service if configured (supports local/Kokoro + cloud providers)
-    let tts_service: Option<Arc<fcp_media::TtsService>> = if config.tts.enabled {
-        let provider = match config.tts.provider.as_str() {
-            "local" | "kokoro" => Some(fcp_media::TtsProviderConfig::Local {
-                engine: config.tts.engine.clone(),
-                executable_path: config
-                    .tts
-                    .python_path
-                    .as_ref()
-                    .map(std::path::PathBuf::from),
-                device: None,
-            }),
-            "openai" => config
-                .tts
-                .api_key
-                .as_ref()
-                .map(|key| fcp_media::TtsProviderConfig::OpenAi {
-                    api_key: key.clone(),
-                    model: "tts-1".to_string(),
-                })
-                .or_else(|| {
-                    warn!("OpenAI TTS requires api_key");
-                    None
-                }),
-            "google_cloud" => config
-                .tts
-                .api_key
-                .as_ref()
-                .map(|key| fcp_media::TtsProviderConfig::GoogleCloud {
-                    api_key: key.clone(),
-                })
-                .or_else(|| {
-                    warn!("Google Cloud TTS requires api_key");
-                    None
-                }),
-            other => {
-                warn!(provider = %other, "Unknown TTS provider");
-                None
+    // Initialize TTS service if configured (supports local/Kokoro + cloud
+    // providers); made again when `[tts]` changes (`apply_live`).
+    let tts_service: Option<Arc<fcp_media::TtsService>> = match build_tts(&config.tts).await {
+        Ok(tts) => {
+            if let Some(tts) = &tts {
+                info!(provider = %config.tts.provider, "TTS service initialized");
+                conference_handler.set_tts_service(Arc::clone(tts));
             }
-        };
-        if let Some(provider) = provider {
-            let tts_config = fcp_media::TtsConfig {
-                provider,
-                cache_dir: std::path::PathBuf::from(&config.tts.cache_dir),
-                cache_max_size_mb: config.tts.cache_max_size_mb,
-                default_language: config.tts.language.clone(),
-                default_voice: config.tts.voice.clone(),
-            };
-            match fcp_media::TtsService::new(tts_config).await {
-                Ok(tts) => {
-                    info!(provider = %config.tts.provider, "TTS service initialized");
-                    let tts = Arc::new(tts);
-                    conference_handler.set_tts_service(Arc::clone(&tts));
-                    Some(tts)
-                }
-                Err(e) => {
-                    warn!(error = %e, "TTS init failed");
-                    None
-                }
-            }
-        } else {
+            tts
+        }
+        Err(e) => {
+            warn!(error = %e, "TTS init failed");
             None
         }
-    } else {
-        None
     };
 
     // Auto-synthesize any conference prompts that are missing audio files.
@@ -1119,7 +1068,6 @@ async fn run() -> Result<()> {
                 registry: registry.clone(),
                 members: Arc::clone(cm.members_map()),
                 local_region: fcp_cluster::resolve_region(config.cluster.region.as_deref()),
-                timeout: Duration::from_secs(config.cluster.migration_timeout_secs),
             });
         let announcer = fcp_sbc_core::ClusterAnnouncer::maybe(
             _cluster_manager.as_ref().map(|(cm, _)| Arc::clone(cm)),
@@ -1266,8 +1214,31 @@ async fn run() -> Result<()> {
                 Arc::clone(&conference_handler),
                 rtp_timeout,
             ));
-            let interval = Duration::from_secs(config.cluster.trunk_reconcile_interval_secs);
-            let _reconcile = Arc::clone(&manager).spawn_reconcile_loop(interval);
+            // The trunk settings as they change (`docs/LIVE_SETTINGS.md`
+            // L3): the reconcile interval read before each wait, the RTP
+            // timeout and SRTP offer for the next pass and the next dial.
+            let cluster_now = settings.section(|c: &ConferenceServerConfig| c.cluster.clone());
+            let _reconcile = Arc::clone(&manager).spawn_reconcile_loop({
+                let cluster_now = cluster_now.clone();
+                move || Duration::from_secs(cluster_now.get().trunk_reconcile_interval_secs)
+            });
+            {
+                let (manager, handler, mut cluster_now) = (
+                    Arc::clone(&manager),
+                    Arc::clone(&conference_handler),
+                    cluster_now,
+                );
+                tokio::spawn(async move {
+                    while cluster_now.changed().await.is_ok() {
+                        let c = cluster_now.get();
+                        manager.set_rtp_timeout(match c.trunk_rtp_timeout_secs {
+                            0 => None,
+                            secs => Some(Duration::from_secs(secs)),
+                        });
+                        handler.set_trunk_srtp(c.trunk_srtp);
+                    }
+                });
+            }
             info!(
                 interval_secs = config.cluster.trunk_reconcile_interval_secs,
                 tls = ?config.sip.advertised_tls_address(),
@@ -1650,17 +1621,23 @@ async fn run() -> Result<()> {
     // candidates (docs/DISTRIBUTED_CONFERENCING.md). Only rooms that
     // have video and a trunk are announced; there is nobody to tell
     // otherwise.
-    if let (Some(control), true) = (cluster_control.clone(), speaker_interval_ms > 0) {
+    if let Some(control) = cluster_control.clone() {
         let handler = Arc::clone(&conference_handler);
-        let interval = Duration::from_millis(speaker_interval_ms);
+        // The interval read at each pass (`cluster.speaker_interval_ms` is
+        // live, `docs/LIVE_SETTINGS.md` L3); 0 pauses the announcer.
+        let cluster_now = settings.section(|c: &ConferenceServerConfig| c.cluster.clone());
         tokio::spawn(supervise_task("speaker-announcer", async move {
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // A claim that has not been refreshed in a few intervals
-            // belongs to a node that has gone quiet.
-            let max_age = interval * 5;
             loop {
-                ticker.tick().await;
+                let ms = cluster_now.get().speaker_interval_ms;
+                if ms == 0 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+                let interval = Duration::from_millis(ms);
+                tokio::time::sleep(interval).await;
+                // A claim that has not been refreshed in a few intervals
+                // belongs to a node that has gone quiet.
+                let max_age = interval * 5;
                 handler.expire_speaker_claims(max_age);
                 handler.expire_content_claims(max_age);
                 for key in handler.rooms_with_trunked_video() {
@@ -1788,10 +1765,12 @@ async fn run() -> Result<()> {
         start_time: Instant::now(),
         auth: settings
             .section(|c: &ConferenceServerConfig| (c.http.auth_enabled, c.http.auth_token.clone())),
-        rate_limit_rps: config.http.rate_limit_rps,
+        limits: settings.section(|c: &ConferenceServerConfig| health::HttpLimits {
+            rate_limit_rps: c.http.rate_limit_rps,
+            max_body_bytes: c.http.max_body_size_kb * 1024,
+        }),
         event_subscriber: Arc::clone(&event_bus),
         events_dropped: Arc::clone(&events_dropped),
-        max_body_size_bytes: config.http.max_body_size_kb * 1024,
         cluster_secret: cluster_control
             .as_ref()
             .and(config.cluster.secret.clone())
@@ -1817,7 +1796,16 @@ async fn run() -> Result<()> {
             .conference
             .recording_retention_days
             .filter(|d| *d > 0);
-        let cleanup_interval_secs = config.conference.recording_cleanup_interval_secs;
+        let sweep_now: SweepNow = {
+            let handler = Arc::clone(&conference_handler);
+            Arc::new(move || {
+                let conf = handler.conference_config.read();
+                (
+                    conf.recording_retention_days.filter(|d| *d > 0),
+                    conf.recording_cleanup_interval_secs,
+                )
+            })
+        };
         let cleanup_storage = Arc::clone(&dyn_storage);
         let cleanup_node = config.service.node_id.clone();
         // The bucket as it is at each sweep: `[conference.hls] s3` is live.
@@ -1839,8 +1827,7 @@ async fn run() -> Result<()> {
                 deleter,
                 run_recording_cleanup(
                     recordings_dir,
-                    default_retention_days,
-                    cleanup_interval_secs,
+                    sweep_now,
                     cleanup_storage,
                     cleanup_node,
                     cleanup_bucket,
@@ -1854,16 +1841,19 @@ async fn run() -> Result<()> {
         );
     }
 
-    // 24a. Spawn session timer reaper (RFC 4028)
-    if config.conference.session_expires_secs > 0 {
+    // 24a. Spawn session timer reaper (RFC 4028): always running, at half
+    // `session_expires_secs` as it is at each pass, and idle while that is
+    // 0 (live, `docs/LIVE_SETTINGS.md` L3).
+    {
         let reaper_handler = Arc::clone(&conference_handler);
-        let reap_interval = config.conference.session_expires_secs;
         tokio::spawn(supervise_task("session-reaper", async move {
-            // Check every half the session-expires interval
-            let interval = Duration::from_secs(reap_interval / 2).max(Duration::from_secs(30));
             loop {
+                let expires = reaper_handler.conference_config.read().session_expires_secs;
+                let interval = Duration::from_secs(expires / 2).max(Duration::from_secs(30));
                 tokio::time::sleep(interval).await;
-                reaper_handler.reap_expired_sessions().await;
+                if reaper_handler.conference_config.read().session_expires_secs > 0 {
+                    reaper_handler.reap_expired_sessions().await;
+                }
             }
         }));
         info!(
@@ -1967,15 +1957,25 @@ async fn run() -> Result<()> {
         info!("DTMF dial-out poller started");
     }
 
-    // 24b. Spawn recording size monitor
-    if config.conference.max_recording_size_mb > 0 {
+    // 24b. Spawn recording size monitor: always running, the cap and the
+    // interval read at each pass and nothing checked while the cap is 0
+    // (live, `docs/LIVE_SETTINGS.md` L3).
+    {
         let monitor_handler = Arc::clone(&conference_handler);
-        let max_bytes = config.conference.max_recording_size_mb * 1024 * 1024;
-        let size_check_interval =
-            Duration::from_secs(config.conference.recording_size_check_interval_secs);
         tokio::spawn(supervise_task("recording-size-monitor", async move {
             loop {
-                tokio::time::sleep(size_check_interval).await;
+                let (max_mb, every) = {
+                    let conf = monitor_handler.conference_config.read();
+                    (
+                        conf.max_recording_size_mb,
+                        conf.recording_size_check_interval_secs,
+                    )
+                };
+                tokio::time::sleep(Duration::from_secs(every.max(1))).await;
+                if max_mb == 0 {
+                    continue;
+                }
+                let max_bytes = max_mb * 1024 * 1024;
                 // Every recording this node is making, checked against
                 // the cap by its own path rather than by guessing the
                 // room from a filename.
@@ -2063,6 +2063,9 @@ async fn run() -> Result<()> {
             drain: Arc::clone(&drain),
             exemptions: Arc::clone(&exemptions),
             tones: default_tones.clone(),
+            video_capacity: Arc::clone(&video_capacity),
+            codec_threads,
+            replica: replica_health.clone(),
         },
     ));
 
@@ -2381,6 +2384,9 @@ struct LiveParts {
     drain: Arc<fcp_sip::drain::Drain>,
     exemptions: Exemptions,
     tones: DefaultTones,
+    video_capacity: Arc<video_capacity::VideoCapacity>,
+    codec_threads: usize,
+    replica: fcp_storage_postgres::ReplicaHealth,
 }
 
 fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
@@ -2440,6 +2446,33 @@ async fn apply_live(
                 warn!(error = %e, "[sip] trusted_sources not applied");
             }
         }
+        // `docs/LIVE_SETTINGS.md` L3: the room's speech made again (the one
+        // in use kept when the new cannot be made), the video budget, the
+        // migration wait and the replica's lag threshold.
+        if !same(&was.tts, &now.tts) {
+            let tts = now.tts.clone();
+            parts
+                .conference
+                .tts_slot()
+                .rebuild("tts", async move { build_tts(&tts).await })
+                .await;
+        }
+        if was.conference.video_egress_mbps != now.conference.video_egress_mbps {
+            parts
+                .video_capacity
+                .set_egress_mbps(now.conference.video_egress_mbps);
+        }
+        if was.conference.video_budget_headroom != now.conference.video_budget_headroom {
+            parts
+                .video_capacity
+                .set_headroom(parts.codec_threads, now.conference.video_budget_headroom);
+        }
+        parts
+            .conference
+            .set_migration_timeout(Duration::from_secs(now.cluster.migration_timeout_secs));
+        parts
+            .replica
+            .set_max_lag(Duration::from_secs(now.storage.max_replica_lag_secs));
         parts.drain.set_wait_secs(now.service.drain_wait_secs);
         was = now;
     }
@@ -2488,6 +2521,49 @@ fn hls_bucket(hls: &config::HlsSection) -> Result<Option<Arc<recording::hls_buck
     Ok(Some(bucket))
 }
 
+/// The room's speech from `[tts]`: none while it is off, an error when the
+/// provider named cannot be made (the one in use is then kept).
+async fn build_tts(
+    tts: &config::TtsSection,
+) -> std::result::Result<Option<Arc<fcp_media::TtsService>>, String> {
+    if !tts.enabled {
+        return Ok(None);
+    }
+    let provider = match tts.provider.as_str() {
+        "local" | "kokoro" => fcp_media::TtsProviderConfig::Local {
+            engine: tts.engine.clone(),
+            executable_path: tts.python_path.as_ref().map(std::path::PathBuf::from),
+            device: None,
+        },
+        "openai" => fcp_media::TtsProviderConfig::OpenAi {
+            api_key: tts.api_key.clone().ok_or("OpenAI TTS requires api_key")?,
+            model: "tts-1".to_string(),
+        },
+        "google_cloud" => fcp_media::TtsProviderConfig::GoogleCloud {
+            api_key: tts
+                .api_key
+                .clone()
+                .ok_or("Google Cloud TTS requires api_key")?,
+        },
+        other => return Err(format!("unknown TTS provider {other}")),
+    };
+    let tts_config = fcp_media::TtsConfig {
+        provider,
+        cache_dir: std::path::PathBuf::from(&tts.cache_dir),
+        cache_max_size_mb: tts.cache_max_size_mb,
+        default_language: tts.language.clone(),
+        default_voice: tts.voice.clone(),
+    };
+    fcp_media::TtsService::new(tts_config)
+        .await
+        .map(|t| Some(Arc::new(t)))
+        .map_err(|e| e.to_string())
+}
+
+/// The recording sweep's settings as they are now: the node's retention in
+/// days, when it sets one, and the seconds between passes.
+type SweepNow = Arc<dyn Fn() -> (Option<u32>, u64) + Send + Sync>;
+
 /// The bucket streams are copied to, as it is now.
 type BucketNow = Arc<dyn Fn() -> Option<Arc<recording::hls_bucket::HlsBucket>> + Send + Sync>;
 
@@ -2513,17 +2589,19 @@ fn init_tracing(logging: &config::LoggingSection) {
 /// Uses exponential backoff on directory read failure (1min → 2min → 4min → ... → 1hr cap).
 async fn run_recording_cleanup(
     recordings_dir: String,
-    default_retention_days: Option<u32>,
-    cleanup_interval_secs: u64,
+    sweep: SweepNow,
     storage: Arc<fcp_core::storage::DynStorage>,
     node_id: String,
     hls_bucket: BucketNow,
 ) {
-    let normal_interval = Duration::from_secs(cleanup_interval_secs);
     let mut backoff = Duration::from_secs(60);
     let max_backoff = Duration::from_secs(3600);
 
     loop {
+        // The retention and interval as they are at this pass: both are
+        // live (`docs/LIVE_SETTINGS.md` L3).
+        let (default_retention_days, cleanup_interval_secs) = sweep();
+        let normal_interval = Duration::from_secs(cleanup_interval_secs.max(1));
         let bucket = hls_bucket();
         let registry_deleted = sweep_registered_recordings(
             &storage,

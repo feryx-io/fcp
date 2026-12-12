@@ -461,7 +461,9 @@ pub struct ConferenceCallHandler {
     /// Latency telemetry for trait methods (INVITE, re-INVITE, BYE, etc.)
     pub handler_latency: HandlerLatency,
     /// Optional TTS service for synthesizing prompts from text
-    tts_service: Option<Arc<fcp_media::TtsService>>,
+    /// Made again when `[tts]` changes (`docs/LIVE_SETTINGS.md` L3): a
+    /// room's speech takes the one in the slot when it speaks.
+    tts_service: fcp_media::TtsSlot,
     /// The codec registry, thread pool and device video rooms run on;
     /// `None` leaves every meeting audio-only.
     video_backend: Option<Arc<VideoBackend>>,
@@ -1024,7 +1026,7 @@ impl ConferenceCallHandler {
             node_id,
             room_registry: std::sync::RwLock::new(None),
             handler_latency: HandlerLatency::new(),
-            tts_service: None,
+            tts_service: fcp_media::TtsSlot::default(),
             video_backend: None,
             video_capacity: None,
             video_event_pumps: Arc::new(DashMap::new()),
@@ -1096,8 +1098,13 @@ impl ConferenceCallHandler {
     }
 
     /// Set the TTS service for synthesizing prompts from meeting text fields.
+    /// The slot the room's speech is kept in.
+    pub fn tts_slot(&self) -> &fcp_media::TtsSlot {
+        &self.tts_service
+    }
+
     pub fn set_tts_service(&mut self, tts: Arc<fcp_media::TtsService>) {
-        self.tts_service = Some(tts);
+        self.tts_service.set(Some(tts));
     }
 
     /// Signal that this handler should reject new INVITEs (graceful shutdown draining).
@@ -1223,6 +1230,16 @@ impl ConferenceCallHandler {
     pub fn set_migration(&self, secret: Option<String>, timeout: Duration) {
         *self.cluster_secret.write().unwrap() = secret.filter(|s| !s.is_empty());
         *self.migration_timeout.write().unwrap() = timeout;
+    }
+
+    /// How long a moved caller is waited for (`cluster.migration_timeout_secs`,
+    /// live: `docs/LIVE_SETTINGS.md` L3).
+    pub fn set_migration_timeout(&self, timeout: Duration) {
+        *self.migration_timeout.write().unwrap() = timeout;
+    }
+
+    pub fn migration_timeout(&self) -> Duration {
+        *self.migration_timeout.read().unwrap()
     }
 
     pub fn migration_enabled(&self) -> bool {
@@ -3083,7 +3100,7 @@ impl ConferenceCallHandler {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned());
         if audio_path.is_none() {
-            if let Some(tts) = &self.tts_service {
+            if let Some(tts) = self.tts_service.get() {
                 match tokio::time::timeout(
                     Duration::from_secs(10),
                     tts.synthesize_for(RECORDING_CONSENT_TEXT, None, None, Some(tenant_id)),
@@ -3528,7 +3545,7 @@ impl ConferenceCallHandler {
 
             if greeting_samples.is_none() {
                 if let Some(tts_text) = greeting_tts {
-                    if let Some(ref tts) = self.tts_service {
+                    if let Some(ref tts) = self.tts_service.get() {
                         match tokio::time::timeout(
                             Duration::from_secs(10),
                             tts.synthesize_for(tts_text, None, None, Some(&tenant_id)),
@@ -7155,7 +7172,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             let mut invalid_pin_samples = sounds.as_ref().and_then(|s| s.invalid_pin_sound.clone());
 
             // TTS fallback: synthesize prompts from meeting text if no sound file loaded
-            if let Some(ref tts) = self.tts_service {
+            if let Some(ref tts) = self.tts_service.get() {
                 if pin_prompt_samples.is_none() {
                     if let Some(ref text) = meeting.pin_prompt_tts {
                         match tts
@@ -8133,7 +8150,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             }
 
             // Try TTS with 5s timeout — Kokoro cache hits are <100ms, first synthesis 1-3s
-            if let Some(ref tts) = self.tts_service {
+            if let Some(ref tts) = self.tts_service.get() {
                 let welcome_text = if let Some(ref custom) = meeting.welcome_tts {
                     custom.replace("{count}", &others_count.to_string())
                 } else {

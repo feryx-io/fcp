@@ -181,8 +181,10 @@ pub struct TrunkManager {
     failed: DashMap<TrunkKey, Instant>,
     /// Peers already warned about for advertising no TLS address.
     warned_no_tls: DashMap<String, ()>,
-    /// Tear down a trunk with no RTP for this long; `None` disables.
-    rtp_timeout: Option<Duration>,
+    /// Tear down a trunk with no RTP for this long, in seconds; 0
+    /// disables. Live (`cluster.trunk_rtp_timeout_secs`,
+    /// `docs/LIVE_SETTINGS.md` L3).
+    rtp_timeout_secs: std::sync::atomic::AtomicU64,
 }
 
 impl TrunkManager {
@@ -201,7 +203,27 @@ impl TrunkManager {
             dialing: DashMap::new(),
             failed: DashMap::new(),
             warned_no_tls: DashMap::new(),
-            rtp_timeout,
+            rtp_timeout_secs: std::sync::atomic::AtomicU64::new(
+                rtp_timeout.map_or(0, |t| t.as_secs()),
+            ),
+        }
+    }
+
+    /// Tear down a silent trunk after `timeout` from the next pass on.
+    pub fn set_rtp_timeout(&self, timeout: Option<Duration>) {
+        self.rtp_timeout_secs.store(
+            timeout.map_or(0, |t| t.as_secs()),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    fn rtp_timeout(&self) -> Option<Duration> {
+        match self
+            .rtp_timeout_secs
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => None,
+            secs => Some(Duration::from_secs(secs)),
         }
     }
 
@@ -216,7 +238,7 @@ impl TrunkManager {
         // Dead trunks first, so the plan below sees them as missing and
         // dials again (if this is the dialing side; otherwise the peer's
         // next INVITE replaces what it thinks it still has).
-        if let Some(timeout) = self.rtp_timeout {
+        if let Some(timeout) = self.rtp_timeout() {
             for peer in self.handler.silent_trunks(&room, timeout) {
                 warn!(
                     room = %room_number,
@@ -338,14 +360,16 @@ impl TrunkManager {
         }
     }
 
-    /// Run [`reconcile_all`](Self::reconcile_all) every `interval`.
-    pub fn spawn_reconcile_loop(self: Arc<Self>, interval: Duration) -> JoinHandle<()> {
+    /// Run [`reconcile_all`](Self::reconcile_all) every `interval()`, read
+    /// before each wait (`cluster.trunk_reconcile_interval_secs` is live).
+    pub fn spawn_reconcile_loop(
+        self: Arc<Self>,
+        interval: impl Fn() -> Duration + Send + 'static,
+    ) -> JoinHandle<()> {
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(interval);
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
-                ticker.tick().await;
                 self.reconcile_all().await;
+                tokio::time::sleep(interval().max(Duration::from_millis(100))).await;
             }
         })
     }

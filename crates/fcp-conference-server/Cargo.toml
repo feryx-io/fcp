@@ -96,6 +96,7 @@ sip-parse = { package = "siphon-parse", path = "../../external/siphon-rs/crates/
 # HTTP API
 axum = "0.7"
 tower-http = { version = "0.6", features = ["cors"] }
+http-body-util = "0.1"
 tower = "0.5"
 hound = "3"
 chrono = "0.4"

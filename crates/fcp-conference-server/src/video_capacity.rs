@@ -294,7 +294,9 @@ impl std::fmt::Display for Cost {
 
 /// One engine's (or the host's one) budget counters.
 struct Pool {
-    total: u32,
+    /// Settable: `video_budget_headroom` and `video_egress_mbps` are live
+    /// (`docs/LIVE_SETTINGS.md` L3); what is committed is kept.
+    total: AtomicU32,
     /// Priced from the rooms at the last recompute.
     committed: AtomicU32,
     /// Admitted since the last recompute, not yet visible in any room.
@@ -306,11 +308,19 @@ struct Pool {
 impl Pool {
     fn new(total: u32) -> Self {
         Self {
-            total,
+            total: AtomicU32::new(total),
             committed: AtomicU32::new(0),
             reserved: AtomicU32::new(0),
             refused: AtomicU64::new(0),
         }
+    }
+
+    fn total(&self) -> u32 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    fn set_total(&self, total: u32) {
+        self.total.store(total, Ordering::Relaxed);
     }
 
     fn committed(&self) -> u32 {
@@ -322,7 +332,7 @@ impl Pool {
     }
 
     fn left(&self) -> u32 {
-        self.total
+        self.total()
             .saturating_sub(self.committed())
             .saturating_sub(self.reserved())
     }
@@ -332,7 +342,7 @@ impl Pool {
         let committed = self.committed();
         let mut reserved = self.reserved();
         loop {
-            if committed.saturating_add(reserved).saturating_add(units) > self.total {
+            if committed.saturating_add(reserved).saturating_add(units) > self.total() {
                 self.refused.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
@@ -366,7 +376,7 @@ impl Pool {
 
     fn json(&self) -> serde_json::Value {
         serde_json::json!({
-            "total": self.total,
+            "total": self.total(),
             "committed": self.committed(),
             "reserved": self.reserved(),
             "left": self.left(),
@@ -471,7 +481,7 @@ impl DeviceCapacity {
 
     /// The tightest pool's total (the device's, on the host).
     pub fn total(&self) -> u32 {
-        self.tightest().total
+        self.tightest().total()
     }
 
     #[allow(dead_code)] // the budget's API: tests, the box test, and callers to come
@@ -534,7 +544,7 @@ impl DeviceCapacity {
             engines: self.has_engines().then(|| {
                 Engine::ALL.map(|e| {
                     let p = self.pool(e);
-                    (e, p.left(), p.total)
+                    (e, p.left(), p.total())
                 })
             }),
             egress: None,
@@ -657,6 +667,27 @@ impl VideoCapacity {
         self
     }
 
+    /// The node's link from now on (`video_egress_mbps`, live): what the
+    /// rooms have committed stays, joins are judged against the new total.
+    pub fn set_egress_mbps(&self, mbps: u32) {
+        self.egress.set_total(mbps.max(1).saturating_mul(1000));
+    }
+
+    /// Each device's total again at `headroom` (`video_budget_headroom`,
+    /// live), the host's over `execution_units` codec threads.
+    pub fn set_headroom(&self, execution_units: usize, headroom: f64) {
+        for d in &self.devices {
+            let total = if d.device.is_host() {
+                DeviceCapacity::host_total(execution_units, headroom)
+            } else {
+                DeviceCapacity::device_total(headroom)
+            };
+            for pool in &d.pools {
+                pool.set_total(total);
+            }
+        }
+    }
+
     /// Kilobits a second the node may still send.
     pub fn egress_left_kbps(&self) -> u32 {
         self.egress.left()
@@ -665,7 +696,7 @@ impl VideoCapacity {
     /// The node's link in kilobits a second.
     #[allow(dead_code)] // the budget's API: tests and the status
     pub fn egress_total_kbps(&self) -> u32 {
-        self.egress.total
+        self.egress.total()
     }
 
     /// The host alone: `execution_units` codec-pool threads at
@@ -1108,7 +1139,7 @@ impl VideoCapacity {
             .map(|d| {
                 let mut b = d.budget();
                 if d.device.is_host() {
-                    b.egress = Some((self.egress.left(), self.egress.total));
+                    b.egress = Some((self.egress.left(), self.egress.total()));
                 }
                 b
             })
