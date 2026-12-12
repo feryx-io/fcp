@@ -217,7 +217,8 @@ pub struct QueueCallHandler {
     campaign_call_id_map: Arc<DashMap<String, String>>,
     /// Speech for a recording announcement when the tenant's prompt has no
     /// audio.
-    tts: Option<Arc<fcp_media::TtsService>>,
+    /// Read at each tick, so a service made again is taken.
+    tts: fcp_media::TtsSlot,
 }
 
 impl QueueCallHandler {
@@ -289,7 +290,7 @@ impl QueueCallHandler {
 
     /// Speech for recording announcements when a tenant's prompt has no
     /// audio (`docs/COMPLIANCE_FOLLOWUPS.md` §8.2).
-    pub fn with_tts_service(mut self, tts: Option<Arc<fcp_media::TtsService>>) -> Self {
+    pub fn with_tts_service(mut self, tts: fcp_media::TtsSlot) -> Self {
         self.tts = tts;
         self
     }
@@ -396,7 +397,7 @@ impl QueueCallHandler {
             node_id,
             call_manager,
             campaign_call_id_map: Arc::new(DashMap::new()),
-            tts: None,
+            tts: fcp_media::TtsSlot::new(None),
         };
 
         // Spawn distribution loops for every tenant's queues
@@ -845,7 +846,7 @@ impl QueueCallHandler {
                     dir,
                     store: recording_store.clone(),
                     storage: Arc::clone(&recording_storage),
-                    tts: recording_tts.clone(),
+                    tts: recording_tts.get(),
                 });
 
                 if !queue_manager.is_enabled() {

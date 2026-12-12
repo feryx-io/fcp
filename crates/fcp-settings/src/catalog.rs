@@ -326,7 +326,7 @@ impl Service {
             collections: Vec::new(),
             problems: Vec::new(),
         };
-        walk.section("", root, 0);
+        walk.section("", root, 0, None);
         walk.collections
     }
 
@@ -350,7 +350,7 @@ impl Service {
             collections: Vec::new(),
             problems: Vec::new(),
         };
-        walk.section("", root, 0);
+        walk.section("", root, 0, None);
         if walk.problems.is_empty() {
             Ok(walk.settings)
         } else {
@@ -392,7 +392,9 @@ impl Walk {
         self.deref(schema)
     }
 
-    fn section(&mut self, prefix: &str, schema: &Value, depth: usize) {
+    /// `held`: the section is held to a restart in this binary (a shared
+    /// section whose live keys it does not apply yet).
+    fn section(&mut self, prefix: &str, schema: &Value, depth: usize, held: Option<Restart>) {
         if depth > 12 {
             self.problems.push(format!("{prefix}: nested too deep"));
             return;
@@ -411,10 +413,10 @@ impl Walk {
                 });
             }
             if let Some(items) = schema.get("items") {
-                return self.section(&format!("{prefix}[]"), items, depth + 1);
+                return self.section(&format!("{prefix}[]"), items, depth + 1, held);
             }
             if let Some(entry) = schema.get("additionalProperties").filter(|v| v.is_object()) {
-                return self.section(&format!("{prefix}.*"), entry, depth + 1);
+                return self.section(&format!("{prefix}.*"), entry, depth + 1, held);
             }
             self.problems.push(format!(
                 "{prefix}: marked as a section, but it is not a table"
@@ -432,11 +434,25 @@ impl Walk {
                     self.problems
                         .push(format!("{key}: a section needs a description"));
                 }
-                self.section(&key, field, depth + 1);
+                let inner = match (
+                    text(field, "x-fcp-held-restart"),
+                    text(field, "x-fcp-held-because")
+                        .as_deref()
+                        .and_then(Because::parse),
+                ) {
+                    (Some(reason), Some(because)) => Some(Restart { because, reason }),
+                    _ => held.clone(),
+                };
+                self.section(&key, field, depth + 1, inner);
                 continue;
             }
             match self.setting(&key, field) {
-                Ok(s) => self.settings.push(s),
+                Ok(mut s) => {
+                    if let (Some(held), true) = (&held, s.apply.is_live()) {
+                        s.apply = Apply::Restart(held.clone());
+                    }
+                    self.settings.push(s)
+                }
                 Err(p) => self.problems.push(p),
             }
         }

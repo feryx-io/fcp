@@ -23,7 +23,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -90,7 +90,15 @@ struct Writer {
 
 struct Inner {
     dir: PathBuf,
-    config: SpoolConfig,
+    /// `SpoolConfig`'s two values, live (`docs/LIVE_SETTINGS.md` L2): from
+    /// the next append and the next sync.
+    segment_bytes: AtomicU64,
+    fsync_ms: AtomicU64,
+    /// How old a dead letter grows before the pruning removes it, in
+    /// seconds (0 until pruning starts).
+    dead_letter_secs: AtomicU64,
+    /// Written to no more: shipped until empty, then let go.
+    retired: AtomicBool,
     writer: Mutex<Writer>,
     dirty: AtomicBool,
     notify: Notify,
@@ -133,7 +141,10 @@ impl Spool {
         Ok(Self {
             inner: Arc::new(Inner {
                 dir,
-                config,
+                segment_bytes: AtomicU64::new(config.segment_bytes),
+                fsync_ms: AtomicU64::new(config.fsync_interval.as_millis() as u64),
+                dead_letter_secs: AtomicU64::new(0),
+                retired: AtomicBool::new(false),
                 writer: Mutex::new(Writer { segment, file, len }),
                 dirty: AtomicBool::new(false),
                 notify: Notify::new(),
@@ -146,13 +157,47 @@ impl Spool {
         &self.inner.dir
     }
 
+    /// Take a changed segment size and sync interval: from the next append
+    /// and the next sync (`docs/LIVE_SETTINGS.md` L2).
+    pub fn set_config(&self, config: &SpoolConfig) {
+        self.inner
+            .segment_bytes
+            .store(config.segment_bytes, Ordering::Relaxed);
+        self.inner
+            .fsync_ms
+            .store(config.fsync_interval.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    /// Keep dead letters for `max_age` from the next pruning.
+    pub fn set_dead_letter_age(&self, max_age: Duration) {
+        self.inner
+            .dead_letter_secs
+            .store(max_age.as_secs().max(1), Ordering::Relaxed);
+    }
+
+    /// Written to no more (the node's records go to another spool): its
+    /// shipper ships what it holds and stops, and its sync and pruning
+    /// stop.
+    pub fn retire(&self) {
+        let _ = self.sync();
+        self.inner.retired.store(true, Ordering::Release);
+        self.inner.notify.notify_one();
+    }
+
+    /// Whether [`Self::retire`] was called.
+    pub fn is_retired(&self) -> bool {
+        self.inner.retired.load(Ordering::Acquire)
+    }
+
     /// Append one record. Synchronous: the line is in the page cache when
     /// this returns.
     pub fn append(&self, record: &CallDetailRecord) -> Result<()> {
         let mut line = serde_json::to_vec(record)?;
         line.push(b'\n');
         let mut writer = self.inner.writer.lock().unwrap_or_else(|e| e.into_inner());
-        if writer.len > 0 && writer.len + line.len() as u64 > self.inner.config.segment_bytes {
+        if writer.len > 0
+            && writer.len + line.len() as u64 > self.inner.segment_bytes.load(Ordering::Relaxed)
+        {
             self.roll(&mut writer)?;
         }
         writer.file.write_all(&line)?;
@@ -192,10 +237,14 @@ impl Spool {
     /// Needs a tokio runtime.
     pub fn start_fsync(&self) -> tokio::task::JoinHandle<()> {
         let spool = self.clone();
-        let interval = self.inner.config.fsync_interval;
         tokio::spawn(async move {
             loop {
+                let interval =
+                    Duration::from_millis(spool.inner.fsync_ms.load(Ordering::Relaxed).max(1));
                 tokio::time::sleep(interval).await;
+                if spool.is_retired() {
+                    return;
+                }
                 let s = spool.clone();
                 let result = tokio::task::spawn_blocking(move || s.sync()).await;
                 match result {
@@ -351,8 +400,14 @@ impl Spool {
     /// Prune the dead letters now and every hour.
     pub fn start_dead_letter_pruning(&self, max_age: Duration) -> tokio::task::JoinHandle<()> {
         let spool = self.clone();
+        self.set_dead_letter_age(max_age);
         tokio::spawn(async move {
             loop {
+                if spool.is_retired() {
+                    return;
+                }
+                let max_age =
+                    Duration::from_secs(spool.inner.dead_letter_secs.load(Ordering::Relaxed));
                 let s = spool.clone();
                 match tokio::task::spawn_blocking(move || s.prune_dead_letters(max_age)).await {
                     Ok(Ok(0)) => {}

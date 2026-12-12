@@ -392,7 +392,7 @@ async fn run() -> Result<()> {
     // Wire TTS service so Gather/Say nodes can synthesize prompts at runtime.
     let flow_handler = if let Some(tts) = media_manager.tts_service() {
         info!("TTS service wired to IVR flow engine for Gather/Say prompts");
-        flow_handler.with_tts_service(Arc::clone(tts))
+        flow_handler.with_tts_service(tts)
     } else {
         warn!("No TTS service — Gather/Say TTS prompts will be silent");
         flow_handler

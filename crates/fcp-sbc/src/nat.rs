@@ -55,6 +55,7 @@ pub fn build_fcp_media_config(
         turn_server,
         tts: None,
         tts_service: None,
+        tts_slot: None,
         stt: None,
         stt_service: None,
         xdp_enabled: nat.xdp_enabled,

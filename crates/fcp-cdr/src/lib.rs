@@ -29,11 +29,11 @@ pub use consumer::{
 pub use enrich::{DirectionEnricher, Enricher};
 pub use fcp_core::storage::{CallDetailRecord as Record, CdrKind, CDR_SCHEMA_VERSION};
 pub use maintenance::{spawn_maintenance, MaintenanceConfig};
-pub use node::{start_node, NodeConfig, SinkKind};
+pub use node::{reconfigure, start_node, NodeConfig, SinkKind};
 pub use open::OpenRecords;
 pub use processor::{Outcome, Processor, Rater, Rating, Rejection};
 pub use record::{RecordBuilder, RtpStats, SystemCause, TerminationReason};
-pub use shipper::{Shipper, ShipperConfig};
+pub use shipper::{ShipTo, Shipper, ShipperConfig};
 pub use sink::{LocalSink, Sink};
 pub use spool::{Cursor, Spool, SpoolConfig, SpoolStatus};
 pub use stats::{ProcessorStats, StatsSnapshot};

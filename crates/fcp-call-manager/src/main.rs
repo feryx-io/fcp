@@ -404,17 +404,22 @@ async fn run() -> Result<()> {
     // whether or not the database answers yet and takes the stored apps
     // when it does (the sender and the registrar told in `live`).
     let push_apps = Arc::new(fcp_core::push::PushApps::default());
+    // `[trunk_routing] refresh_secs`, the backstop of every re-read of the
+    // stored records: live from the next tick (`docs/LIVE_SETTINGS.md` L2).
+    let refresh_backstop = fcp_core::live::Slot::new(Duration::from_secs(
+        config.trunk_routing.refresh_secs.max(1),
+    ));
     fcp_sbc_core::spawn_push_app_refresh(
         Arc::clone(&push_apps),
         Arc::clone(&dyn_storage),
         Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
-        Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+        refresh_backstop.clone(),
     );
     if dyn_storage.sign_in_security_store().is_some() {
         fcp_sbc_core::spawn_access_rule_refresh(
             Arc::clone(&access_rules),
             Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
-            Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+            refresh_backstop.clone(),
         );
     }
 
@@ -752,7 +757,7 @@ async fn run() -> Result<()> {
             Arc::clone(&dyn_storage),
             Arc::clone(&trunk_health_monitor),
             Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
-            Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+            refresh_backstop.clone(),
         )
         .await;
 
@@ -762,7 +767,7 @@ async fn run() -> Result<()> {
             Arc::clone(&tenant_rules),
             Arc::clone(&dyn_storage),
             Some(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventSubscriber>),
-            Duration::from_secs(config.trunk_routing.refresh_secs.max(1)),
+            refresh_backstop.clone(),
         )
         .await;
 
@@ -849,24 +854,12 @@ async fn run() -> Result<()> {
 
     // 13. Create routing service (if configured): the file's policies over
     // the database's users (`docs/PRODUCTION_STACK.md` phase 5).
-    let routing_service = if let Some(ref rules_file) = config.routing.rules_file {
-        match YamlRoutingStore::new(PathBuf::from(rules_file), config.routing.hot_reload).await {
-            Ok(store) => {
-                info!(rules_file = %rules_file, hot_reload = config.routing.hot_reload, "Routing service initialized: policies from the file, users from the database");
-                let store = DatabaseRoutingStore::new(
-                    Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::CredentialStore>,
-                    Arc::new(store),
-                );
-                Some(Arc::new(RoutingService::new(Arc::new(store))))
-            }
-            Err(e) => {
-                warn!(%e, rules_file = %rules_file, "Failed to load routing rules, routing disabled");
-                None
-            }
+    let routing_service = match build_routing(&config, &dyn_storage).await {
+        Ok(service) => service,
+        Err(e) => {
+            warn!(error = %format!("{e:#}"), "Failed to load routing rules, routing disabled");
+            None
         }
-    } else {
-        info!("No routing rules file configured, routing disabled");
-        None
     };
 
     // 14. Create media manager
@@ -914,6 +907,11 @@ async fn run() -> Result<()> {
             .context("Failed to start the CDR spool")?
     };
     call_manager_inner.set_cdr_writer(cdr_writer.clone());
+    // `[cdr]` is live (`docs/LIVE_SETTINGS.md` L2).
+    fcp_settings::client::follow_cdr(
+        settings.section(|c: &CallManagerConfig| c.cdr.clone()),
+        cdr_writer.clone(),
+    );
     // Calls with a supervisor (docs/ENTERPRISE_CALLING.md §3.11), built once
     // the call manager is shared; a call that ends lets its supervisor go.
     let supervisions_slot: Arc<std::sync::OnceLock<Arc<fcp_sip::supervision::Supervisions>>> =
@@ -1049,7 +1047,8 @@ async fn run() -> Result<()> {
 
     // Hold music (docs/ENTERPRISE_CALLING.md §3.3): the built-in default in
     // `prompts_dir`, and the player driven by every change of a held leg.
-    if config.media.hold_music {
+    // Installed whatever `hold_music` says, and switched by it (live: L2).
+    let hold_music = {
         let default_music = PathBuf::from(&config.media.prompts_dir).join("hold-music.wav");
         let default_music = match fcp_sip::hold_music::write_default_music(&default_music) {
             Ok(()) => Some(default_music),
@@ -1058,14 +1057,16 @@ async fn run() -> Result<()> {
                 None
             }
         };
-        fcp_sip::hold_music::HoldMusic::new(
+        let music = fcp_sip::hold_music::HoldMusic::new(
             &call_manager,
             Arc::clone(&media_manager),
             Some(Arc::clone(&dyn_storage)),
             default_music,
-        )
-        .install(&call_manager);
-    }
+        );
+        music.set_enabled(config.media.hold_music);
+        music.install(&call_manager);
+        music
+    };
 
     // 15a0. How many registrations this node holds, for the limit that
     // bounds them: bindings also expire on their own, so the count comes
@@ -1156,11 +1157,7 @@ async fn run() -> Result<()> {
 
     // 17. Create SipMessageHandler (wires all components together)
     let local_uri = create_local_uri(&config)?;
-    let media_profile = if config.calls.enable_sdp {
-        Some(MediaProfileBuilder::audio_only())
-    } else {
-        None
-    };
+    let media_profile = media_profile(&config);
     let local_addr = config
         .sip
         .local_ip
@@ -1302,7 +1299,7 @@ async fn run() -> Result<()> {
             config.service.node_id.clone(),
             Arc::clone(&call_manager),
         )
-        .with_tts_service(media_manager.tts_service().cloned());
+        .with_tts_service(media_manager.tts_slot().clone());
         // A queue with no music of its own plays the node's hold music.
         let default_music = PathBuf::from(&config.media.prompts_dir).join("hold-music.wav");
         let handler = match fcp_sip::hold_music::write_default_music(&default_music) {
@@ -1503,10 +1500,9 @@ async fn run() -> Result<()> {
             Arc::clone(&media_manager),
             vm_config,
         );
-        Arc::new(match media_manager.stt_service() {
-            Some(stt) => service.with_stt(Arc::clone(stt)),
-            None => service,
-        })
+        // Speech recognition read from the media manager at each message,
+        // so a recognizer made again is taken (L2).
+        Arc::new(service.with_stt_slot(media_manager.stt_slot().clone()))
     };
 
     // 17d. Create FlowCallHandler for IVR flows (*98 voicemail access, future IVR features)
@@ -1561,10 +1557,11 @@ async fn run() -> Result<()> {
     );
 
     // Wire shared TTS service to FlowEngine for Gather Say prompts and Say node pre-synthesis
+    // (read at each node, so a service made again is taken: L2).
+    flow_handler = flow_handler.with_tts_slot(media_manager.tts_slot().clone());
     if let Some(tts) = media_manager.tts_service() {
         info!("Shared TTS service wired to FlowEngine for Gather/Say nodes");
-        flow_handler = flow_handler.with_tts_service(Arc::clone(tts));
-        fcp_sip::emergency::warm_test_opening(tts);
+        fcp_sip::emergency::warm_test_opening(&tts);
     }
 
     // 17e. Create PromptService for system prompt resolution (WAV file → TTS fallback)
@@ -1592,7 +1589,7 @@ async fn run() -> Result<()> {
         let seed = {
             let prompt_store = Arc::clone(prompt_store);
             let prompt_service = Arc::clone(&prompt_service);
-            let tts = media_manager.tts_service().cloned();
+            let tts = media_manager.tts_service();
             let tts_voice = config.media.tts_voice.clone();
             let prompts_dir = PathBuf::from(&config.media.prompts_dir);
             async move {
@@ -2174,6 +2171,10 @@ async fn run() -> Result<()> {
             trunk_set: Arc::clone(&trunk_set),
             push_apps: Arc::clone(&push_apps),
             exemptions,
+            media: Arc::clone(&media_manager),
+            hold_music: Arc::clone(&hold_music),
+            refresh_backstop: refresh_backstop.clone(),
+            replica: replica_health.clone(),
         },
     );
 
@@ -2244,7 +2245,7 @@ async fn run() -> Result<()> {
         trunk_registrar: Some(Arc::clone(&trunk_registrar)),
         trunk_router: preview_router.clone(),
         tenant_rules: Some(Arc::clone(&tenant_rules)),
-        routing_service: routing_service.clone(),
+        routing_service: handler.routing_slot().clone(),
         admission: Arc::clone(&admission),
         drain: Arc::clone(&drain),
         node_id: config.service.node_id.clone(),
@@ -3013,55 +3014,103 @@ fn create_local_uri(config: &CallManagerConfig) -> Result<SipUri> {
         .ok_or_else(|| anyhow::anyhow!("Not a SIP URI"))
 }
 
-/// Create a media manager from configuration.
-async fn create_media_manager(config: &CallManagerConfig) -> Result<Arc<fcp_media::MediaManager>> {
-    // Create a single shared TTS service for the entire system.
+/// `[calls] enable_sdp`: the node's own audio answer, or none.
+pub(crate) fn media_profile(config: &CallManagerConfig) -> Option<MediaProfileBuilder> {
+    config
+        .calls
+        .enable_sdp
+        .then(MediaProfileBuilder::audio_only)
+}
+
+/// `[routing]`'s service: the file's policies over the database's users
+/// (`docs/PRODUCTION_STACK.md` phase 5), or none without a file. Made at
+/// startup and again when `rules_file` or `hot_reload` changes
+/// (`docs/LIVE_SETTINGS.md` L2).
+pub(crate) async fn build_routing(
+    config: &CallManagerConfig,
+    storage: &Arc<fcp_core::DynStorage>,
+) -> Result<Option<Arc<RoutingService>>> {
+    let Some(rules_file) = &config.routing.rules_file else {
+        info!("No routing rules file configured, routing disabled");
+        return Ok(None);
+    };
+    let store = YamlRoutingStore::new(PathBuf::from(rules_file), config.routing.hot_reload)
+        .await
+        .with_context(|| format!("routing rules from {rules_file}"))?;
+    info!(rules_file = %rules_file, hot_reload = config.routing.hot_reload,
+        "Routing service initialized: policies from the file, users from the database");
+    let store = DatabaseRoutingStore::new(
+        Arc::clone(storage) as Arc<dyn fcp_core::storage::CredentialStore>,
+        Arc::new(store),
+    );
+    Ok(Some(Arc::new(RoutingService::new(Arc::new(store)))))
+}
+
+/// The shared TTS service `[media]` asks for: the shared `fcp-tts-server`
+/// when `tts_remote_url` is set, else a local engine, else none. Made at
+/// startup and again when those settings change (`docs/LIVE_SETTINGS.md`
+/// L2).
+pub(crate) async fn build_tts(
+    config: &CallManagerConfig,
+) -> Result<Option<Arc<fcp_media::TtsService>>> {
     // Prefer the shared fcp-tts service (Remote) when configured;
     // fall back to a local subprocess (Local) otherwise.
-    let tts_provider_config = if let Some(ref url) = config.media.tts_remote_url {
-        Some(fcp_media::TtsProviderConfig::Remote {
+    let provider = if let Some(ref url) = config.media.tts_remote_url {
+        fcp_media::TtsProviderConfig::Remote {
             url: url.clone(),
             auth_token: config.media.tts_remote_token.clone().unwrap_or_default(),
             provider: None,
             tenant_id: None,
-        })
-    } else {
-        config
-            .media
-            .tts_engine
-            .as_ref()
-            .map(|engine| fcp_media::TtsProviderConfig::Local {
-                engine: engine.clone(),
-                executable_path: config
-                    .media
-                    .tts_python
-                    .as_ref()
-                    .map(std::path::PathBuf::from),
-                device: None,
-            })
-    };
-
-    let tts_service = if let Some(provider_config) = tts_provider_config {
-        let tts_config = fcp_media::TtsConfig {
-            provider: provider_config,
-            cache_dir: std::path::PathBuf::from(&config.media.tts_cache_dir),
-            cache_max_size_mb: 500,
-            default_language: "en-US".to_string(),
-            default_voice: config.media.tts_voice.clone(),
-        };
-        match fcp_media::TtsService::new(tts_config).await {
-            Ok(svc) => {
-                let svc = Arc::new(svc);
-                info!(provider = %svc.provider_name(), "Shared TTS service created");
-                Some(svc)
-            }
-            Err(e) => {
-                warn!(error = %e, "Failed to create TTS service — TTS will be unavailable");
-                None
-            }
+        }
+    } else if let Some(engine) = &config.media.tts_engine {
+        fcp_media::TtsProviderConfig::Local {
+            engine: engine.clone(),
+            executable_path: config
+                .media
+                .tts_python
+                .as_ref()
+                .map(std::path::PathBuf::from),
+            device: None,
         }
     } else {
-        None
+        return Ok(None);
+    };
+    let svc = fcp_media::TtsService::new(fcp_media::TtsConfig {
+        provider,
+        cache_dir: std::path::PathBuf::from(&config.media.tts_cache_dir),
+        cache_max_size_mb: 500,
+        default_language: "en-US".to_string(),
+        default_voice: config.media.tts_voice.clone(),
+    })
+    .await
+    .context("the TTS service")?;
+    info!(provider = %svc.provider_name(), "Shared TTS service created");
+    Ok(Some(Arc::new(svc)))
+}
+
+/// The speech recognizer `[stt]` asks for, or none.
+pub(crate) async fn build_stt(
+    config: &CallManagerConfig,
+) -> Result<Option<Arc<fcp_media::SttService>>> {
+    match &config.stt {
+        Some(stt) => Ok(Some(Arc::new(
+            fcp_media::SttService::new(stt.clone())
+                .await
+                .context("speech recognition")?,
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// Create a media manager from configuration.
+async fn create_media_manager(config: &CallManagerConfig) -> Result<Arc<fcp_media::MediaManager>> {
+    // Create a single shared TTS service for the entire system.
+    let tts_service = match build_tts(config).await {
+        Ok(svc) => svc,
+        Err(e) => {
+            warn!(error = %format!("{e:#}"), "Failed to create TTS service — TTS will be unavailable");
+            None
+        }
     };
 
     let media_config = MediaConfig {

@@ -38,6 +38,11 @@ impl OpenRecords {
         Ok(Self { dir })
     }
 
+    /// Where they are kept.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn path(&self, call_id: &CallId) -> PathBuf {
         self.dir.join(format!("{}.json", call_id.as_uuid()))
     }

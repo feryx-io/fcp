@@ -767,12 +767,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.storage.cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool and its shipper are started with it | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
-| `core.storage.cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool and its shipper are started with it | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
-| `core.storage.cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool and its shipper are started with it | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
-| `core.storage.cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool and its shipper are started with it | Records shipped per batch. Default: 200. |
-| `core.storage.cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the shipper is started at startup | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
-| `core.storage.cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is opened at startup | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+| `core.storage.cdr.dead_letter_days` | integer | `30` | service | live, for new passes | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `core.storage.cdr.fsync_interval_ms` | integer | `100` | service | live, for new records | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `core.storage.cdr.segment_bytes` | integer | `16777216` | service | live, for new records | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `core.storage.cdr.ship_batch` | integer | `200` | service | live, for new records | Records shipped per batch. Default: 200. |
+| `core.storage.cdr.sink` | one of local, stream | `local` | service | live, for new records | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `core.storage.cdr.spool_dir` | string or none (path) |  | node | live, for new records | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
 
 ### `[core.storage]`
 
@@ -923,19 +923,19 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `calls.call_timeout_seconds` | integer | `60` |  | never read: no call is timed by it | Seconds a call was to ring before a 408; never read. |
 | `calls.enable_refer` | boolean | `true` |  | never read: REFER is handled as `[b2bua.transfer]` says | Whether REFER was to be accepted; never read. |
-| `calls.enable_sdp` | boolean | `true` | service | restart (not yet live): the media profile is set on the handler at startup | Let the node build an audio SDP of its own for the answers it makes when the media engine has none to give. Off, it falls back to a bare SDP or none. |
+| `calls.enable_sdp` | boolean | `true` | service | live, for new calls | Let the node build an audio SDP of its own for the answers it makes when the media engine has none to give. Off, it falls back to a bare SDP or none. |
 | `calls.max_concurrent_calls` | integer or none |  | service | live | Maximum concurrent calls. Until v0.25.207 this was parsed and never enforced; a node that sets it now means it, and the limit is read as `[admission] max_concurrent_calls`. Unset is no limit. |
 
 ### `[cdr]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool and its shipper are started with it | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
-| `cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool and its shipper are started with it | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
-| `cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool and its shipper are started with it | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
-| `cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool and its shipper are started with it | Records shipped per batch. Default: 200. |
-| `cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the shipper is started at startup | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
-| `cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is opened at startup | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+| `cdr.dead_letter_days` | integer | `30` | service | live, for new passes | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `cdr.fsync_interval_ms` | integer | `100` | service | live, for new records | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `cdr.segment_bytes` | integer | `16777216` | service | live, for new records | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `cdr.ship_batch` | integer | `200` | service | live, for new records | Records shipped per batch. Default: 200. |
+| `cdr.sink` | one of local, stream | `local` | service | live, for new records | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `cdr.spool_dir` | string or none (path) |  | node | live, for new records | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
 
 ### `[cluster]`
 
@@ -997,19 +997,19 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs the node was to offer; never read. |
-| `media.enable_recording` | boolean | `false` | service | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | Record every call this node anchors, through the tenant's consent step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1). |
-| `media.hold_music` | boolean | `true` | service | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | Holds answered by the node, with music played into the held leg — the holder's choice, the tenant's hold-music prompt, or the built-in default written to `prompts_dir` at startup. On, every call is anchored; off, holds are passed to the far phone (`docs/ENTERPRISE_CALLING.md` §3.3). |
+| `media.enable_recording` | boolean | `false` | service | live, for new calls | Record every call this node anchors, through the tenant's consent step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1). |
+| `media.hold_music` | boolean | `true` | service | live, for new calls | Holds answered by the node, with music played into the held leg — the holder's choice, the tenant's hold-music prompt, or the built-in default written to `prompts_dir` at startup. On, every call is anchored; off, holds are passed to the far phone (`docs/ENTERPRISE_CALLING.md` §3.3). |
 | `media.prompts_dir` | string (path) | `/tmp/fcp/audio/prompts` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where prompts' audio is played from: each tenant's under a directory of its own, written by the admin into its `prompts_dir`, so the two are one directory. The built-in hold music is written here at startup. |
 | `media.public_ip` | string or none |  | node | restart (socket): the media manager, its recorder, prompts and TTS are made at startup | The address phones send media to, put in this node's SDP. Needed behind NAT or in Docker; unset, `[sip] local_ip` or the detected address. |
 | `media.recording_dir` | string (path) | `./recordings` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where call recordings are written: under it, each tenant's calls by day. |
 | `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first port of this node's RTP range. |
 | `media.tts_cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where the speech the node has made is kept, to be played again without being made again. |
-| `media.tts_engine` | string or none |  | service | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | A local text-to-speech engine, e.g. `kokoro`, run by `tts_python`, used when `tts_remote_url` is unset. With neither, the node has no speech. |
-| `media.tts_python` | string or none (path) |  | node | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | The Python interpreter that runs the local engine, e.g. `.venv/bin/python3`. |
-| `media.tts_remote_token` | string or none | secret | platform | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | Bearer token for `tts_remote_url`. |
-| `media.tts_remote_url` | string or none (url) |  | platform | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | The shared `fcp-tts-server`. Set, speech is made there rather than by a local engine. |
-| `media.tts_voice` | string or none |  | service | restart (not yet live): the media manager, its recorder, prompts and TTS are made at startup | The voice speech is made in when a prompt names none, e.g. `af_heart` for Kokoro. |
+| `media.tts_engine` | string or none |  | service | live, for new calls | A local text-to-speech engine, e.g. `kokoro`, run by `tts_python`, used when `tts_remote_url` is unset. With neither, the node has no speech. |
+| `media.tts_python` | string or none (path) |  | node | live, for new calls | The Python interpreter that runs the local engine, e.g. `.venv/bin/python3`. |
+| `media.tts_remote_token` | string or none | secret | platform | live, for new calls | Bearer token for `tts_remote_url`. |
+| `media.tts_remote_url` | string or none (url) |  | platform | live, for new calls | The shared `fcp-tts-server`. Set, speech is made there rather than by a local engine. |
+| `media.tts_voice` | string or none |  | service | live, for new calls | The voice speech is made in when a prompt names none, e.g. `af_heart` for Kokoro. |
 | `media.voicemail_greetings_dir` | string or none (path) |  | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where the mailboxes' greetings are, shared with the admin and the voicemail server: what a caller hears is played from here, and greetings recorded from `*98` and personalized greetings are written here (#343). Unset, `/var/fcp/voicemail/greetings`. |
 | `media.voicemail_recordings_dir` | string or none (path) |  | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where the voicemail server keeps its messages, when this node's `*98` plays and deletes them (`docs/DEEP_TESTING.md` D8): a message is read only from here or `recording_dir`. |
 
@@ -1142,7 +1142,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `registrar.auth_enabled` | boolean | `true` | service | live | Challenge REGISTERs with SIP digest authentication. Required when a SIP listener is on a non-loopback address. |
 | `registrar.auth_invites` | boolean | `true` | service | live | Require a digest on INVITE as well as on REGISTER (`docs/EDGE_SECURITY.md` §2.1). On by default since v0.25.397 (off for v0.25.224–396, with a warning at startup; `docs/DEEP_TESTING.md` D2 found the promised flip never made). Off, a call is authorised by the address it came from, so anything that can source packets from a registered device's address — the same NAT, the same office LAN, a compromised handset beside it — places calls as that user, at that tenant's cost; a warning says so at startup. Without `auth_enabled` there are no credentials to check, and nothing is challenged either way. When it is on, a carrier arriving on an enabled trunk and a peer in `[e911] trusted_edges` are still admitted by source; everything else, loopback included, is challenged. An embedded component that INVITEs this node over loopback therefore needs a place in `trusted_edges` or credentials of its own. |
-| `registrar.cache_ttl_secs` | integer | `30` | service | restart (not yet live): the registration cache is made at startup with its TTL | Seconds a registration lookup is kept before the store is read again (`docs/MULTI_REGION_FOLLOWUPS.md` §2.1, phase 2). Zero reads the store on every lookup, as this node did before the cache. A REGISTER or deregistration this node handles is seen by its next lookup whatever the TTL. One another node handles is seen when its registration event arrives — which needs `[events] use_redis`, and in another region the events server's bridge — and within the TTL at the latest when no event does: a standalone `fcp-registrar` publishes none, so behind one this is how long a phone that has just registered can go unfound here. |
+| `registrar.cache_ttl_secs` | integer | `30` | service | live | Seconds a registration lookup is kept before the store is read again (`docs/MULTI_REGION_FOLLOWUPS.md` §2.1, phase 2). Zero reads the store on every lookup, as this node did before the cache. A REGISTER or deregistration this node handles is seen by its next lookup whatever the TTL. One another node handles is seen when its registration event arrives — which needs `[events] use_redis`, and in another region the events server's bridge — and within the TTL at the latest when no event does: a standalone `fcp-registrar` publishes none, so behind one this is how long a phone that has just registered can go unfound here. |
 | `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Registration expiry in seconds when a REGISTER names none; never read. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
 | `registrar.domain_aliases` | list of string | `[]` | platform | live | Domains that name the same place, e.g. `["fcp.local", "192.168.1.225", "pbx.example.com"]`: a lookup of `alice@192.168.1.225` also finds `alice@fcp.local` and `alice@pbx.example.com`. Empty, each domain stands alone. |
@@ -1156,8 +1156,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `routing.hot_reload` | boolean | `false` | service | restart (not yet live): the routing service is made at startup | Read `rules_file` again when it changes on disk. |
-| `routing.rules_file` | string or none (path) |  | node | restart (not yet live): the routing service is made at startup | The node's own routing policies, a YAML file. Unset, no policy rules are applied from a file. |
+| `routing.hot_reload` | boolean | `false` | service | live, for new calls | Read `rules_file` again when it changes on disk. |
+| `routing.rules_file` | string or none (path) |  | node | live, for new calls | The node's own routing policies, a YAML file. Unset, no policy rules are applied from a file. |
 
 ### `[security]`
 
@@ -1172,7 +1172,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): handed to every component at startup | The tenant a request names none of is taken to be in: a phone whose registration or call carries no tenant, and the node's own queues, PBX features and HTTP routes. The nil tenant when unset. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where tenantless state is filed: the registrations, queues and PBX features already under it stay there | The tenant a request names none of is taken to be in: a phone whose registration or call carries no tenant, and the node's own queues, PBX features and HTTP routes. The nil tenant when unset. |
 | `service.drain_wait_secs` | integer | `0` | service | live | How long a drain waits for the calls this node is carrying before it ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). Zero — the default — is the behaviour every node had before there was a drain: SIGTERM stops the node where it stands. |
 | `service.node_id` | string | `cm-<random UUID>` |  | bootstrap | This node's id: in cluster membership, on the calls it carries and on the Services page. `cm-<uuid>`, fresh per run, when unset. |
 | `service.service_type` | string | `call-manager` |  | bootstrap | The kind of service this node is in cluster membership, `call-manager`: the admin finds call managers by it, so leave it unset. |
@@ -1224,7 +1224,7 @@ One platform setting each, stored under its first name and read by each service 
 | `storage.acquire_timeout_secs` | integer | `5` | node | restart (pool): the pool is made at startup | Seconds a request waits for a database connection before it fails. A REGISTER or an INVITE that waits longer has been given up on by the phone. Default: 5. |
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the read replica is set up with it at startup | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis, e.g. `redis://redis:6379`: cluster membership and leases, the event bus under `[events] use_redis`, the service beacon, and registrations under `registration_backend = "redis"`. |
 | `storage.registration_backend` | string or none |  | service | restart (store): the registration store is chosen at startup | Where registrations are kept: `redis` keeps them in `redis_url`'s Redis and everything else in PostgreSQL. Unset, or `redis` without a `redis_url`, they are in PostgreSQL. |
@@ -1233,14 +1233,14 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `stt.language` | string | `en-US` | service | restart (not yet live): the recognizer is made at startup with it | The language a recognition is in when it names none, e.g. `en-US`. |
+| `stt.language` | string | `en-US` | service | live, for new calls | The language a recognition is in when it names none, e.g. `en-US`. |
 | `stt.provider` | records | secret |  | content: a speech account, `speech_accounts` as a platform row (§2.9, C9) | The engine and its account: `type` is `deepgram`, `openai`, `local` (faster-whisper in a Python worker) or `remote` (the shared `fcp-tts-server`), with its key, model or URL. |
 
 ### `[trunk_routing]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `trunk_routing.refresh_secs` | integer | `60` | service | restart (not yet live): the trunk refresh task is started with it | Seconds between re-reads of the tenants' trunks when nothing has told the node they changed. `system.config_changed` from the API is the fast path; this is the backstop, for a node that missed it. |
+| `trunk_routing.refresh_secs` | integer | `60` | service | live, for new passes | Seconds between re-reads of the tenants' trunks when nothing has told the node they changed. `system.config_changed` from the API is the fast path; this is the backstop, for a node that missed it. |
 
 ### Top level
 
@@ -1363,12 +1363,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool and its shipper are started with it | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
-| `cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool and its shipper are started with it | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
-| `cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool and its shipper are started with it | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
-| `cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool and its shipper are started with it | Records shipped per batch. Default: 200. |
-| `cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the shipper is started at startup | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
-| `cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is opened at startup | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+| `cdr.dead_letter_days` | integer | `30` | service | live, for new passes | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `cdr.fsync_interval_ms` | integer | `100` | service | live, for new records | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `cdr.segment_bytes` | integer | `16777216` | service | live, for new records | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `cdr.ship_batch` | integer | `200` | service | live, for new records | Records shipped per batch. Default: 200. |
+| `cdr.sink` | one of local, stream | `local` | service | live, for new records | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `cdr.spool_dir` | string or none (path) |  | node | live, for new records | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
 
 ### `[cluster]`
 
@@ -2129,12 +2129,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool and its shipper are started with it | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
-| `cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool and its shipper are started with it | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
-| `cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool and its shipper are started with it | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
-| `cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool and its shipper are started with it | Records shipped per batch. Default: 200. |
-| `cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the shipper is started at startup | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
-| `cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is opened at startup | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
+| `cdr.dead_letter_days` | integer | `30` | service | restart (not yet live): the spool is started at startup, and only when set | Days the spool keeps records nothing could store before removing them, since they may name people an erasure has to reach. Default: 30. |
+| `cdr.fsync_interval_ms` | integer | `100` | service | restart (not yet live): the spool is started at startup, and only when set | Milliseconds between syncs of the open spool segment to disk. Default: 100. |
+| `cdr.segment_bytes` | integer | `16777216` | service | restart (not yet live): the spool is started at startup, and only when set | Bytes a spool segment holds before a new one is started. Default: 16 MiB. |
+| `cdr.ship_batch` | integer | `200` | service | restart (not yet live): the spool is started at startup, and only when set | Records shipped per batch. Default: 200. |
+| `cdr.sink` | one of local, stream | `local` | service | restart (not yet live): the spool is started at startup, and only when set | Where records ship: `local` (the default), the node's own database; `stream`, the Redis stream an `fcp-jobs` processor reads, which needs `spool_dir`. |
+| `cdr.spool_dir` | string or none (path) |  | node | restart (not yet live): the spool is started at startup, and only when set | Where records are spooled before they ship. Unset, records go straight to the processor on a task each and are lost if it refuses them; set it on any node whose records matter. |
 
 ### `[cluster]`
 

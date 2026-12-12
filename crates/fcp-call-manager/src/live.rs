@@ -39,6 +39,15 @@ pub struct Parts {
     /// The per-source limit's exemptions installed again from the
     /// settings (`[sip] trusted_sources`, `[e911] trusted_edges`).
     pub exemptions: Box<dyn Fn(&CallManagerConfig) + Send + Sync>,
+    /// Whose TTS service and speech recognizer are made again
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    pub media: Arc<fcp_media::MediaManager>,
+    /// The hold-music player, switched by `[media] hold_music`.
+    pub hold_music: Arc<fcp_sip::hold_music::HoldMusic>,
+    /// `[trunk_routing] refresh_secs`, read by every stored-records refresh.
+    pub refresh_backstop: fcp_core::live::Slot<std::time::Duration>,
+    /// The read replica, told `[storage] max_replica_lag_secs`.
+    pub replica: fcp_storage_postgres::ReplicaHealth,
 }
 
 fn same<T: Serialize>(a: &T, b: &T) -> bool {
@@ -265,6 +274,94 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
     }
 
     parts.drain.set_wait_secs(now.service.drain_wait_secs);
+
+    apply_components(parts, was, now).await;
+}
+
+/// The keys `[media]`'s TTS service is made from.
+fn tts_keys(c: &CallManagerConfig) -> impl PartialEq {
+    (
+        c.media.tts_engine.clone(),
+        c.media.tts_python.clone(),
+        c.media.tts_remote_url.clone(),
+        c.media.tts_remote_token.clone(),
+        c.media.tts_voice.clone(),
+    )
+}
+
+/// What is built from a section, built again (`docs/LIVE_SETTINGS.md` L2):
+/// what starts after the change takes the new one, what is running keeps
+/// the one it took, and a build that fails keeps the one before and says
+/// so on the beacon.
+async fn apply_components(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) {
+    if tts_keys(was) != tts_keys(now) {
+        let made = parts
+            .media
+            .tts_slot()
+            .rebuild("tts", crate::build_tts(now))
+            .await;
+        if made {
+            // A local engine loads its model at the first synthesis: done
+            // now rather than on a caller's time.
+            if let Some(tts) = parts.media.tts_service() {
+                tokio::spawn(async move {
+                    if let Err(e) = tts.synthesize("warmup", Some("en-US"), None).await {
+                        warn!(error = %e, "TTS warm-up failed (non-fatal)");
+                    }
+                });
+            }
+        }
+    }
+    if !same(&was.stt, &now.stt) {
+        parts
+            .media
+            .stt_slot()
+            .rebuild("stt", crate::build_stt(now))
+            .await;
+    }
+
+    if (was.media.enable_recording, was.media.hold_music)
+        != (now.media.enable_recording, now.media.hold_music)
+    {
+        parts
+            .handler
+            .set_media_switches(now.media.enable_recording, now.media.hold_music);
+        parts.hold_music.set_enabled(now.media.hold_music);
+        info!(
+            recording = now.media.enable_recording,
+            hold_music = now.media.hold_music,
+            "Media switches changed, for calls from now"
+        );
+    }
+    if was.calls.enable_sdp != now.calls.enable_sdp {
+        parts.handler.set_media_profile(crate::media_profile(now));
+    }
+
+    if !same(&was.routing, &now.routing) {
+        parts
+            .handler
+            .routing_slot()
+            .rebuild("routing", crate::build_routing(now, &parts.storage))
+            .await;
+    }
+
+    if was.trunk_routing.refresh_secs != now.trunk_routing.refresh_secs {
+        parts.refresh_backstop.set(std::time::Duration::from_secs(
+            now.trunk_routing.refresh_secs.max(1),
+        ));
+    }
+    if was.registrar.cache_ttl_secs != now.registrar.cache_ttl_secs {
+        if let Some(registrar) = &parts.registrar {
+            registrar.set_registration_cache_ttl(std::time::Duration::from_secs(
+                now.registrar.cache_ttl_secs,
+            ));
+        }
+    }
+    if was.storage.max_replica_lag_secs != now.storage.max_replica_lag_secs {
+        parts.replica.set_max_lag(std::time::Duration::from_secs(
+            now.storage.max_replica_lag_secs,
+        ));
+    }
 }
 
 /// `[push]` as this node runs it (the stored apps over the file's) given to

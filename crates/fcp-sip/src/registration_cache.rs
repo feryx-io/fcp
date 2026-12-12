@@ -70,7 +70,9 @@ pub enum Lookup {
 
 /// Registration rows by tenant and address of record, for a TTL.
 pub struct RegistrationCache {
-    ttl: Duration,
+    /// How long an answer is kept, in milliseconds: live
+    /// (`docs/LIVE_SETTINGS.md` L2); zero keeps nothing.
+    ttl_ms: AtomicU64,
     max_entries: usize,
     slots: DashMap<Key, Slot>,
     /// When an address was last invalidated in every tenant at once. That
@@ -88,11 +90,11 @@ impl RegistrationCache {
     /// caches' bound.
     pub const DEFAULT_MAX_ENTRIES: usize = 10_000;
 
-    /// A cache keeping each answer for `ttl`. A zero TTL is no cache; the
-    /// caller does not build one.
+    /// A cache keeping each answer for `ttl`. A zero TTL keeps nothing:
+    /// every lookup misses and nothing is filled.
     pub fn new(ttl: Duration, max_entries: usize) -> Self {
         Self {
-            ttl,
+            ttl_ms: AtomicU64::new(ttl.as_millis() as u64),
             max_entries,
             slots: DashMap::new(),
             everywhere: DashMap::new(),
@@ -105,7 +107,17 @@ impl RegistrationCache {
 
     /// How long an answer is kept.
     pub fn ttl(&self) -> Duration {
-        self.ttl
+        Duration::from_millis(self.ttl_ms.load(Ordering::Relaxed))
+    }
+
+    /// Keep answers for `ttl` from now on; a shorter TTL applies to what is
+    /// held too, and zero drops everything held.
+    pub fn set_ttl(&self, ttl: Duration) {
+        self.ttl_ms.store(ttl.as_millis() as u64, Ordering::Relaxed);
+        if ttl.is_zero() {
+            self.slots.clear();
+            self.everywhere.clear();
+        }
     }
 
     fn next_generation(&self) -> u64 {
@@ -118,7 +130,7 @@ impl RegistrationCache {
         let generation = match self.slots.get(&key) {
             Some(slot) => {
                 if let State::Rows(rows) = &slot.state {
-                    if slot.at.elapsed() < self.ttl {
+                    if slot.at.elapsed() < self.ttl() {
                         self.hits.fetch_add(1, Ordering::Relaxed);
                         return Lookup::Hit(rows.clone());
                     }
@@ -138,7 +150,7 @@ impl RegistrationCache {
     /// entry was invalidated, or filled by another lookup, while this one
     /// was reading, or the read took longer than the TTL.
     pub fn fill(&self, tenant_id: &TenantId, aor: &str, rows: &[Registration], ticket: Ticket) {
-        if ticket.at.elapsed() >= self.ttl {
+        if ticket.at.elapsed() >= self.ttl() {
             return;
         }
         if let Some(at) = self.everywhere.get(aor) {
@@ -187,7 +199,7 @@ impl RegistrationCache {
     /// Forget `aor` in every tenant — for a write that names no tenant.
     pub fn invalidate_everywhere(&self, aor: &str) {
         let now = Instant::now();
-        let marker_life = self.ttl * 2;
+        let marker_life = self.ttl() * 2;
         self.everywhere
             .retain(|_, at| now.duration_since(*at) < marker_life);
         self.everywhere.insert(aor.to_string(), now);
@@ -221,9 +233,9 @@ impl RegistrationCache {
             return;
         }
         let before = self.slots.len();
-        let marker_life = self.ttl * 2;
+        let marker_life = self.ttl() * 2;
         self.slots.retain(|_, slot| match slot.state {
-            State::Rows(_) => slot.at.elapsed() < self.ttl,
+            State::Rows(_) => slot.at.elapsed() < self.ttl(),
             State::Invalidated => slot.at.elapsed() < marker_life,
         });
         if self.slots.len() > self.max_entries {

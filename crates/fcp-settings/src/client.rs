@@ -192,6 +192,24 @@ where
     });
 }
 
+/// Give `writer` each change of `[cdr]` (`docs/LIVE_SETTINGS.md` L2): the
+/// spool's settings in place, or a new spool with the old one shipped until
+/// empty. A change it cannot take leaves the spool as it was and fails the
+/// beacon's `rebuild` check until one is taken.
+pub fn follow_cdr(mut section: Settings<fcp_cdr::NodeConfig>, writer: fcp_cdr::CdrWriter) {
+    tokio::spawn(async move {
+        while section.changed().await.is_ok() {
+            let now = section.get();
+            let outcome = fcp_cdr::reconfigure(&writer, &now).map_err(|e| e.to_string());
+            match &outcome {
+                Ok(()) => info!("[cdr] changed; taken"),
+                Err(e) => warn!(error = %e, "[cdr] not applied; the spool before stays"),
+            }
+            fcp_core::live::report_rebuild("cdr", outcome.err());
+        }
+    });
+}
+
 struct State {
     /// The configuration the process runs on, as JSON: restart keys as it
     /// started.

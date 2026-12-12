@@ -518,6 +518,9 @@ impl std::fmt::Display for AnnouncementOutcome {
     }
 }
 
+/// `[routing]`'s policy service, or none (`docs/LIVE_SETTINGS.md` L2).
+pub type RoutingSlot = fcp_core::live::Slot<Option<Arc<fcp_routing::RoutingService>>>;
+
 /// Routes inbound SIP messages to the transaction manager.
 #[derive(Clone)]
 pub struct SipMessageHandler {
@@ -531,7 +534,9 @@ pub struct SipMessageHandler {
     uas: Arc<sip_uas::UserAgentServer>,
 
     /// Media profile for SDP generation
-    media_profile: Option<sip_sdp::profiles::MediaProfileBuilder>,
+    /// `[calls] enable_sdp`: live for calls answered from now
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    media_profile: fcp_core::live::Slot<Option<sip_sdp::profiles::MediaProfileBuilder>>,
 
     /// Local IP address for SDP
     local_addr: String,
@@ -543,7 +548,9 @@ pub struct SipMessageHandler {
     registrar: Option<Arc<FcpRegistrar>>,
 
     /// Optional routing service for call authorization
-    routing_service: Option<Arc<fcp_routing::RoutingService>>,
+    /// `[routing]`'s service, made again when its file or its watching
+    /// changes (`docs/LIVE_SETTINGS.md` L2).
+    routing_service: RoutingSlot,
 
     /// Call manager for B2BUA functionality
     call_manager: Arc<fcp_b2bua_core::CallManager>,
@@ -609,8 +616,10 @@ pub struct SipMessageHandler {
     /// Media manager for RTP handling
     media_manager: Option<Arc<fcp_media::MediaManager>>,
 
-    /// Media configuration
-    media_config: Option<fcp_core::config::MediaConfig>,
+    /// Media configuration: `enable_recording` and `hold_music` are live
+    /// (`docs/LIVE_SETTINGS.md` L2), taken by calls that start after the
+    /// change.
+    media_config: fcp_core::live::Slot<Option<fcp_core::config::MediaConfig>>,
 
     /// What starts, stops and ends call recordings, through the tenant's
     /// consent step (`docs/COMPLIANCE_FOLLOWUPS.md` §8).
@@ -1078,11 +1087,11 @@ impl SipMessageHandler {
             transaction_manager,
             dialog_manager,
             uas: Arc::new(uas),
-            media_profile,
+            media_profile: fcp_core::live::Slot::new(media_profile),
+            routing_service: RoutingSlot::new(routing_service),
             local_addr,
             rtp_port,
             registrar,
-            routing_service,
             billing: call_manager.billing().cloned(),
             call_manager,
             uac,
@@ -1106,7 +1115,7 @@ impl SipMessageHandler {
             store_writable: None,
             vouch_client_address: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             media_manager,
-            media_config,
+            media_config: fcp_core::live::Slot::new(media_config),
             call_recorder,
             mid_dialog_lock: Arc::new(dashmap::DashMap::new()),
             subscription_manager,
@@ -1872,6 +1881,28 @@ impl SipMessageHandler {
     /// Change the B2BUA policy for the calls that follow; a call already up
     /// keeps what it was set up with where it copied it. The voicemail and
     /// conference URIs are taken too.
+    /// The slot `[routing]`'s service is kept in: shared with whoever makes
+    /// it again and with the route preview.
+    pub fn routing_slot(&self) -> &RoutingSlot {
+        &self.routing_service
+    }
+
+    /// `[calls] enable_sdp`: a node-built audio answer when the media engine
+    /// has none, for calls answered from now.
+    pub fn set_media_profile(&self, profile: Option<sip_sdp::profiles::MediaProfileBuilder>) {
+        self.media_profile.set(profile);
+    }
+
+    /// `[media] enable_recording` and `hold_music`, for calls that start
+    /// from now (`docs/LIVE_SETTINGS.md` L2).
+    pub fn set_media_switches(&self, enable_recording: bool, hold_music: bool) {
+        if let Some(mut config) = (*self.media_config.load()).clone() {
+            config.enable_recording = enable_recording;
+            config.hold_music = hold_music;
+            self.media_config.set(Some(config));
+        }
+    }
+
     pub fn set_b2bua_config(&self, config: B2buaConfig) {
         if let Ok(mut uri) = self.voicemail_server_uri_override.write() {
             uri.clone_from(&config.voicemail_server_uri);
@@ -4220,7 +4251,8 @@ impl SipMessageHandler {
 
         // Check routing policy if routing service is configured: the
         // node's own, the platform's.
-        if let (Some(routing_service), None) = (&self.routing_service, &emergency) {
+        let routing_service = self.routing_service.get();
+        if let (Some(routing_service), None) = (&routing_service, &emergency) {
             match self
                 .evaluate_routing_policy(
                     request,
@@ -5212,7 +5244,9 @@ impl SipMessageHandler {
         if self.b2bua().media_anchoring.force_anchor() {
             info!(call_id = %call_id, "Media anchoring forced by B2BUA policy (Always mode)");
             // Mark call as media-anchored and create a media session
-            if let (Some(media_manager), Some(_)) = (&self.media_manager, &self.media_config) {
+            if let (Some(media_manager), Some(_)) =
+                (&self.media_manager, &*self.media_config.load())
+            {
                 let fcp_call_id = fcp_core::CallId::new();
                 let fcp_dialog_id = fcp_core::DialogId::new();
                 match media_manager
@@ -5264,7 +5298,8 @@ impl SipMessageHandler {
         // Conditional mode — fall through to existing logic
 
         // Check if media manager and config are available
-        let (media_manager, media_config) = match (&self.media_manager, &self.media_config) {
+        let media_config = self.media_config.load();
+        let (media_manager, media_config) = match (&self.media_manager, &*media_config) {
             (Some(mm), Some(mc)) => (mm, mc),
             _ => {
                 debug!(call_id = %call_id, "Media manager not available, using pass-through");
@@ -5409,6 +5444,8 @@ impl SipMessageHandler {
 
         let platform = self
             .media_config
+            .load()
+            .as_ref()
             .as_ref()
             .is_some_and(|m| m.enable_recording);
         let tenant = self.call_manager.get_call(call_id)?.tenant_id;
@@ -10873,7 +10910,8 @@ impl SipMessageHandler {
     /// Returns None if no media profile is configured, or Some(SDP string) if generated.
     fn generate_sdp_answer(&self, request: &sip_core::Request) -> Result<Option<String>> {
         // Check if we have a media profile configured
-        let profile = match &self.media_profile {
+        let profile = self.media_profile.load();
+        let profile = match profile.as_ref() {
             Some(p) => p,
             None => {
                 debug!("No media profile configured, sending 200 OK without SDP");
@@ -11275,7 +11313,7 @@ impl SipMessageHandler {
             // With hold music, the node answers a hold (and its resume) itself
             // and plays music into the held leg: the far phone is never told
             // (`docs/ENTERPRISE_CALLING.md` §3.3).
-            if call.media_anchored && self.media_config.as_ref().is_some_and(|m| m.hold_music) {
+            if call.media_anchored && self.media_config.load().as_ref().as_ref().is_some_and(|m| m.hold_music) {
                 if let Some(offer) = sender_offer.as_deref() {
                     let sender = fcp_b2bua_core::LegSide::of(is_a_leg);
                     let holds = crate::hold::holds(offer);
@@ -17463,7 +17501,7 @@ impl SipMessageHandler {
         let answer_media_manager = self.media_manager.clone();
         let answer_local_addr = self.local_addr.clone();
         let answer_rtp_port = self.rtp_port;
-        let answer_media_profile = self.media_profile.clone();
+        let answer_media_profile = self.media_profile.get();
         let answer_local_uri = self.uas.local_uri.clone();
         // A 2xx to an INVITE carries a Contact (RFC 3261 §12.1.1): where the
         // caller's ACK and BYE go.

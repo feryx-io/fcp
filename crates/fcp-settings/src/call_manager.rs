@@ -174,7 +174,7 @@ pub struct TrunkRoutingSection {
     /// Seconds between re-reads of the tenants' trunks when nothing has
     /// told the node they changed. `system.config_changed` from the API is
     /// the fast path; this is the backstop, for a node that missed it.
-    #[setting(service, restart = "the trunk refresh task is started with it", because = not_yet_live)]
+    #[setting(service, live = "passes")]
     #[serde(default = "default_trunk_refresh_secs")]
     pub refresh_secs: u64,
 }
@@ -233,7 +233,7 @@ pub struct ServiceSection {
     /// The tenant a request names none of is taken to be in: a phone whose
     /// registration or call carries no tenant, and the node's own queues,
     /// PBX features and HTTP routes. The nil tenant when unset.
-    #[setting(platform, restart = "handed to every component at startup", because = not_yet_live)]
+    #[setting(platform, restart = "where tenantless state is filed: the registrations, queues and PBX features already under it stay there", because = store)]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
@@ -499,10 +499,7 @@ pub struct RegistrarSection {
     /// at the latest when no event does: a standalone `fcp-registrar`
     /// publishes none, so behind one this is how long a phone that has
     /// just registered can go unfound here.
-    #[setting(
-        service,
-        restart = "the registration cache is made at startup with its TTL", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_registration_cache_ttl")]
     pub cache_ttl_secs: u64,
 }
@@ -572,7 +569,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(service, restart = "the read replica is set up with it at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -738,10 +735,7 @@ pub struct CallsSection {
     /// Let the node build an audio SDP of its own for the answers it makes
     /// when the media engine has none to give. Off, it falls back to a bare
     /// SDP or none.
-    #[setting(
-        service,
-        restart = "the media profile is set on the handler at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_true")]
     pub enable_sdp: bool,
 
@@ -802,19 +796,13 @@ pub struct MediaSection {
     /// A local text-to-speech engine, e.g. `kokoro`, run by `tts_python`,
     /// used when `tts_remote_url` is unset. With neither, the node has no
     /// speech.
-    #[setting(
-        service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub tts_engine: Option<String>,
 
     /// The voice speech is made in when a prompt names none, e.g.
     /// `af_heart` for Kokoro.
-    #[setting(
-        service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub tts_voice: Option<String>,
 
@@ -830,30 +818,18 @@ pub struct MediaSection {
 
     /// The Python interpreter that runs the local engine, e.g.
     /// `.venv/bin/python3`.
-    #[setting(
-        node,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "calls", format = "path")]
     #[serde(default)]
     pub tts_python: Option<String>,
 
     /// The shared `fcp-tts-server`. Set, speech is made there rather than
     /// by a local engine.
-    #[setting(
-        platform,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live = "calls", format = "url")]
     #[serde(default)]
     pub tts_remote_url: Option<String>,
 
     /// Bearer token for `tts_remote_url`.
-    #[setting(
-        platform,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(platform, live = "calls", secret)]
     #[serde(default)]
     pub tts_remote_token: Option<String>,
 
@@ -871,10 +847,7 @@ pub struct MediaSection {
 
     /// Record every call this node anchors, through the tenant's consent
     /// step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1).
-    #[setting(
-        service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enable_recording: bool,
 
@@ -883,10 +856,7 @@ pub struct MediaSection {
     /// default written to `prompts_dir` at startup. On, every call is
     /// anchored; off, holds are passed to the far phone
     /// (`docs/ENTERPRISE_CALLING.md` §3.3).
-    #[setting(
-        service,
-        restart = "the media manager, its recorder, prompts and TTS are made at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_true")]
     pub hold_music: bool,
 
@@ -978,15 +948,11 @@ impl Default for MediaSection {
 pub struct RoutingSection {
     /// The node's own routing policies, a YAML file. Unset, no policy
     /// rules are applied from a file.
-    #[setting(
-        node,
-        restart = "the routing service is made at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "calls", format = "path")]
     pub rules_file: Option<String>,
 
     /// Read `rules_file` again when it changes on disk.
-    #[setting(service, restart = "the routing service is made at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub hot_reload: bool,
 }

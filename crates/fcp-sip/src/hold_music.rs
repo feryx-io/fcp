@@ -22,6 +22,10 @@ pub struct HoldMusic {
     storage: Option<Arc<DynStorage>>,
     default_music: Option<PathBuf>,
     playing: dashmap::DashMap<CallId, (fcp_core::CallId, String)>,
+    /// `[media] hold_music`: off, a hold changes nothing here and music
+    /// already playing stops at the next change (`docs/LIVE_SETTINGS.md`
+    /// L2).
+    enabled: std::sync::atomic::AtomicBool,
 }
 
 impl HoldMusic {
@@ -37,7 +41,14 @@ impl HoldMusic {
             storage,
             default_music,
             playing: dashmap::DashMap::new(),
+            enabled: std::sync::atomic::AtomicBool::new(true),
         })
+    }
+
+    /// Switch the music on or off for holds from now.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Install on the call manager: every change of a held leg starts or
@@ -55,6 +66,9 @@ impl HoldMusic {
             if let Err(e) = self.media.stop_playback(&session, playback).await {
                 debug!(call_id = %call_id, error = %e, "Hold music already gone");
             }
+        }
+        if !self.enabled.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
         }
         let Some(call_manager) = self.call_manager.upgrade() else {
             return;

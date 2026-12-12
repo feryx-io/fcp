@@ -93,4 +93,11 @@ pub use stt::{
     SttConfig, SttOptions, SttProvider, SttProviderConfig, SttService, SttStream, Transcript,
 };
 pub use tts::{TtsConfig, TtsProvider, TtsProviderConfig, TtsService, VoiceInfo};
+
+/// The node's TTS service, made again when its settings change
+/// (`docs/LIVE_SETTINGS.md` L2): `None` while none is configured.
+pub type TtsSlot = fcp_core::live::Slot<Option<std::sync::Arc<TtsService>>>;
+
+/// The node's speech recognition, made again when its settings change.
+pub type SttSlot = fcp_core::live::Slot<Option<std::sync::Arc<SttService>>>;
 pub use video_relay::{VideoRelay, VideoRelayStats};

@@ -364,7 +364,8 @@ struct ReplicaState {
     lag_ms: AtomicU64,
     /// Whether the last probe reached the replica at all.
     reachable: AtomicBool,
-    max_lag: Duration,
+    /// Live (`docs/LIVE_SETTINGS.md` L2): in milliseconds.
+    max_lag_ms: AtomicU64,
     /// The URL's host (for logs and health), never its credentials.
     host: String,
     /// The replica turned out to be a primary (not in recovery); said once.
@@ -372,6 +373,12 @@ struct ReplicaState {
     /// When the last probe finished (Unix ms; 0 = never), so a probe that
     /// stalled reads as stale rather than healthy for ever.
     last_probe_unix_ms: AtomicU64,
+}
+
+impl ReplicaState {
+    fn max_lag(&self) -> Duration {
+        Duration::from_millis(self.max_lag_ms.load(Ordering::Relaxed))
+    }
 }
 
 /// What a health endpoint can say about the read replica.
@@ -451,6 +458,14 @@ impl ReplicaHealth {
     /// The replica's state as of the last probe; `None` without one.
     pub fn status(&self) -> Option<ReplicaStatus> {
         self.0.as_ref().and_then(|b| b.replica_status())
+    }
+
+    /// Change the lag beyond which reads return to the primary
+    /// (`docs/LIVE_SETTINGS.md` L2): judged from the next probe and read.
+    pub fn set_max_lag(&self, lag: Duration) {
+        if let Some(b) = &self.0 {
+            b.set_max_replica_lag(lag);
+        }
     }
 
     /// What `/status` or `/ready` says under `replica`: the status, or
@@ -751,7 +766,7 @@ impl PostgresStorage {
                     healthy: AtomicBool::new(false),
                     lag_ms: AtomicU64::new(0),
                     reachable: AtomicBool::new(false),
-                    max_lag: config.max_replica_lag,
+                    max_lag_ms: AtomicU64::new(config.max_replica_lag.as_millis() as u64),
                     host: url_host(url),
                     warned_not_standby: AtomicBool::new(false),
                     last_probe_unix_ms: AtomicU64::new(0),
@@ -855,7 +870,7 @@ impl PostgresStorage {
         }
         let last_write = self.last_write_unix_ms.load(Ordering::Relaxed);
         if last_write != 0
-            && unix_ms().saturating_sub(last_write) < replica.max_lag.as_millis() as u64
+            && unix_ms().saturating_sub(last_write) < replica.max_lag().as_millis() as u64
         {
             return self.pool();
         }
@@ -879,6 +894,15 @@ impl PostgresStorage {
         }
     }
 
+    /// Change the lag beyond which reads return to the primary; also the
+    /// read-after-write window (`docs/LIVE_SETTINGS.md` L2).
+    pub fn set_max_replica_lag(&self, lag: Duration) {
+        if let Some(r) = &self.replica {
+            r.max_lag_ms
+                .store(lag.as_millis() as u64, Ordering::Relaxed);
+        }
+    }
+
     /// The replica's state as of the last probe; `None` without a replica.
     pub fn replica_status(&self) -> Option<ReplicaStatus> {
         self.replica.as_ref().map(|r| ReplicaStatus {
@@ -886,7 +910,7 @@ impl PostgresStorage {
             reachable: r.reachable.load(Ordering::Relaxed),
             healthy: r.healthy.load(Ordering::Relaxed),
             lag_ms: r.lag_ms.load(Ordering::Relaxed),
-            max_lag_ms: r.max_lag.as_millis() as u64,
+            max_lag_ms: r.max_lag().as_millis() as u64,
             probe_age_secs: match r.last_probe_unix_ms.load(Ordering::Relaxed) {
                 0 => u64::MAX / 1000,
                 at => unix_ms().saturating_sub(at) / 1000,
@@ -940,7 +964,7 @@ impl PostgresStorage {
                     replay_lsn.as_deref(),
                     replay_age,
                 );
-                let healthy = lag <= replica.max_lag;
+                let healthy = lag <= replica.max_lag();
                 replica.reachable.store(true, Ordering::Relaxed);
                 replica
                     .lag_ms
@@ -950,7 +974,7 @@ impl PostgresStorage {
                     if healthy {
                         info!(replica = %replica.host, lag_ms = lag.as_millis() as u64, "Read replica healthy; configuration reads go to it");
                     } else {
-                        tracing::warn!(replica = %replica.host, lag_ms = lag.as_millis() as u64, max_lag_ms = replica.max_lag.as_millis() as u64, "Read replica lagging; configuration reads back on the primary");
+                        tracing::warn!(replica = %replica.host, lag_ms = lag.as_millis() as u64, max_lag_ms = replica.max_lag().as_millis() as u64, "Read replica lagging; configuration reads back on the primary");
                     }
                 }
             }
