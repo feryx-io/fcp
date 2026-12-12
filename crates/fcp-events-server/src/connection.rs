@@ -89,8 +89,11 @@ impl Connection {
 pub struct ConnectionManager {
     connections: Arc<DashMap<ConnectionId, Connection>>,
     tenant_connections: Arc<DashMap<TenantId, Vec<ConnectionId>>>,
-    heartbeat_interval: Duration,
-    client_timeout: Duration,
+    /// The heartbeat (for connections made from now on) and the timeout
+    /// (for every connection, at the next sweep), changed while the server
+    /// runs (`docs/LIVE_SETTINGS.md` L4).
+    heartbeat_interval: parking_lot::RwLock<Duration>,
+    client_timeout: parking_lot::RwLock<Duration>,
     /// The limits, changed while the server runs
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C8): a connection made counts
     /// against the limits of the moment, and none open is closed by a
@@ -109,8 +112,8 @@ impl ConnectionManager {
         Self {
             connections: Arc::new(DashMap::new()),
             tenant_connections: Arc::new(DashMap::new()),
-            heartbeat_interval,
-            client_timeout,
+            heartbeat_interval: parking_lot::RwLock::new(heartbeat_interval),
+            client_timeout: parking_lot::RwLock::new(client_timeout),
             max_connections: max_connections.into(),
             max_connections_per_tenant: max_connections_per_tenant.into(),
         }
@@ -228,10 +231,11 @@ impl ConnectionManager {
 
     /// Remove timed out connections
     pub fn remove_timed_out(&self) -> usize {
+        let client_timeout = *self.client_timeout.read();
         let timed_out: Vec<ConnectionId> = self
             .connections
             .iter()
-            .filter(|entry| entry.value().is_timed_out(self.client_timeout))
+            .filter(|entry| entry.value().is_timed_out(client_timeout))
             .map(|entry| *entry.key())
             .collect();
 
@@ -268,7 +272,13 @@ impl ConnectionManager {
     }
 
     pub fn heartbeat_interval(&self) -> Duration {
-        self.heartbeat_interval
+        *self.heartbeat_interval.read()
+    }
+
+    /// `[websocket] heartbeat_interval` and `client_timeout` from now on.
+    pub fn set_timing(&self, heartbeat_interval: Duration, client_timeout: Duration) {
+        *self.heartbeat_interval.write() = heartbeat_interval;
+        *self.client_timeout.write() = client_timeout;
     }
 }
 

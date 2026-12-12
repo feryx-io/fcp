@@ -57,21 +57,11 @@ struct AppState {
     call_store: Arc<CallStateStore>,
     registration_store: Arc<RegistrationStateStore>,
     node_registry: Arc<NodeRegistry>,
-    #[allow(dead_code)]
-    webhook_dispatcher: Option<Arc<WebhookDispatcher>>,
     /// This server's region (`[cluster] region` / `FCP_REGION`), if any.
     local_region: Option<String>,
-    /// Cross-region event bridge, when peer regions are configured.
-    #[cfg(feature = "redis-events")]
-    bridge: Option<Arc<fcp_storage_redis::event_bus::EventBridge>>,
-    /// Where `/ingest` puts what it is given when the bus is Redis: the
-    /// stream every events server in this region consumes and the bridge
-    /// forwards, so an event a conference server, IVR or voicemail server
-    /// posted here reaches every subscriber and every region
-    /// (`docs/DEPLOYMENT_GAPS.md` §1.6). `None` on the in-memory bus,
-    /// where `/ingest` delivers to this process alone.
-    #[cfg(feature = "redis-events")]
-    ingest_bus: Option<Arc<fcp_storage_redis::event_bus::RedisEventBus>>,
+    /// What delivers, made again as its settings change: the bridge and
+    /// the stream `/ingest` writes to are read from it per request.
+    delivery: Arc<Delivery>,
 }
 
 #[derive(Clone)]
@@ -350,285 +340,32 @@ async fn run() -> Result<()> {
     let registration_store = Arc::new(RegistrationStateStore::new());
     let node_registry = Arc::new(NodeRegistry::new());
 
-    // With Redis as the bus, the stream consumer hands each event to the
-    // webhooks and the notifier and acknowledges it only once they have
-    // it, so a server killed with events in hand is handed them again
-    // (`docs/DEEP_TESTING.md` D5b). The in-memory bus they would
-    // otherwise follow acknowledges nothing and drops what a slow
-    // follower falls behind on.
-    let stream_takes = cfg!(feature = "redis-events")
-        && config.event_bus.bus_type == "redis"
-        && config.event_bus.redis_url.is_some();
-
-    // Create webhook dispatcher if enabled (requires PostgreSQL storage)
-    let webhook_dispatcher = match storage_result.as_ref() {
-        Some(storage) if config.webhook.enabled => {
-            info!("Webhook dispatching enabled, initializing...");
-
-            // Re-use the already-initialized PostgreSQL storage for webhooks
-            let webhook_store: Arc<dyn fcp_core::storage::WebhookStore> =
-                storage.pg_storage.clone();
-
-            let dispatcher_config = WebhookDispatcherConfig {
-                request_timeout: Duration::from_secs(config.webhook.request_timeout_secs),
-                max_retries: config.webhook.max_retries,
-                base_retry_delay: Duration::from_secs(config.webhook.base_retry_delay_secs),
-                max_retry_delay: Duration::from_secs(config.webhook.max_retry_delay_secs),
-                max_concurrent: config.webhook.max_concurrent,
-                retry_interval: Duration::from_secs(config.webhook.retry_interval_secs),
-                allow_private_targets: config.webhook.allow_private_targets,
-            };
-            if config.webhook.allow_private_targets {
-                warn!("[webhook] allow_private_targets: webhooks may reach loopback and private addresses");
-            }
-
-            let dispatcher = Arc::new(WebhookDispatcher::new(webhook_store, dispatcher_config));
-
-            // Spawn event consumer that dispatches to webhooks
-            if !stream_takes {
-                fcp_webhooks::spawn_webhook_consumer(
-                    event_bus.clone() as Arc<dyn EventSubscriber>,
-                    dispatcher.clone(),
-                );
-            }
-
-            // Spawn retry processor
-            fcp_webhooks::dispatcher::spawn_retry_processor(dispatcher.clone());
-
-            info!("Webhook dispatcher initialized");
-            Some(dispatcher)
-        }
-        _ => {
-            info!("Webhook dispatching disabled");
-            None
-        }
-    };
-
-    // On-site notification of emergency calls (Kari's Law,
-    // `docs/E911_BLOCK_2.md` §8): the notifier consumes `call.emergency`
-    // beside the webhook dispatcher.
-    let notifier = match storage_result.as_ref() {
-        Some(storage) if notifications_wanted => {
-            match build_notifier(
-                &config.notifications,
-                storage,
-                event_bus.clone(),
-                webhook_dispatcher.clone(),
-            )
-            .await
-            {
-                Ok(notifier) => {
-                    let notifier = Arc::new(notifier);
-                    if !stream_takes {
-                        fcp_notify::spawn_event_consumer(
-                            event_bus.clone() as Arc<dyn EventSubscriber>,
-                            Arc::clone(&notifier),
-                        );
-                    }
-                    fcp_notify::spawn_retry_processor(
-                        Arc::clone(&notifier),
-                        Duration::from_secs(config.notifications.retry_interval_secs.max(1)),
-                    );
-                    info!(
-                        channels = ?notifier.kinds().iter().map(|k| k.to_string()).collect::<Vec<_>>(),
-                        "Emergency notifier started"
-                    );
-                    Some(notifier)
-                }
-                Err(e) => {
-                    // A notifier that cannot start must be loud: without it
-                    // nobody is told an emergency call was placed.
-                    error!(error = %e, "Emergency notifier not started");
-                    None
-                }
-            }
-        }
-        _ => {
-            if notifications_wanted {
-                warn!(
-                    "Emergency notifications need PostgreSQL storage (webhook.database_url); nobody will be told about emergency calls"
-                );
-            } else {
-                info!(
-                    "Emergency notifications not delivered from this server: configure [notifications.smtp], [notifications.sms] or [notifications.call], or enable webhooks"
-                );
-            }
-            None
-        }
-    };
-
-    // Cross-region event bridge (set below when peer regions are configured).
-    #[cfg(feature = "redis-events")]
-    let mut event_bridge: Option<Arc<fcp_storage_redis::event_bus::EventBridge>> = None;
-    // Where /ingest writes when the bus is Redis (set below).
-    #[cfg(feature = "redis-events")]
-    // Voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6), wherever
-    // this server has its database. What it says goes on the stream once
-    // there is one, so the call managers hear a message deleted (the lamp)
-    // and the webhooks hear `email.failed`.
-    let mailer_events = Arc::new(StreamOrLocal::new(event_bus.clone()));
-    let mailer = match storage_result.as_ref() {
-        Some(storage) if config.voicemail_email.enabled => {
-            match build_mailer(
-                &config,
-                storage,
-                Arc::clone(&mailer_events) as Arc<dyn EventPublisher>,
-            )
-            .await
-            {
-                Ok(mailer) => {
-                    let mailer = Arc::new(mailer);
-                    if !stream_takes {
-                        fcp_notify::voicemail::spawn_event_consumer(
-                            event_bus.clone() as Arc<dyn EventSubscriber>,
-                            Arc::clone(&mailer),
-                        );
-                    }
-                    fcp_notify::voicemail::spawn_mailer(
-                        Arc::clone(&mailer),
-                        Duration::from_secs(config.voicemail_email.interval_secs.max(1)),
-                    );
-                    info!(
-                        audio_from_admin = config.voicemail_email.admin_url.is_some(),
-                        "Voicemail mailer started"
-                    );
-                    Some(mailer)
-                }
-                Err(e) => {
-                    error!(error = %e, "Voicemail mailer not started");
-                    None
-                }
-            }
-        }
-        _ => {
-            if config.voicemail_email.enabled {
-                info!("Voicemail is not emailed from this server: it has no database ([webhook] database_url)");
-            }
-            None
-        }
-    };
-
-    let mut ingest_bus: Option<Arc<fcp_storage_redis::event_bus::RedisEventBus>> = None;
-
-    // Start Redis stream consumer if configured
-    #[cfg(feature = "redis-events")]
-    if config.event_bus.bus_type == "redis" {
-        if let Some(ref redis_url) = config.event_bus.redis_url {
-            let redis_config = fcp_storage_redis::RedisConfig {
-                url: redis_url.clone(),
-                key_prefix: config.event_bus.redis_key_prefix.clone(),
-            };
-
-            match fcp_storage_redis::RedisStorage::new(redis_config).await {
-                Ok(redis_storage) => {
-                    let stream_key = format!("{}event_stream", config.event_bus.redis_key_prefix);
-                    // The reader blocks (`XREADGROUP … BLOCK`): on the
-                    // shared, multiplexed connection every `/ingest` write
-                    // would wait behind it (#378).
-                    let reading = match redis_storage.detached().await {
-                        Ok(detached) => detached,
-                        Err(e) => {
-                            warn!(error = %e, "No separate Redis connection for the stream reader; sharing one");
-                            redis_storage.clone()
-                        }
-                    };
-                    let consumer = fcp_storage_redis::event_bus::RedisStreamConsumer::new(
-                        reading,
-                        stream_key,
-                        config.event_bus.consumer_group.clone(),
-                        config
-                            .event_bus
-                            .consumer(&config.service.node_id)
-                            .to_string(),
-                    );
-
-                    // Ensure consumer group exists
-                    if let Err(e) = consumer.ensure_group().await {
-                        error!(error = %e, "Failed to create Redis consumer group");
-                    } else {
-                        let event_bus_redis = event_bus.clone();
-                        let remote_bus_redis = remote_event_bus.clone();
-                        let call_store_redis = call_store.clone();
-                        let registration_store_redis = registration_store.clone();
-                        let node_registry_redis = node_registry.clone();
-                        let takers = StreamTakers {
-                            webhooks: webhook_dispatcher.clone(),
-                            notifier: notifier.clone(),
-                            mailer: mailer.clone(),
-                            claim_idle: Duration::from_secs(
-                                config.event_bus.claim_idle_secs.max(1),
-                            ),
-                        };
-
-                        tokio::spawn(async move {
-                            redis_stream_consumer_task(
-                                consumer,
-                                event_bus_redis,
-                                remote_bus_redis,
-                                call_store_redis,
-                                registration_store_redis,
-                                node_registry_redis,
-                                takers,
-                            )
-                            .await;
-                        });
-                        info!("Redis stream consumer started; HTTP /ingest writes to the stream");
-                    }
-
-                    // What /ingest posts goes on the stream in this
-                    // server's region, under the posting node's id.
-                    let stream = Arc::new(
-                        fcp_storage_redis::event_bus::RedisEventBus::new(
-                            redis_storage.clone(),
-                            config.service.node_id.clone(),
-                        )
-                        .with_region(local_region.clone()),
-                    );
-                    mailer_events.set_stream(Arc::clone(&stream) as Arc<dyn EventPublisher>);
-                    ingest_bus = Some(stream);
-
-                    // Cross-region fan-out: forward this region's events to
-                    // every configured peer region.
-                    if !config.event_bus.peer_regions.is_empty() {
-                        let peers = config
-                            .event_bus
-                            .peer_regions
-                            .iter()
-                            .map(|p| fcp_storage_redis::event_bus::PeerRegion {
-                                region: p.region.clone(),
-                                redis_url: p.redis_url.clone(),
-                                key_prefix: p
-                                    .key_prefix
-                                    .clone()
-                                    .unwrap_or_else(|| config.event_bus.redis_key_prefix.clone()),
-                            })
-                            .collect::<Vec<_>>();
-                        let bridge = Arc::new(fcp_storage_redis::event_bus::EventBridge::new(
-                            redis_storage.clone(),
-                            local_region.clone(),
-                            config
-                                .event_bus
-                                .consumer(&config.service.node_id)
-                                .to_string(),
-                            peers,
-                        ));
-                        let _bridge_handles = bridge.spawn();
-                        info!(
-                            local_region = local_region.as_deref().unwrap_or("-"),
-                            peers = ?config.event_bus.peer_regions.iter().map(|p| p.region.as_str()).collect::<Vec<_>>(),
-                            "Cross-region event bridge started"
-                        );
-                        event_bridge = Some(bridge);
-                    }
-                }
-                Err(e) => {
-                    error!(error = %e, "Failed to connect to Redis for event streaming");
-                }
-            }
-        } else {
-            warn!("event_bus.bus_type = \"redis\" but redis_url is not set");
-        }
-    }
+    // What delivers: the webhooks, the emergency notifier, voicemail by
+    // email and the Redis stream with its bridge, made at the start and
+    // made again when their settings change (`docs/LIVE_SETTINGS.md` L4).
+    let delivery = Arc::new(Delivery {
+        storage: tokio::sync::Mutex::new(storage_result.map(Arc::new)),
+        event_bus: event_bus.clone(),
+        remote_event_bus: remote_event_bus.clone(),
+        call_store: call_store.clone(),
+        registration_store: registration_store.clone(),
+        node_registry: node_registry.clone(),
+        mailer_events: Arc::new(StreamOrLocal::new(event_bus.clone())),
+        local_region: local_region.clone(),
+        notify_call_token: cli
+            .notify_call_token
+            .clone()
+            .filter(|v| !v.trim().is_empty()),
+        deliverers: Deliverers::default(),
+        #[cfg(feature = "redis-events")]
+        ingest_bus: fcp_core::live::Slot::new(None),
+        #[cfg(feature = "redis-events")]
+        bridge: fcp_core::live::Slot::new(None),
+        tasks: std::sync::Mutex::new(Vec::new()),
+        remaking: tokio::sync::Mutex::new(()),
+    });
+    delivery.start(&config).await;
+    delivery.follow(settings.subscribe());
 
     // Create application state
     let state = AppState {
@@ -639,12 +376,8 @@ async fn run() -> Result<()> {
         call_store: call_store.clone(),
         registration_store: registration_store.clone(),
         node_registry: node_registry.clone(),
-        webhook_dispatcher: webhook_dispatcher.clone(),
         local_region: local_region.clone(),
-        #[cfg(feature = "redis-events")]
-        bridge: event_bridge.clone(),
-        #[cfg(feature = "redis-events")]
-        ingest_bus: ingest_bus.clone(),
+        delivery: Arc::clone(&delivery),
     };
 
     // Build router with new endpoints
@@ -669,7 +402,7 @@ async fn run() -> Result<()> {
 
     // What the notifier has done, for Prometheus (§9). Scraped without a
     // token, like /health.
-    let metrics_state = notifier.as_ref().map(|n| n.metrics());
+    let notifier = delivery.deliverers.notifier.clone();
     let app = Router::new()
         .route("/health", get(health_handler))
         .route(
@@ -677,7 +410,7 @@ async fn run() -> Result<()> {
             get({
                 let bridge_state = state.clone();
                 move || {
-                    let metrics = metrics_state.clone();
+                    let metrics = notifier.get().map(|n| n.metrics());
                     let state = bridge_state.clone();
                     async move {
                         let mut body = match metrics {
@@ -791,6 +524,13 @@ async fn apply_live(
                 now.limits.max_connections_per_tenant,
             );
             info!("[limits] changed");
+        }
+        if !same(&was.websocket, &now.websocket) {
+            state.manager.set_timing(
+                now.websocket.heartbeat_interval,
+                now.websocket.client_timeout,
+            );
+            info!("[websocket] timing changed");
         }
         was = now;
     }
@@ -1083,8 +823,9 @@ fn bridge_prometheus(_state: &AppState) -> String {
 #[cfg(feature = "redis-events")]
 fn bridge_status(state: &AppState) -> Vec<fcp_storage_redis::event_bus::PeerBridgeStatus> {
     state
+        .delivery
         .bridge
-        .as_ref()
+        .get()
         .map(|b| b.status())
         .unwrap_or_default()
 }
@@ -1223,7 +964,7 @@ async fn ingest_events(
     events: Vec<PlatformEvent>,
 ) -> StatusCode {
     #[cfg(feature = "redis-events")]
-    if let Some(bus) = &state.ingest_bus {
+    if let Some(bus) = state.delivery.ingest_bus.get() {
         let node_id = posting_node(headers).unwrap_or_else(|| "ingest".to_string());
         // Events a site sent up its link name the site
         // (`docs/HYBRID_CONTROL_PLANE.md` §3.3) and fire here as this
@@ -1526,21 +1267,21 @@ fn process_event_for_state(
 /// Publishes on the Redis stream once it is there (every consumer hears it,
 /// this server's webhooks included), else on this server's own bus.
 struct StreamOrLocal {
-    stream: std::sync::OnceLock<Arc<dyn EventPublisher>>,
+    stream: fcp_core::live::Slot<Option<Arc<dyn EventPublisher>>>,
     local: Arc<InMemoryEventBus>,
 }
 
 impl StreamOrLocal {
     fn new(local: Arc<InMemoryEventBus>) -> Self {
         Self {
-            stream: std::sync::OnceLock::new(),
+            stream: fcp_core::live::Slot::new(None),
             local,
         }
     }
 
-    #[cfg_attr(not(feature = "redis-events"), allow(dead_code))]
-    fn set_stream(&self, stream: Arc<dyn EventPublisher>) {
-        let _ = self.stream.set(stream);
+    /// The stream from now on, or none (the bus made again, L4).
+    fn set_stream(&self, stream: Option<Arc<dyn EventPublisher>>) {
+        self.stream.set(stream);
     }
 }
 
@@ -1854,9 +1595,8 @@ async fn stale_cleanup_task(
 /// it: the two consumers whose work nothing else would do.
 #[cfg(feature = "redis-events")]
 struct StreamTakers {
-    webhooks: Option<Arc<WebhookDispatcher>>,
-    notifier: Option<Arc<fcp_notify::EmergencyNotifier>>,
-    mailer: Option<Arc<fcp_notify::voicemail::VoicemailMailer>>,
+    /// Read per batch: what delivers now.
+    deliverers: Deliverers,
     /// An entry delivered this long ago and not acknowledged belongs to
     /// a consumer that has gone (`[event_bus] claim_idle_secs`).
     claim_idle: Duration,
@@ -1985,10 +1725,13 @@ async fn hand_over(
     takers: &StreamTakers,
     handed: Vec<(String, fcp_events::PlatformEvent, bool)>,
 ) -> Vec<String> {
+    let webhooks = takers.deliverers.webhooks.get();
+    let mailer = takers.deliverers.mailer.get();
+    let notifier = takers.deliverers.notifier.get();
     let mut done = Vec::with_capacity(handed.len());
     let mut kept = Vec::with_capacity(handed.len());
     for (id, event, from_site) in handed {
-        if let Some(webhooks) = &takers.webhooks {
+        if let Some(webhooks) = &webhooks {
             let key = format!("{}/{id}", consumer.stream_key());
             if let Err(e) = webhooks.take(&key, &event).await {
                 warn!(error = %e, entry = %id, "Webhooks not logged for an event; it will be handed over again");
@@ -1998,7 +1741,7 @@ async fn hand_over(
         // Queued by message, so an event handed over again queues nothing.
         // A site's voicemail is emailed at the site, where its message and
         // audio are (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7).
-        if let Some(mailer) = takers.mailer.as_ref().filter(|_| !from_site) {
+        if let Some(mailer) = mailer.as_ref().filter(|_| !from_site) {
             if let Err(e) = mailer.on_event(&event).await {
                 warn!(error = %e, entry = %id, "Voicemail email not queued; the event will be handed over again");
                 continue;
@@ -2007,7 +1750,7 @@ async fn hand_over(
         kept.push((id, event));
     }
     for (id, event) in kept {
-        if let Some(notifier) = &takers.notifier {
+        if let Some(notifier) = &notifier {
             notifier.on_event(&event).await;
         }
         done.push(id);
@@ -2044,4 +1787,406 @@ async fn shutdown_signal() {
     }
 
     info!("Initiating graceful shutdown");
+}
+
+/// What delivers events beyond this server's WebSocket clients, as the
+/// settings say now (`docs/LIVE_SETTINGS.md` L4).
+#[derive(Clone, Default)]
+struct Deliverers {
+    webhooks: fcp_core::live::Slot<Option<Arc<WebhookDispatcher>>>,
+    notifier: fcp_core::live::Slot<Option<Arc<fcp_notify::EmergencyNotifier>>>,
+    mailer: fcp_core::live::Slot<Option<Arc<fcp_notify::voicemail::VoicemailMailer>>>,
+}
+
+/// The webhooks, the emergency notifier, voicemail by email and the Redis
+/// stream with its bridge: made at the start, and made again whole when
+/// `[webhook]`, `[notifications]`, `[voicemail_email]`, `[event_bus]` or
+/// `[auth] token` change (`docs/LIVE_SETTINGS.md` L4). An event the stream
+/// handed out while they were made again is claimed by the new consumer and
+/// handed over again; neither the webhooks nor the notifier deliver twice.
+struct Delivery {
+    /// The database, opened when webhooks or notifications first need it.
+    storage: tokio::sync::Mutex<Option<Arc<storage::StorageResult>>>,
+    event_bus: Arc<InMemoryEventBus>,
+    remote_event_bus: Arc<InMemoryEventBus>,
+    call_store: Arc<CallStateStore>,
+    registration_store: Arc<RegistrationStateStore>,
+    node_registry: Arc<NodeRegistry>,
+    /// Where the mailer's events go: the stream while there is one.
+    mailer_events: Arc<StreamOrLocal>,
+    local_region: Option<String>,
+    /// `FCP_EVENTS_NOTIFY_CALL_TOKEN`, laid on `[notifications.call]`.
+    notify_call_token: Option<String>,
+    deliverers: Deliverers,
+    /// Where `/ingest` puts what it is given when the bus is Redis: the
+    /// stream every events server in this region consumes and the bridge
+    /// forwards, so an event a conference server, IVR or voicemail server
+    /// posted here reaches every subscriber and every region
+    /// (`docs/DEPLOYMENT_GAPS.md` §1.6). `None` on the in-memory bus,
+    /// where `/ingest` delivers to this process alone.
+    #[cfg(feature = "redis-events")]
+    ingest_bus: fcp_core::live::Slot<Option<Arc<fcp_storage_redis::event_bus::RedisEventBus>>>,
+    /// Cross-region event bridge, when peer regions are configured.
+    #[cfg(feature = "redis-events")]
+    bridge: fcp_core::live::Slot<Option<Arc<fcp_storage_redis::event_bus::EventBridge>>>,
+    tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    remaking: tokio::sync::Mutex<()>,
+}
+
+impl Delivery {
+    /// Make everything again when what it is made from changes.
+    fn follow(self: &Arc<Self>, mut settings: tokio::sync::watch::Receiver<Arc<EventsConfig>>) {
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let key = |c: &EventsConfig| {
+                serde_json::to_value((
+                    &c.webhook,
+                    &c.notifications,
+                    &c.voicemail_email,
+                    &c.event_bus,
+                    &c.auth.token,
+                ))
+                .ok()
+            };
+            let mut was = key(&settings.borrow_and_update());
+            while settings.changed().await.is_ok() {
+                let now = settings.borrow_and_update().clone();
+                let next = key(&now);
+                if next != was {
+                    was = next;
+                    info!("Delivery settings changed: webhooks, notifier, mailer and stream made again");
+                    this.start(&now).await;
+                }
+            }
+        });
+    }
+
+    /// The database while webhooks or notifications want it, opened the
+    /// first time they do.
+    async fn storage(&self, url: &str) -> anyhow::Result<Arc<storage::StorageResult>> {
+        let mut held = self.storage.lock().await;
+        if let Some(storage) = held.as_ref() {
+            return Ok(Arc::clone(storage));
+        }
+        let storage = Arc::new(
+            storage::initialize_storage(url)
+                .await
+                .context("webhooks or notifications are on, and their store cannot be opened")?,
+        );
+        *held = Some(Arc::clone(&storage));
+        Ok(storage)
+    }
+
+    /// Stop what runs, and make it again from `config`.
+    async fn start(&self, config: &EventsConfig) {
+        let _remaking = self.remaking.lock().await;
+        for task in self
+            .tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            task.abort();
+        }
+        let mut config = config.clone();
+        if let (Some(token), Some(call)) = (
+            self.notify_call_token.as_ref(),
+            config.notifications.call.as_mut(),
+        ) {
+            call.auth_token = Some(token.clone());
+        }
+        let mut tasks = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+
+        // Whether this server delivers emergency notifications: it is asked
+        // to, and it has somewhere to deliver to (`docs/E911_BLOCK_2.md` §8).
+        let notifications_wanted = config.notifications.enabled
+            && (config.notifications.has_channel() || config.webhook.enabled);
+        let storage = if config.webhook.enabled || notifications_wanted {
+            match self.storage(&config.webhook.database_url).await {
+                Ok(storage) => Some(storage),
+                Err(e) => {
+                    error!(error = %e, "No database: webhooks, notifications and voicemail email are not delivered");
+                    failed.push(format!("{e:#}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        // With Redis as the bus, the stream consumer hands each event to the
+        // webhooks and the notifier and acknowledges it only once they have
+        // it, so a server killed with events in hand is handed them again
+        // (`docs/DEEP_TESTING.md` D5b). The in-memory bus they would
+        // otherwise follow acknowledges nothing and drops what a slow
+        // follower falls behind on.
+        let stream_takes = cfg!(feature = "redis-events")
+            && config.event_bus.bus_type == "redis"
+            && config.event_bus.redis_url.is_some();
+
+        let webhooks = match storage.as_ref() {
+            Some(storage) if config.webhook.enabled => {
+                let webhook_store: Arc<dyn fcp_core::storage::WebhookStore> =
+                    storage.pg_storage.clone();
+                let dispatcher_config = WebhookDispatcherConfig {
+                    request_timeout: Duration::from_secs(config.webhook.request_timeout_secs),
+                    max_retries: config.webhook.max_retries,
+                    base_retry_delay: Duration::from_secs(config.webhook.base_retry_delay_secs),
+                    max_retry_delay: Duration::from_secs(config.webhook.max_retry_delay_secs),
+                    max_concurrent: config.webhook.max_concurrent,
+                    retry_interval: Duration::from_secs(config.webhook.retry_interval_secs),
+                    allow_private_targets: config.webhook.allow_private_targets,
+                };
+                if config.webhook.allow_private_targets {
+                    warn!("[webhook] allow_private_targets: webhooks may reach loopback and private addresses");
+                }
+                let dispatcher = Arc::new(WebhookDispatcher::new(webhook_store, dispatcher_config));
+                if !stream_takes {
+                    tasks.push(fcp_webhooks::spawn_webhook_consumer(
+                        self.event_bus.clone() as Arc<dyn EventSubscriber>,
+                        dispatcher.clone(),
+                    ));
+                }
+                tasks.push(fcp_webhooks::dispatcher::spawn_retry_processor(
+                    dispatcher.clone(),
+                ));
+                info!("Webhook dispatcher started");
+                Some(dispatcher)
+            }
+            _ => {
+                info!("Webhook dispatching disabled");
+                None
+            }
+        };
+
+        // On-site notification of emergency calls (Kari's Law,
+        // `docs/E911_BLOCK_2.md` §8): the notifier consumes `call.emergency`
+        // beside the webhook dispatcher.
+        let notifier = match storage.as_ref() {
+            Some(storage) if notifications_wanted => {
+                match build_notifier(
+                    &config.notifications,
+                    storage,
+                    self.event_bus.clone(),
+                    webhooks.clone(),
+                )
+                .await
+                {
+                    Ok(notifier) => {
+                        let notifier = Arc::new(notifier);
+                        if !stream_takes {
+                            tasks.push(fcp_notify::spawn_event_consumer(
+                                self.event_bus.clone() as Arc<dyn EventSubscriber>,
+                                Arc::clone(&notifier),
+                            ));
+                        }
+                        tasks.push(fcp_notify::spawn_retry_processor(
+                            Arc::clone(&notifier),
+                            Duration::from_secs(config.notifications.retry_interval_secs.max(1)),
+                        ));
+                        info!(
+                            channels = ?notifier.kinds().iter().map(|k| k.to_string()).collect::<Vec<_>>(),
+                            "Emergency notifier started"
+                        );
+                        Some(notifier)
+                    }
+                    Err(e) => {
+                        // A notifier that cannot start must be loud: without
+                        // it nobody is told an emergency call was placed.
+                        error!(error = %e, "Emergency notifier not started");
+                        failed.push(format!("notifier: {e:#}"));
+                        None
+                    }
+                }
+            }
+            _ => {
+                if notifications_wanted {
+                    warn!(
+                        "Emergency notifications need PostgreSQL storage (webhook.database_url); nobody will be told about emergency calls"
+                    );
+                } else {
+                    info!(
+                        "Emergency notifications not delivered from this server: configure [notifications.smtp], [notifications.sms] or [notifications.call], or enable webhooks"
+                    );
+                }
+                None
+            }
+        };
+
+        // Voicemail by email (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.6),
+        // wherever this server has its database. What it says goes on the
+        // stream once there is one, so the call managers hear a message
+        // deleted (the lamp) and the webhooks hear `email.failed`.
+        let mailer = match storage.as_ref() {
+            Some(storage) if config.voicemail_email.enabled => {
+                match build_mailer(
+                    &config,
+                    storage,
+                    Arc::clone(&self.mailer_events) as Arc<dyn EventPublisher>,
+                )
+                .await
+                {
+                    Ok(mailer) => {
+                        let mailer = Arc::new(mailer);
+                        if !stream_takes {
+                            tasks.push(fcp_notify::voicemail::spawn_event_consumer(
+                                self.event_bus.clone() as Arc<dyn EventSubscriber>,
+                                Arc::clone(&mailer),
+                            ));
+                        }
+                        tasks.push(fcp_notify::voicemail::spawn_mailer(
+                            Arc::clone(&mailer),
+                            Duration::from_secs(config.voicemail_email.interval_secs.max(1)),
+                        ));
+                        info!(
+                            audio_from_admin = config.voicemail_email.admin_url.is_some(),
+                            "Voicemail mailer started"
+                        );
+                        Some(mailer)
+                    }
+                    Err(e) => {
+                        error!(error = %e, "Voicemail mailer not started");
+                        failed.push(format!("mailer: {e:#}"));
+                        None
+                    }
+                }
+            }
+            _ => {
+                if config.voicemail_email.enabled {
+                    info!("Voicemail is not emailed from this server: it has no database ([webhook] database_url)");
+                }
+                None
+            }
+        };
+
+        self.deliverers.webhooks.set(webhooks);
+        self.deliverers.notifier.set(notifier);
+        self.deliverers.mailer.set(mailer);
+
+        #[cfg(feature = "redis-events")]
+        if let Err(e) = self.start_stream(&config, &mut tasks).await {
+            failed.push(e);
+        }
+
+        *self.tasks.lock().unwrap_or_else(|e| e.into_inner()) = tasks;
+        fcp_core::live::report_rebuild("delivery", (!failed.is_empty()).then(|| failed.join("; ")));
+    }
+
+    /// The Redis stream consumer, the stream `/ingest` writes to and the
+    /// cross-region bridge, while the bus is Redis.
+    #[cfg(feature = "redis-events")]
+    async fn start_stream(
+        &self,
+        config: &EventsConfig,
+        tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+    ) -> Result<(), String> {
+        self.ingest_bus.set(None);
+        self.bridge.set(None);
+        self.mailer_events.set_stream(None);
+        if config.event_bus.bus_type != "redis" {
+            return Ok(());
+        }
+        let Some(redis_url) = config.event_bus.redis_url.as_ref() else {
+            warn!("event_bus.bus_type = \"redis\" but redis_url is not set");
+            return Ok(());
+        };
+        let redis_config = fcp_storage_redis::RedisConfig {
+            url: redis_url.clone(),
+            key_prefix: config.event_bus.redis_key_prefix.clone(),
+        };
+        let redis_storage = match fcp_storage_redis::RedisStorage::new(redis_config).await {
+            Ok(redis) => redis,
+            Err(e) => {
+                error!(error = %e, "Failed to connect to Redis for event streaming");
+                return Err(format!("event stream: {e}"));
+            }
+        };
+        let stream_key = format!("{}event_stream", config.event_bus.redis_key_prefix);
+        // The reader blocks (`XREADGROUP … BLOCK`): on the shared,
+        // multiplexed connection every `/ingest` write would wait behind it
+        // (#378).
+        let reading = match redis_storage.detached().await {
+            Ok(detached) => detached,
+            Err(e) => {
+                warn!(error = %e, "No separate Redis connection for the stream reader; sharing one");
+                redis_storage.clone()
+            }
+        };
+        let consumer_name = config
+            .event_bus
+            .consumer(&config.service.node_id)
+            .to_string();
+        let consumer = fcp_storage_redis::event_bus::RedisStreamConsumer::new(
+            reading,
+            stream_key,
+            config.event_bus.consumer_group.clone(),
+            consumer_name.clone(),
+        );
+        let mut result = Ok(());
+        if let Err(e) = consumer.ensure_group().await {
+            error!(error = %e, "Failed to create Redis consumer group");
+            result = Err(format!("consumer group: {e}"));
+        } else {
+            let takers = StreamTakers {
+                deliverers: self.deliverers.clone(),
+                claim_idle: Duration::from_secs(config.event_bus.claim_idle_secs.max(1)),
+            };
+            tasks.push(tokio::spawn(redis_stream_consumer_task(
+                consumer,
+                self.event_bus.clone(),
+                self.remote_event_bus.clone(),
+                self.call_store.clone(),
+                self.registration_store.clone(),
+                self.node_registry.clone(),
+                takers,
+            )));
+            info!("Redis stream consumer started; HTTP /ingest writes to the stream");
+        }
+
+        // What /ingest posts goes on the stream in this server's region,
+        // under the posting node's id.
+        let stream = Arc::new(
+            fcp_storage_redis::event_bus::RedisEventBus::new(
+                redis_storage.clone(),
+                config.service.node_id.clone(),
+            )
+            .with_region(self.local_region.clone()),
+        );
+        self.mailer_events
+            .set_stream(Some(Arc::clone(&stream) as Arc<dyn EventPublisher>));
+        self.ingest_bus.set(Some(stream));
+
+        // Cross-region fan-out: forward this region's events to every
+        // configured peer region.
+        if !config.event_bus.peer_regions.is_empty() {
+            let peers = config
+                .event_bus
+                .peer_regions
+                .iter()
+                .map(|p| fcp_storage_redis::event_bus::PeerRegion {
+                    region: p.region.clone(),
+                    redis_url: p.redis_url.clone(),
+                    key_prefix: p
+                        .key_prefix
+                        .clone()
+                        .unwrap_or_else(|| config.event_bus.redis_key_prefix.clone()),
+                })
+                .collect::<Vec<_>>();
+            let bridge = Arc::new(fcp_storage_redis::event_bus::EventBridge::new(
+                redis_storage.clone(),
+                self.local_region.clone(),
+                consumer_name,
+                peers,
+            ));
+            tasks.extend(bridge.spawn());
+            info!(
+                local_region = self.local_region.as_deref().unwrap_or("-"),
+                peers = ?config.event_bus.peer_regions.iter().map(|p| p.region.as_str()).collect::<Vec<_>>(),
+                "Cross-region event bridge started"
+            );
+            self.bridge.set(Some(bridge));
+        }
+        result
+    }
 }
