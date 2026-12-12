@@ -51,11 +51,7 @@ pub struct VoicemailServerConfig {
 
     /// Speech recognition (`docs/DEVELOPER_SURFACE.md` phase 6): voicemail
     /// transcribed for mailboxes that ask. Unset, nothing is recognised.
-    #[setting(
-        section,
-        restart = "the recognizer is made at startup with it",
-        because = not_yet_live
-    )]
+    #[setting(section)]
     #[serde(default)]
     pub stt: Option<fcp_media::SttConfig>,
 
@@ -114,7 +110,7 @@ pub struct ServiceSection {
     /// are in when nothing names one: the nil tenant unless set.
     #[setting(
         platform,
-        restart = "the SIP handler, the mailbox discovery and the events subscriber are made with it at startup", because = not_yet_live
+        restart = "where tenantless calls and mailboxes are filed: messages already under it stay there", because = store
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
@@ -267,10 +263,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(
-        service,
-        restart = "the replica is set up with it when the pool is made", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -474,35 +467,25 @@ pub struct VoicemailSection {
     /// `max_message_duration` is the limit when it is lower, and the flows this
     /// server makes for its routes and mailboxes record up to this. Default:
     /// 300.
-    #[setting(
-        service,
-        restart = "the voicemail service and the mailboxes' flows are made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_max_message_duration")]
     pub max_message_duration: u32,
 
     /// The most messages a mailbox may hold on this node: a mailbox's own
     /// `max_messages` is the limit when it is lower. A full mailbox takes no
     /// more. Default: 100.
-    #[setting(service, restart = "the voicemail service is made with it at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_max_messages_per_mailbox")]
     pub max_messages_per_mailbox: u32,
 
     /// Play a beep (a 1 kHz tone) before recording. On by default.
-    #[setting(
-        service,
-        restart = "the voicemail service and the mailboxes' flows are made with it at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_play_beep")]
     pub play_beep: bool,
 
     /// The greeting played when a mailbox has none of its own, or its file is
     /// not on this node. Unset, or this file missing, a second of silence.
-    #[setting(
-        node,
-        restart = "the voicemail service is made with it at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "calls", format = "path")]
     pub default_greeting_path: Option<String>,
 
     /// Path to a beep audio file.

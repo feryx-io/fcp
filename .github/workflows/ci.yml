@@ -182,6 +182,19 @@ jobs:
       # since ubuntu-latest became 26.04 (2026-11), so the service
       # containers are `postgres:18`; this installs them if it ever ships
       # none.
+      # Each settings suite runs four tests at once, each with an admin and
+      # a service against the same server: about 80 connections at the
+      # peak (measured), near the image's default of 100, and a service
+      # that cannot get one fails its migrations with a pool timeout. A
+      # service container takes no command, so the setting is made and
+      # the server restarted here.
+      - name: Postgres with room for the binary tests
+        run: |
+          id=$(docker ps -qf ancestor=postgres:18)
+          docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_connections = 400"
+          docker restart "$id"
+          for _ in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 1; done
+          docker exec "$id" psql -U postgres -Atc "SHOW max_connections"
       - name: Postgres client tools for the restore test
         run: |
           command -v pg_dump >/dev/null || sudo apt-get install -y postgresql-client

@@ -1717,11 +1717,11 @@ One platform setting each, stored under its first name and read by each service 
 | `flows.default_flow_id` | string or none |  | service | live | The flow a call runs when no route matches its number. Unset, the first enabled flow in the database of `service.default_tenant_id`. |
 | `flows.routes` | records | `[]` |  | content: numbers' destinations, which phone numbers already have (§2.9, C9) | Numbers and the flow each runs: `[[flows.routes]]` with `did` and `flow_id`. |
 | `flows.tts_api_key` | string or none |  |  | never read: the IVR speaks through `remote` or a local engine; neither takes a key here | A cloud speech provider's API key. |
-| `flows.tts_language` | string | `en-US` | service | restart (not yet live): the media manager's speech service is made with it at startup | The language (BCP 47) flows speak in when a node names none. Default: `en-US`. |
-| `flows.tts_provider` | string | `none` | service | restart (not yet live): the speech service is made, or not, at startup | How flows speak text: `remote` (the shared `fcp-tts-server` at `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node), or `none` (the default: Say and Gather prompts are silent). |
-| `flows.tts_remote_token` | string or none | secret | platform | restart (not yet live): the media manager's speech service is made with it at startup | Bearer token for the shared `fcp-tts-server` (one of its `[auth] tokens`). |
-| `flows.tts_remote_url` | string or none (url) |  | platform | restart (not yet live): the media manager's speech service is made with it at startup | The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset, `http://localhost:8093`. |
-| `flows.tts_voice` | string or none |  | service | restart (not yet live): the media manager's speech service is made with it at startup | The voice flows speak in when a node names none; unset, the provider's default. |
+| `flows.tts_language` | string | `en-US` | service | live, for new calls | The language (BCP 47) flows speak in when a node names none. Default: `en-US`. |
+| `flows.tts_provider` | string | `none` | service | live, for new calls | How flows speak text: `remote` (the shared `fcp-tts-server` at `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node), or `none` (the default: Say and Gather prompts are silent). |
+| `flows.tts_remote_token` | string or none | secret | platform | live, for new calls | Bearer token for the shared `fcp-tts-server` (one of its `[auth] tokens`). |
+| `flows.tts_remote_url` | string or none (url) |  | platform | live, for new calls | The shared `fcp-tts-server`, with `tts_provider = "remote"`. Unset, `http://localhost:8093`. |
+| `flows.tts_voice` | string or none |  | service | live, for new calls | The voice flows speak in when a node names none; unset, the provider's default. |
 
 ### `[http]`
 
@@ -1750,7 +1750,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): the SIP handler and the default flow's discovery are made with it at startup | The tenant a call and its flows are in when nothing names one: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where tenantless calls and flows are filed: what is already under it stays there | The tenant a call and its flows are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the callers in a flow to finish before the node ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `ivr-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `ivr` |  | bootstrap | The kind of service this node is in cluster membership, `ivr`: leave it unset. |
@@ -1785,7 +1785,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -1938,7 +1938,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): the SIP handler, the mailbox discovery and the events subscriber are made with it at startup | The tenant a call, its mailbox and the mailboxes found in the database are in when nothing names one: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where tenantless calls and mailboxes are filed: messages already under it stay there | The tenant a call, its mailbox and the mailboxes found in the database are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the callers leaving a message to finish before the node ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). Whatever is left at the deadline is hung up, and the message spoken so far is still saved. Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `voicemail-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `voicemail` |  | bootstrap | The kind of service this node is in cluster membership, `voicemail`: leave it unset. |
@@ -1973,7 +1973,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
@@ -1981,7 +1981,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `stt.language` | string | `en-US` | service | restart (not yet live): the recognizer is made at startup with it | The language a recognition is in when it names none, e.g. `en-US`. |
+| `stt.language` | string | `en-US` | service | live, for new calls | The language a recognition is in when it names none, e.g. `en-US`. |
 | `stt.provider` | records | secret |  | content: a speech account, `speech_accounts` as a platform row (§2.9, C9) | The engine and its account: `type` is `deepgram`, `openai`, `local` (faster-whisper in a Python worker) or `remote` (the shared `fcp-tts-server`), with its key, model or URL. |
 
 ### Top level
@@ -1996,12 +1996,12 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `voicemail.access_extension` | string or none |  | service | live | The number that reaches the voicemail access menu (e.g. `*98` or `8500`), where a caller hears their messages. Unset, the menu is not reachable here. |
 | `voicemail.beep_audio_path` | string or none |  |  | never read: the beep is a generated 1 kHz tone; only a check never run reads it | Path to a beep audio file. |
-| `voicemail.default_greeting_path` | string or none (path) |  | node | restart (not yet live): the voicemail service is made with it at startup | The greeting played when a mailbox has none of its own, or its file is not on this node. Unset, or this file missing, a second of silence. |
+| `voicemail.default_greeting_path` | string or none (path) |  | node | live, for new calls | The greeting played when a mailbox has none of its own, or its file is not on this node. Unset, or this file missing, a second of silence. |
 | `voicemail.default_mailbox_id` | string or none |  | service | live | The mailbox a call reaches when no route matches its number. Unset, none. |
 | `voicemail.greetings_dir` | string (path) | `/var/fcp/voicemail/greetings` | node | restart (directory): the voicemail service is made with it at startup | Where greetings are kept: the one directory the admin, call manager and voicemail server share (`docs/VOICEMAIL.md`). Made at startup if missing. |
-| `voicemail.max_message_duration` | integer | `300` | service | restart (not yet live): the voicemail service and the mailboxes' flows are made with it at startup | The longest message, in seconds, on this node: a mailbox's own `max_message_duration` is the limit when it is lower, and the flows this server makes for its routes and mailboxes record up to this. Default: 300. |
-| `voicemail.max_messages_per_mailbox` | integer | `100` | service | restart (not yet live): the voicemail service is made with it at startup | The most messages a mailbox may hold on this node: a mailbox's own `max_messages` is the limit when it is lower. A full mailbox takes no more. Default: 100. |
-| `voicemail.play_beep` | boolean | `true` | service | restart (not yet live): the voicemail service and the mailboxes' flows are made with it at startup | Play a beep (a 1 kHz tone) before recording. On by default. |
+| `voicemail.max_message_duration` | integer | `300` | service | live, for new calls | The longest message, in seconds, on this node: a mailbox's own `max_message_duration` is the limit when it is lower, and the flows this server makes for its routes and mailboxes record up to this. Default: 300. |
+| `voicemail.max_messages_per_mailbox` | integer | `100` | service | live, for new calls | The most messages a mailbox may hold on this node: a mailbox's own `max_messages` is the limit when it is lower. A full mailbox takes no more. Default: 100. |
+| `voicemail.play_beep` | boolean | `true` | service | live, for new calls | Play a beep (a 1 kHz tone) before recording. On by default. |
 | `voicemail.recordings_dir` | string (path) | `/var/fcp/voicemail/recordings` | node | restart (directory): the voicemail service and the media manager's recorder are made with it at startup | Where messages are recorded, under `<tenant>/<mailbox>/`. Made at startup if missing. |
 | `voicemail.routes` | records | `[]` |  | content: numbers' destinations, which phone numbers already have (§2.9, C9) | Numbers and the mailbox each reaches: `[[voicemail.routes]]` with `did` and `mailbox_id`. |
 
@@ -2090,7 +2090,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string or none (url) | secret |  | bootstrap | The platform's PostgreSQL, where this node's shared sections are stored. Unset, the node runs on its file alone. |
 | `storage.max_connections` | integer | `10` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 10. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica is set up with it when the pool is made | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 

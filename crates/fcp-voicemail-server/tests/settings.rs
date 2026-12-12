@@ -567,3 +567,149 @@ async fn every_live_key_is_taken() {
         .await;
     eprintln!("{sweep:#?}");
 }
+
+/// `docs/LIVE_SETTINGS.md` L3: the voicemail service's limits taken
+/// without a restart. A message's length is capped by
+/// `voicemail.max_message_duration` as it is when the message starts:
+/// lowered in the admin, the next caller who keeps talking is cut off at
+/// the new limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_voicemail_limits_are_taken_live() {
+    use fcp_core::storage::{CredentialStore, LineBindingStore, PhoneNumberStore, VoicemailStore};
+    const REALM: &str = "vm.local";
+    const NUMBER: &str = "+15125550402";
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    // A mailbox on a number, there before the server starts.
+    let seed = fcp_testkit::Seed::new(db.url(), REALM).await;
+    seed.user("alice", "Alice-pw-2026!", "2001").await;
+    let storage = seed.storage();
+    let alice = storage
+        .get_user_in_tenant("alice", &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let number = fcp_core::PhoneNumber::new(NUMBER.into(), seed.tenant_id).unwrap();
+    let binding = fcp_core::LineBinding::new(
+        number.id,
+        Some(alice.id),
+        fcp_core::BindingType::User,
+        seed.tenant_id,
+    );
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        alice.id,
+        binding.id,
+        "2001".into(),
+        "1234".into(),
+    );
+    let mailbox_id = mailbox.id.to_string();
+    storage.put_phone_number(number).await.unwrap();
+    storage.put_line_binding(binding).await.unwrap();
+    storage.put_mailbox(mailbox).await.unwrap();
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+
+    // The limit lowered to two seconds, with the API token in the same
+    // change so its arrival is seen.
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "voicemail.max_message_duration", "value": 2},
+            {"layer": "service", "service": KIND, "key": "http.api_token", "value": "store-token"},
+        ]),
+    )
+    .await;
+    eventually("the change is applied", async || {
+        api_code(http, "store-token").await == 200
+    })
+    .await;
+
+    // A caller who keeps talking for six seconds: the message is two.
+    let caller = fcp_testkit::Phone::new(
+        "caller",
+        "x",
+        REALM,
+        std::net::SocketAddr::from(([127, 0, 0, 1], sip)),
+    )
+    .await
+    .expect("caller binds");
+    let call = caller
+        .call(&format!("sip:{NUMBER}@127.0.0.1:{sip}"))
+        .await
+        .expect("INVITE sent");
+    call.answered(Duration::from_secs(10))
+        .await
+        .expect("the mailbox answers");
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    call.media().play_tone(440.0, 6000);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let message = loop {
+        if let Some(m) = storage
+            .list_messages(&mailbox_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+        {
+            break m;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no message was kept"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let _ = call.hangup().await;
+    assert!(
+        message.duration <= 3,
+        "the new limit ended the message: {}s",
+        message.duration
+    );
+
+    let b = beacon(&redis).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}

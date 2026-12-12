@@ -168,8 +168,9 @@ pub struct VoicemailService {
     /// Optional MWI notifier for sending SIP NOTIFY messages
     mwi_notifier: Option<Arc<dyn MwiNotifier>>,
 
-    /// Configuration
-    config: VoicemailConfig,
+    /// Configuration: the limits, beep and default greeting set again when
+    /// they change (`docs/LIVE_SETTINGS.md` L3), read per message.
+    config: fcp_core::live::Slot<VoicemailConfig>,
 
     /// Messages being recorded right now: a caller is speaking, or their
     /// recording is being closed and written down. A node that is leaving
@@ -195,7 +196,7 @@ impl VoicemailService {
             storage,
             media_manager,
             mwi_notifier: None,
-            config,
+            config: fcp_core::live::Slot::new(config),
             recording_now: Arc::new(AtomicUsize::new(0)),
             stt: fcp_media::SttSlot::new(None),
         }
@@ -212,10 +213,22 @@ impl VoicemailService {
             storage,
             media_manager,
             mwi_notifier: Some(mwi_notifier),
-            config,
+            config: fcp_core::live::Slot::new(config),
             recording_now: Arc::new(AtomicUsize::new(0)),
             stt: fcp_media::SttSlot::new(None),
         }
+    }
+
+    /// Take `config` for the messages from now on. Its directories are
+    /// the node's own and stay as they started.
+    pub fn set_config(&self, config: VoicemailConfig) {
+        let was = self.config.load();
+        self.config.set(VoicemailConfig {
+            recordings_dir: was.recordings_dir.clone(),
+            greetings_dir: was.greetings_dir.clone(),
+            message_dirs: was.message_dirs.clone(),
+            ..config
+        });
     }
 
     /// Transcribe messages, for mailboxes with `transcription_enabled`.
@@ -342,8 +355,10 @@ impl VoicemailService {
         }
 
         // Check message limit — enforce the stricter of mailbox vs global config
-        let effective_limit =
-            std::cmp::min(mailbox.max_messages, self.config.max_messages_per_mailbox);
+        let effective_limit = std::cmp::min(
+            mailbox.max_messages,
+            self.config.load().max_messages_per_mailbox,
+        );
         let current_messages = self.storage.list_messages(mailbox_id).await?;
         if current_messages.len() >= effective_limit as usize {
             anyhow::bail!("Mailbox is full: {}", mailbox_id);
@@ -353,7 +368,7 @@ impl VoicemailService {
         self.play_greeting(call_id, &mailbox, is_busy).await?;
 
         // Play beep tone before recording
-        if self.config.play_beep {
+        if self.config.load().play_beep {
             debug!("Playing 1000Hz beep tone before recording");
             let playback_id = self
                 .media_manager
@@ -379,13 +394,14 @@ impl VoicemailService {
         let recording_filename = format!("{}-{}.wav", mailbox_id, uuid::Uuid::new_v4());
         let recording_path = self
             .config
+            .load()
             .recordings_dir
             .join(&tenant_dir)
             .join(mailbox_id)
             .join(&recording_filename);
 
         // Ensure the constructed path stays within recordings_dir
-        validate_path_within_dir(&recording_path, &self.config.recordings_dir)?;
+        validate_path_within_dir(&recording_path, &self.config.load().recordings_dir)?;
 
         // Ensure directory exists
         if let Some(parent) = recording_path.parent() {
@@ -405,7 +421,7 @@ impl VoicemailService {
         );
         let max_duration = std::cmp::min(
             mailbox.max_message_duration,
-            self.config.max_message_duration,
+            self.config.load().max_message_duration,
         );
 
         let recording_start = std::time::Instant::now();
@@ -899,8 +915,8 @@ impl VoicemailService {
         let relative = PathBuf::from(&tenant_dir)
             .join(&mailbox.id)
             .join(format!("greeting-{name}"));
-        let recorded = self.config.recordings_dir.join(&relative);
-        validate_path_within_dir(&recorded, &self.config.recordings_dir)?;
+        let recorded = self.config.load().recordings_dir.join(&relative);
+        validate_path_within_dir(&recorded, &self.config.load().recordings_dir)?;
         if let Some(parent) = recorded.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -940,7 +956,7 @@ impl VoicemailService {
             warn!(path = %recorded.display(), "Greeting recording produced no file");
             return Ok(None);
         }
-        let dir = self.config.greetings_dir.join(&mailbox.id);
+        let dir = self.config.load().greetings_dir.join(&mailbox.id);
         tokio::fs::create_dir_all(&dir)
             .await
             .context("Failed to create the mailbox's greetings directory")?;
@@ -960,7 +976,7 @@ impl VoicemailService {
         greeting_type: fcp_core::GreetingType,
         path: PathBuf,
     ) -> Result<()> {
-        validate_path_within_dir(&path, &self.config.greetings_dir)?;
+        validate_path_within_dir(&path, &self.config.load().greetings_dir)?;
         mailbox.take_recorded(fcp_core::VoicemailGreeting::new(greeting_type, path));
         self.storage.put_mailbox(mailbox.clone()).await
     }
@@ -974,7 +990,13 @@ impl VoicemailService {
         owner: &fcp_core::User,
     ) -> Result<()> {
         let tts = self.media_manager.tts_service();
-        if personalized::refresh(tts.as_deref(), &self.config.greetings_dir, mailbox, owner).await?
+        if personalized::refresh(
+            tts.as_deref(),
+            &self.config.load().greetings_dir,
+            mailbox,
+            owner,
+        )
+        .await?
         {
             let greeting = mailbox
                 .greeting(fcp_core::GreetingType::Personalized)
@@ -998,7 +1020,7 @@ impl VoicemailService {
     /// Play an audio file of the mailbox's — a greeting just recorded — to
     /// the caller, to the end.
     pub async fn play_greeting_file(&self, call_id: &CallId, path: &Path) -> Result<()> {
-        validate_path_within_dir(path, &self.config.greetings_dir)?;
+        validate_path_within_dir(path, &self.config.load().greetings_dir)?;
         self.play_audio(call_id, &path.to_path_buf()).await
     }
 
@@ -1030,19 +1052,17 @@ impl VoicemailService {
         // A greeting whose file is not on this node (not made yet, or a
         // node without the shared directory) is the default's.
         let greeting = greeting.filter(|g| g.audio_path.exists());
+        let config = self.config.load();
         let audio_path = match greeting {
             Some(greeting) => {
                 // Custom greeting — validate it's within a safe directory
-                validate_path_within_dir(&greeting.audio_path, &self.config.greetings_dir)
+                validate_path_within_dir(&greeting.audio_path, &self.config.load().greetings_dir)
                     .context("Custom greeting path failed safety check")?;
                 Some(&greeting.audio_path)
             }
             None => {
                 // Fall back to system default greeting (if configured and exists)
-                self.config
-                    .default_greeting_path
-                    .as_ref()
-                    .filter(|p| p.exists())
+                config.default_greeting_path.as_ref().filter(|p| p.exists())
             }
         };
 
@@ -1130,10 +1150,11 @@ impl VoicemailService {
     /// A message's file is under this node's recordings or one of the
     /// other directories messages are kept in.
     fn validate_message_path(&self, path: &Path) -> Result<()> {
-        let own = validate_path_within_dir(path, &self.config.recordings_dir);
+        let own = validate_path_within_dir(path, &self.config.load().recordings_dir);
         if own.is_ok()
             || self
                 .config
+                .load()
                 .message_dirs
                 .iter()
                 .any(|dir| validate_path_within_dir(path, dir).is_ok())

@@ -383,20 +383,7 @@ async fn run() -> Result<()> {
     }
 
     // 16. Create VoicemailService
-    let vm_config = VoicemailConfig {
-        recordings_dir: PathBuf::from(&config.voicemail.recordings_dir),
-        greetings_dir: PathBuf::from(&config.voicemail.greetings_dir),
-        max_message_duration: config.voicemail.max_message_duration,
-        max_messages_per_mailbox: config.voicemail.max_messages_per_mailbox,
-        play_beep: config.voicemail.play_beep,
-        default_greeting_path: config
-            .voicemail
-            .default_greeting_path
-            .as_ref()
-            .map(PathBuf::from),
-        beep_audio_path: config.voicemail.beep_audio_path.as_ref().map(PathBuf::from),
-        message_dirs: Vec::new(),
-    };
+    let vm_config = voicemail_config(&config);
 
     let voicemail_service = {
         let service = VoicemailService::new(
@@ -404,10 +391,9 @@ async fn run() -> Result<()> {
             Arc::clone(&media_manager),
             vm_config,
         );
-        Arc::new(match media_manager.stt_service() {
-            Some(stt) => service.with_stt(stt),
-            None => service,
-        })
+        // The recognizer in the media manager's slot, made again when
+        // `[stt]` changes (`docs/LIVE_SETTINGS.md` L3).
+        Arc::new(service.with_stt_slot(media_manager.stt_slot().clone()))
     };
 
     info!("VoicemailService created");
@@ -930,6 +916,9 @@ async fn run() -> Result<()> {
     tokio::spawn(apply_live(
         settings.subscribe(),
         LiveParts {
+            voicemail: Arc::clone(&voicemail_service),
+            media: Arc::clone(&media_manager),
+            replica: replica_health.clone(),
             admission: Arc::clone(&admission),
             handler: Arc::clone(&handler),
             flow_handler: Arc::clone(&flow_handler),
@@ -989,7 +978,41 @@ async fn run() -> Result<()> {
 type Exemptions = Arc<dyn Fn(&config::SipSection) -> Result<()> + Send + Sync>;
 
 /// What the node holds that a live change is applied to.
+/// The voicemail service's settings: its limits, beep and default
+/// greeting taken again when they change (`docs/LIVE_SETTINGS.md` L3).
+fn voicemail_config(config: &VoicemailServerConfig) -> VoicemailConfig {
+    VoicemailConfig {
+        recordings_dir: PathBuf::from(&config.voicemail.recordings_dir),
+        greetings_dir: PathBuf::from(&config.voicemail.greetings_dir),
+        max_message_duration: config.voicemail.max_message_duration,
+        max_messages_per_mailbox: config.voicemail.max_messages_per_mailbox,
+        play_beep: config.voicemail.play_beep,
+        default_greeting_path: config
+            .voicemail
+            .default_greeting_path
+            .as_ref()
+            .map(PathBuf::from),
+        beep_audio_path: config.voicemail.beep_audio_path.as_ref().map(PathBuf::from),
+        message_dirs: Vec::new(),
+    }
+}
+
+/// The recognizer `[stt]` names, if any.
+async fn build_stt(config: &VoicemailServerConfig) -> Result<Option<Arc<fcp_media::SttService>>> {
+    match &config.stt {
+        Some(stt) => Ok(Some(Arc::new(
+            fcp_media::SttService::new(stt.clone())
+                .await
+                .context("speech recognition")?,
+        ))),
+        None => Ok(None),
+    }
+}
+
 struct LiveParts {
+    voicemail: Arc<VoicemailService>,
+    media: Arc<fcp_media::MediaManager>,
+    replica: fcp_storage_postgres::ReplicaHealth,
     admission: Arc<fcp_sbc_core::AdmissionController>,
     handler: Arc<SipMessageHandler>,
     flow_handler: Arc<FlowCallHandler>,
@@ -1057,6 +1080,15 @@ async fn apply_live(
                 warn!(error = %e, "[sip] trusted_sources not applied");
             }
         }
+        if !same(&was.voicemail, &now.voicemail) {
+            parts.voicemail.set_config(voicemail_config(&now));
+        }
+        if !same(&was.stt, &now.stt) {
+            parts.media.stt_slot().rebuild("stt", build_stt(&now)).await;
+        }
+        parts
+            .replica
+            .set_max_lag(Duration::from_secs(now.storage.max_replica_lag_secs));
         parts.drain.set_wait_secs(now.service.drain_wait_secs);
         was = now;
     }
