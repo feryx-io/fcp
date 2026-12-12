@@ -710,6 +710,9 @@ struct LiveParts {
 /// The presence service's limits and timers, as `fcp-presence` takes them.
 fn presence_config(config: &PresenceServerConfig) -> fcp_presence::PresenceConfig {
     fcp_presence::PresenceConfig {
+        // The presence server is presence: always on (the call manager's
+        // `[presence] enabled` switches its own).
+        enabled: true,
         max_presentities: config.presence.max_presentities,
         default_subscription_expiry_secs: config.presence.default_subscription_expiry_secs,
         cleanup_interval_secs: config.presence.cleanup_interval_secs,

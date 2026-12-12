@@ -1018,7 +1018,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `pbx.cmc` | records | (see the description) |  | content: the `cmc` rule of `account_code_policies` and the `client_matter_codes` table, in the node's default tenant: moved there at the node's first start (C9c2) | Client matter codes: which calls ask for one, and which are valid. |
-| `pbx.enabled` | boolean | `true` | service | restart (not yet live): the PBX features are built at startup | The PBX features: feature codes, hunt groups, parking, pickup, intercom, client matter and authorization codes. On by default. |
+| `pbx.enabled` | boolean | `true` | service | live, for new calls | The PBX features: feature codes, hunt groups, parking, pickup, intercom, client matter and authorization codes. On by default. |
 | `pbx.fac` | records | (see the description) |  | content: the `fac` rule of `account_code_policies` and the `authorization_codes` table (codes sealed), in the node's default tenant: moved there at the node's first start (C9c2) | Forced authorization codes: which calls need one, and which are valid. |
 
 ### `[pbx.feature_codes]`
@@ -1067,7 +1067,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pbx.parking.enabled` | boolean | `false` | service | restart (not yet live): the parking timeout sweep is started at startup | Run the sweep that times parked calls out, every lot's. Off — the default — a parked call waits until it is retrieved or hangs up. |
+| `pbx.parking.enabled` | boolean | `false` | service | live, for new calls | Run the sweep that times parked calls out, every lot's. Off — the default — a parked call waits until it is retrieved or hangs up. |
 | `pbx.parking.orbit_end` | integer | `720` | service | live | The last slot of the node's lot. |
 | `pbx.parking.orbit_start` | integer | `701` | service | live | The first slot of the node's lot. |
 | `pbx.parking.timeout_seconds` | integer | `60` | service | live | Seconds a call parked in the node's lot waits before it times out. |
@@ -1086,7 +1086,7 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. Default: 60. |
 | `presence.composition_enabled` | boolean | `false` | service | live | Compose one presence from all of a person's devices' publications. Default: off. |
 | `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
-| `presence.enabled` | boolean | `false` | service | restart (not yet live): the presence service is started at startup | Run the presence service on this node: SUBSCRIBE and PUBLISH are answered and watchers notified. Off by default. |
+| `presence.enabled` | boolean | `false` | service | live, for new requests | Run the presence service on this node: SUBSCRIBE and PUBLISH are answered and watchers notified. Off by default. |
 | `presence.federation` | table | (see the description) |  | never read: nothing subscribes to a remote domain: the federation manager is built and never given a subscription | Presence across domains; never read. |
 | `presence.max_notify_retries` | integer | `3` | service | live | Times a NOTIFY that failed is sent again. Default: 3. |
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000. |
@@ -1122,7 +1122,7 @@ One platform setting each, stored under its first name and read by each service 
 | `queue.auto_pause_resume_secs` | integer | `0` | service | live | Seconds a paused agent stays paused before being resumed. Zero — the default — resumes only by hand. |
 | `queue.default_max_concurrent_calls` | integer | `1` | service | live | Calls an agent takes at once, unless their own setting says otherwise. Default: 1. |
 | `queue.default_tenant_id` | string or none |  |  | never read: a queue's calls are in the call manager's `[service] default_tenant_id` | The tenant of the queues' own calls and events; never read. |
-| `queue.enabled` | boolean | `false` | service | restart (not yet live): the queue system is started at startup | Run the queue system on this node. Off by default. |
+| `queue.enabled` | boolean | `false` | service | live, for new calls | Run the queue system on this node. Off by default. |
 | `queue.max_no_answer` | integer | `3` | service | live | Calls in a row an agent may leave unanswered before being set away. Zero never sets them away. |
 | `queue.max_ring_time_secs` | integer | `20` | service | live | Seconds an agent's phone rings before the next agent is tried. |
 | `queue.max_wrap_up_extensions` | integer | `3` | service | live | Times an agent may extend their wrap-up after one call. |
@@ -1146,7 +1146,7 @@ One platform setting each, stored under its first name and read by each service 
 | `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Registration expiry in seconds when a REGISTER names none; never read. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
 | `registrar.domain_aliases` | list of string | `[]` | platform | live | Domains that name the same place, e.g. `["fcp.local", "192.168.1.225", "pbx.example.com"]`: a lookup of `alice@192.168.1.225` also finds `alice@fcp.local` and `alice@pbx.example.com`. Empty, each domain stands alone. |
-| `registrar.enabled` | boolean | `true` | node | restart (not yet live): the registrar is started or not at startup | Run the SIP registrar on this node. Off, it takes no REGISTERs and, with `[[trunks]]`, runs as a session manager. |
+| `registrar.enabled` | boolean | `true` | node | live, for new requests | Run the SIP registrar on this node. Off, it takes no REGISTERs and, with `[[trunks]]`, runs as a session manager. |
 | `registrar.max_expires` | integer | `86400` |  | never read: the expiry is the device's, within siphon-rs's limits | The longest registration granted, in seconds; never read. |
 | `registrar.min_expires` | integer | `60` |  | never read: the expiry is the device's, within siphon-rs's limits | The shortest registration granted, in seconds; never read. |
 | `registrar.provisioning_url` | string or none (url) |  | platform | live | Where the admin is, e.g. `https://pbx.example.com`: told to every phone a REGISTER succeeds for in `X-FCP-Provisioning-Url`, so the softphone finds its settings and branding (`docs/SOFTPHONE.md` §2.5). Unset, the header is not sent. |

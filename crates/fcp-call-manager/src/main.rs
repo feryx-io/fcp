@@ -628,16 +628,16 @@ async fn run() -> Result<()> {
 
     info!("Event bus initialized");
 
-    // 13. Create FcpRegistrar (conditional — disabled in session-manager mode)
-    let registrar = if config.registrar.enabled {
-        Some(create_registrar(
-            &config,
-            &dyn_storage,
-            Arc::clone(&event_publisher),
-        ))
-    } else {
-        info!("Registrar disabled (session-manager mode)");
-        None
+    // 13. Create FcpRegistrar: always, switched by `[registrar] enabled`,
+    // which is live (`docs/LIVE_SETTINGS.md` L2). Off, the node is a
+    // session manager.
+    let registrar = {
+        let registrar = create_registrar(&config, &dyn_storage, Arc::clone(&event_publisher));
+        registrar.set_enabled(config.registrar.enabled);
+        if !config.registrar.enabled {
+            info!("Registrar disabled (session-manager mode)");
+        }
+        Some(registrar)
     };
 
     // 13b. Trunk infrastructure (session-manager mode)
@@ -1128,8 +1128,9 @@ async fn run() -> Result<()> {
         info!("Cluster active-call counter wired to CallManager");
     }
 
-    // 16. Create PBX handler (if enabled)
-    let pbx_handler: Option<Arc<fcp_pbx::PbxHandler>> = if config.pbx.enabled {
+    // 16. Create PBX handler: always, switched by `[pbx] enabled`, which is
+    // live (`docs/LIVE_SETTINGS.md` L2).
+    let pbx_handler: Option<Arc<fcp_pbx::PbxHandler>> = {
         let handler = Arc::new(fcp_pbx::PbxHandler::with_default_tenant(
             config.pbx.clone(),
             config.service.default_tenant_id,
@@ -1148,11 +1149,10 @@ async fn run() -> Result<()> {
             parking = config.pbx.parking.enabled,
             cmc = config.pbx.cmc.enabled,
             fac = config.pbx.fac.enabled,
-            "PBX features enabled"
+            enabled = config.pbx.enabled,
+            "PBX features"
         );
         Some(handler)
-    } else {
-        None
     };
 
     // 17. Create SipMessageHandler (wires all components together)
@@ -1165,7 +1165,10 @@ async fn run() -> Result<()> {
         .or_else(|| config.media.public_ip.clone())
         .unwrap_or_else(|| derive_local_ip(&config.sip.udp_bind));
     let default_tenant_id = config.service.default_tenant_id;
-    let effective_queue_runtime = if config.queue.enabled {
+    // The queue system is made whatever `[queue] enabled` says, which is
+    // live: off, it takes no calls and publishes nothing
+    // (`docs/LIVE_SETTINGS.md` L2).
+    let effective_queue_runtime = {
         // The database's queues join at the next sync when it cannot be
         // read now; the file's run from the start.
         Some(
@@ -1182,11 +1185,14 @@ async fn run() -> Result<()> {
                         "Queues: the database's are taken once it answers; the file's for now");
                     queue_runtime_config::file_queue_runtime(&config.queue, default_tenant_id)?
                 }
-                Err(e) => return Err(e),
+                Err(e) if config.queue.enabled => return Err(e),
+                Err(e) => {
+                    warn!(error = %format!("{e:#}"),
+                        "Queues are off, and their configuration is refused: fix it before turning them on");
+                    (config.queue.clone(), Vec::new())
+                }
             },
         )
-    } else {
-        None
     };
     let effective_queue_config = effective_queue_runtime
         .as_ref()
@@ -1194,7 +1200,7 @@ async fn run() -> Result<()> {
         .unwrap_or_else(|| config.queue.clone());
 
     // 17a. Create QueueManager and QueueCallHandler (if queue system is enabled)
-    let queue_manager: Option<Arc<fcp_queue::QueueManager>> = if config.queue.enabled {
+    let queue_manager: Option<Arc<fcp_queue::QueueManager>> = {
         let (queue_config, queue_definitions) = effective_queue_runtime
             .clone()
             .unwrap_or_else(|| (config.queue.clone(), Vec::new()));
@@ -1252,8 +1258,6 @@ async fn run() -> Result<()> {
         }
 
         Some(qm)
-    } else {
-        None
     };
 
     // Start queue stats publisher (for wallboard WebSocket consumers)
@@ -1311,7 +1315,8 @@ async fn run() -> Result<()> {
         };
         info!(
             queues = config.queue.queues.len(),
-            "Queue/ACD handler enabled"
+            enabled = config.queue.enabled,
+            "Queue/ACD handler"
         );
         Some(Arc::new(handler))
     } else {
@@ -1320,8 +1325,8 @@ async fn run() -> Result<()> {
     let queue_handler: Option<Arc<dyn fcp_sip::queue::QueueHandler>> = queue_call_handler
         .as_ref()
         .map(|h| Arc::clone(h) as Arc<dyn fcp_sip::queue::QueueHandler>);
-    if queue_manager.is_none() {
-        // Queues on the admin API that this node will never answer.
+    if !config.queue.enabled {
+        // Queues on the admin API that this node does not answer.
         let mut configured = 0usize;
         if let Ok(tenants) =
             fcp_core::storage::TenantStore::list_tenants(dyn_storage.as_ref()).await
@@ -1340,7 +1345,7 @@ async fn run() -> Result<()> {
             warn!(
                 queues = configured,
                 "Queues are configured on the admin API but [queue] enabled is false: \
-                 calls to them are not answered here"
+                 calls to them are not answered here until it is turned on"
             );
         }
     }
@@ -1382,13 +1387,17 @@ async fn run() -> Result<()> {
         });
     }
 
-    // 17b. Create PresenceManager (if enabled)
-    let presence_manager: Option<fcp_presence::PresenceManager> = if config.presence.enabled {
+    // 17b. Create PresenceManager: always, switched by `[presence]
+    // enabled`, which is live (`docs/LIVE_SETTINGS.md` L2).
+    let presence_manager: Option<fcp_presence::PresenceManager> = {
         let mut pm = fcp_presence::PresenceManager::new(
             config.presence.clone(),
             Some(Arc::clone(&event_publisher)),
         );
-        info!("Presence service enabled (in-memory)");
+        info!(
+            enabled = config.presence.enabled,
+            "Presence service (in-memory)"
+        );
 
         // Wire up Redis Pub/Sub for cross-node presence propagation
         #[cfg(feature = "storage-redis")]
@@ -1417,8 +1426,6 @@ async fn run() -> Result<()> {
         }
 
         Some(pm)
-    } else {
-        None
     };
     // People's presence as the admin announces it, laid on their addresses
     // (docs/PRESENCE.md §3): what phones watching them see, and whom queues
@@ -2262,13 +2269,17 @@ async fn run() -> Result<()> {
         }
     });
 
-    // 19. Spawn registration cleanup task (only when registrar is enabled)
-    if config.registrar.enabled {
+    // 19. Spawn registration cleanup task (doing nothing while the
+    // registrar is off)
+    if let Some(registrar) = registrar.clone() {
         let cleanup_storage: Arc<dyn fcp_core::RegistrationStore> = Arc::clone(&dyn_storage) as _;
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
             loop {
                 interval.tick().await;
+                if !registrar.is_enabled() {
+                    continue;
+                }
                 match cleanup_storage.cleanup_expired().await {
                     Ok(count) => {
                         if count > 0 {
@@ -2284,8 +2295,10 @@ async fn run() -> Result<()> {
     }
 
     // 20. Spawn parking timeout monitor (if PBX parking is enabled)
+    // (always running, and doing nothing while parking is off: the switch
+    // is live, `docs/LIVE_SETTINGS.md` L2).
     if let Some(ref pbx) = pbx_handler {
-        if pbx.parking_manager().is_enabled() {
+        {
             let pbx_clone = Arc::clone(pbx);
             let handler_clone_park = Arc::clone(&handler);
             let call_manager_clone_park = Arc::clone(&call_manager);
@@ -2293,6 +2306,9 @@ async fn run() -> Result<()> {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
                 loop {
                     interval.tick().await;
+                    if !pbx_clone.parking_manager().is_enabled() {
+                        continue;
+                    }
                     let expired = pbx_clone.parking_manager().expired_calls();
                     for parked in expired {
                         info!(
@@ -4030,6 +4046,9 @@ async fn run_presence_listener(
 
     loop {
         match stream.next().await {
+            // Off (`[presence] enabled`, live), calls light no lamps and
+            // look nothing up: what a lookup missed would be remembered.
+            Some(_) if !presence.is_enabled() => {}
             Some(event) => {
                 match &event {
                     // Call answered → the busy lamps' dialog is confirmed
@@ -4521,6 +4540,8 @@ async fn run_presence_notifier(
 
     loop {
         match stream.next().await {
+            // Off (`[presence] enabled`, live): nobody is told.
+            Some(_) if !presence_handler.is_enabled() => {}
             Some(event) => match &event {
                 PlatformEvent::Presence(fcp_events::PresenceEvent::StatusChanged {
                     aor,

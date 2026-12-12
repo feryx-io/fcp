@@ -93,6 +93,15 @@ pub struct AppState {
     pub cluster: Option<Arc<fcp_cluster::ClusterManager>>,
 }
 
+impl AppState {
+    /// The queue system while `[queue] enabled` is on: off, the node's
+    /// queue routes say so, as they did when it started without it
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    fn queues(&self) -> Option<&Arc<fcp_queue::QueueManager>> {
+        self.queue_manager.as_ref().filter(|qm| qm.is_enabled())
+    }
+}
+
 fn queue_visible_to_service_tenant(
     qm: &QueueManager,
     tenant_id: &TenantId,
@@ -1318,7 +1327,7 @@ async fn cdr_status_handler(State(state): State<Arc<AppState>>) -> Json<serde_js
 
 /// List all queues with stats.
 async fn list_queues_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled", "queues": []}));
     };
     let stats = qm.all_queue_stats_for_tenant(&state.default_tenant_id);
@@ -1330,7 +1339,7 @@ async fn get_queue_handler(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     let key = service_queue(&state, &name);
@@ -1363,7 +1372,7 @@ async fn create_queue_handler(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CreateQueueBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     match qm.create_queue(service_queue(&state, &body.key), body.config) {
@@ -1381,7 +1390,7 @@ async fn update_queue_handler(
     Path(name): Path<String>,
     Json(config): Json<fcp_queue::QueueConfig>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &name) {
@@ -1401,7 +1410,7 @@ async fn delete_queue_handler(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &name) {
@@ -1421,7 +1430,7 @@ async fn drain_queue_handler(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &name) {
@@ -1441,7 +1450,7 @@ async fn undrain_queue_handler(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &name) {
@@ -1459,7 +1468,7 @@ async fn undrain_queue_handler(
 /// Reload the queues: the file's and the database's, under the queue
 /// settings the store has now.
 async fn reload_queues_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
 
@@ -1522,7 +1531,7 @@ struct CreateQueueBody {
 
 /// List all agents with stats.
 async fn list_agents_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled", "agents": []}));
     };
     let stats = qm.all_agent_stats_for_tenant(&state.default_tenant_id);
@@ -1534,7 +1543,7 @@ async fn get_agent_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     match qm.get_agent(&service_agent(&state, &id)) {
@@ -1558,7 +1567,7 @@ async fn pause_agent_handler(
     Path(id): Path<String>,
     Json(body): Json<PauseBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.get_agent(&service_agent(&state, &id)).is_none() {
@@ -1586,7 +1595,7 @@ async fn unpause_agent_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.get_agent(&service_agent(&state, &id)).is_none() {
@@ -1609,7 +1618,7 @@ async fn kick_agent_handler(
     Path(id): Path<String>,
     Json(body): Json<KickBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.get_agent(&service_agent(&state, &id)).is_none() {
@@ -1635,7 +1644,7 @@ async fn login_agent_handler(
     Path(id): Path<String>,
     Json(body): Json<LoginBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     let extension = body.extension.as_deref().unwrap_or(&id);
@@ -1691,7 +1700,7 @@ async fn logout_agent_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.get_agent(&service_agent(&state, &id)).is_none() {
@@ -1708,7 +1717,7 @@ async fn extend_wrapup_handler(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.get_agent(&service_agent(&state, &id)).is_none() {
@@ -1737,7 +1746,7 @@ async fn campaign_load_numbers_handler(
     Path(queue): Path<String>,
     Json(body): Json<CampaignNumbersBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &queue) {
@@ -1757,7 +1766,7 @@ async fn campaign_stats_handler(
     State(state): State<Arc<AppState>>,
     Path(queue): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &queue) {
@@ -1779,7 +1788,7 @@ async fn campaign_start_handler(
     State(state): State<Arc<AppState>>,
     Path(queue): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &queue) {
@@ -1797,7 +1806,7 @@ async fn campaign_stop_handler(
     State(state): State<Arc<AppState>>,
     Path(queue): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &queue) {
@@ -1823,7 +1832,7 @@ async fn transfer_call_handler(
     Path((from, call_id)): Path<(String, String)>,
     Json(body): Json<TransferBody>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &from) {
@@ -2075,7 +2084,7 @@ async fn queue_history_handler(
     Path(name): Path<String>,
     Query(query): Query<HistoryQuery>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if !queue_visible_to_service_tenant(qm, &state.default_tenant_id, &name) {
@@ -2095,7 +2104,7 @@ async fn queue_history_handler(
 
 /// List all pending callbacks across all queues.
 async fn list_callbacks_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled", "callbacks": []}));
     };
     let callbacks = qm.list_all_callbacks();
@@ -2107,7 +2116,7 @@ async fn cancel_callback_handler(
     State(state): State<Arc<AppState>>,
     Path(call_id): Path<String>,
 ) -> Json<serde_json::Value> {
-    let Some(ref qm) = state.queue_manager else {
+    let Some(qm) = state.queues() else {
         return Json(serde_json::json!({"error": "Queue system not enabled"}));
     };
     if qm.cancel_callback(&call_id) {

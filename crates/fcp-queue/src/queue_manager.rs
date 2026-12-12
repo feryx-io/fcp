@@ -1952,6 +1952,11 @@ impl QueueManager {
                     continue;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                // Off, this node publishes nothing for queues it does not
+                // run (`docs/LIVE_SETTINGS.md` L2).
+                if !this.is_enabled() {
+                    continue;
+                }
                 // Each tenant's queues as that tenant's, the TOML's tenant
                 // even with none.
                 let mut tenants = this

@@ -147,6 +147,13 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
     // [registrar] and authentication.
     if let Some(registrar) = &parts.registrar {
         let r = &now.registrar;
+        if was.registrar.enabled != r.enabled {
+            registrar.set_enabled(r.enabled);
+            info!(
+                enabled = r.enabled,
+                "Registrar switched, for new requests (off: a session manager)"
+            );
+        }
         if was.registrar.auth_enabled != r.auth_enabled {
             if r.auth_enabled {
                 registrar.enable_auth();
@@ -199,6 +206,13 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
 
     // [pbx]: feature codes and the node's parking range and timeout.
     if let Some(pbx) = &parts.pbx {
+        if was.pbx.enabled != now.pbx.enabled {
+            pbx.set_enabled(now.pbx.enabled);
+            info!(
+                enabled = now.pbx.enabled,
+                "PBX features switched, for new calls"
+            );
+        }
         if !same(&was.pbx.feature_codes, &now.pbx.feature_codes) {
             pbx.set_feature_codes(now.pbx.feature_codes.clone());
             info!("Feature codes changed");

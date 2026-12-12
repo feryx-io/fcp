@@ -2160,6 +2160,10 @@ impl QueueCallHandler {
 
 #[async_trait::async_trait]
 impl fcp_sip::queue::QueueHandler for QueueCallHandler {
+    fn is_enabled(&self) -> bool {
+        self.queue_manager.is_enabled()
+    }
+
     fn extension_of(&self, tenant_id: &fcp_core::TenantId, queue: &str) -> Option<String> {
         if !self.queue_manager.is_enabled() {
             return None;
