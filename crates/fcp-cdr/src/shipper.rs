@@ -9,6 +9,7 @@ use tracing::{debug, info, warn};
 
 use crate::sink::Sink;
 use crate::spool::Spool;
+use fcp_core::live::Slot;
 
 /// How the shipper paces itself.
 #[derive(Debug, Clone)]
@@ -33,6 +34,14 @@ impl Default for ShipperConfig {
     }
 }
 
+/// Where a shipper sends and how much at once: live
+/// (`docs/LIVE_SETTINGS.md` L2), read before each batch.
+#[derive(Clone)]
+pub struct ShipTo {
+    pub sink: Arc<dyn Sink>,
+    pub batch: usize,
+}
+
 /// Drains a spool into a sink until aborted.
 pub struct Shipper;
 
@@ -40,10 +49,24 @@ impl Shipper {
     /// Start shipping. The task runs until the handle is aborted; records
     /// not yet shipped stay in the spool for the next start.
     pub fn spawn(spool: Spool, sink: Arc<dyn Sink>, config: ShipperConfig) -> JoinHandle<()> {
+        let to = Slot::new(ShipTo {
+            sink,
+            batch: config.batch,
+        });
+        Self::spawn_to(spool, to, config)
+    }
+
+    /// Start shipping to whatever `to` holds before each batch; a spool
+    /// [retired](Spool::retire) is shipped until empty and the task ends.
+    pub fn spawn_to(spool: Spool, to: Slot<ShipTo>, config: ShipperConfig) -> JoinHandle<()> {
         tokio::spawn(async move {
-            info!(dir = %spool.dir().display(), sink = sink.name(), "CDR shipper started");
+            info!(dir = %spool.dir().display(), sink = to.load().sink.name(), "CDR shipper started");
             let mut backoff = config.backoff;
+            // Seen empty once since it was retired: a write that took the
+            // spool just before it was let go is given one more poll.
+            let mut empty_retired = false;
             loop {
+                let ShipTo { sink, batch } = (*to.load()).clone();
                 let cursor = match spool.cursor() {
                     Ok(c) => c,
                     Err(e) => {
@@ -53,7 +76,7 @@ impl Shipper {
                     }
                 };
                 let reader = spool.clone();
-                let batch = config.batch;
+                let batch = batch.max(1);
                 let read =
                     tokio::task::spawn_blocking(move || reader.read_from(cursor, batch)).await;
                 let (records, next) = match read {
@@ -70,12 +93,22 @@ impl Shipper {
                     }
                 };
                 if records.is_empty() {
+                    if spool.is_retired() {
+                        if empty_retired {
+                            info!(dir = %spool.dir().display(), "CDR spool shipped and let go");
+                            return;
+                        }
+                        empty_retired = true;
+                        tokio::time::sleep(config.poll).await;
+                        continue;
+                    }
                     tokio::select! {
                         _ = spool.notified() => {}
                         _ = tokio::time::sleep(config.poll) => {}
                     }
                     continue;
                 }
+                empty_retired = false;
                 let count = records.len();
                 match sink.ship(records).await {
                     Ok(()) => {

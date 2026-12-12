@@ -1869,3 +1869,138 @@ async fn the_call_managers_tls_identity_reloads() {
     })
     .await;
 }
+
+/// GET a route of the node's own HTTP API with its token.
+async fn node_get(http: u16, path: &str) -> Value {
+    reqwest::Client::new()
+        .get(loopback(http, path))
+        .bearer_auth("file-token")
+        .send()
+        .await
+        .expect("the node answers")
+        .json()
+        .await
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/LIVE_SETTINGS.md` L2: what the call manager builds from a section
+/// is built again when the section changes, with nothing pending a
+/// restart. The routing service appears with its file; a file that will
+/// not load keeps the service in use and fails the beacon's `rebuild`
+/// check until a good one is set; a new spool directory takes the records
+/// from then on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_call_managers_components_are_made_again() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    );
+    let health = loopback(http, "/health");
+    let _cm = Service::start("call-manager", BIN, &conf, &health).await;
+
+    let preview = format!("/routes/preview?tenant={}&to=1000", seed.tenant_id);
+    let policy = |http: u16| {
+        let preview = preview.clone();
+        async move {
+            node_get(http, &preview).await["policy"]["decision"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        }
+    };
+    assert_eq!(
+        policy(http).await,
+        "not_applied",
+        "no rules file, no policy"
+    );
+
+    // A rules file set in the admin: the routing service is made.
+    let rules = dir.path().join("routing.yaml");
+    std::fs::write(&rules, "policies: []\n").unwrap();
+    let set_rules = |path: String| {
+        save(
+            admin_http,
+            json!([{"layer": "node", "service": "call-manager", "target": NODE,
+                    "key": "routing.rules_file", "value": path}]),
+        )
+    };
+    set_rules(rules.display().to_string()).await;
+    until_true("the routing service is made", || async {
+        policy(http).await != "not_applied"
+    })
+    .await;
+
+    // A file that will not load: the service in use stays, and the beacon
+    // says why.
+    set_rules(dir.path().join("missing.yaml").display().to_string()).await;
+    until_true("the failed rebuild is on the beacon", || async {
+        beacon_check(&redis, "rebuild").await["ok"] == json!(false)
+    })
+    .await;
+    assert_ne!(
+        policy(http).await,
+        "not_applied",
+        "the service in use is kept"
+    );
+    set_rules(rules.display().to_string()).await;
+    until_true("a good file clears the check", || async {
+        beacon_check(&redis, "rebuild").await["ok"] == json!(true)
+    })
+    .await;
+
+    // Another spool directory: the records from now go there.
+    let spool = dir.path().join("cdr-moved");
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": "call-manager", "target": NODE,
+                "key": "cdr.spool_dir", "value": spool.display().to_string()}]),
+    )
+    .await;
+    until_true("the new spool is written to", || async {
+        node_get(http, "/cdr/status").await["spool"]["dir"] == json!(spool.display().to_string())
+    })
+    .await;
+
+    let b = beacon(&redis, NODE).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
+}

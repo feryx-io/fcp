@@ -731,6 +731,11 @@ async fn run() -> Result<()> {
             .context("Failed to start the CDR spool")?
     };
     call_manager_inner.set_cdr_writer(cdr_writer.clone());
+    // `[cdr]` is live (`docs/LIVE_SETTINGS.md` L2).
+    fcp_settings::client::follow_cdr(
+        settings.section(|c: &ConferenceServerConfig| c.cdr.clone()),
+        cdr_writer.clone(),
+    );
     let call_manager = Arc::new(call_manager_inner);
 
     // 16. Create RTP port pool for conference participants

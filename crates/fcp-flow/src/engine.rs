@@ -37,8 +37,9 @@ pub struct FlowEngine {
     /// HTTP client for HTTP nodes
     http_client: reqwest::Client,
 
-    /// TTS service for Say nodes (optional)
-    tts_service: Option<Arc<TtsService>>,
+    /// TTS service for Say nodes (optional), read at each node so a
+    /// service made again is taken (`docs/LIVE_SETTINGS.md` L2).
+    tts_service: fcp_media::TtsSlot,
 }
 
 impl FlowEngine {
@@ -51,20 +52,21 @@ impl FlowEngine {
 
         Self {
             http_client,
-            tts_service: None,
+            tts_service: fcp_media::TtsSlot::new(None),
         }
     }
 
     /// Create a new flow engine with TTS service.
     pub fn with_tts(tts_service: Arc<TtsService>) -> Self {
-        let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .expect("Failed to build HTTP client");
+        Self::with_tts_slot(fcp_media::TtsSlot::new(Some(tts_service)))
+    }
 
+    /// Create a new flow engine reading its TTS service from `slot` at each
+    /// node.
+    pub fn with_tts_slot(slot: fcp_media::TtsSlot) -> Self {
         Self {
-            http_client,
-            tts_service: Some(tts_service),
+            tts_service: slot,
+            ..Self::new()
         }
     }
 
@@ -146,7 +148,7 @@ impl FlowEngine {
                 let interpolated_text = self.interpolate_variables(text, context)?;
 
                 // If TTS service is available, synthesize the text
-                if let Some(tts_service) = &self.tts_service {
+                if let Some(tts_service) = &self.tts_service.get() {
                     info!(
                         call_id = %context.call_id,
                         text = %interpolated_text,
@@ -886,7 +888,7 @@ impl FlowEngine {
                 voice,
                 language,
             }) => {
-                let Some(tts_service) = &self.tts_service else {
+                let Some(tts_service) = &self.tts_service.get() else {
                     warn!(
                         call_id = %context.call_id,
                         "TTS service not available for Gather prompt"

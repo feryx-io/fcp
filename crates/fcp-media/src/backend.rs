@@ -487,8 +487,9 @@ pub mod embedded {
         /// IP address to advertise in SDP (for RTP media)
         advertise_ip: String,
 
-        /// TTS service for text-to-speech synthesis (None if not configured)
-        tts_service: Option<Arc<crate::tts::TtsService>>,
+        /// TTS service for text-to-speech synthesis (None if not configured),
+        /// shared with the media manager, which may make it again.
+        tts_service: crate::TtsSlot,
 
         /// Forge event bus for subscribing to DTMF and other media events
         event_bus: Arc<EventBus>,
@@ -771,25 +772,26 @@ pub mod embedded {
                 "127.0.0.1".to_string()
             };
 
-            // Use shared TTS service if injected, otherwise create one from config
-            let tts_service = if let Some(shared_tts) = config.tts_service.clone() {
+            // The shared TTS service's slot if given, else one holding the
+            // injected service, or one made from config.
+            let tts_slot = config
+                .tts_slot
+                .clone()
+                .unwrap_or_else(|| crate::TtsSlot::new(config.tts_service.clone()));
+            if let Some(shared_tts) = tts_slot.get() {
                 info!(provider = %shared_tts.provider_name(), "Using shared TTS service");
-                Some(shared_tts)
-            } else {
-                match config.tts.clone() {
-                    Some(tts_config) => match crate::tts::TtsService::new(tts_config).await {
-                        Ok(svc) => {
-                            info!(provider = %svc.provider_name(), "TTS service initialized");
-                            Some(Arc::new(svc))
-                        }
-                        Err(e) => {
-                            warn!(error = %e, "TTS service initialization failed, TTS will be unavailable");
-                            None
-                        }
-                    },
-                    None => None,
+            } else if let Some(tts_config) = config.tts.clone() {
+                match crate::tts::TtsService::new(tts_config).await {
+                    Ok(svc) => {
+                        info!(provider = %svc.provider_name(), "TTS service initialized");
+                        tts_slot.set(Some(Arc::new(svc)));
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "TTS service initialization failed, TTS will be unavailable");
+                    }
                 }
-            };
+            }
+            let tts_service = tts_slot.get();
 
             // Warm up TTS worker eagerly so the first live synthesis doesn't
             // stall while loading the model (Kokoro cold-start can take 30-90s).
@@ -815,7 +817,7 @@ pub mod embedded {
                 sessions: DashMap::new(),
                 playback_handles: DashMap::new(),
                 advertise_ip,
-                tts_service,
+                tts_service: tts_slot,
                 event_bus,
                 bridge: Arc::new(forge_engine::MediaBridgeManager::new()),
                 listeners: Arc::new(DashMap::new()),
@@ -1898,7 +1900,7 @@ pub mod embedded {
                 "Starting TTS playback"
             );
 
-            let tts = self.tts_service.as_ref().ok_or_else(|| {
+            let tts = self.tts_service.get().ok_or_else(|| {
                 Error::InvalidState(
                     "TTS not configured. Set [media.tts] in config or use play_file() with pre-recorded audio."
                         .to_string(),

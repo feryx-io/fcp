@@ -63,6 +63,12 @@ pub struct MediaConfig {
     #[serde(skip)]
     pub tts_service: Option<Arc<crate::tts::TtsService>>,
 
+    /// The slot the TTS service is kept in, shared with whoever makes it
+    /// again (`docs/LIVE_SETTINGS.md` L2); one is made from `tts_service`
+    /// when unset.
+    #[serde(skip)]
+    pub tts_slot: Option<crate::TtsSlot>,
+
     /// Speech recognition configuration (`[stt]`).
     #[serde(default)]
     pub stt: Option<crate::stt::SttConfig>,
@@ -127,6 +133,7 @@ impl Default for MediaConfig {
             turn_server: None,
             tts: None,
             tts_service: None,
+            tts_slot: None,
             stt: None,
             stt_service: None,
             xdp_enabled: false,

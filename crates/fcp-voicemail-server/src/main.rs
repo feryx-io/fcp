@@ -405,7 +405,7 @@ async fn run() -> Result<()> {
             vm_config,
         );
         Arc::new(match media_manager.stt_service() {
-            Some(stt) => service.with_stt(Arc::clone(stt)),
+            Some(stt) => service.with_stt(stt),
             None => service,
         })
     };

@@ -178,8 +178,10 @@ pub struct VoicemailService {
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     recording_now: Arc<AtomicUsize>,
 
-    /// Speech recognition, for mailboxes that ask for transcription.
-    stt: Option<Arc<fcp_media::SttService>>,
+    /// Speech recognition, for mailboxes that ask for transcription: read
+    /// at each message, so a recognizer made again is taken
+    /// (`docs/LIVE_SETTINGS.md` L2).
+    stt: fcp_media::SttSlot,
 }
 
 impl VoicemailService {
@@ -195,7 +197,7 @@ impl VoicemailService {
             mwi_notifier: None,
             config,
             recording_now: Arc::new(AtomicUsize::new(0)),
-            stt: None,
+            stt: fcp_media::SttSlot::new(None),
         }
     }
 
@@ -212,13 +214,19 @@ impl VoicemailService {
             mwi_notifier: Some(mwi_notifier),
             config,
             recording_now: Arc::new(AtomicUsize::new(0)),
-            stt: None,
+            stt: fcp_media::SttSlot::new(None),
         }
     }
 
     /// Transcribe messages, for mailboxes with `transcription_enabled`.
     pub fn with_stt(mut self, stt: Arc<fcp_media::SttService>) -> Self {
-        self.stt = Some(stt);
+        self.stt = fcp_media::SttSlot::new(Some(stt));
+        self
+    }
+
+    /// Transcribe with whatever recognizer `slot` holds at each message.
+    pub fn with_stt_slot(mut self, slot: fcp_media::SttSlot) -> Self {
+        self.stt = slot;
         self
     }
 
@@ -233,7 +241,7 @@ impl VoicemailService {
         &self,
         message: &VoicemailMessage,
     ) -> Result<Option<(VoicemailMailbox, fcp_media::Transcript)>> {
-        let Some(stt) = &self.stt else {
+        let Some(stt) = self.stt.get() else {
             return Ok(None);
         };
         let Some(mailbox) = self.storage.get_mailbox(&message.mailbox_id).await? else {
@@ -965,8 +973,9 @@ impl VoicemailService {
         mailbox: &mut VoicemailMailbox,
         owner: &fcp_core::User,
     ) -> Result<()> {
-        let tts = self.media_manager.tts_service().map(|t| t.as_ref());
-        if personalized::refresh(tts, &self.config.greetings_dir, mailbox, owner).await? {
+        let tts = self.media_manager.tts_service();
+        if personalized::refresh(tts.as_deref(), &self.config.greetings_dir, mailbox, owner).await?
+        {
             let greeting = mailbox
                 .greeting(fcp_core::GreetingType::Personalized)
                 .cloned();

@@ -596,6 +596,13 @@ impl ServiceBeacon {
             self.health
                 .record("tls", false, fcp_core::tls::status(), now);
         }
+        // Components made again with changed settings (L2): a failed
+        // rebuild keeps the one before, so it is reported, never taking the
+        // node out of `/ready`.
+        if fcp_core::live::any() {
+            self.health
+                .record("rebuild", false, fcp_core::live::status(), now);
+        }
         for (c, outcome) in futures::future::join_all(runs).await {
             if let Err(e) = &outcome {
                 debug!(check = %c.name, error = %e, "Service check failing");

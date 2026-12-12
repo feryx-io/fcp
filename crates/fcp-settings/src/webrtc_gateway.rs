@@ -60,7 +60,11 @@ pub struct GatewayConfig {
     /// keeps no database, so its session records need `spool_dir`,
     /// `sink = "stream"` and `storage.redis_url`, and an `fcp-jobs`
     /// processor to store them.
-    #[setting(section)]
+    #[setting(
+        section,
+        restart = "the spool is started at startup, and only when set",
+        because = not_yet_live
+    )]
     #[serde(default)]
     pub cdr: fcp_cdr::NodeConfig,
 

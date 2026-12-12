@@ -904,13 +904,20 @@ impl FcpRegistrar {
     /// [`FcpRegistrar::forget_registration`]; the TTL bounds what neither
     /// covers.
     pub fn with_registration_cache(mut self, ttl: std::time::Duration) -> Self {
-        self.location_store.cache = (!ttl.is_zero()).then(|| {
-            Arc::new(RegistrationCache::new(
-                ttl,
-                RegistrationCache::DEFAULT_MAX_ENTRIES,
-            ))
-        });
+        // Made whatever the TTL, so a TTL set later is taken
+        // (`docs/LIVE_SETTINGS.md` L2); zero keeps nothing.
+        self.location_store.cache = Some(Arc::new(RegistrationCache::new(
+            ttl,
+            RegistrationCache::DEFAULT_MAX_ENTRIES,
+        )));
         self
+    }
+
+    /// Keep registration lookups for `ttl` from now on (zero: none).
+    pub fn set_registration_cache_ttl(&self, ttl: std::time::Duration) {
+        if let Some(cache) = &self.location_store.cache {
+            cache.set_ttl(ttl);
+        }
     }
 
     /// The registration cache, when there is one.
@@ -3349,10 +3356,33 @@ mod tests {
         let registrar = FcpRegistrar::new(storage.clone(), None, None, false)
             .with_default_tenant_id(TenantId::nil())
             .with_registration_cache(std::time::Duration::ZERO);
-        assert!(registrar.registration_cache().is_none());
+        assert!(registrar.registration_cache().unwrap().ttl().is_zero());
 
         assert!(bob_contacts(&registrar).await.is_empty());
         registered_elsewhere(&storage, "sip:bob@10.0.0.9:5060").await;
+        assert_eq!(bob_contacts(&registrar).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_ttl_set_while_running_is_taken() {
+        let dir = std::env::temp_dir().join("fcp-test-registration-cache-live");
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let storage = Arc::new(FileBackedStorage::new(dir).await.unwrap());
+        let registrar = FcpRegistrar::new(storage.clone(), None, None, false)
+            .with_default_tenant_id(TenantId::nil())
+            .with_registration_cache(std::time::Duration::ZERO);
+
+        // Turned on: the empty answer is kept, another node's write unseen.
+        registrar.set_registration_cache_ttl(std::time::Duration::from_secs(30));
+        assert!(bob_contacts(&registrar).await.is_empty());
+        registered_elsewhere(&storage, "sip:bob@10.0.0.9:5060").await;
+        assert!(
+            bob_contacts(&registrar).await.is_empty(),
+            "held for the TTL"
+        );
+
+        // Turned off: what was held is dropped and the store is read.
+        registrar.set_registration_cache_ttl(std::time::Duration::ZERO);
         assert_eq!(bob_contacts(&registrar).await.len(), 1);
     }
 

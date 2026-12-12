@@ -237,7 +237,7 @@ pub async fn route_preview_handler(
     }
 
     // The node's own policy.
-    if let Some(service) = &state.routing_service {
+    if let Some(service) = &state.routing_service.get() {
         preview.policy = match service
             .evaluate_call(&caller, &destination, &tenant, source_ip)
             .await

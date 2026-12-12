@@ -14,6 +14,8 @@ use fcp_events::{EventFilter, EventSubscriber, PlatformEvent, SystemEvent};
 use fcp_policy::TenantRuleSet;
 use std::sync::Arc;
 use std::time::Duration;
+
+use fcp_core::live::Slot;
 use tracing::{debug, info, warn};
 
 /// The `entity_type` the trunks API puts on `system.config_changed` when a
@@ -68,7 +70,7 @@ pub async fn spawn_trunk_refresh<S>(
     storage: Arc<S>,
     health: Arc<TrunkHealthMonitor>,
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: impl Into<Slot<Duration>>,
 ) -> tokio::task::JoinHandle<()>
 where
     S: TrunkStore + TenantStore + Send + Sync + 'static + ?Sized,
@@ -83,7 +85,7 @@ where
         "Trunk refresh",
         &[TRUNK_ENTITY, LCR_ROUTE_ENTITY, HEADER_RULE_ENTITY],
         events,
-        backstop,
+        backstop.into(),
         move || {
             let (set, storage, health) =
                 (Arc::clone(&set), Arc::clone(&storage), Arc::clone(&health));
@@ -98,13 +100,13 @@ where
 pub fn spawn_access_rule_refresh(
     rules: Arc<fcp_sip::access_rules::AccessRules>,
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: impl Into<Slot<Duration>>,
 ) -> tokio::task::JoinHandle<()> {
     watch_config_changes(
         "Access rule refresh",
         &[fcp_sip::access_rules::ENTITY],
         events,
-        backstop,
+        backstop.into(),
         move || {
             let rules = Arc::clone(&rules);
             async move { rules.refresh().await }
@@ -138,7 +140,7 @@ where
 pub async fn spawn_siprec_refresh<S, F>(
     storage: Arc<S>,
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: impl Into<Slot<Duration>>,
     apply: F,
 ) -> tokio::task::JoinHandle<()>
 where
@@ -151,7 +153,7 @@ where
         "SIPREC refresh",
         &[SIPREC_ENTITY],
         events,
-        backstop,
+        backstop.into(),
         move || {
             let (storage, apply) = (Arc::clone(&storage), Arc::clone(&apply));
             async move { refresh_siprec(storage.as_ref(), apply.as_ref()).await }
@@ -174,11 +176,12 @@ pub fn spawn_push_app_refresh<S>(
     apps: Arc<fcp_core::push::PushApps>,
     storage: Arc<S>,
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: impl Into<Slot<Duration>>,
 ) -> tokio::task::JoinHandle<()>
 where
     S: TrunkStore + Send + Sync + 'static + ?Sized,
 {
+    let backstop: Slot<Duration> = backstop.into();
     tokio::spawn(async move {
         let mut warned = false;
         loop {
@@ -240,7 +243,7 @@ pub async fn spawn_routing_rule_refresh<S>(
     rules: Arc<TenantRuleSet>,
     storage: Arc<S>,
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: impl Into<Slot<Duration>>,
 ) -> tokio::task::JoinHandle<()>
 where
     S: RoutingRuleStore + Send + Sync + 'static + ?Sized,
@@ -251,7 +254,7 @@ where
         "Routing rule refresh",
         &[ROUTING_RULE_ENTITY],
         events,
-        backstop,
+        backstop.into(),
         move || {
             let (rules, storage) = (Arc::clone(&rules), Arc::clone(&storage));
             async move { refresh_routing_rules(&rules, storage.as_ref()).await }
@@ -267,7 +270,7 @@ fn watch_config_changes<F, Fut>(
     label: &'static str,
     entities: &'static [&'static str],
     events: Option<Arc<dyn EventSubscriber>>,
-    backstop: Duration,
+    backstop: Slot<Duration>,
     refresh: F,
 ) -> tokio::task::JoinHandle<()>
 where
@@ -287,11 +290,19 @@ where
             None => None,
         };
 
-        let mut ticker = tokio::time::interval(backstop);
+        // The interval is read again after each tick: a change is taken
+        // from the next one (`docs/LIVE_SETTINGS.md` L2).
+        let mut period = backstop.get();
+        let mut ticker = tokio::time::interval(period);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         ticker.tick().await; // the first tick is immediate, and the caller just read
 
         loop {
+            if backstop.get() != period {
+                period = backstop.get();
+                ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            }
             // A stream that ended is taken up again; until it is, the tick
             // is what keeps this node current.
             if stream.is_none() {

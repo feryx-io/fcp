@@ -305,19 +305,30 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
     }
     let mut out = Vec::new();
     if section {
+        // A section shared by several binaries may be held to a restart in
+        // one that does not apply its live keys yet: every live key in it
+        // is restart there, with this reason (`docs/LIVE_SETTINGS.md` §5).
+        let held = apply.as_deref() == Some("restart");
         if scope.is_some()
-            || apply.is_some()
+            || (apply.is_some() && !held)
             || secret
             || unused.is_some()
             || content.is_some()
             || format.is_some()
+            || for_new.is_some()
         {
             return Err(Error::new(
                 attr.span(),
-                "a section's own fields carry the marks: #[setting(section)] takes nothing else",
+                "a section's own fields carry the marks: #[setting(section)] takes nothing else \
+                 but restart = \"why\", because = ... for the live keys of a shared section \
+                 this binary does not apply yet",
             ));
         }
         out.push(quote!("x-fcp-section" = true));
+        if let (Some(reason), Some(because)) = (reason, because) {
+            out.push(quote!("x-fcp-held-restart" = #reason));
+            out.push(quote!("x-fcp-held-because" = #because));
+        }
         return Ok((out, false));
     }
     if let Some(to) = content {

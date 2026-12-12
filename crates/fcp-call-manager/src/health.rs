@@ -77,7 +77,7 @@ pub struct AppState {
     /// Every tenant's own routing rules, as this node decides them.
     pub tenant_rules: Option<Arc<fcp_policy::TenantRuleSet>>,
     /// The node's own YAML policy, when it has one.
-    pub routing_service: Option<Arc<fcp_routing::RoutingService>>,
+    pub routing_service: fcp_sip::handler::RoutingSlot,
     /// What this node will carry, and what it is carrying
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §9).
     pub admission: Arc<fcp_sbc_core::AdmissionController>,

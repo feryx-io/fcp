@@ -20,19 +20,27 @@ pub struct MediaManager {
     /// Configuration
     config: MediaConfig,
 
-    /// Shared TTS service (available for other subsystems to reuse)
-    tts_service: Option<Arc<crate::tts::TtsService>>,
+    /// Shared TTS service (available for other subsystems to reuse), made
+    /// again when its settings change.
+    tts_service: crate::TtsSlot,
 
     /// Speech recognition, when configured.
-    stt_service: Option<Arc<crate::stt::SttService>>,
+    stt_service: crate::SttSlot,
 }
 
 impl MediaManager {
     /// Create a new media manager
-    pub async fn new(config: MediaConfig) -> Result<Self> {
+    pub async fn new(mut config: MediaConfig) -> Result<Self> {
         info!(backend = ?config.backend, "Initializing media manager");
 
         config.validate()?;
+
+        // One slot for the TTS service, shared with the backend.
+        let tts_service = config
+            .tts_slot
+            .clone()
+            .unwrap_or_else(|| crate::TtsSlot::new(config.tts_service.clone()));
+        config.tts_slot = Some(tts_service.clone());
 
         // Create backend based on configuration
         let backend: Arc<dyn MediaBackend> = match &config.backend {
@@ -55,9 +63,6 @@ impl MediaManager {
             "Media manager initialized"
         );
 
-        // Capture TTS service for sharing with other subsystems
-        let tts_service = config.tts_service.clone();
-
         let stt_service = match (&config.stt_service, &config.stt) {
             (Some(shared), _) => Some(Arc::clone(shared)),
             (None, Some(stt)) => {
@@ -69,6 +74,7 @@ impl MediaManager {
             }
             (None, None) => None,
         };
+        let stt_service = crate::SttSlot::new(stt_service);
 
         Ok(Self {
             backend,
@@ -681,13 +687,26 @@ impl MediaManager {
     ///
     /// Other subsystems (FlowEngine, prompt pre-generation) can reuse this
     /// instead of creating their own TTS instance.
-    pub fn tts_service(&self) -> Option<&Arc<crate::tts::TtsService>> {
-        self.tts_service.as_ref()
+    /// What starts now takes the service as it is now; a change of its
+    /// settings puts a new one in [`Self::tts_slot`].
+    pub fn tts_service(&self) -> Option<Arc<crate::tts::TtsService>> {
+        self.tts_service.get()
+    }
+
+    /// The slot the TTS service is kept in: for a subsystem that keeps
+    /// it, and for the binary to make it again (`docs/LIVE_SETTINGS.md`).
+    pub fn tts_slot(&self) -> &crate::TtsSlot {
+        &self.tts_service
     }
 
     /// Speech recognition, when configured.
-    pub fn stt_service(&self) -> Option<&Arc<crate::stt::SttService>> {
-        self.stt_service.as_ref()
+    pub fn stt_service(&self) -> Option<Arc<crate::stt::SttService>> {
+        self.stt_service.get()
+    }
+
+    /// The slot speech recognition is kept in.
+    pub fn stt_slot(&self) -> &crate::SttSlot {
+        &self.stt_service
     }
 
     /// One leg's audio as 16 kHz mono PCM frames, until the session ends
@@ -711,7 +730,7 @@ impl MediaManager {
     ) -> Result<crate::stt::SttStream> {
         let stt = self
             .stt_service
-            .as_ref()
+            .get()
             .ok_or_else(|| Error::Config("speech recognition is not configured".into()))?;
         let audio = self.listen(call_id, leg).await?;
         let mut stream = stt

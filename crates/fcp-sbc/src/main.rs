@@ -505,6 +505,11 @@ async fn run() -> Result<()> {
                 // The SBC keeps no Redis: its records are stored locally.
                 let writer = fcp_cdr::start_node(&sbc_config.storage.cdr, Some(processor), None)
                     .context("Failed to start the CDR spool")?;
+                // `[cdr]` is live (`docs/LIVE_SETTINGS.md` L2).
+                fcp_settings::client::follow_cdr(
+                    settings.section(|c: &config::SbcDeployConfig| c.core.storage.cdr.clone()),
+                    writer.clone(),
+                );
                 manager.set_cdr_writer(writer);
             }
             Arc::new(manager)

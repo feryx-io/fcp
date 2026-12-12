@@ -342,6 +342,13 @@ impl FlowCallHandler {
         self
     }
 
+    /// Read the flow engine's TTS service from `slot` at each node, so a
+    /// service made again is taken (`docs/LIVE_SETTINGS.md` L2).
+    pub fn with_tts_slot(mut self, slot: fcp_media::TtsSlot) -> Self {
+        self.engine = Arc::new(FlowEngine::with_tts_slot(slot));
+        self
+    }
+
     /// Set the flow trace store for persistent execution tracing.
     pub fn with_flow_trace_store(
         mut self,

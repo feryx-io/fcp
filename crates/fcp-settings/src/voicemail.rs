@@ -51,7 +51,11 @@ pub struct VoicemailServerConfig {
 
     /// Speech recognition (`docs/DEVELOPER_SURFACE.md` phase 6): voicemail
     /// transcribed for mailboxes that ask. Unset, nothing is recognised.
-    #[setting(section)]
+    #[setting(
+        section,
+        restart = "the recognizer is made at startup with it",
+        because = not_yet_live
+    )]
     #[serde(default)]
     pub stt: Option<fcp_media::SttConfig>,
 

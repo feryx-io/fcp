@@ -43,6 +43,7 @@ pub mod lcr_route;
 pub mod legal_hold;
 pub mod line_binding;
 pub mod line_label;
+pub mod live;
 pub mod meeting;
 pub mod metrics;
 pub mod migration_ticket;
