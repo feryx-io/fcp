@@ -245,14 +245,14 @@ async fn dead_letters(
 /// Run the worker until the process ends.
 pub fn spawn(
     storage: Arc<DynStorage>,
-    config: &AdminConfig,
+    current: fcp_settings::client::Settings<AdminConfig>,
     api_state: fcp_api_core::ApiState,
     sites: Option<Arc<crate::site_files::SiteRequests>>,
 ) {
-    let settings = settings(&config.compliance);
-    let media = AdminMedia::new(config).with_sites(sites);
-    let every = Duration::from_secs(config.compliance.poll_secs.max(5));
-    let config = config.clone();
+    let config = (*current.get()).clone();
+    let media = AdminMedia::new(&config).with_sites(sites);
+    let every_of = |c: &AdminConfig| Duration::from_secs(c.compliance.poll_secs.max(5));
+    let mut every = every_of(&config);
     tokio::spawn(async move {
         let dead = dead_letters(&config).await;
         let access = WorkerAccess {
@@ -264,6 +264,16 @@ pub fn spawn(
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
+            // `[compliance] export_ttl_days` and `poll_secs` as they are
+            // now (`docs/LIVE_SETTINGS.md` L4).
+            let now = current.get();
+            let settings = settings(&now.compliance);
+            if every_of(&now) != every {
+                every = every_of(&now);
+                interval = tokio::time::interval(every);
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                interval.tick().await;
+            }
             let lock = {
                 use fcp_core::storage::CdrStore;
                 match storage.try_maintenance_lock(LOCK).await {

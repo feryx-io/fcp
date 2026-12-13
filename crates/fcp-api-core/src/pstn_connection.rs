@@ -567,11 +567,15 @@ pub const DRIFT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_sec
 /// Look at every connection whose account's credentials work, once an
 /// hour, one admin replica at a time. Differences are kept and shown;
 /// nothing is repaired without a request.
-pub fn spawn_drift_sweep(state: ApiState) {
+/// `state` as each change of the settings makes it (`docs/LIVE_SETTINGS.md`
+/// L4): the providers' settings are read at each pass.
+pub fn spawn_drift_sweep(state: fcp_core::live::Slot<ApiState>) {
     tokio::spawn(async move {
+        let current = state;
         let mut tick = tokio::time::interval(DRIFT_SWEEP_EVERY);
         loop {
             tick.tick().await;
+            let state = current.get();
             let Some(storage) = state.storage.clone() else {
                 continue;
             };

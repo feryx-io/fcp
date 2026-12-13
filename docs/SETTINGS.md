@@ -2514,7 +2514,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `api.managed_by` | string or none (url) |  | platform | restart (not yet live): what a site refuses, and its realm and link, are set up at startup | The cloud this admin is a site of (`docs/HYBRID_CONTROL_PLANE.md` §4): the address of the cloud's admin, shown when a write to an object the link keeps in sync — the tenant, users, devices, numbers, routes, trunks, flows and the rest — is refused here. Unset at the cloud and in a deployment that is nobody's site. |
+| `api.managed_by` | string or none (url) |  | platform | restart (store): a deployment becomes, or stops being, a site at a restart: what its admin refuses and the realm it keeps are set up then | The cloud this admin is a site of (`docs/HYBRID_CONTROL_PLANE.md` §4): the address of the cloud's admin, shown when a write to an object the link keeps in sync — the tenant, users, devices, numbers, routes, trunks, flows and the rest — is refused here. Unset at the cloud and in a deployment that is nobody's site. |
 
 ### `[api.provisioning]`
 
@@ -2575,8 +2575,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `call_manager.auth_token` | string or none | secret | platform | restart (not yet live): the call manager clients for previews, supervision and pushes are made at startup | That call manager's `[http] api_token`; `FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN` wins. |
-| `call_manager.url` | string or none (url) |  | platform | restart (not yet live): the call manager clients for previews, supervision and pushes are made at startup | A call manager's HTTP API (`http://fcp-call-manager:8084`). Unset, a healthy, non-draining call manager is found through `[cluster]`. |
+| `call_manager.auth_token` | string or none | secret | platform | live | That call manager's `[http] api_token`; `FCP_ADMIN_CALL_MANAGER_AUTH_TOKEN` wins. |
+| `call_manager.url` | string or none (url) |  | platform | live | A call manager's HTTP API (`http://fcp-call-manager:8084`). Unset, a healthy, non-draining call manager is found through `[cluster]`. |
 
 ### Top level
 
@@ -2595,9 +2595,9 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `compliance.export_ttl_days` | integer | `7` | platform | restart (not yet live): the subject-request runner is started with it | Days a finished export's bundle can be downloaded. |
+| `compliance.export_ttl_days` | integer | `7` | platform | live | Days a finished export's bundle can be downloaded. |
 | `compliance.exports_dir` | string (path) | `/var/lib/fcp/exports` | node | restart (directory): the subject-request runner is started with it | Where subject export bundles are written; the API serves them from here, so every admin replica mounts the same directory. Default: `/var/lib/fcp/exports`. |
-| `compliance.poll_secs` | integer | `30` | service | restart (not yet live): the subject-request runner is started with it | Seconds between looks for subject requests to run. Default: 30; at least 5. |
+| `compliance.poll_secs` | integer | `30` | service | live | Seconds between looks for subject requests to run. Default: 30; at least 5. |
 
 ### `[conference]`
 
@@ -2612,35 +2612,35 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `e911.validator.name` | string or none |  | platform | restart (not yet live): the address validator is made at startup | What a validated address is marked by; the provider's name by default, so several deployments' answers stay distinguishable. |
-| `e911.validator.provider` | string | `basic` | platform | restart (not yet live): the address validator is made at startup | `basic` (completeness and structure, no external call; the default) or `http`. |
-| `e911.validator.timeout_secs` | integer | `5` | platform | restart (not yet live): the address validator is made at startup | Seconds to wait for the provider; an administrator is waiting. Default: 5; at least 1. |
-| `e911.validator.token` | string or none | secret | platform | restart (not yet live): the address validator is made at startup | The bearer token for that URL. A value sealed with the deployment's encryption at rest (`enc:v1:…`, from `POST /api/v1/system/encryption/seal`) is opened at startup. |
-| `e911.validator.token_file` | string or none (path) |  | node | restart (not yet live): the address validator is made at startup | A file holding that token instead (a mounted secret). Wins over `token`; its contents may also be sealed. |
-| `e911.validator.url` | string or none (url) |  | platform | restart (not yet live): the address validator is made at startup | Where `http` posts the address. Required with `provider = "http"`. |
+| `e911.validator.name` | string or none |  | platform | live | What a validated address is marked by; the provider's name by default, so several deployments' answers stay distinguishable. |
+| `e911.validator.provider` | string | `basic` | platform | live | `basic` (completeness and structure, no external call; the default) or `http`. |
+| `e911.validator.timeout_secs` | integer | `5` | platform | live | Seconds to wait for the provider; an administrator is waiting. Default: 5; at least 1. |
+| `e911.validator.token` | string or none | secret | platform | live | The bearer token for that URL. A value sealed with the deployment's encryption at rest (`enc:v1:…`, from `POST /api/v1/system/encryption/seal`) is opened at startup. |
+| `e911.validator.token_file` | string or none (path) |  | node | live | A file holding that token instead (a mounted secret). Wins over `token`; its contents may also be sealed. |
+| `e911.validator.url` | string or none (url) |  | platform | live | Where `http` posts the address. Required with `provider = "http"`. |
 
 ### `[events]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `events.auth_token` | string or none | secret | platform | restart (not yet live): the events client, subscriber and publishers are made at startup | The events server's `[auth] token`; `FCP_ADMIN_EVENTS_AUTH_TOKEN` wins. |
-| `events.server_url` | string or none (url) |  | platform | restart (not yet live): the events client, subscriber and publishers are made at startup | The events server's ingest endpoint (`http://fcp-events-server:8081/ingest`): this admin's events, people's presence, the Services page's up and down, and sites' events and records are posted there, and the Events pages read from it. Unset, they stay in this process, and sites' events are not forwarded. `FCP_ADMIN_EVENTS_SERVER_URL` wins: an admin on another network than the services pins its own (the compose stack's bridge). |
+| `events.auth_token` | string or none | secret | platform | live | The events server's `[auth] token`; `FCP_ADMIN_EVENTS_AUTH_TOKEN` wins. |
+| `events.server_url` | string or none (url) |  | platform | live | The events server's ingest endpoint (`http://fcp-events-server:8081/ingest`): this admin's events, people's presence, the Services page's up and down, and sites' events and records are posted there, and the Events pages read from it. Unset, they stay in this process, and sites' events are not forwarded. `FCP_ADMIN_EVENTS_SERVER_URL` wins: an admin on another network than the services pins its own (the compose stack's bridge). |
 
 ### `[link]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `link.bind` | string (address) | `127.0.0.1:8447` | node | restart (not yet live): the socket is bound at startup | Where enrolled links heartbeat, sync and ship records, under mutual TLS. Default: `127.0.0.1:8447`. |
-| `link.ca_dir` | string (path) | `/var/lib/fcp/link-ca` | node | restart (not yet live): the link CA is loaded, or made, at startup | Where the link CA lives (`link-ca.crt`, `link-ca.key`), made on first start when absent. Every admin serving links must hold the same CA. Default: `/var/lib/fcp/link-ca`. |
+| `link.ca_dir` | string (path) | `/var/lib/fcp/link-ca` | node | restart (directory): the link CA is loaded, or made, from it: the sites' certificates are signed by it | Where the link CA lives (`link-ca.crt`, `link-ca.key`), made on first start when absent. Every admin serving links must hold the same CA. Default: `/var/lib/fcp/link-ca`. |
 | `link.cert` | string or none (path) |  | node | live, for new connections | The link listeners' certificate (PEM). Required when `enabled`. |
-| `link.certificate_days` | integer | `365` | platform | restart (not yet live): the link listeners are made with it at startup | Days a site's certificate is good for. Default: 365; at least 1. |
-| `link.enabled` | boolean | `false` | service | restart (not yet live): the link listeners are started, or not, at startup | Let sites enroll here and keep their links. Off by default. On, `cert` and `key` must be set. |
+| `link.certificate_days` | integer | `365` | platform | live | Days a site's certificate is good for. Default: 365; at least 1. |
+| `link.enabled` | boolean | `false` | service | live | Let sites enroll here and keep their links. Off by default. On, `cert` and `key` must be set. |
 | `link.enroll_bind` | string (address) | `127.0.0.1:8446` | node | restart (not yet live): the socket is bound at startup | Where links enroll, over TLS. Default: `127.0.0.1:8446`. |
-| `link.heartbeat_interval_secs` | integer | `30` | platform | restart (not yet live): the link listeners are made with it at startup | Seconds links are told to heartbeat every. Default: 30. |
-| `link.heartbeat_stale_secs` | integer | `90` | platform | restart (not yet live): the link listeners are made with it at startup | Seconds without a heartbeat after which a site's link is down. Default: 90; more than `heartbeat_interval_secs`. |
+| `link.heartbeat_interval_secs` | integer | `30` | platform | live | Seconds links are told to heartbeat every. Default: 30. |
+| `link.heartbeat_stale_secs` | integer | `90` | platform | live | Seconds without a heartbeat after which a site's link is down. Default: 90; more than `heartbeat_interval_secs`. |
 | `link.key` | string or none (path) |  | node | live, for new connections | The link listeners' private key (PEM). Required when `enabled`. |
-| `link.sip_host` | string or none |  | platform | restart (not yet live): the link listeners are made with it at startup | Where a site's calls reach the cloud: the cloud SBC's SIP-over-TLS address, `host:port`, as the site's call manager dials it (`docs/HYBRID_CONTROL_PLANE.md` §3.6). Set, every site enrolled here is given a link trunk to it; unset, sites sync configuration and carry no calls across. |
-| `link.sip_realm` | string | `fcp.local` | platform | restart (not yet live): the link listeners are made with it at startup | The realm the cloud SBC challenges a site's registration with: its `external_domain`. The link trunk's credentials are made in it. Default: `fcp.local`. |
+| `link.sip_host` | string or none |  | platform | live | Where a site's calls reach the cloud: the cloud SBC's SIP-over-TLS address, `host:port`, as the site's call manager dials it (`docs/HYBRID_CONTROL_PLANE.md` §3.6). Set, every site enrolled here is given a link trunk to it; unset, sites sync configuration and carry no calls across. |
+| `link.sip_realm` | string | `fcp.local` | platform | live | The realm the cloud SBC challenges a site's registration with: its `external_domain`. The link trunk's credentials are made in it. Default: `fcp.local`. |
 
 ### `[logging]`
 
@@ -2660,39 +2660,39 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pstn.edge_uris` | list of string | `[]` | platform | restart (not yet live): the provider connections and their sweeps are made at startup | FCP's SIP edge as providers reach it, in order (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the proxy in front of the call managers (§3.3). No connection is made without it. |
+| `pstn.edge_uris` | list of string | `[]` | platform | live | FCP's SIP edge as providers reach it, in order (`sip:sip1.example.com:5061;transport=tls`): normally the SBC or the proxy in front of the call managers (§3.3). No connection is made without it. |
 
 ### `[pstn.providers]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pstn.providers.telnyx_api_url` | string (url) | `https://api.telnyx.com` | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Telnyx's API (requests go to `/v2/…` under it). |
-| `pstn.providers.twilio_api_url` | string (url) | `https://api.twilio.com` | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Twilio's 2010-04-01 API (accounts, numbers, addresses, credential lists). |
-| `pstn.providers.twilio_pricing_url` | string (url) | `https://pricing.twilio.com` | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Twilio's Pricing API. |
-| `pstn.providers.twilio_trunking_url` | string (url) | `https://trunking.twilio.com` | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Twilio's Elastic SIP Trunking API. |
+| `pstn.providers.telnyx_api_url` | string (url) | `https://api.telnyx.com` | platform | live | Telnyx's API (requests go to `/v2/…` under it). |
+| `pstn.providers.twilio_api_url` | string (url) | `https://api.twilio.com` | platform | live | Twilio's 2010-04-01 API (accounts, numbers, addresses, credential lists). |
+| `pstn.providers.twilio_pricing_url` | string (url) | `https://pricing.twilio.com` | platform | live | Twilio's Pricing API. |
+| `pstn.providers.twilio_trunking_url` | string (url) | `https://trunking.twilio.com` | platform | live | Twilio's Elastic SIP Trunking API. |
 
 ### `[pstn.ranges]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pstn.ranges.telnyx` | list of string or none (cidr) |  | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Where Telnyx's calls come from, as CIDRs or addresses; unset, the built-in list. |
-| `pstn.ranges.twilio` | list of string or none (cidr) |  | platform | restart (not yet live): the provider connections and their sweeps are made at startup | Where Twilio's calls come from, as CIDRs or addresses; unset, the built-in list. |
+| `pstn.ranges.telnyx` | list of string or none (cidr) |  | platform | live | Where Telnyx's calls come from, as CIDRs or addresses; unset, the built-in list. |
+| `pstn.ranges.twilio` | list of string or none (cidr) |  | platform | live | Where Twilio's calls come from, as CIDRs or addresses; unset, the built-in list. |
 
 ### `[pstn]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `pstn.tls` | boolean or none |  | platform | restart (not yet live): the provider connections and their sweeps are made at startup | TLS and SRTP to providers. Unset, on when every edge URI asks for TLS (Q4); an account's own `tls` overrides either. |
+| `pstn.tls` | boolean or none |  | platform | live | TLS and SRTP to providers. Unset, on when every edge URI asks for TLS (Q4); an account's own `tls` overrides either. |
 
 ### `[retention]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `retention.deleted_voicemail_grace_days` | integer | `7` | platform | restart (not yet live): the retention sweep is started with it | Days after a user deleted a voicemail message before it is removed. Default: 7. |
-| `retention.extra_file_roots` | list of string | `[]` | node | restart (not yet live): the retention sweep is started with it | More directories orphan files may be removed from (a queue's recording directory mounted here, a voicemail server's). |
-| `retention.orphan_files_days` | integer or none |  | platform | restart (not yet live): the retention sweep is started with it | Remove files in the recordings, voicemail, greetings and profile picture directories (and `extra_file_roots`) that no row names once they are this many days old. Unset leaves them. |
-| `retention.system_trace_days` | integer or none | `7` | platform | restart (not yet live): the retention sweep is started with it | Remove SIP traces of no tenant's call after this many days: 7 unset, kept for good at 0. Left unbounded, a D8 server's table grew to 30 GB from a scanner's REGISTERs and filled the disk. |
-| `retention.tenant_trace_days` | integer or none | `30` | platform | restart (not yet live): the retention sweep is started with it | Remove a tenant's own SIP and flow traces after this many days when its compliance policy sets no window of its own: 30 unset, kept for good at 0. Before v0.25.638 a tenant's traces were kept until it set one, so one busy tenant could fill the disk as the scanner did. |
+| `retention.deleted_voicemail_grace_days` | integer | `7` | platform | live | Days after a user deleted a voicemail message before it is removed. Default: 7. |
+| `retention.extra_file_roots` | list of string | `[]` | node | live | More directories orphan files may be removed from (a queue's recording directory mounted here, a voicemail server's). |
+| `retention.orphan_files_days` | integer or none |  | platform | live | Remove files in the recordings, voicemail, greetings and profile picture directories (and `extra_file_roots`) that no row names once they are this many days old. Unset leaves them. |
+| `retention.system_trace_days` | integer or none | `7` | platform | live | Remove SIP traces of no tenant's call after this many days: 7 unset, kept for good at 0. Left unbounded, a D8 server's table grew to 30 GB from a scanner's REGISTERs and filled the disk. |
+| `retention.tenant_trace_days` | integer or none | `30` | platform | live | Remove a tenant's own SIP and flow traces after this many days when its compliance policy sets no window of its own: 30 unset, kept for good at 0. Before v0.25.638 a tenant's traces were kept until it set one, so one busy tenant could fill the disk as the scanner did. |
 
 ### `[security]`
 
@@ -2706,7 +2706,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (not yet live): the tenant an operation naming none is in is set across the API at startup | The tenant an operation naming none is taken to be in, and whose trunks the health probe watches: the nil tenant unless set. |
+| `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where an operation naming no tenant is filed: what is already under it stays there | The tenant an operation naming none is taken to be in, and whose trunks the health probe watches: the nil tenant unless set. |
 | `service.node_id` | string | `admin-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and the actor its sweeps are recorded as. |
 | `service.service_type` | string | `admin` |  | never read: the binary is always the admin | Service type (always "admin"). |
 
@@ -2714,7 +2714,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `services.forget_after_days` | integer | `7` | platform | restart (not yet live): the services sweep is started with it | Days a service may be down before its record is dropped from the Services page. Default: 7. |
+| `services.forget_after_days` | integer | `7` | platform | live | Days a service may be down before its record is dropped from the Services page. Default: 7. |
 
 ### `[settings]`
 
@@ -2728,7 +2728,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `sip.realm` | string or none |  | platform | restart (not yet live): the realm is resolved at startup, then followed in the call managers' settings when this is unset | The SIP realm digest hashes are made in: what the registrars' and call managers' `[registrar] realm` and the presence server's `[sip] realm` say. Each binary reads its own copy today, and this one is the realm the stored hashes are made in, again on a change; they must agree. Unset, the call managers' realm from the store, else `fcp.local`. At a site (`api.managed_by`) the users carry the cloud's hashes, which are left alone. |
+| `sip.realm` | string or none |  | platform | live | The SIP realm digest hashes are made in: what the registrars' and call managers' `[registrar] realm` and the presence server's `[sip] realm` say. Each binary reads its own copy today, and this one is the realm the stored hashes are made in, again on a change; they must agree. Unset, the call managers' realm from the store, else `fcp.local`. At a site (`api.managed_by`) the users carry the cloud's hashes, which are left alone. |
 
 ### `[storage]`
 
@@ -2736,7 +2736,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL; `FCP_ADMIN_DATABASE_URL` wins. |
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | restart (not yet live): the replica's health is watched with it from startup | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
+| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.min_connections` | integer | `5` |  | never read: the pool keeps no minimum; only `max_connections` is passed to it | Minimum database connections. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 
@@ -2744,12 +2744,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `tts.auth_token` | string or none | secret | platform | restart (not yet live): the speech services are made at startup | The TTS server's bearer token; `FCP_ADMIN_TTS_AUTH_TOKEN` wins. |
+| `tts.auth_token` | string or none | secret | platform | live | The TTS server's bearer token; `FCP_ADMIN_TTS_AUTH_TOKEN` wins. |
 | `tts.cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | restart (directory): the speech services are made at startup | Where synthesized prompt audio is cached. Default: `/tmp/fcp/tts_cache`. |
-| `tts.engine` | string or none |  | service | restart (not yet live): the speech services are made at startup | A TTS engine run in this process (e.g. `kokoro`), when there is no `remote_url`. |
-| `tts.python_path` | string or none (path) |  | node | restart (not yet live): the speech services are made at startup | The Python interpreter `engine` runs under (e.g. `.venv/bin/python3`); unset, the engine's default. |
-| `tts.remote_url` | string or none (url) |  | platform | restart (not yet live): the speech services are made at startup | The shared TTS server (`fcp-tts-server`, e.g. `http://127.0.0.1:8093`): prompts are spoken and previewed there, in the voices calls hear, and tenants' recognition previews heard. Wins over `engine`. |
-| `tts.voice` | string or none |  | service | restart (not yet live): the speech services are made at startup | The voice prompts are spoken in when none is asked for; unset, the engine's default. |
+| `tts.engine` | string or none |  | service | live | A TTS engine run in this process (e.g. `kokoro`), when there is no `remote_url`. |
+| `tts.python_path` | string or none (path) |  | node | live | The Python interpreter `engine` runs under (e.g. `.venv/bin/python3`); unset, the engine's default. |
+| `tts.remote_url` | string or none (url) |  | platform | live | The shared TTS server (`fcp-tts-server`, e.g. `http://127.0.0.1:8093`): prompts are spoken and previewed there, in the voices calls hear, and tenants' recognition previews heard. Wins over `engine`. |
+| `tts.voice` | string or none |  | service | live | The voice prompts are spoken in when none is asked for; unset, the engine's default. |
 
 ### Top level
 
@@ -2762,8 +2762,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webhooks.allow_private_targets` | boolean | `false` | platform | restart (not yet live): the webhook sender is made at startup | Let a tenant's webhook URL be a loopback, private or link-local address, for its tests and replays here: for a lab, never a deployment tenants use. Off by default. The events server's `[webhook] allow_private_targets` decides the same for deliveries; set both alike. |
-| `webhooks.request_timeout_secs` | integer | `10` | platform | restart (not yet live): the webhook sender is made at startup | Seconds a test delivery or replay may take. Default: 10. |
+| `webhooks.allow_private_targets` | boolean | `false` | platform | live | Let a tenant's webhook URL be a loopback, private or link-local address, for its tests and replays here: for a lab, never a deployment tenants use. Off by default. The events server's `[webhook] allow_private_targets` decides the same for deliveries; set both alike. |
+| `webhooks.request_timeout_secs` | integer | `10` | platform | live | Seconds a test delivery or replay may take. Default: 10. |
 
 ## events
 

@@ -747,11 +747,15 @@ pub const ORDER_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_sec
 /// Follow every number on order, and every emergency registration the
 /// provider has not finished, every 30 seconds, one admin replica at a
 /// time.
-pub fn spawn_order_sweep(state: ApiState) {
+/// `state` as each change of the settings makes it (`docs/LIVE_SETTINGS.md`
+/// L4): the providers' settings are read at each pass.
+pub fn spawn_order_sweep(state: fcp_core::live::Slot<ApiState>) {
     tokio::spawn(async move {
+        let current = state;
         let mut tick = tokio::time::interval(ORDER_SWEEP_EVERY);
         loop {
             tick.tick().await;
+            let state = current.get();
             let Some(storage) = state.storage.clone() else {
                 continue;
             };

@@ -429,6 +429,26 @@ async fn run() -> Result<()> {
         overlay(&cli, &mut c);
         c
     };
+    // The settings as they are now, with the command line's laid on: what
+    // the sweeps and what is made again read (`docs/LIVE_SETTINGS.md` L4).
+    let current = settings.section({
+        let cli = cli.clone();
+        move |c: &config::AdminConfig| {
+            let mut c = c.clone();
+            overlay(&cli, &mut c);
+            c
+        }
+    });
+    // The replica's lag threshold, taken when it changes.
+    {
+        let postgres = Arc::clone(&postgres);
+        let mut lag = settings.section(|c: &config::AdminConfig| c.storage.max_replica_lag_secs);
+        tokio::spawn(async move {
+            while lag.changed().await.is_ok() {
+                postgres.set_max_replica_lag(std::time::Duration::from_secs(*lag.get()));
+            }
+        });
+    }
 
     // The record table's upkeep: the coming months' partitions and the
     // hourly usage rollups (docs/CDR_PIPELINE.md §8-9).
@@ -464,42 +484,17 @@ async fn run() -> Result<()> {
     {
         let sweep_storage = Arc::clone(&storage);
         let actor = format!("fcp-admin:{}", config.service.node_id);
-        let tenant_trace_days = config.retention.tenant_trace_days;
-        let upkeep = fcp_core::compliance::UpkeepConfig {
-            site_files: Some(
-                Arc::clone(&site_requests) as Arc<dyn fcp_core::compliance::SiteFileRemover>
-            ),
-            file_roots: [
-                config.call_recordings_dir.as_deref(),
-                config.voicemail_recordings_dir.as_deref(),
-                config.voicemail_greetings_dir.as_deref(),
-                config.profile_pictures_dir.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .map(String::from)
-            .chain(config.retention.extra_file_roots.iter().cloned())
-            .map(std::path::PathBuf::from)
-            .collect(),
-            orphan_files_after: config
-                .retention
-                .orphan_files_days
-                .map(|d| std::time::Duration::from_secs(u64::from(d) * 86_400)),
-            system_traces_after: config
-                .retention
-                .system_trace_days
-                .filter(|d| *d > 0)
-                .map(|d| std::time::Duration::from_secs(u64::from(d) * 86_400)),
-            deleted_voicemail_grace: std::time::Duration::from_secs(
-                u64::from(config.retention.deleted_voicemail_grace_days) * 86_400,
-            ),
-            ..Default::default()
-        };
+        let site_requests = Arc::clone(&site_requests);
+        let current = current.clone();
         tokio::spawn(async move {
             use fcp_core::TenantStore;
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
             loop {
                 interval.tick().await;
+                // `[retention]` as it is at each pass (L4).
+                let config = current.get();
+                let tenant_trace_days = config.retention.tenant_trace_days;
+                let upkeep = upkeep_of(&config, &site_requests);
                 let Some(store) = sweep_storage.compliance_store().cloned() else {
                     continue;
                 };
@@ -673,11 +668,7 @@ async fn run() -> Result<()> {
     let event_bus_for_presence: Arc<dyn EventBus> = Arc::clone(&event_bus);
 
     // Derive events server base URL from ingest URL (strip /ingest suffix)
-    let events_server_url = config.events.server_url.as_ref().map(|url| {
-        url.trim_end_matches("/ingest")
-            .trim_end_matches('/')
-            .to_string()
-    });
+    let events_server_url = events_base(&config);
 
     // Create read-only PresenceManager so the admin UI can display presence data.
     // Keep event publishing disabled here: the admin only mirrors presence from
@@ -756,92 +747,40 @@ async fn run() -> Result<()> {
             "Firmware images"
         );
     }
-    let link_state = if config.link.enabled {
-        site_link::ensure_crypto_provider();
-        let ca = site_link::LinkCa::load_or_create(&site_link::ca_dir(&config.link))
-            .context("the link CA")?;
-        // The site's events and the records the cloud writes for it are
-        // announced through the events server's ingest, under the site's
-        // name; without one they are logged and dropped.
-        let ingest = config.events.server_url.clone().map(|url| {
-            site_files::IngestPublisher::new(
-                url,
-                config.events.auth_token.clone(),
-                config.service.node_id.clone(),
-            )
-        });
-        if ingest.is_none() {
-            warn!("No [events] server_url: sites' events are not forwarded, and their records are not announced");
-        }
-        // The cloud's processor for the sites' records: rated with the
-        // cloud's plans, charged to the tenant, announced as cdr.written.
+    // The events server's `/ingest`, as `[events]` says now: a site's
+    // events and the records the cloud writes for it are announced through
+    // it, under the site's name, and so are people's presence and the
+    // services' ups and downs; without one they are logged and dropped.
+    let ingest = site_files::LiveIngest::default();
+    ingest.set(ingest_of(&config));
+    // The cloud's processor for the sites' records: rated with the cloud's
+    // plans, charged to the tenant, announced as cdr.written.
+    let link_processor = {
         let cache = std::time::Duration::from_secs(60);
         let billing = fcp_billing::BillingEngine::new(Arc::clone(&storage)).with_plan_cache(cache);
-        let mut processor = fcp_cdr::Processor::new(
-            Arc::clone(&storage) as Arc<dyn fcp_core::storage::CdrStore>,
-            Some(Arc::new(billing)),
+        Arc::new(
+            fcp_cdr::Processor::new(
+                Arc::clone(&storage) as Arc<dyn fcp_core::storage::CdrStore>,
+                Some(Arc::new(billing)),
+            )
+            .with_enricher(Arc::new(fcp_cdr::DirectionEnricher::new(
+                Arc::clone(&storage) as Arc<dyn fcp_core::storage::PhoneNumberStore>,
+                cache,
+            )))
+            .with_events(Arc::new(ingest.clone()) as Arc<dyn fcp_events::EventPublisher>),
         )
-        .with_enricher(Arc::new(fcp_cdr::DirectionEnricher::new(
-            Arc::clone(&storage) as Arc<dyn fcp_core::storage::PhoneNumberStore>,
-            cache,
-        )));
-        if let Some(ingest) = &ingest {
-            processor = processor
-                .with_events(Arc::new(ingest.clone()) as Arc<dyn fcp_events::EventPublisher>);
-        }
-        Some(site_link::LinkState {
-            storage: storage.clone(),
-            flows: Arc::clone(&flow_store),
-            ca: Arc::new(ca),
-            events: Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>,
-            config: config.link.clone(),
-            processor: Some(Arc::new(processor)),
-            ingest,
-            requests: Arc::clone(&site_requests),
-            firmware: firmware_files.clone(),
-            pushes: None,
-            services: None,
-            logs: None,
-            // `[link] cert` and `key`, and the files they name (L1).
-            identity: Some({
-                let link = settings
-                    .section(|c: &config::AdminConfig| (c.link.cert.clone(), c.link.key.clone()));
-                Arc::new(move || (*link.get()).clone())
-            }),
-        })
-    } else {
-        info!("Sites cannot enroll here ([link] enabled is false)");
-        None
     };
     let cluster_storage = storage.clone();
-    if config.webhooks.allow_private_targets {
-        warn!("[webhooks] allow_private_targets: a tenant's webhook may reach loopback and private addresses");
-    }
-    let webhook_dispatcher = Arc::new(fcp_webhooks::WebhookDispatcher::new(
-        Arc::clone(storage.webhook_store()),
-        fcp_webhooks::WebhookDispatcherConfig {
-            request_timeout: std::time::Duration::from_secs(config.webhooks.request_timeout_secs),
-            allow_private_targets: config.webhooks.allow_private_targets,
-            ..Default::default()
-        },
-    ));
+    let webhook_dispatcher = make_webhooks(&config, &storage);
 
     // Each person's presence (docs/PRESENCE.md), from the events the
     // events server sends this admin's bus, announced on it and posted to
     // the events server once, for the call managers' phones and tenant
     // webhooks; the copy the events server sends back is let go
     // (`run_events_subscriber`).
-    let presence_events: Arc<dyn fcp_events::EventPublisher> = match &config.events.server_url {
-        Some(url) => Arc::new(fcp_events::LocalAndCluster::new(
-            Arc::clone(&local_bus),
-            Arc::new(site_files::IngestPublisher::new(
-                url.clone(),
-                config.events.auth_token.clone(),
-                config.service.node_id.clone(),
-            )),
-        )),
-        None => Arc::clone(&local_bus) as Arc<dyn fcp_events::EventPublisher>,
-    };
+    let presence_events: Arc<dyn fcp_events::EventPublisher> = Arc::new(
+        fcp_events::LocalAndCluster::new(Arc::clone(&local_bus), Arc::new(ingest.clone())),
+    );
     let people_presence =
         fcp_api_core::people_presence::PeoplePresence::new(Arc::clone(&storage), presence_events);
     people_presence.clone().run(Arc::clone(&event_bus));
@@ -849,7 +788,7 @@ async fn run() -> Result<()> {
     // Create API state
     let api_state = fcp_api_core::ApiState::new(
         Some(Arc::clone(&storage)),
-        Some(flow_store),
+        Some(Arc::clone(&flow_store)),
         dialog_manager,
         subscription_manager,
         call_manager,
@@ -877,7 +816,7 @@ async fn run() -> Result<()> {
         Arc::clone(&site_requests) as Arc<dyn fcp_api_core::site_files::SiteFiles>
     ))
     .with_e911_validator(e911_validator)
-    .with_webhook_dispatcher(Some(webhook_dispatcher));
+    .with_webhook_dispatcher(Some(Arc::clone(&webhook_dispatcher)));
 
     // The firmware store, the API's and the link's (docs/PROVISIONING.md §11).
     let api_state = match &firmware_files {
@@ -892,17 +831,16 @@ async fn run() -> Result<()> {
     }
     .with_captures_config(&config.api.captures);
 
-    // Without `[sip] realm`, the realm follows the call managers' as it
-    // changes in the settings store (`sip_realm::follow`).
-    if let (true, Some(settings)) = (
-        realm_source != fcp_api_core::sip_realm::RealmSource::Configured,
-        storage.settings_store().cloned(),
-    ) {
+    // The realm follows `[sip] realm` as it changes, else the call
+    // managers' as it changes in the settings store (`sip_realm::follow`).
+    if let Some(settings_store) = storage.settings_store().cloned() {
+        let sip = settings.section(|c: &config::AdminConfig| c.sip.realm.clone());
         fcp_api_core::sip_realm::follow(
             api_state.clone(),
             Arc::clone(&storage),
-            settings,
+            settings_store,
             config.api.managed_by.is_none(),
+            Box::new(move || (*sip.get()).clone()),
         );
     }
 
@@ -948,27 +886,6 @@ async fn run() -> Result<()> {
         None => api_state,
     };
 
-    // Initialize TTS service for prompt audio synthesis (optional)
-    let tts_provider = config
-        .tts
-        .as_ref()
-        .and_then(|tts| match (&tts.remote_url, &tts.engine) {
-            (Some(url), _) => Some(fcp_media::tts::TtsProviderConfig::Remote {
-                url: url.clone(),
-                auth_token: tts.auth_token.clone().unwrap_or_default(),
-                provider: None,
-                tenant_id: None,
-            }),
-            (None, Some(engine)) => Some(fcp_media::tts::TtsProviderConfig::Local {
-                engine: engine.clone(),
-                executable_path: tts.python_path.as_ref().map(std::path::PathBuf::from),
-                device: None,
-            }),
-            (None, None) => {
-                warn!("[tts] names neither remote_url nor engine — prompt synthesis unavailable");
-                None
-            }
-        });
     // The backup service's API (docs/SCHEDULED_BACKUPS.md B3a).
     let api_state = match &config.backup {
         Some(b) => api_state.with_backup_service(fcp_api_core::BackupService {
@@ -977,64 +894,19 @@ async fn run() -> Result<()> {
         }),
         None => api_state,
     };
-    // The same server's recognition, for a tenant's recognition preview
-    // and its account test (docs/TENANT_RECOGNITION.md R2b).
-    let api_state = match config
-        .tts
-        .as_ref()
-        .and_then(|t| t.remote_url.clone().map(|u| (u, t)))
-    {
-        Some((url, tts)) => match fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
-            provider: fcp_media::stt::SttProviderConfig::Remote {
-                url,
-                auth_token: tts.auth_token.clone().unwrap_or_default(),
-                provider: None,
-            },
-            language: "en-US".to_string(),
-        })
-        .await
-        {
-            Ok(stt) => api_state.with_stt_service(std::sync::Arc::new(stt)),
-            Err(e) => {
-                warn!(error = %e, "Speech recognition through the TTS server unavailable");
-                api_state
-            }
-        },
-        None => api_state,
-    };
-    let api_state = if let (Some(tts_config), Some(provider)) = (&config.tts, tts_provider) {
-        let described = match &provider {
-            fcp_media::tts::TtsProviderConfig::Remote { url, .. } => url.clone(),
-            _ => tts_config.engine.clone().unwrap_or_default(),
-        };
-        match fcp_media::tts::TtsService::new(fcp_media::tts::TtsConfig {
-            provider,
-            cache_dir: std::path::PathBuf::from(&tts_config.cache_dir),
-            cache_max_size_mb: 500,
-            default_language: "en-US".to_string(),
-            default_voice: tts_config.voice.clone(),
-        })
-        .await
-        {
-            Ok(tts_service) => {
-                info!(tts = %described, "TTS service initialized for prompt synthesis");
-                api_state.with_tts_service(std::sync::Arc::new(tts_service))
-            }
-            Err(e) => {
-                warn!(error = %e, "TTS service initialization failed — prompt synthesis unavailable");
-                api_state
-            }
-        }
-    } else {
-        api_state
-    };
+    // Speech: prompts synthesized and recognition previewed through the
+    // TTS server, or a local engine (`[tts]`).
+    let (tts_service, stt_service) = make_speech(&config).await;
+    let mut api_state = api_state;
+    api_state.tts_service = tts_service.clone();
+    api_state.stt_service = stt_service.clone();
 
     // Subject requests: exports run here, beside retention
     // (docs/COMPLIANCE_FOLLOWUPS.md §6.2).
     if let Some(storage) = api_state.storage.clone() {
         subject_requests::spawn(
             storage,
-            &config,
+            current.clone(),
             api_state.clone(),
             Some(Arc::clone(&site_requests)),
         );
@@ -1052,11 +924,9 @@ async fn run() -> Result<()> {
     fcp_api_core::v1::speech::spawn_cap_sweep(api_state.clone());
 
     // Each PSTN provider connection compared with what it should be, once
-    // an hour (docs/CLOUD_PSTN_PROVIDERS.md §3.2).
-    fcp_api_core::pstn_connection::spawn_drift_sweep(api_state.clone());
-    // Numbers on order with a provider followed every 30 seconds
-    // (docs/CLOUD_PSTN_PROVIDERS.md §3.4).
-    fcp_api_core::v1::pstn_numbers::spawn_order_sweep(api_state.clone());
+    // an hour (docs/CLOUD_PSTN_PROVIDERS.md §3.2), and numbers on order
+    // followed every 30 seconds (§3.4): started below, on the state as
+    // each change of the settings makes it (L4).
 
     // App devices nobody signs in as any more removed, once an hour
     // (docs/APP_SIGN_IN.md).
@@ -1162,17 +1032,9 @@ async fn run() -> Result<()> {
     // (`docs/SERVICES.md`): up and down said once, on this bus and to the
     // events server for webhooks.
     let services_registry = config.cluster.redis_url.as_ref().map(|url| {
-        let events: Arc<dyn fcp_events::EventPublisher> = match &config.events.server_url {
-            Some(events_url) => Arc::new(fcp_events::LocalAndCluster::new(
-                Arc::clone(&local_bus),
-                Arc::new(site_files::IngestPublisher::new(
-                    events_url.clone(),
-                    config.events.auth_token.clone(),
-                    config.service.node_id.clone(),
-                )),
-            )),
-            None => Arc::clone(&local_bus) as Arc<dyn fcp_events::EventPublisher>,
-        };
+        let events: Arc<dyn fcp_events::EventPublisher> = Arc::new(
+            fcp_events::LocalAndCluster::new(Arc::clone(&local_bus), Arc::new(ingest.clone())),
+        );
         let registry = Arc::new(services::ServiceRegistry::new(
             Arc::clone(&postgres) as Arc<dyn fcp_core::service_registry::ServiceInstanceStore>,
             events,
@@ -1183,7 +1045,11 @@ async fn run() -> Result<()> {
                 key_prefix: config.cluster.key_prefix.clone(),
             },
             config.service.node_id.clone(),
-            std::time::Duration::from_secs(config.services.forget_after_days * 86_400),
+            {
+                let forget =
+                    settings.section(|c: &config::AdminConfig| c.services.forget_after_days);
+                Box::new(move || std::time::Duration::from_secs(*forget.get() * 86_400))
+            },
         );
         // Every disk against the storage levels (docs/STORAGE_MONITORING.md T1).
         Arc::clone(&registry).spawn_storage_watch();
@@ -1255,26 +1121,28 @@ async fn run() -> Result<()> {
     }
 
     // A route preview is asked of a live call manager
-    // (`docs/TENANT_TRUNKS.md` §12, phase 6d).
-    let api_state = match route_preview::CallManagerPreviewer::new(
-        config.call_manager.clone(),
-        cluster_reader.clone(),
-    ) {
-        Some(previewer) => api_state.with_route_previewer(std::sync::Arc::new(previewer)),
-        None => {
-            info!("No call manager to ask for route previews ([call_manager] url or [cluster])");
-            api_state
-        }
-    };
+    // (`docs/TENANT_TRUNKS.md` §12, phase 6d), and a call's supervisor of
+    // the call manager holding the call (`docs/ENTERPRISE_CALLING.md`
+    // §3.11).
+    let (previewer, supervisor) = make_call_manager_clients(&config, cluster_reader.clone());
+    if previewer.is_none() {
+        info!("No call manager to ask for route previews ([call_manager] url or [cluster])");
+    }
+    let mut api_state = api_state;
+    api_state.route_previewer = previewer.clone();
+    api_state.call_supervisor = supervisor.clone();
 
-    // A call's supervisor is asked of the call manager holding the call
-    // (`docs/ENTERPRISE_CALLING.md` §3.11).
-    let api_state = match call_supervision::NodeCallSupervisor::new(
-        config.call_manager.clone(),
-        cluster_reader.clone(),
-    ) {
-        Some(supervisor) => api_state.with_call_supervisor(std::sync::Arc::new(supervisor)),
-        None => api_state,
+    // What is made again from the settings it comes from (L4).
+    let made = Made {
+        validator: fcp_core::live::Slot::new(Arc::clone(&api_state.e911_validator)),
+        webhooks: fcp_core::live::Slot::new(Arc::clone(&webhook_dispatcher)),
+        tts: fcp_core::live::Slot::new(tts_service),
+        stt: fcp_core::live::Slot::new(stt_service),
+        previewer: fcp_core::live::Slot::new(previewer),
+        supervisor: fcp_core::live::Slot::new(supervisor),
+        ingest: ingest.clone(),
+        storage: Arc::clone(&storage),
+        cluster: cluster_reader.clone(),
     };
 
     // The services' logs, from the same Redis (`docs/LOG_VIEWER.md`).
@@ -1295,20 +1163,68 @@ async fn run() -> Result<()> {
 
     // A site's pushes are sent by a call manager with the publisher's keys
     // (`docs/PUSH.md` §2.4).
-    let link_state = link_state.map(|mut state| {
-        state.services = services_registry.clone();
-        state.logs = Some(logs_state.clone());
-        state.pushes = call_supervision::NodeCallSupervisor::new(
-            config.call_manager.clone(),
-            cluster_state.reader.clone(),
-        )
-        .map(Arc::new);
-        state
-    });
-    if let Some(state) = link_state {
+    // The link: what sites enroll to and heartbeat at
+    // (docs/HYBRID_CONTROL_PLANE.md phase 1), when configured; its
+    // listeners started again when `[link]` or `[call_manager]` change
+    // (`docs/LIVE_SETTINGS.md` L4).
+    let link_parts = LinkParts {
+        storage: storage.clone(),
+        flows: Arc::clone(&flow_store),
+        events: Arc::clone(&local_bus) as Arc<dyn fcp_events::EventPublisher>,
+        processor: link_processor,
+        ingest: ingest.clone(),
+        requests: Arc::clone(&site_requests),
+        firmware: firmware_files.clone(),
+        services: services_registry.clone(),
+        logs: logs_state.clone(),
+        cluster: cluster_state.reader.clone(),
+        // `[link] cert` and `key`, and the files they name (L1).
+        identity: {
+            let link = settings
+                .section(|c: &config::AdminConfig| (c.link.cert.clone(), c.link.key.clone()));
+            Arc::new(move || (*link.get()).clone())
+        },
+    };
+    let first_link = link_parts.make(&config)?;
+    {
+        // The whole configuration, so what the listeners are made from is
+        // the change that asked for them; they start again only when
+        // `[link]` or `[call_manager]` differ.
+        let mut changes = settings.section({
+            let cli = cli.clone();
+            move |c: &config::AdminConfig| {
+                let mut c = c.clone();
+                overlay(&cli, &mut c);
+                c
+            }
+        });
+        let key = |c: &config::AdminConfig| serde_json::to_value((&c.link, &c.call_manager)).ok();
+        let mut was = key(&config);
         tokio::spawn(async move {
-            if let Err(e) = site_link::serve(state).await {
-                tracing::error!(error = %e, "The link listeners stopped");
+            let mut running = first_link.map(serve_link);
+            while changes.changed().await.is_ok() {
+                let now = changes.get();
+                let next = key(&now);
+                if next == was {
+                    continue;
+                }
+                was = next;
+                if let Some(task) = running.take() {
+                    task.abort();
+                    let _ = task.await;
+                }
+                match link_parts.make(&now) {
+                    Ok(state) => {
+                        running = state.map(serve_link);
+                        fcp_core::live::report_rebuild("link", None);
+                        info!("[link] changed: the link listeners started again");
+                    }
+                    Err(e) => {
+                        let e = format!("{e:#}");
+                        warn!(error = %e, "[link] changed: the link listeners could not be started again");
+                        fcp_core::live::report_rebuild("link", Some(e));
+                    }
+                }
             }
         });
     }
@@ -1345,8 +1261,15 @@ async fn run() -> Result<()> {
     // The API is rebuilt from the settings it reads when they change
     // (C8b): what is marked live in `docs/SETTINGS.md`. The lifelines and
     // the rest wait for a restart, held by the settings client.
+    // What sweeps read the API's state from: as the last rebuild made it.
+    let current_state = fcp_core::live::Slot::new(made.lay(api_state.clone(), &config));
+    fcp_api_core::pstn_connection::spawn_drift_sweep(current_state.clone());
+    fcp_api_core::v1::pstn_numbers::spawn_order_sweep(current_state.clone());
+    let build_made = made.clone();
+    let build_current = current_state.clone();
     let build = move |c: &config::AdminConfig| -> axum::Router {
-        let state = live_state(api_state.clone(), c);
+        let state = live_state(build_made.lay(api_state.clone(), c), c);
+        build_current.set(state.clone().with_pstn_config(c.pstn.clone()));
         let mut app =
             fcp_api_core::create_router_with(state, &api_config_of(c), cluster_routes.clone());
         app = app.merge(fcp_admin_ui::admin_ui_router());
@@ -1359,10 +1282,14 @@ async fn run() -> Result<()> {
         let live = Arc::clone(&live);
         let mut changes = settings.subscribe();
         let cli = cli.clone();
+        let mut was = config.clone();
         tokio::spawn(async move {
             while changes.changed().await.is_ok() {
                 let mut c = (**changes.borrow_and_update()).clone();
                 overlay(&cli, &mut c);
+                // What is made from the settings, made again first (L4).
+                made.remake(&was, &c).await;
+                was = c.clone();
                 let app = build(&c);
                 *live.write().unwrap_or_else(|e| e.into_inner()) = app;
                 info!("Admin API rebuilt with the settings applied live");
@@ -1410,19 +1337,40 @@ async fn run() -> Result<()> {
     // (since the WebSocket subscriber also republishes to the local bus).
     let _ = event_bus_for_forward;
 
-    // Start events server subscriber (receives cluster-wide events for the admin UI WebSocket)
-    if let Some(ref events_url) = events_server_url {
-        let ws_url = events_url
-            .replace("http://", "ws://")
-            .replace("https://", "wss://");
-        let tenant_id = default_tenant_id.to_string();
-        let ws_url = events_ws_url(&ws_url, &tenant_id);
-        let auth_token = config.events.auth_token.clone();
-        let event_bus_sub = Arc::clone(&event_bus_for_subscribe);
-        tokio::spawn(async move {
-            run_events_subscriber(event_bus_sub, &ws_url, auth_token).await;
+    // The events server's subscriber (cluster-wide events for the admin
+    // UI's WebSocket), started again when `[events]` changes (L4).
+    {
+        let mut events = settings.section({
+            let cli = cli.clone();
+            move |c: &config::AdminConfig| {
+                let mut c = c.clone();
+                overlay(&cli, &mut c);
+                (events_base(&c), c.events.auth_token)
+            }
         });
-        info!("Events server subscriber started");
+        let bus = Arc::clone(&event_bus_for_subscribe);
+        let tenant_id = default_tenant_id.to_string();
+        tokio::spawn(async move {
+            let start = |(url, token): &(Option<String>, Option<String>)| {
+                let url = url.as_ref()?;
+                let ws_url = url
+                    .replace("http://", "ws://")
+                    .replace("https://", "wss://");
+                let ws_url = events_ws_url(&ws_url, &tenant_id);
+                let (bus, token) = (Arc::clone(&bus), token.clone());
+                info!("Events server subscriber started");
+                Some(tokio::spawn(async move {
+                    run_events_subscriber(bus, &ws_url, token).await;
+                }))
+            };
+            let mut running = start(&events.get());
+            while events.changed().await.is_ok() {
+                if let Some(task) = running.take() {
+                    task.abort();
+                }
+                running = start(&events.get());
+            }
+        });
     }
 
     // Wait for shutdown signal
@@ -1602,6 +1550,314 @@ fn file_stores(
             None => None,
         };
     Ok((firmware, captures))
+}
+
+/// What the link's state is made of, beside `[link]` and `[call_manager]`.
+struct LinkParts {
+    storage: Arc<fcp_core::DynStorage>,
+    flows: Arc<dyn fcp_flow::storage::FlowStore>,
+    events: Arc<dyn fcp_events::EventPublisher>,
+    processor: Arc<fcp_cdr::Processor>,
+    ingest: site_files::LiveIngest,
+    requests: Arc<site_files::SiteRequests>,
+    firmware: Option<Arc<dyn fcp_api_core::firmware_files::FirmwareFiles>>,
+    services: Option<Arc<services::ServiceRegistry>>,
+    logs: logs::LogsApiState,
+    cluster: Option<Arc<fcp_cluster::ClusterReader>>,
+    identity: site_link::LinkIdentitySource,
+}
+
+impl LinkParts {
+    /// The link's state as `c` says, or none while `[link] enabled` is off.
+    fn make(&self, c: &config::AdminConfig) -> Result<Option<site_link::LinkState>> {
+        if !c.link.enabled {
+            info!("Sites cannot enroll here ([link] enabled is false)");
+            return Ok(None);
+        }
+        site_link::ensure_crypto_provider();
+        let ca = site_link::LinkCa::load_or_create(&site_link::ca_dir(&c.link))
+            .context("the link CA")?;
+        if self.ingest.get().is_none() {
+            warn!("No [events] server_url: sites' events are not forwarded, and their records are not announced");
+        }
+        Ok(Some(site_link::LinkState {
+            storage: Arc::clone(&self.storage),
+            flows: Arc::clone(&self.flows),
+            ca: Arc::new(ca),
+            events: Arc::clone(&self.events),
+            config: c.link.clone(),
+            processor: Some(Arc::clone(&self.processor)),
+            ingest: self.ingest.clone(),
+            requests: Arc::clone(&self.requests),
+            firmware: self.firmware.clone(),
+            // A site's pushes are sent by a call manager with the
+            // publisher's keys (`docs/PUSH.md` §2.4).
+            pushes: call_supervision::NodeCallSupervisor::new(
+                c.call_manager.clone(),
+                self.cluster.clone(),
+            )
+            .map(Arc::new),
+            services: self.services.clone(),
+            logs: Some(self.logs.clone()),
+            identity: Some(Arc::clone(&self.identity)),
+        }))
+    }
+}
+
+/// The link's listeners, until the task is aborted. A listener's address a
+/// moment ago held by the listeners before is tried again for a few
+/// seconds.
+fn serve_link(state: site_link::LinkState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        for attempt in 1..=20 {
+            match site_link::serve(state.clone()).await {
+                Ok(()) => return,
+                Err(e) if attempt < 20 => {
+                    tracing::debug!(error = %e, attempt, "The link listeners: tried again");
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                Err(e) => tracing::error!(error = %e, "The link listeners stopped"),
+            }
+        }
+    })
+}
+
+/// The events server's base URL (`[events] server_url` without `/ingest`).
+fn events_base(c: &config::AdminConfig) -> Option<String> {
+    c.events.server_url.as_ref().map(|url| {
+        url.trim_end_matches("/ingest")
+            .trim_end_matches('/')
+            .to_string()
+    })
+}
+
+/// The events server's `/ingest`, as `[events]` names it.
+fn ingest_of(c: &config::AdminConfig) -> Option<site_files::IngestPublisher> {
+    c.events.server_url.clone().map(|url| {
+        site_files::IngestPublisher::new(
+            url,
+            c.events.auth_token.clone(),
+            c.service.node_id.clone(),
+        )
+    })
+}
+
+/// The sender of tenants' webhooks' tests and replays (`[webhooks]`).
+fn make_webhooks(
+    c: &config::AdminConfig,
+    storage: &Arc<fcp_core::DynStorage>,
+) -> Arc<fcp_webhooks::WebhookDispatcher> {
+    if c.webhooks.allow_private_targets {
+        warn!("[webhooks] allow_private_targets: a tenant's webhook may reach loopback and private addresses");
+    }
+    Arc::new(fcp_webhooks::WebhookDispatcher::new(
+        Arc::clone(storage.webhook_store()),
+        fcp_webhooks::WebhookDispatcherConfig {
+            request_timeout: std::time::Duration::from_secs(c.webhooks.request_timeout_secs),
+            allow_private_targets: c.webhooks.allow_private_targets,
+            ..Default::default()
+        },
+    ))
+}
+
+/// Speech for prompts and the recognition preview, as `[tts]` says: the
+/// TTS server's (`remote_url`), else a local engine for synthesis.
+async fn make_speech(
+    c: &config::AdminConfig,
+) -> (
+    Option<Arc<fcp_media::tts::TtsService>>,
+    Option<Arc<fcp_media::stt::SttService>>,
+) {
+    let Some(tts) = c.tts.as_ref() else {
+        return (None, None);
+    };
+    let stt = match &tts.remote_url {
+        Some(url) => match fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
+            provider: fcp_media::stt::SttProviderConfig::Remote {
+                url: url.clone(),
+                auth_token: tts.auth_token.clone().unwrap_or_default(),
+                provider: None,
+            },
+            language: "en-US".to_string(),
+        })
+        .await
+        {
+            Ok(stt) => Some(Arc::new(stt)),
+            Err(e) => {
+                warn!(error = %e, "Speech recognition through the TTS server unavailable");
+                None
+            }
+        },
+        None => None,
+    };
+    let provider = match (&tts.remote_url, &tts.engine) {
+        (Some(url), _) => fcp_media::tts::TtsProviderConfig::Remote {
+            url: url.clone(),
+            auth_token: tts.auth_token.clone().unwrap_or_default(),
+            provider: None,
+            tenant_id: None,
+        },
+        (None, Some(engine)) => fcp_media::tts::TtsProviderConfig::Local {
+            engine: engine.clone(),
+            executable_path: tts.python_path.as_ref().map(std::path::PathBuf::from),
+            device: None,
+        },
+        (None, None) => {
+            warn!("[tts] names neither remote_url nor engine — prompt synthesis unavailable");
+            return (None, stt);
+        }
+    };
+    let described = match &provider {
+        fcp_media::tts::TtsProviderConfig::Remote { url, .. } => url.clone(),
+        _ => tts.engine.clone().unwrap_or_default(),
+    };
+    let synthesis = match fcp_media::tts::TtsService::new(fcp_media::tts::TtsConfig {
+        provider,
+        cache_dir: std::path::PathBuf::from(&tts.cache_dir),
+        cache_max_size_mb: 500,
+        default_language: "en-US".to_string(),
+        default_voice: tts.voice.clone(),
+    })
+    .await
+    {
+        Ok(service) => {
+            info!(tts = %described, "TTS service initialized for prompt synthesis");
+            Some(Arc::new(service))
+        }
+        Err(e) => {
+            warn!(error = %e, "TTS service initialization failed — prompt synthesis unavailable");
+            None
+        }
+    };
+    (synthesis, stt)
+}
+
+/// The clients a route preview and a call's supervision are asked through.
+#[allow(clippy::type_complexity)]
+fn make_call_manager_clients(
+    c: &config::AdminConfig,
+    cluster: Option<Arc<fcp_cluster::ClusterReader>>,
+) -> (
+    Option<Arc<dyn fcp_api_core::RoutePreviewer>>,
+    Option<Arc<dyn fcp_api_core::CallSupervisor>>,
+) {
+    (
+        route_preview::CallManagerPreviewer::new(c.call_manager.clone(), cluster.clone())
+            .map(|p| Arc::new(p) as Arc<dyn fcp_api_core::RoutePreviewer>),
+        call_supervision::NodeCallSupervisor::new(c.call_manager.clone(), cluster)
+            .map(|s| Arc::new(s) as Arc<dyn fcp_api_core::CallSupervisor>),
+    )
+}
+
+/// What the admin makes from its settings and lays on the API's state,
+/// made again when the settings it comes from change
+/// (`docs/LIVE_SETTINGS.md` L4).
+#[derive(Clone)]
+struct Made {
+    validator: fcp_core::live::Slot<Arc<dyn fcp_core::e911::E911AddressValidator>>,
+    webhooks: fcp_core::live::Slot<Arc<fcp_webhooks::WebhookDispatcher>>,
+    tts: fcp_core::live::Slot<Option<Arc<fcp_media::tts::TtsService>>>,
+    stt: fcp_core::live::Slot<Option<Arc<fcp_media::stt::SttService>>>,
+    previewer: fcp_core::live::Slot<Option<Arc<dyn fcp_api_core::RoutePreviewer>>>,
+    supervisor: fcp_core::live::Slot<Option<Arc<dyn fcp_api_core::CallSupervisor>>>,
+    ingest: site_files::LiveIngest,
+    storage: Arc<fcp_core::DynStorage>,
+    cluster: Option<Arc<fcp_cluster::ClusterReader>>,
+}
+
+impl Made {
+    /// Make again what the change between `was` and `now` touches.
+    async fn remake(&self, was: &config::AdminConfig, now: &config::AdminConfig) {
+        fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
+            serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+        }
+        if !same(&was.e911.validator, &now.e911.validator) {
+            let storage = Arc::clone(&self.storage);
+            self.validator
+                .rebuild(
+                    "e911_validator",
+                    build_e911_validator(&now.e911.validator, &storage),
+                )
+                .await;
+        }
+        if !same(&was.webhooks, &now.webhooks) {
+            self.webhooks.set(make_webhooks(now, &self.storage));
+            info!("[webhooks] changed: the webhook sender made again");
+        }
+        if !same(&was.tts, &now.tts) {
+            let (tts, stt) = make_speech(now).await;
+            self.tts.set(tts);
+            self.stt.set(stt);
+            info!("[tts] changed: speech made again");
+        }
+        if !same(&was.call_manager, &now.call_manager) {
+            let (previewer, supervisor) = make_call_manager_clients(now, self.cluster.clone());
+            self.previewer.set(previewer);
+            self.supervisor.set(supervisor);
+            info!("[call_manager] changed: its clients made again");
+        }
+        if !same(&was.events, &now.events) {
+            self.ingest.set(ingest_of(now));
+            info!("[events] changed: the events server's ingest made again");
+        }
+    }
+
+    /// The API's state with what is made laid on, and the settings it
+    /// reads directly.
+    fn lay(
+        &self,
+        mut state: fcp_api_core::ApiState,
+        c: &config::AdminConfig,
+    ) -> fcp_api_core::ApiState {
+        state.e911_validator = self.validator.get();
+        state.webhook_dispatcher = Some(self.webhooks.get());
+        state.tts_service = self.tts.get();
+        state.stt_service = self.stt.get();
+        state.route_previewer = self.previewer.get();
+        state.call_supervisor = self.supervisor.get();
+        state
+            .with_events_server_url(events_base(c))
+            .with_events_server_auth_token(c.events.auth_token.clone())
+            .with_tenant_trace_days(c.retention.tenant_trace_days)
+    }
+}
+
+/// What the platform's upkeep sweeps, by `[retention]` and the directories
+/// files are kept in.
+fn upkeep_of(
+    config: &config::AdminConfig,
+    site_requests: &Arc<site_files::SiteRequests>,
+) -> fcp_core::compliance::UpkeepConfig {
+    fcp_core::compliance::UpkeepConfig {
+        site_files: Some(
+            Arc::clone(site_requests) as Arc<dyn fcp_core::compliance::SiteFileRemover>
+        ),
+        file_roots: [
+            config.call_recordings_dir.as_deref(),
+            config.voicemail_recordings_dir.as_deref(),
+            config.voicemail_greetings_dir.as_deref(),
+            config.profile_pictures_dir.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::from)
+        .chain(config.retention.extra_file_roots.iter().cloned())
+        .map(std::path::PathBuf::from)
+        .collect(),
+        orphan_files_after: config
+            .retention
+            .orphan_files_days
+            .map(|d| std::time::Duration::from_secs(u64::from(d) * 86_400)),
+        system_traces_after: config
+            .retention
+            .system_trace_days
+            .filter(|d| *d > 0)
+            .map(|d| std::time::Duration::from_secs(u64::from(d) * 86_400)),
+        deleted_voicemail_grace: std::time::Duration::from_secs(
+            u64::from(config.retention.deleted_voicemail_grace_days) * 86_400,
+        ),
+        ..Default::default()
+    }
 }
 
 /// What the API's state takes from the settings marked live (C8b), laid

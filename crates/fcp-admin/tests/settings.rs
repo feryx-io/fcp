@@ -642,6 +642,95 @@ async fn a_last_known_good_file_from_another_database_does_not_skip_the_import()
 
 /// Every live key of the admin changed through itself, and the admin seen
 /// to take them all and go on serving (`docs/LIVE_SETTINGS.md` §4).
+/// What the admin makes from its settings, made again when they change
+/// (`docs/LIVE_SETTINGS.md` L4): the call manager's clients and the link's
+/// listeners.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_admin_makes_is_made_again() {
+    let Some(rig) = Rig::new().await else { return };
+    let node = "admin-made-1";
+    let http = free_port();
+    let (enroll, link) = (free_port(), free_port());
+    let path = rig.admin_file(node, http);
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (cert, key) = (
+        rig.dir.path().join("link.crt"),
+        rig.dir.path().join("link.key"),
+    );
+    std::fs::write(&cert, made.cert.pem()).unwrap();
+    std::fs::write(&key, made.key_pair.serialize_pem()).unwrap();
+    text.push_str(&format!(
+        r#"
+[link]
+enabled = true
+enroll_bind = "127.0.0.1:{enroll}"
+bind = "127.0.0.1:{link}"
+ca_dir = "{ca}"
+cert = "{cert}"
+key = "{key}"
+"#,
+        ca = smoke::toml_path(&rig.dir.path().join("link-ca")),
+        cert = smoke::toml_path(&cert),
+        key = smoke::toml_path(&key),
+    ));
+    let admin = Service::start_with(node, BIN, &text, &loopback(http, "/api/v1/health"), ENV).await;
+    let bound = |port: u16| std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
+
+    // The call manager's clients: the cluster's healthy call managers (of
+    // which there are none), then the one `[call_manager] url` names.
+    let preview = async || get(http, "/api/v1/routing/preview?to=2000", ADMIN_TOKEN).await;
+    let (code, before) = preview().await;
+    assert_eq!(code, 503, "{before}");
+    assert!(
+        before.to_string().contains("no healthy call manager"),
+        "{before}"
+    );
+    save(
+        http,
+        json!([{"layer": "platform", "key": "call_manager.url", "value": "http://127.0.0.1:1"}]),
+    )
+    .await;
+    eventually("the call manager named asked", async || {
+        !preview()
+            .await
+            .1
+            .to_string()
+            .contains("no healthy call manager")
+    })
+    .await;
+
+    // The link's listeners: started again on a change to `[link]`, on the
+    // same addresses, and closed when it is turned off.
+    eventually("the link listening", async || bound(enroll) && bound(link)).await;
+    save(
+        http,
+        json!([{"layer": "platform", "key": "link.heartbeat_interval_secs", "value": 7}]),
+    )
+    .await;
+    // Made again, and said so on the beacon's `rebuild` check.
+    eventually("the link started again", async || {
+        let b = beacon(&rig.redis, node).await;
+        b["checks"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|c| c["name"] == "rebuild" && c["ok"] == true))
+    })
+    .await;
+    eventually("the link listening again", async || {
+        bound(enroll) && bound(link)
+    })
+    .await;
+    save(
+        http,
+        json!([{"layer": "service", "service": "admin", "key": "link.enabled", "value": false}]),
+    )
+    .await;
+    eventually("the link closed", async || !bound(enroll) && !bound(link)).await;
+
+    admin.stop().await;
+    rig.db.drop_db().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_live_key_is_taken() {
     let Some(rig) = Rig::new().await else { return };

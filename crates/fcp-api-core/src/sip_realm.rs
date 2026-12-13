@@ -176,25 +176,33 @@ pub async fn adopt(
 /// How often [`follow`] looks at the call managers' realm.
 pub const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Follow the call managers' realm while the admin runs, when `[sip]
-/// realm` does not set the admin's: a call manager's first start imports
-/// its `registrar.realm` into the settings store, and an operator changes
-/// it at System › Configuration, both while the admin is up, and the call
-/// managers take the change without a restart (C5). Each change is
-/// adopted (the stored hashes made again, except at a site, whose hashes
-/// are the cloud's) and becomes the realm new hashes are made in.
+/// Follow the realm while the admin runs: `[sip] realm` as `configured`
+/// gives it now (`docs/LIVE_SETTINGS.md` L4), else the call managers'. A
+/// call manager's first start imports its `registrar.realm` into the
+/// settings store, and an operator changes either at System ›
+/// Configuration, both while the admin is up, and the call managers take
+/// the change without a restart (C5). Each change is adopted (the stored
+/// hashes made again, except at a site, whose hashes are the cloud's) and
+/// becomes the realm new hashes are made in.
 pub fn follow(
     state: crate::ApiState,
     storage: std::sync::Arc<DynStorage>,
     settings: std::sync::Arc<dyn SettingsStore>,
     adopt_hashes: bool,
+    configured: Box<dyn Fn() -> Option<String> + Send + Sync>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(FOLLOW_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let (realm, _) = resolve(None, Some(settings.as_ref())).await;
+            let realm = match configured()
+                .map(|r| r.trim().to_string())
+                .filter(|r| !r.is_empty())
+            {
+                Some(realm) => realm,
+                None => resolve(None, Some(settings.as_ref())).await.0,
+            };
             if realm == state.realm() {
                 continue;
             }
@@ -204,7 +212,7 @@ pub fn follow(
                     continue;
                 }
             }
-            info!(from = %state.realm(), to = %realm, "The call managers' SIP realm changed: the admin follows it");
+            info!(from = %state.realm(), to = %realm, "The SIP realm changed: the admin follows it");
             state.set_realm(realm);
         }
     })
