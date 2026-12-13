@@ -62,6 +62,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 # Utilities
 dashmap = "6"
+parking_lot = "0.12"
 uuid = { workspace = true }
 url = "2"
 hmac = "0.12"

@@ -2791,18 +2791,18 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `event_bus.buffer_size` | integer | `1000` |  | never read: the in-memory bus is made without a size | Buffer size for event streams. |
-| `event_bus.bus_type` | string | `in-memory` | service | restart (not yet live): the event bus is built at startup | `in-memory` (the default: only what this server is posted) or `redis`: the cluster's event stream, read under `consumer_group`, with `/ingest` written to it. |
-| `event_bus.claim_idle_secs` | integer | `60` | service | restart (not yet live): the stream consumer is started at startup with it | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
-| `event_bus.consumer_group` | string | `fcp-events-server` | service | restart (not yet live): the event stream is opened at startup | The consumer group the events servers read the stream in: each event is taken by one server of the group. Default: `fcp-events-server`. |
-| `event_bus.consumer_name` | string or none |  | node | restart (not yet live): the event stream is opened at startup | This server's consumer within the group, unique per instance; the node id when unset. It names one instance, so it is read from the file only and never stored with the section: a value stored once would be every server's sharing the database, and a default made at each start rewrote the section at each start (#341). A node's own key (`fcp_core::config_store::is_node_key`). |
+| `event_bus.bus_type` | string | `in-memory` | service | live | `in-memory` (the default: only what this server is posted) or `redis`: the cluster's event stream, read under `consumer_group`, with `/ingest` written to it. |
+| `event_bus.claim_idle_secs` | integer | `60` | service | live | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
+| `event_bus.consumer_group` | string | `fcp-events-server` | service | live | The consumer group the events servers read the stream in: each event is taken by one server of the group. Default: `fcp-events-server`. |
+| `event_bus.consumer_name` | string or none |  | node | live | This server's consumer within the group, unique per instance; the node id when unset. It names one instance, so it is read from the file only and never stored with the section: a value stored once would be every server's sharing the database, and a default made at each start rewrote the section at each start (#341). A node's own key (`fcp_core::config_store::is_node_key`). |
 
 ### `[event_bus.peer_regions[]]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `event_bus.peer_regions[].key_prefix` | string or none |  | node | restart (store): the event bridge is started at startup | The key prefix the peer's nodes use; unset, this server's `redis_key_prefix`. |
-| `event_bus.peer_regions[].redis_url` | string (url) | secret | node | restart (not yet live): the event bridge is started at startup | The peer region's Redis. |
-| `event_bus.peer_regions[].region` | string |  | node | restart (not yet live): the event bridge is started at startup | The peer's `[cluster] region` label. |
+| `event_bus.peer_regions[].redis_url` | string (url) | secret | node | live | The peer region's Redis. |
+| `event_bus.peer_regions[].region` | string |  | node | live | The peer's `[cluster] region` label. |
 
 ### `[event_bus]`
 
@@ -2829,48 +2829,48 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.base_retry_delay_secs` | integer | `30` | platform | restart (not yet live): the notifier is made at startup with it | Seconds before the second attempt; it doubles from there. Default: 30. |
+| `notifications.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before the second attempt; it doubles from there. Default: 30. |
 
 ### `[notifications.call]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.call.auth_token` | string or none | secret | platform | restart (not yet live): the notifier's channels are made at startup | That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain; `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins. |
-| `notifications.call.call_manager_url` | string (url) |  | platform | restart (not yet live): the notifier's channels are made at startup | A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to ring each contact's extension and speak the notice. |
-| `notifications.call.from` | string or none |  | platform | restart (not yet live): the notifier's channels are made at startup | Who the call comes from, a SIP URI; unset, the call manager's own. |
-| `notifications.call.repeat` | integer | `2` | platform | restart (not yet live): the notifier's channels are made at startup | Times the notice is spoken once the call is answered. Default: 2. |
-| `notifications.call.ring_timeout_secs` | integer | `30` | platform | restart (not yet live): the notifier's channels are made at startup | Seconds a contact's phone rings. Default: 30. |
+| `notifications.call.auth_token` | string or none | secret | platform | live | That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain; `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins. |
+| `notifications.call.call_manager_url` | string (url) |  | platform | live | A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to ring each contact's extension and speak the notice. |
+| `notifications.call.from` | string or none |  | platform | live | Who the call comes from, a SIP URI; unset, the call manager's own. |
+| `notifications.call.repeat` | integer | `2` | platform | live | Times the notice is spoken once the call is answered. Default: 2. |
+| `notifications.call.ring_timeout_secs` | integer | `30` | platform | live | Seconds a contact's phone rings. Default: 30. |
 
 ### `[notifications]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.enabled` | boolean | `true` | service | restart (not yet live): the notifier is started, or not, at startup | Deliver emergency notifications from this server. On by default; it runs only with a channel (`smtp`, `sms`, `call`, or webhooks on) and the database. |
-| `notifications.give_up_after_secs` | integer | `1800` | platform | restart (not yet live): the notifier is made at startup with it | Seconds after the call was placed past which nothing is retried: a notice an hour late tells nobody anything useful. Default: 1800. |
-| `notifications.max_attempts` | integer | `5` | platform | restart (not yet live): the notifier is made at startup with it | Attempts per contact, the first included. Default: 5. |
-| `notifications.max_retry_delay_secs` | integer | `300` | platform | restart (not yet live): the notifier is made at startup with it | The longest a delay grows to, in seconds. Default: 300. |
-| `notifications.retry_interval_secs` | integer | `20` | service | restart (not yet live): the notifier's retries are started at startup with it | Seconds between looks for due retries. Default: 20. |
+| `notifications.enabled` | boolean | `true` | service | live | Deliver emergency notifications from this server. On by default; it runs only with a channel (`smtp`, `sms`, `call`, or webhooks on) and the database. |
+| `notifications.give_up_after_secs` | integer | `1800` | platform | live | Seconds after the call was placed past which nothing is retried: a notice an hour late tells nobody anything useful. Default: 1800. |
+| `notifications.max_attempts` | integer | `5` | platform | live | Attempts per contact, the first included. Default: 5. |
+| `notifications.max_retry_delay_secs` | integer | `300` | platform | live | The longest a delay grows to, in seconds. Default: 300. |
+| `notifications.retry_interval_secs` | integer | `20` | service | live | Seconds between looks for due retries. Default: 20. |
 
 ### `[notifications.sms]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.sms.from` | string or none |  | platform | restart (not yet live): the notifier's channels are made at startup | The number texts come from, when the provider wants one. |
-| `notifications.sms.timeout_secs` | integer | `10` | platform | restart (not yet live): the notifier's channels are made at startup | Seconds a post may take. Default: 10. |
-| `notifications.sms.token` | string or none | secret | platform | restart (not yet live): the notifier's channels are made at startup | The provider's bearer token, sealed (`enc:v1:…`) or plain. |
-| `notifications.sms.url` | string (url) |  | platform | restart (not yet live): the notifier's channels are made at startup | Where the text is posted. |
+| `notifications.sms.from` | string or none |  | platform | live | The number texts come from, when the provider wants one. |
+| `notifications.sms.timeout_secs` | integer | `10` | platform | live | Seconds a post may take. Default: 10. |
+| `notifications.sms.token` | string or none | secret | platform | live | The provider's bearer token, sealed (`enc:v1:…`) or plain. |
+| `notifications.sms.url` | string (url) |  | platform | live | Where the text is posted. |
 
 ### `[notifications.smtp]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `notifications.smtp.encryption` | string | `starttls` | platform | restart (not yet live): the notifier's channels are made at startup | `starttls` (the default), `tls`, or `none`. |
-| `notifications.smtp.from` | string |  | platform | restart (not yet live): the notifier's channels are made at startup | The address notices come from. |
-| `notifications.smtp.host` | string |  | platform | restart (not yet live): the notifier's channels are made at startup | The mail relay's host name. |
-| `notifications.smtp.password` | string or none | secret | platform | restart (not yet live): the notifier's channels are made at startup | The relay's password. May be sealed with encryption at rest (`enc:v1:…`). |
-| `notifications.smtp.port` | integer | `587` | platform | restart (not yet live): the notifier's channels are made at startup | Its port. Default: 587. |
-| `notifications.smtp.timeout_secs` | integer | `20` | platform | restart (not yet live): the notifier's channels are made at startup | Seconds a send may take. Default: 20. |
-| `notifications.smtp.username` | string or none |  | platform | restart (not yet live): the notifier's channels are made at startup | The relay's user name; unset, mail is sent without signing in. |
+| `notifications.smtp.encryption` | string | `starttls` | platform | live | `starttls` (the default), `tls`, or `none`. |
+| `notifications.smtp.from` | string |  | platform | live | The address notices come from. |
+| `notifications.smtp.host` | string |  | platform | live | The mail relay's host name. |
+| `notifications.smtp.password` | string or none | secret | platform | live | The relay's password. May be sealed with encryption at rest (`enc:v1:…`). |
+| `notifications.smtp.port` | integer | `587` | platform | live | Its port. Default: 587. |
+| `notifications.smtp.timeout_secs` | integer | `20` | platform | live | Seconds a send may take. Default: 20. |
+| `notifications.smtp.username` | string or none |  | platform | live | The relay's user name; unset, mail is sent without signing in. |
 
 ### `[service]`
 
@@ -2898,25 +2898,25 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `voicemail_email.admin_url` | string or none |  | platform | restart (not yet live): the voicemail mailer is made at startup with it | The admin, whose internal route serves a message's audio to this server's `[auth] token`. Unset, the audio is read from the path the message names, which needs the voicemail volume mounted here. |
-| `voicemail_email.enabled` | boolean | `true` | service | restart (not yet live): the voicemail mailer is started, or not, at startup | Email voicemail from this server to the mailboxes that ask for it. On by default; it runs only where this server opens its database (`webhook.database_url`, with webhooks or notifications on). |
-| `voicemail_email.interval_secs` | integer | `2` | service | restart (not yet live): the voicemail mailer is started at startup with it | Seconds between looks for the emails that are due. Default: 2. |
-| `voicemail_email.public_url` | string or none |  | platform | restart (not yet live): the voicemail mailer is made at startup with it | Where people reach the admin (`https://pbx.example.com`): the email links to the user's voicemail page and shows the tenant's logo from it. The platform's public URL: in the settings store the admin's `api.sso.public_url`, one setting (`docs/CONFIGURATION_IN_DATABASE.md` §2.10). Unset, the email has no links. |
-| `voicemail_email.transcription_wait_secs` | integer | `60` | platform | restart (not yet live): the voicemail mailer is made at startup with it | Seconds an email waits for its message's transcription before it goes without one. Default: 60. |
+| `voicemail_email.admin_url` | string or none |  | platform | live | The admin, whose internal route serves a message's audio to this server's `[auth] token`. Unset, the audio is read from the path the message names, which needs the voicemail volume mounted here. |
+| `voicemail_email.enabled` | boolean | `true` | service | live | Email voicemail from this server to the mailboxes that ask for it. On by default; it runs only where this server opens its database (`webhook.database_url`, with webhooks or notifications on). |
+| `voicemail_email.interval_secs` | integer | `2` | service | live | Seconds between looks for the emails that are due. Default: 2. |
+| `voicemail_email.public_url` | string or none |  | platform | live | Where people reach the admin (`https://pbx.example.com`): the email links to the user's voicemail page and shows the tenant's logo from it. The platform's public URL: in the settings store the admin's `api.sso.public_url`, one setting (`docs/CONFIGURATION_IN_DATABASE.md` §2.10). Unset, the email has no links. |
+| `voicemail_email.transcription_wait_secs` | integer | `60` | platform | live | Seconds an email waits for its message's transcription before it goes without one. Default: 60. |
 
 ### `[webhook]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `webhook.allow_private_targets` | boolean | `false` | platform | restart (not yet live): the webhook dispatcher is made at startup with it | Deliver to loopback, private and link-local addresses too: for a lab, never a deployment tenants use. Off by default. The admin's `[webhooks] allow_private_targets` decides the same for the URLs a tenant may save, its tests and replays; set both alike. |
-| `webhook.base_retry_delay_secs` | integer | `30` | platform | restart (not yet live): the webhook dispatcher is made at startup with it | Seconds before a failed delivery's first retry, doubled each time. Default: 30. |
+| `webhook.allow_private_targets` | boolean | `false` | platform | live | Deliver to loopback, private and link-local addresses too: for a lab, never a deployment tenants use. Off by default. The admin's `[webhooks] allow_private_targets` decides the same for the URLs a tenant may save, its tests and replays; set both alike. |
+| `webhook.base_retry_delay_secs` | integer | `30` | platform | live | Seconds before a failed delivery's first retry, doubled each time. Default: 30. |
 | `webhook.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL, opened when webhooks or notifications are on: the webhooks, notification contacts, mail relays and voicemail are read there; `FCP_EVENTS_WEBHOOK_DATABASE_URL` wins. |
-| `webhook.enabled` | boolean | `false` | service | restart (not yet live): the webhook dispatcher is started, or not, at startup | Deliver tenants' webhooks from this server. Off by default. On, `database_url` must open, or the server refuses to start. |
-| `webhook.max_concurrent` | integer | `50` | service | restart (not yet live): the webhook dispatcher is made at startup with it | Deliveries this node makes at once. Default: 50. |
-| `webhook.max_retries` | integer | `5` | platform | restart (not yet live): the webhook dispatcher is made at startup with it | Times a failed delivery is tried again. Default: 5. |
-| `webhook.max_retry_delay_secs` | integer | `3600` | platform | restart (not yet live): the webhook dispatcher is made at startup with it | The longest wait between retries, in seconds. Default: 3600. |
-| `webhook.request_timeout_secs` | integer | `10` | platform | restart (not yet live): the webhook dispatcher is made at startup with it | Seconds a delivery may take. Default: 10. The admin's `[webhooks] request_timeout_secs` is the same for its test deliveries and replays. |
-| `webhook.retry_interval_secs` | integer | `60` | service | restart (not yet live): the webhook dispatcher is made at startup with it | Seconds between looks for due retries. Default: 60. |
+| `webhook.enabled` | boolean | `false` | service | live | Deliver tenants' webhooks from this server. Off by default. On, `database_url` must open, or the server refuses to start. |
+| `webhook.max_concurrent` | integer | `50` | service | live | Deliveries this node makes at once. Default: 50. |
+| `webhook.max_retries` | integer | `5` | platform | live | Times a failed delivery is tried again. Default: 5. |
+| `webhook.max_retry_delay_secs` | integer | `3600` | platform | live | The longest wait between retries, in seconds. Default: 3600. |
+| `webhook.request_timeout_secs` | integer | `10` | platform | live | Seconds a delivery may take. Default: 10. The admin's `[webhooks] request_timeout_secs` is the same for its test deliveries and replays. |
+| `webhook.retry_interval_secs` | integer | `60` | service | live | Seconds between looks for due retries. Default: 60. |
 
 ### `[websocket]`
 
@@ -2925,6 +2925,6 @@ One platform setting each, stored under its first name and read by each service 
 | `websocket.batch_size` | integer | `10` | service | live | Events sent to a client in one message at most. Default: 10. |
 | `websocket.batch_timeout` | integer | `100` | service | live | Milliseconds a batch waits to fill before it is sent. Default: 100. |
 | `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
-| `websocket.client_timeout` | integer | `60` | service | restart (not yet live): the connection manager is made at startup with it | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
-| `websocket.heartbeat_interval` | integer | `30` | service | restart (not yet live): the connection manager is made at startup with it | Seconds between pings to each WebSocket client. Default: 30. |
+| `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
+| `websocket.heartbeat_interval` | integer | `30` | service | live, for new connections | Seconds between pings to each WebSocket client. Default: 30. |
 | `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |

@@ -99,16 +99,13 @@ pub struct VoicemailEmailConfig {
     /// Email voicemail from this server to the mailboxes that ask for it. On by
     /// default; it runs only where this server opens its database
     /// (`webhook.database_url`, with webhooks or notifications on).
-    #[setting(
-        service,
-        restart = "the voicemail mailer is started, or not, at startup", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// The admin, whose internal route serves a message's audio to this
     /// server's `[auth] token`. Unset, the audio is read from the path the
     /// message names, which needs the voicemail volume mounted here.
-    #[setting(platform, restart = "the voicemail mailer is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default)]
     pub admin_url: Option<String>,
     /// Where people reach the admin (`https://pbx.example.com`): the email
@@ -116,19 +113,16 @@ pub struct VoicemailEmailConfig {
     /// The platform's public URL: in the settings store the admin's
     /// `api.sso.public_url`, one setting (`docs/CONFIGURATION_IN_DATABASE.md`
     /// §2.10). Unset, the email has no links.
-    #[setting(platform, restart = "the voicemail mailer is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default)]
     pub public_url: Option<String>,
     /// Seconds an email waits for its message's transcription before it goes
     /// without one. Default: 60.
-    #[setting(platform, restart = "the voicemail mailer is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_transcription_wait_secs")]
     pub transcription_wait_secs: u64,
     /// Seconds between looks for the emails that are due. Default: 2.
-    #[setting(
-        service,
-        restart = "the voicemail mailer is started at startup with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_voicemail_email_interval_secs")]
     pub interval_secs: u64,
 }
@@ -186,36 +180,33 @@ pub struct NotificationsConfig {
     /// Deliver emergency notifications from this server. On by default; it runs
     /// only with a channel (`smtp`, `sms`, `call`, or webhooks on) and the
     /// database.
-    #[setting(service, restart = "the notifier is started, or not, at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_true")]
     pub enabled: bool,
 
     /// Attempts per contact, the first included. Default: 5.
-    #[setting(platform, restart = "the notifier is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_notify_attempts")]
     pub max_attempts: u32,
 
     /// Seconds before the second attempt; it doubles from there. Default: 30.
-    #[setting(platform, restart = "the notifier is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_notify_base_delay_secs")]
     pub base_retry_delay_secs: u64,
 
     /// The longest a delay grows to, in seconds. Default: 300.
-    #[setting(platform, restart = "the notifier is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_notify_max_delay_secs")]
     pub max_retry_delay_secs: u64,
 
     /// Seconds after the call was placed past which nothing is retried: a
     /// notice an hour late tells nobody anything useful. Default: 1800.
-    #[setting(platform, restart = "the notifier is made at startup with it", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_notify_give_up_secs")]
     pub give_up_after_secs: u64,
 
     /// Seconds between looks for due retries. Default: 20.
-    #[setting(
-        service,
-        restart = "the notifier's retries are started at startup with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_notify_retry_interval_secs")]
     pub retry_interval_secs: u64,
 
@@ -293,34 +284,30 @@ impl Default for NotificationsConfig {
 #[serde(deny_unknown_fields)]
 pub struct SmtpConfig {
     /// The mail relay's host name.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     pub host: String,
     /// Its port. Default: 587.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_smtp_port")]
     pub port: u16,
     /// `starttls` (the default), `tls`, or `none`.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_smtp_encryption")]
     pub encryption: String,
     /// The relay's user name; unset, mail is sent without signing in.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default)]
     pub username: Option<String>,
     /// The relay's password. May be sealed with encryption at rest
     /// (`enc:v1:…`).
-    #[setting(
-        platform,
-        restart = "the notifier's channels are made at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub password: Option<String>,
     /// The address notices come from.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     pub from: String,
     /// Seconds a send may take. Default: 20.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_smtp_timeout_secs")]
     pub timeout_secs: u64,
 }
@@ -343,26 +330,18 @@ fn default_smtp_timeout_secs() -> u64 {
 #[serde(deny_unknown_fields)]
 pub struct SmsConfig {
     /// Where the text is posted.
-    #[setting(
-        platform,
-        restart = "the notifier's channels are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     pub url: String,
     /// The provider's bearer token, sealed (`enc:v1:…`) or plain.
-    #[setting(
-        platform,
-        restart = "the notifier's channels are made at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub token: Option<String>,
     /// The number texts come from, when the provider wants one.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default)]
     pub from: Option<String>,
     /// Seconds a post may take. Default: 10.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_sms_timeout_secs")]
     pub timeout_secs: u64,
 }
@@ -378,31 +357,23 @@ fn default_sms_timeout_secs() -> u64 {
 pub struct CallNotifyConfig {
     /// A call manager's HTTP API (`http://fcp-call-manager:8080`), asked to
     /// ring each contact's extension and speak the notice.
-    #[setting(
-        platform,
-        restart = "the notifier's channels are made at startup", because = not_yet_live,
-        format = "url"
-    )]
+    #[setting(platform, live, format = "url")]
     pub call_manager_url: String,
     /// That call manager's `[http] api_token`, sealed (`enc:v1:…`) or plain;
     /// `FCP_EVENTS_NOTIFY_CALL_TOKEN` wins.
-    #[setting(
-        platform,
-        restart = "the notifier's channels are made at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(platform, live, secret)]
     #[serde(default)]
     pub auth_token: Option<String>,
     /// Who the call comes from, a SIP URI; unset, the call manager's own.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default)]
     pub from: Option<String>,
     /// Seconds a contact's phone rings. Default: 30.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_call_ring_secs")]
     pub ring_timeout_secs: u64,
     /// Times the notice is spoken once the call is answered. Default: 2.
-    #[setting(platform, restart = "the notifier's channels are made at startup", because = not_yet_live)]
+    #[setting(platform, live)]
     #[serde(default = "default_call_repeat")]
     pub repeat: u32,
 }
@@ -447,54 +418,39 @@ impl Default for UpstreamConfig {
 pub struct WebhookConfig {
     /// Deliver tenants' webhooks from this server. Off by default. On,
     /// `database_url` must open, or the server refuses to start.
-    #[setting(
-        service,
-        restart = "the webhook dispatcher is started, or not, at startup", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
     /// Seconds a delivery may take. Default: 10. The admin's `[webhooks]
     /// request_timeout_secs` is the same for its test deliveries and replays.
-    #[setting(
-        platform,
-        restart = "the webhook dispatcher is made at startup with it", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default = "default_webhook_request_timeout")]
     pub request_timeout_secs: u64,
 
     /// Times a failed delivery is tried again. Default: 5.
-    #[setting(
-        platform,
-        restart = "the webhook dispatcher is made at startup with it", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default = "default_webhook_max_retries")]
     pub max_retries: u32,
 
     /// Seconds before a failed delivery's first retry, doubled each time.
     /// Default: 30.
-    #[setting(
-        platform,
-        restart = "the webhook dispatcher is made at startup with it", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default = "default_webhook_base_retry_delay")]
     pub base_retry_delay_secs: u64,
 
     /// The longest wait between retries, in seconds. Default: 3600.
-    #[setting(
-        platform,
-        restart = "the webhook dispatcher is made at startup with it", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default = "default_webhook_max_retry_delay")]
     pub max_retry_delay_secs: u64,
 
     /// Deliveries this node makes at once. Default: 50.
-    #[setting(service, restart = "the webhook dispatcher is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_webhook_max_concurrent")]
     pub max_concurrent: usize,
 
     /// Seconds between looks for due retries. Default: 60.
-    #[setting(service, restart = "the webhook dispatcher is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_webhook_retry_interval")]
     pub retry_interval_secs: u64,
 
@@ -509,10 +465,7 @@ pub struct WebhookConfig {
     /// never a deployment tenants use. Off by default. The admin's `[webhooks]
     /// allow_private_targets` decides the same for the URLs a tenant may save,
     /// its tests and replays; set both alike.
-    #[setting(
-        platform,
-        restart = "the webhook dispatcher is made at startup with it", because = not_yet_live
-    )]
+    #[setting(platform, live)]
     #[serde(default)]
     pub allow_private_targets: bool,
 }
@@ -693,14 +646,14 @@ pub struct WebSocketConfig {
     pub bind_address: SocketAddr,
 
     /// Seconds between pings to each WebSocket client. Default: 30.
-    #[setting(service, restart = "the connection manager is made at startup with it", because = not_yet_live)]
+    #[setting(service, live = "connections")]
     #[schemars(with = "u64")]
     #[serde(default = "default_heartbeat_interval_secs", with = "serde_duration")]
     pub heartbeat_interval: Duration,
 
     /// Seconds a WebSocket client may be silent before it is dropped. Default:
     /// 60.
-    #[setting(service, restart = "the connection manager is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[schemars(with = "u64")]
     #[serde(default = "default_client_timeout_secs", with = "serde_duration")]
     pub client_timeout: Duration,
@@ -767,7 +720,7 @@ pub struct EventBusConfig {
     /// `in-memory` (the default: only what this server is posted) or `redis`:
     /// the cluster's event stream, read under `consumer_group`, with `/ingest`
     /// written to it.
-    #[setting(service, restart = "the event bus is built at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_event_bus_type")]
     pub bus_type: String,
 
@@ -791,7 +744,7 @@ pub struct EventBusConfig {
 
     /// The consumer group the events servers read the stream in: each event is
     /// taken by one server of the group. Default: `fcp-events-server`.
-    #[setting(service, restart = "the event stream is opened at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_consumer_group")]
     pub consumer_group: String,
 
@@ -801,14 +754,14 @@ pub struct EventBusConfig {
     /// server's sharing the database, and a default made at each start rewrote
     /// the section at each start (#341). A node's own key
     /// (`fcp_core::config_store::is_node_key`).
-    #[setting(node, restart = "the event stream is opened at startup", because = not_yet_live)]
+    #[setting(node, live)]
     #[serde(default)]
     pub consumer_name: Option<String>,
 
     /// Seconds an event handed to a consumer may go unacknowledged before
     /// another takes it over, or this server when it starts again: the consumer
     /// that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60.
-    #[setting(service, restart = "the stream consumer is started at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_claim_idle_secs")]
     pub claim_idle_secs: u64,
 
@@ -835,15 +788,10 @@ impl EventBusConfig {
 #[serde(deny_unknown_fields)]
 pub struct PeerRegionConfig {
     /// The peer's `[cluster] region` label.
-    #[setting(node, restart = "the event bridge is started at startup", because = not_yet_live)]
+    #[setting(node, live)]
     pub region: String,
     /// The peer region's Redis.
-    #[setting(
-        node,
-        restart = "the event bridge is started at startup", because = not_yet_live,
-        secret,
-        format = "url"
-    )]
+    #[setting(node, live, secret, format = "url")]
     pub redis_url: String,
     /// The key prefix the peer's nodes use; unset, this server's
     /// `redis_key_prefix`.

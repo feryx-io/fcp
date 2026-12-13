@@ -255,6 +255,9 @@ token = "file-token"
 [event_bus]
 bus_type = "in-memory"
 
+[webhook]
+database_url = "{db}"
+
 [cluster]
 redis_url = "{redis}"
 
@@ -264,6 +267,7 @@ level = "info"
 format = "compact"
 "#,
         redis = rig.redis_url,
+        db = rig.db.url(),
         settings = rig.settings_section(),
     )
 }
@@ -313,6 +317,43 @@ async fn the_events_server_runs_on_settings_the_admin_delivers() {
         get(&loopback(http, API), Some("store-token")).await["connections"]["max"],
         7
     );
+
+    // Live (`docs/LIVE_SETTINGS.md` L4): webhooks turned on, and with them
+    // the emergency notifier (notifications are on by default), whose
+    // counters /metrics shows; turned off again, both go.
+    let metrics = async || {
+        reqwest::get(loopback(http, "/metrics"))
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    assert!(!metrics()
+        .await
+        .contains("fcp_emergency_notifications_total"));
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "webhook.enabled", "value": true}]),
+    )
+    .await;
+    eventually("the notifier made", async || {
+        metrics()
+            .await
+            .contains("fcp_emergency_notifications_total")
+    })
+    .await;
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "webhook.enabled", "value": false}]),
+    )
+    .await;
+    eventually("the notifier gone", async || {
+        !metrics()
+            .await
+            .contains("fcp_emergency_notifications_total")
+    })
+    .await;
 
     // A restart key: pending on the beacon, not applied.
     let moved = free_port();
