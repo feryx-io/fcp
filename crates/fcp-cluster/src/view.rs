@@ -178,6 +178,17 @@ impl ViewTracker {
         self.state
     }
 
+    /// This node's region and heartbeat TTL as the settings now say
+    /// (`docs/LIVE_SETTINGS.md` L5): the view's state is kept.
+    pub fn retune(&mut self, own_region: Option<String>, heartbeat_ttl: Duration) {
+        if self.own_region != own_region {
+            self.own_region = own_region;
+            self.remote_present.clear();
+            self.recent_losses.clear();
+        }
+        self.window = heartbeat_ttl * 2;
+    }
+
     /// Discovery worked: `member_regions` is the region of every other
     /// node now in the store, `departed` every node that went since the
     /// last discovery.

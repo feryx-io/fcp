@@ -423,6 +423,11 @@ async fn run() -> Result<()> {
         );
     }
 
+    // The cluster's leases, one handle each that shares its lifetime with
+    // the rest: `cluster.lease_ttl_secs` is live (`docs/LIVE_SETTINGS.md`
+    // L5) and taken by each write.
+    #[cfg(feature = "storage-redis")]
+    let lease_handles: Arc<std::sync::Mutex<Vec<fcp_cluster::CallLeases>>> = Arc::default();
     // 4c. Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
     // The placement's limits are live (`docs/CONFIGURATION_IN_DATABASE.md`
@@ -430,6 +435,19 @@ async fn run() -> Result<()> {
     #[allow(unused_mut)]
     let mut conference_placement: Option<Arc<conference_placement::ClusterConferenceSelector>> =
         None;
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(|c: &CallManagerConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            fcp_cluster::advertised_address(c.http.bind_address, c.sip.local_ip.as_deref()),
+            None,
+        )
+    });
     let _cluster_manager = if config.cluster.enabled {
         if let Some(ref redis) = redis_storage {
             let member = fcp_cluster::ClusterMember {
@@ -465,10 +483,6 @@ async fn run() -> Result<()> {
             };
 
             let cm = fcp_cluster::ClusterManager::new(redis.clone(), member)
-                .with_intervals(
-                    config.cluster.heartbeat_interval_secs,
-                    config.cluster.heartbeat_ttl_secs,
-                )
                 .with_event_publisher(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>)
                 // Whether a node that has lost the cluster still reaches
                 // its database (docs/MULTI_REGION_FOLLOWUPS.md §2.3).
@@ -476,7 +490,9 @@ async fn run() -> Result<()> {
                     Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>,
                     config.service.default_tenant_id,
                 ));
+            cm.reconfigure((*membership.get()).clone());
             let _handle = cm.start();
+            fcp_settings::client::follow_membership(cm.clone(), membership.clone());
             info!("Cluster membership started");
 
             let call_registry = fcp_cluster::CallRegistry::with_ttl(
@@ -492,7 +508,10 @@ async fn run() -> Result<()> {
                     ),
                     Arc::clone(cm.members_map()),
                     config.b2bua.conference_node_capacity,
-                    cm.region().map(str::to_owned),
+                    {
+                        let cm = cm.clone();
+                        move || cm.region()
+                    },
                 )
                 .with_stage_share_percent(config.b2bua.conference_webinar_stage_share),
             );
@@ -500,7 +519,7 @@ async fn run() -> Result<()> {
             let conference_selector: Arc<dyn fcp_sip::ConferenceNodeSelector> = placement;
             info!(
                 capacity = config.b2bua.conference_node_capacity,
-                region = cm.region().unwrap_or("-"),
+                region = cm.region().as_deref().unwrap_or("-"),
                 "Cluster-aware conference placement enabled"
             );
             Some((Arc::new(cm), call_registry, conference_selector))
@@ -662,10 +681,11 @@ async fn run() -> Result<()> {
     if config.cluster.enabled && config.cluster.lease_tenant_calls {
         if let Some(redis) = redis_storage.clone() {
             controller = controller.with_cluster_calls(Arc::new(
-                fcp_sbc_core::admission::RedisCallLeases::new(
-                    fcp_cluster::CallLeases::new(redis)
-                        .with_ttl(config.cluster.lease_ttl().as_secs()),
-                ),
+                fcp_sbc_core::admission::RedisCallLeases::new(shared_leases(
+                    &lease_handles,
+                    redis,
+                    config.cluster.lease_ttl().as_secs(),
+                )),
             ));
             info!("Tenant call limits are counted across the cluster");
         }
@@ -713,10 +733,11 @@ async fn run() -> Result<()> {
     if config.cluster.enabled && config.cluster.lease_trunk_channels {
         if let Some(redis) = redis_storage.clone() {
             trunk_counter = trunk_counter.with_cluster(Arc::new(
-                fcp_sbc_core::trunk_calls::RedisTrunkChannels::new(
-                    fcp_cluster::CallLeases::new(redis)
-                        .with_ttl(config.cluster.lease_ttl().as_secs()),
-                ),
+                fcp_sbc_core::trunk_calls::RedisTrunkChannels::new(shared_leases(
+                    &lease_handles,
+                    redis,
+                    config.cluster.lease_ttl().as_secs(),
+                )),
             ));
             info!("Trunk channels are counted across the cluster");
         }
@@ -971,10 +992,11 @@ async fn run() -> Result<()> {
             match redis_storage.clone().filter(|_| config.cluster.enabled) {
                 Some(redis) => {
                     info!("Users' calls are counted across the cluster");
-                    Arc::new(RedisUserCalls(
-                        fcp_cluster::CallLeases::new(redis)
-                            .with_ttl(config.cluster.lease_ttl().as_secs()),
-                    ))
+                    Arc::new(RedisUserCalls(shared_leases(
+                        &lease_handles,
+                        redis,
+                        config.cluster.lease_ttl().as_secs(),
+                    )))
                 }
                 None => Arc::new(fcp_sip::user_calls::LocalUserCalls::default()),
             }
@@ -987,7 +1009,10 @@ async fn run() -> Result<()> {
     let user_calls = fcp_sip::user_calls::UserCalls::new(user_call_count, &call_manager);
     // A node killed mid-call leaves its users' leases to lapse, so they
     // are short and refreshed often (`docs/DEEP_TESTING.md` D5).
-    user_calls.install(&call_manager, config.cluster.lease_refresh());
+    {
+        let cluster = settings.section(|c: &CallManagerConfig| c.cluster.clone());
+        user_calls.install(&call_manager, move || cluster.get().lease_refresh());
+    }
 
     // Shared lines' appearances (docs/ENTERPRISE_CALLING.md §3.9): in the
     // cluster's Redis where there is a cluster, so every node's phones see
@@ -1029,6 +1054,39 @@ async fn run() -> Result<()> {
         );
         sca.install(&call_manager, config.cluster.lease_ttl());
         spawn_sca_listener(Arc::clone(&sca), Arc::clone(&event_bus));
+        // The cluster's lifetimes and the Redis breaker, taken from the next
+        // write and the next failure (`docs/LIVE_SETTINGS.md` L5).
+        #[cfg(feature = "storage-redis")]
+        {
+            let mut cluster = settings.section(|c: &CallManagerConfig| c.cluster.clone());
+            let sca = Arc::clone(&sca);
+            let leases = Arc::clone(&lease_handles);
+            let registry = _cluster_manager.as_ref().map(|(_, r, _)| r.clone());
+            let breaker = redis_storage
+                .as_ref()
+                .and_then(|r| r.circuit_breaker().cloned());
+            tokio::spawn(async move {
+                while cluster.changed().await.is_ok() {
+                    let now = cluster.get();
+                    let ttl = now.lease_ttl();
+                    if let Ok(held) = leases.lock() {
+                        for l in held.iter() {
+                            l.set_ttl(ttl.as_secs());
+                        }
+                    }
+                    sca.set_call_lease(ttl);
+                    if let Some(registry) = &registry {
+                        registry.set_ttl(now.call_ttl_secs);
+                    }
+                    if let Some(breaker) = &breaker {
+                        breaker.set(
+                            now.redis_circuit_breaker_threshold,
+                            Duration::from_secs(now.redis_circuit_breaker_cooldown_secs),
+                        );
+                    }
+                }
+            });
+        }
         let mwi_subs = fcp_sip::mwi_subscriptions::MwiSubscriptions::new(
             Arc::clone(&dyn_storage),
             Arc::clone(&uac),
@@ -1966,6 +2024,10 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
         .disks([
             ("recording_dir", config.media.recording_dir.clone()),
@@ -4726,4 +4788,19 @@ impl fcp_sip::user_calls::UserCallCount for RedisUserCalls {
         }
         Ok(())
     }
+}
+
+/// A lease handle on `redis` with `ttl_secs`, kept in `handles` so a change
+/// of `cluster.lease_ttl_secs` reaches it.
+#[cfg(feature = "storage-redis")]
+fn shared_leases(
+    handles: &std::sync::Mutex<Vec<fcp_cluster::CallLeases>>,
+    redis: fcp_storage_redis::RedisStorage,
+    ttl_secs: u64,
+) -> fcp_cluster::CallLeases {
+    let leases = fcp_cluster::CallLeases::new(redis).with_ttl(ttl_secs);
+    if let Ok(mut held) = handles.lock() {
+        held.push(leases.clone());
+    }
+    leases
 }

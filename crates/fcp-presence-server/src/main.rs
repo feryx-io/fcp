@@ -207,10 +207,25 @@ async fn run() -> Result<()> {
         tcp_pool,
     ));
     let uac = create_uac(&config, Arc::clone(&transaction_manager), dispatcher).await?;
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    // Made whenever there is a Redis, so `[cluster] enabled` joins and
+    // leaves.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(|c: &PresenceServerConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            fcp_cluster::advertised_address(c.http.bind_address, c.sip.local_ip.as_deref()),
+            None,
+        )
+    });
 
     // Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
-    let _cluster_manager = if config.cluster.enabled {
+    let _cluster_manager = {
         if let Some(ref url) = config.storage.redis_url {
             match fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
                 url: url.clone(),
@@ -250,16 +265,15 @@ async fn run() -> Result<()> {
                         registering_trunks: Vec::new(),
                         view: None,
                     };
-                    let cm = fcp_cluster::ClusterManager::new(redis, member)
-                        .with_intervals(
-                            config.cluster.heartbeat_interval_secs,
-                            config.cluster.heartbeat_ttl_secs,
-                        )
-                        .with_event_publisher(
-                            event_bus.clone() as Arc<dyn fcp_events::EventPublisher>
-                        );
+                    let cm = fcp_cluster::ClusterManager::new(redis, member).with_event_publisher(
+                        event_bus.clone() as Arc<dyn fcp_events::EventPublisher>,
+                    );
+                    cm.reconfigure((*membership.get()).clone());
                     let _handle = cm.start();
-                    info!("Cluster membership started");
+                    fcp_settings::client::follow_membership(cm.clone(), membership.clone());
+                    if config.cluster.enabled {
+                        info!("Cluster membership started");
+                    }
                     Some(Arc::new(cm))
                 }
                 Err(e) => {
@@ -268,11 +282,11 @@ async fn run() -> Result<()> {
                 }
             }
         } else {
-            tracing::warn!("cluster.enabled = true but redis_url is not set; cluster disabled");
+            if config.cluster.enabled {
+                tracing::warn!("cluster.enabled = true but redis_url is not set; cluster disabled");
+            }
             None
         }
-    } else {
-        None
     };
 
     // Create PresenceManager
@@ -387,6 +401,10 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
         .auth_blocks(fcp_sip::auth_block::control)
         .check(fcp_cluster::Check::tenants(

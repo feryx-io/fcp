@@ -33,6 +33,7 @@
 
 use fcp_storage_redis::RedisStorage;
 use redis::AsyncCommands;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::debug;
 
@@ -66,21 +67,33 @@ impl LeaseSubject<'_> {
 #[derive(Clone)]
 pub struct CallLeases {
     storage: RedisStorage,
-    ttl_secs: u64,
+    /// Shared by clones, and live (`docs/LIVE_SETTINGS.md` L5): taken by
+    /// each write.
+    ttl_secs: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CallLeases {
     pub fn new(storage: RedisStorage) -> Self {
         Self {
             storage,
-            ttl_secs: DEFAULT_LEASE_TTL_SECS,
+            ttl_secs: Arc::new(std::sync::atomic::AtomicU64::new(DEFAULT_LEASE_TTL_SECS)),
         }
+    }
+
+    /// A lease lifetime from now on, for this handle and its clones.
+    pub fn set_ttl(&self, ttl_secs: u64) {
+        self.ttl_secs
+            .store(ttl_secs.max(1), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn ttl(&self) -> u64 {
+        self.ttl_secs.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// A lease lifetime of this node's choosing, for a test that cannot
     /// wait three hours.
-    pub fn with_ttl(mut self, ttl_secs: u64) -> Self {
-        self.ttl_secs = ttl_secs.max(1);
+    pub fn with_ttl(self, ttl_secs: u64) -> Self {
+        self.set_ttl(ttl_secs);
         self
     }
 
@@ -110,9 +123,9 @@ impl CallLeases {
         let (_, _, held): (i64, i64, u64) = redis::pipe()
             .atomic()
             .zrembyscore(&key, 0, now as isize)
-            .zadd(&key, call_id, (now + self.ttl_secs) as isize)
+            .zadd(&key, call_id, (now + self.ttl()) as isize)
             .zcard(&key)
-            .expire(&key, self.ttl_secs as i64)
+            .expire(&key, self.ttl() as i64)
             .ignore()
             .query_async(&mut conn)
             .await
@@ -161,14 +174,14 @@ impl CallLeases {
             return Ok(());
         }
         let key = self.key(subject);
-        let expires = (Self::now() + self.ttl_secs) as isize;
+        let expires = (Self::now() + self.ttl()) as isize;
         let mut conn = self.storage.connection();
         let mut pipe = redis::pipe();
         pipe.atomic();
         for call_id in call_ids {
             pipe.zadd(&key, call_id, expires).ignore();
         }
-        pipe.expire(&key, self.ttl_secs as i64).ignore();
+        pipe.expire(&key, self.ttl() as i64).ignore();
         pipe.query_async::<()>(&mut conn)
             .await
             .map_err(|e| anyhow::anyhow!("lease refresh: {e}"))?;

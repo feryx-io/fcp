@@ -378,7 +378,7 @@ impl Default for LoggingSection {
 pub struct ClusterSection {
     /// Join cluster membership through `redis_url`, so the admin and peers see
     /// this node. Off by default; the service beacon is written either way.
-    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
@@ -386,10 +386,7 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(
-        node,
-        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
-    )]
+    #[setting(node, live)]
     #[serde(default)]
     pub region: Option<String>,
     /// The Redis membership heartbeats into, and the service beacon
@@ -398,12 +395,12 @@ pub struct ClusterSection {
     #[serde(default = "default_redis_url")]
     pub redis_url: String,
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 }

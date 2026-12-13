@@ -1013,7 +1013,10 @@ pub struct EventsSection {
 pub struct ClusterSection {
     /// Join cluster membership through `[storage] redis_url`, so placement,
     /// drain, leases and the other nodes see this one. Off by default.
-    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
+    #[setting(
+        service,
+        restart = "where calls, leases, registrations and parked calls are kept is chosen at startup: the cluster's Redis, or this node alone", because = store
+    )]
     #[serde(default)]
     pub enabled: bool,
 
@@ -1021,10 +1024,7 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(
-        node,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(node, live)]
     #[serde(default)]
     pub region: Option<String>,
 
@@ -1061,54 +1061,36 @@ pub struct ClusterSection {
     /// counting — a user who takes one call at a time is busy for it
     /// (`docs/DEEP_TESTING.md` D5). Each is refreshed every quarter of it.
     /// Default: 60.
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_lease_ttl_secs")]
     pub lease_ttl_secs: u64,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken
     /// to be gone. Default: 15; keep it a few heartbeats long.
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 
     /// Seconds the cluster remembers which node holds a call, at most.
     /// Default: 7200 (two hours).
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_call_ttl")]
     pub call_ttl_secs: u64,
 
     /// Redis failures in a row after which the node stops asking Redis for
     /// `redis_circuit_breaker_cooldown_secs` (with `enabled`).
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_cb_threshold")]
     pub redis_circuit_breaker_threshold: u32,
 
     /// Seconds the node leaves Redis alone after too many failures before
     /// it tries once more.
-    #[setting(
-        service,
-        restart = "cluster membership and the registries are started with it", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_cb_cooldown")]
     pub redis_circuit_breaker_cooldown_secs: u64,
 }

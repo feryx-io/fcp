@@ -28,8 +28,10 @@ pub struct ClusterConferenceSelector {
     /// Percent of `capacity` a webinar's stage takes of its attendees
     /// before they go to edges (`docs/WEBINARS.md` §2.7); live.
     stage_share_percent: AtomicU8,
-    /// This node's region: participants it places are joining from here.
-    local_region: Option<String>,
+    /// This node's region, as its settings say now
+    /// (`docs/LIVE_SETTINGS.md` L5): participants it places are joining
+    /// from here.
+    local_region: Box<dyn Fn() -> Option<String> + Send + Sync>,
     /// Every address a participant was placed on: a conference node's,
     /// so one no live member has is a node that has gone.
     placed_on: DashMap<String, ()>,
@@ -40,14 +42,14 @@ impl ClusterConferenceSelector {
         registry: ConferenceRegistry,
         members: Arc<DashMap<String, ClusterMember>>,
         capacity: usize,
-        local_region: Option<String>,
+        local_region: impl Fn() -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self {
             registry,
             members,
             capacity: AtomicUsize::new(capacity),
             stage_share_percent: AtomicU8::new(DEFAULT_STAGE_SHARE_PERCENT),
-            local_region,
+            local_region: Box::new(local_region),
             placed_on: DashMap::new(),
         }
     }
@@ -98,13 +100,14 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
         let need = video.map(|v| VideoNeed::of(v.codecs.clone()));
         let capacity = self.capacity.load(Ordering::Relaxed);
         let stage_share_percent = self.stage_share_percent.load(Ordering::Relaxed);
+        let local_region = (self.local_region)();
         let pick = if webinar {
             choose_webinar_node(
                 &record,
                 &members,
                 capacity,
                 stage_share_percent,
-                self.local_region.as_deref(),
+                local_region.as_deref(),
                 need.as_ref(),
             )
         } else {
@@ -112,7 +115,7 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
                 hosts,
                 &members,
                 capacity,
-                self.local_region.as_deref(),
+                local_region.as_deref(),
                 need.as_ref(),
             )
         }?;
@@ -122,7 +125,7 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
             video = ?need.as_ref().map(|n| &n.codecs),
             video_budget_left = ?need.as_ref().and_then(|n| pick.video_budget_left_for(n)),
             node_region = pick.region.as_deref().unwrap_or("-"),
-            local_region = self.local_region.as_deref().unwrap_or("-"),
+            local_region = local_region.as_deref().unwrap_or("-"),
             hosting = hosts.len(),
             webinar,
             stage = record.stage.as_deref().unwrap_or("-"),

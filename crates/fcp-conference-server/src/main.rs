@@ -541,6 +541,19 @@ async fn run() -> Result<()> {
         );
         capacity
     };
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(|c: &ConferenceServerConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            c.advertised_http_address(),
+            None,
+        )
+    });
 
     // Start cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
@@ -576,10 +589,6 @@ async fn run() -> Result<()> {
                 view: None,
             };
             let cm = fcp_cluster::ClusterManager::new(redis.clone(), member)
-                .with_intervals(
-                    config.cluster.heartbeat_interval_secs,
-                    config.cluster.heartbeat_ttl_secs,
-                )
                 .with_event_publisher(Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>)
                 // Whether a node that has lost the cluster still reaches
                 // its database (docs/MULTI_REGION_FOLLOWUPS.md §2.3).
@@ -587,7 +596,9 @@ async fn run() -> Result<()> {
                     Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>,
                     config.service.default_tenant_id,
                 ));
+            cm.reconfigure((*membership.get()).clone());
             let _handle = cm.start();
+            fcp_settings::client::follow_membership(cm.clone(), membership.clone());
             info!("Cluster membership started");
             Some((
                 Arc::new(cm),
@@ -1044,8 +1055,13 @@ async fn run() -> Result<()> {
     // Participant migration off this node when it drains (phase 5):
     // tickets are signed under the cluster secret, so without one the
     // drain hangs callers up as before.
-    conference_handler.set_migration(
+    // `[cluster] secret` and `previous_secrets`, as they are now.
+    let cluster_secrets = Arc::new(control::ClusterSecrets::new(
         config.cluster.secret.clone(),
+        config.cluster.previous_secrets.clone(),
+    ));
+    conference_handler.set_migration(
+        Arc::clone(&cluster_secrets),
         Duration::from_secs(config.cluster.migration_timeout_secs),
     );
 
@@ -1100,6 +1116,10 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
         .disks([
             ("recordings_dir", config.conference.recordings_dir.clone()),
@@ -1258,28 +1278,26 @@ async fn run() -> Result<()> {
         // Cross-node control (phase 3): forward lock/kick/mute/gain/
         // announce/end to the other nodes hosting a room, and accept the
         // same from them on /internal, all under one shared secret.
-        let control = match config.cluster.secret.as_deref() {
-            Some(secret) if !secret.is_empty() => {
-                info!(
-                    http = %config.advertised_http_address(),
-                    "Cross-node conference control enabled"
-                );
-                Some(Arc::new(control::ClusterControl::new(
-                    config.service.node_id.clone(),
-                    registry.clone(),
-                    Arc::clone(cm.members_map()),
-                    secret.to_string(),
-                )))
-            }
-            _ => {
-                warn!(
-                    "Cross-node conference control disabled: set cluster.secret (the same on \
-                     every conference node) so lock, kick, mute, gain, announce and end reach \
-                     every node hosting a room"
-                );
-                None
-            }
-        };
+        // On while `cluster.secret` is set, which is live
+        // (`docs/LIVE_SETTINGS.md` L5).
+        if cluster_secrets.current().is_some() {
+            info!(
+                http = %config.advertised_http_address(),
+                "Cross-node conference control enabled"
+            );
+        } else {
+            warn!(
+                "Cross-node conference control disabled: set cluster.secret (the same on \
+                 every conference node) so lock, kick, mute, gain, announce and end reach \
+                 every node hosting a room"
+            );
+        }
+        let control = Some(Arc::new(control::ClusterControl::new(
+            config.service.node_id.clone(),
+            registry.clone(),
+            Arc::clone(cm.members_map()),
+            Arc::clone(&cluster_secrets),
+        )));
         cluster_control = control;
 
         struct RedisRoomRegistry {
@@ -1771,10 +1789,12 @@ async fn run() -> Result<()> {
         }),
         event_subscriber: Arc::clone(&event_bus),
         events_dropped: Arc::clone(&events_dropped),
-        cluster_secret: cluster_control
-            .as_ref()
-            .and(config.cluster.secret.clone())
-            .filter(|s| !s.is_empty()),
+        // Without membership there is no control to authenticate.
+        cluster_secrets: if cluster_control.is_some() {
+            Arc::clone(&cluster_secrets)
+        } else {
+            Arc::default()
+        },
         control: cluster_control,
         #[cfg(feature = "storage-redis")]
         cluster: _cluster_manager.as_ref().map(|(cm, _)| Arc::clone(cm)),
@@ -2066,6 +2086,7 @@ async fn run() -> Result<()> {
             video_capacity: Arc::clone(&video_capacity),
             codec_threads,
             replica: replica_health.clone(),
+            cluster_secrets: Arc::clone(&cluster_secrets),
         },
     ));
 
@@ -2387,6 +2408,7 @@ struct LiveParts {
     video_capacity: Arc<video_capacity::VideoCapacity>,
     codec_threads: usize,
     replica: fcp_storage_postgres::ReplicaHealth,
+    cluster_secrets: Arc<control::ClusterSecrets>,
 }
 
 fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
@@ -2470,6 +2492,20 @@ async fn apply_live(
         parts
             .conference
             .set_migration_timeout(Duration::from_secs(now.cluster.migration_timeout_secs));
+        // The cluster's secret, and the ones being rotated out (L5).
+        if was.cluster.secret != now.cluster.secret
+            || was.cluster.previous_secrets != now.cluster.previous_secrets
+        {
+            parts.cluster_secrets.set(
+                now.cluster.secret.clone(),
+                now.cluster.previous_secrets.clone(),
+            );
+            info!(
+                enabled = now.cluster.secret.as_deref().is_some_and(|s| !s.is_empty()),
+                previous = now.cluster.previous_secrets.len(),
+                "[cluster] secret changed: cross-node control and migration follow it"
+            );
+        }
         parts
             .replica
             .set_max_lag(Duration::from_secs(now.storage.max_replica_lag_secs));

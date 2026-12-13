@@ -35,8 +35,8 @@ pub use fcp_core::transport::advertised_address;
 pub use line_appearances::LineAppearances;
 pub use membership::{
     choose_handover_node, resolve_region, tenant_probe, ClusterManager, ClusterMember,
-    DatabaseProbe, EngineBudget, NodeCapacity, VideoBudgetHandle, VideoDeviceBudget, VideoEgress,
-    VideoEngines,
+    DatabaseProbe, EngineBudget, Membership, NodeCapacity, VideoBudgetHandle, VideoDeviceBudget,
+    VideoEgress, VideoEngines,
 };
 pub use node_client::NodeClient;
 pub use reader::{ClusterNodeInfo, ClusterNodeStatus, ClusterReader, ClusterStats};

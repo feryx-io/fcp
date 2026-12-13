@@ -43,7 +43,9 @@ pub struct ClusterPlacement {
     pub registry: fcp_cluster::ConferenceRegistry,
     pub members: std::sync::Arc<dashmap::DashMap<String, fcp_cluster::ClusterMember>>,
     pub capacity: parking_lot::RwLock<usize>,
-    pub region: Option<String>,
+    /// This node's region, as its settings say now
+    /// (`docs/LIVE_SETTINGS.md` L5).
+    pub region: Box<dyn Fn() -> Option<String> + Send + Sync>,
     /// The tenant the registry keys rooms by; without it the hosting-node
     /// lookup is skipped.
     pub tenant_id: parking_lot::RwLock<Option<String>>,
@@ -123,13 +125,14 @@ impl ConferencePlacement {
                 .then(|| fcp_cluster::VideoNeed::of(video_codecs.to_vec()));
             // A room with a stage is a webinar (`docs/WEBINARS.md` §2.7):
             // its attendees go to its edges once the stage has its share.
+            let region = (cluster.region)();
             let pick = if record.stage.is_some() {
                 fcp_cluster::choose_webinar_node(
                     &record,
                     &members,
                     capacity,
                     WEBINAR_STAGE_SHARE_PERCENT,
-                    cluster.region.as_deref(),
+                    region.as_deref(),
                     need.as_ref(),
                 )
             } else {
@@ -137,7 +140,7 @@ impl ConferencePlacement {
                     &record.hosts,
                     &members,
                     capacity,
-                    cluster.region.as_deref(),
+                    region.as_deref(),
                     need.as_ref(),
                 )
             };

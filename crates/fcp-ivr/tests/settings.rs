@@ -645,3 +645,107 @@ async fn the_ivrs_speech_is_made_again() {
         "nothing waits for a restart: {b}"
     );
 }
+
+/// The node's heartbeat record, as its peers read it.
+async fn heartbeat(redis: &fcp_storage_redis::RedisStorage) -> Option<Value> {
+    let mut conn = redis.connection();
+    let raw: Option<String> = redis::cmd("GET")
+        .arg(redis.key(&format!("cluster:node:{NODE}")))
+        .query_async(&mut conn)
+        .await
+        .ok()?;
+    serde_json::from_str(&raw?).ok()
+}
+
+/// Joining the cluster, its region and leaving it are taken without a
+/// restart, under the same node id (`docs/LIVE_SETTINGS.md` L5).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ivr_joins_and_leaves_its_cluster_live() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+    assert!(heartbeat(&redis).await.is_none(), "not in a cluster yet");
+
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "cluster.enabled", "value": true},
+            {"layer": "service", "service": KIND, "key": "cluster.region", "value": "eu-west"},
+            {"layer": "service", "service": KIND, "key": "cluster.heartbeat_interval_secs", "value": 1},
+        ]),
+    )
+    .await;
+    eventually("the node joins in its region", async || {
+        heartbeat(&redis)
+            .await
+            .is_some_and(|h| h["region"] == "eu-west" && h["node_id"] == NODE)
+    })
+    .await;
+
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "cluster.region", "value": "us-east"}]),
+    )
+    .await;
+    eventually("the next heartbeat names the new region", async || {
+        heartbeat(&redis)
+            .await
+            .is_some_and(|h| h["region"] == "us-east")
+    })
+    .await;
+    eventually("the beacon too", async || {
+        beacon(&redis).await["region"] == "us-east"
+    })
+    .await;
+
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "cluster.enabled", "value": false}]),
+    )
+    .await;
+    eventually("the node leaves", async || {
+        heartbeat(&redis).await.is_none()
+    })
+    .await;
+    // Still serving, never restarted.
+    assert!(bound(http));
+    assert_eq!(beacon(&redis).await["state"], "serving");
+}

@@ -16,7 +16,9 @@ use tracing::debug;
 pub struct CallRegistry {
     storage: RedisStorage,
     node_id: String,
-    call_ttl_secs: u64,
+    /// Shared by clones, and live (`docs/LIVE_SETTINGS.md` L5): taken by
+    /// each write.
+    call_ttl_secs: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl CallRegistry {
@@ -25,8 +27,19 @@ impl CallRegistry {
         Self {
             storage,
             node_id,
-            call_ttl_secs: 3600,
+            call_ttl_secs: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(3600)),
         }
+    }
+
+    /// How long a call's ownership stands unrefreshed, from the next write.
+    pub fn set_ttl(&self, ttl_secs: u64) {
+        self.call_ttl_secs
+            .store(ttl_secs, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn ttl(&self) -> u64 {
+        self.call_ttl_secs
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Create with custom TTL.
@@ -34,7 +47,7 @@ impl CallRegistry {
         Self {
             storage,
             node_id,
-            call_ttl_secs: ttl_secs,
+            call_ttl_secs: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(ttl_secs)),
         }
     }
 
@@ -50,7 +63,7 @@ impl CallRegistry {
         let (): () = redis::pipe()
             .atomic()
             .set(&key, &self.node_id)
-            .expire(&key, self.call_ttl_secs as i64)
+            .expire(&key, self.ttl() as i64)
             .query_async(&mut conn)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to register call: {}", e))?;
@@ -103,11 +116,11 @@ impl CallRegistry {
         let mut conn = self.storage.connection();
 
         let _: bool = conn
-            .expire(&key, self.call_ttl_secs as i64)
+            .expire(&key, self.ttl() as i64)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to refresh call TTL: {}", e))?;
 
-        debug!(call_id = %call_id, ttl_secs = self.call_ttl_secs, "Refreshed call ownership TTL");
+        debug!(call_id = %call_id, ttl_secs = self.ttl(), "Refreshed call ownership TTL");
         Ok(())
     }
 }
