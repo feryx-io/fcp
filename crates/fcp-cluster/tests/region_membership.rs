@@ -72,7 +72,7 @@ async fn regions_travel_with_heartbeats_and_drive_local_lookups() {
     tokio::time::sleep(Duration::from_secs(3)).await;
 
     let us = &managers[0];
-    assert_eq!(us.region(), Some("us-east"));
+    assert_eq!(us.region().as_deref(), Some("us-east"));
 
     // Regions arrive intact through Redis, and an unlabeled node stays so.
     let all = us.members();

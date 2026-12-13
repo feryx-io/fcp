@@ -288,6 +288,19 @@ async fn run() -> Result<()> {
     // 8. Cluster membership and conference placement (if configured)
     #[cfg(feature = "storage-redis")]
     let mut cluster_placement = None;
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(|c: &GatewayConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            fcp_cluster::advertised_address(c.http.bind_address, c.sip.local_ip.as_deref()),
+            c.http.public_url.clone(),
+        )
+    });
     #[cfg(feature = "storage-redis")]
     let _cluster_manager = if config.cluster.enabled {
         if let Some(ref url) = config.storage.redis_url {
@@ -331,13 +344,10 @@ async fn run() -> Result<()> {
                         registering_trunks: Vec::new(),
                         view: None,
                     };
-                    let cm = Arc::new(
-                        fcp_cluster::ClusterManager::new(redis.clone(), member).with_intervals(
-                            config.cluster.heartbeat_interval_secs,
-                            config.cluster.heartbeat_ttl_secs,
-                        ),
-                    );
+                    let cm = Arc::new(fcp_cluster::ClusterManager::new(redis.clone(), member));
+                    cm.reconfigure((*membership.get()).clone());
                     let _handle = cm.start();
+                    fcp_settings::client::follow_membership((*cm).clone(), membership.clone());
                     info!("Cluster membership started");
                     cluster_placement = Some(fcp_webrtc_gateway::placement::ClusterPlacement {
                         registry: fcp_cluster::ConferenceRegistry::new(
@@ -346,7 +356,10 @@ async fn run() -> Result<()> {
                         ),
                         members: Arc::clone(cm.members_map()),
                         capacity: parking_lot::RwLock::new(config.conference.node_capacity),
-                        region: cm.region().map(str::to_owned),
+                        region: Box::new({
+                            let cm = (*cm).clone();
+                            move || cm.region()
+                        }),
                         tenant_id: parking_lot::RwLock::new(config.conference.tenant_id.clone()),
                     });
                     Some(cm)
@@ -484,6 +497,10 @@ async fn run() -> Result<()> {
                 .sip(&config.sip.udp_bind)
                 .public_url(config.http.public_url.clone()),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         .load(move || {
             let drain = Arc::clone(&load);
             async move {

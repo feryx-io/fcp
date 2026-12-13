@@ -1117,3 +1117,28 @@ where
     print!("{}", report.render(imported));
     Ok(())
 }
+
+/// Keep `cluster`'s membership as `membership` says
+/// (`docs/LIVE_SETTINGS.md` L5): joined or not, its heartbeat's interval
+/// and TTL, its region and addresses, taken by its next heartbeat under the
+/// same node id.
+pub fn follow_membership(
+    cluster: fcp_cluster::ClusterManager,
+    mut membership: Settings<fcp_cluster::Membership>,
+) {
+    tokio::spawn(async move {
+        cluster.reconfigure((*membership.get()).clone());
+        while membership.changed().await.is_ok() {
+            let now = (*membership.get()).clone();
+            if cluster.reconfigure(now.clone()) {
+                tracing::info!(
+                    joined = now.joined,
+                    interval_secs = now.heartbeat_interval_secs,
+                    ttl_secs = now.heartbeat_ttl_secs,
+                    region = now.region.as_deref().unwrap_or("-"),
+                    "[cluster] changed: membership takes it with its next heartbeat"
+                );
+            }
+        }
+    });
+}

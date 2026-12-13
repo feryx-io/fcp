@@ -44,8 +44,9 @@ impl std::fmt::Display for CircuitState {
 pub struct RedisCircuitBreaker {
     state: AtomicU8,
     failure_count: AtomicU32,
-    failure_threshold: u32,
-    cooldown: Duration,
+    /// Both live (`docs/LIVE_SETTINGS.md` L5): see [`Self::set`].
+    failure_threshold: AtomicU32,
+    cooldown_ms: std::sync::atomic::AtomicU64,
     last_failure: Mutex<Option<Instant>>,
 }
 
@@ -58,10 +59,26 @@ impl RedisCircuitBreaker {
         Self {
             state: AtomicU8::new(STATE_CLOSED),
             failure_count: AtomicU32::new(0),
-            failure_threshold: threshold,
-            cooldown,
+            failure_threshold: AtomicU32::new(threshold),
+            cooldown_ms: std::sync::atomic::AtomicU64::new(cooldown.as_millis() as u64),
             last_failure: Mutex::new(None),
         }
+    }
+
+    /// A new threshold and cooldown, taken by the next failure and the next
+    /// request: the breaker's state is kept.
+    pub fn set(&self, threshold: u32, cooldown: Duration) {
+        self.failure_threshold.store(threshold, Ordering::Release);
+        self.cooldown_ms
+            .store(cooldown.as_millis() as u64, Ordering::Release);
+    }
+
+    fn cooldown(&self) -> Duration {
+        Duration::from_millis(self.cooldown_ms.load(Ordering::Acquire))
+    }
+
+    fn threshold(&self) -> u32 {
+        self.failure_threshold.load(Ordering::Acquire)
     }
 
     /// Check whether a request should be allowed through.
@@ -76,7 +93,7 @@ impl RedisCircuitBreaker {
                 // Check if cooldown has elapsed
                 let last = self.last_failure.lock().unwrap();
                 if let Some(t) = *last {
-                    if t.elapsed() >= self.cooldown {
+                    if t.elapsed() >= self.cooldown() {
                         drop(last);
                         // Transition to half-open — allow one probe
                         self.state.store(STATE_HALF_OPEN, Ordering::Release);
@@ -128,11 +145,11 @@ impl RedisCircuitBreaker {
         let count = self.failure_count.fetch_add(1, Ordering::AcqRel) + 1;
         *self.last_failure.lock().unwrap() = Some(Instant::now());
 
-        if count >= self.failure_threshold && prev_state == STATE_CLOSED {
+        if count >= self.threshold() && prev_state == STATE_CLOSED {
             warn!(
                 failures = count,
-                threshold = self.failure_threshold,
-                cooldown_secs = self.cooldown.as_secs(),
+                threshold = self.threshold(),
+                cooldown_secs = self.cooldown().as_secs(),
                 "Redis circuit breaker opening"
             );
             self.state.store(STATE_OPEN, Ordering::Release);

@@ -19,7 +19,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [link](#link) | `fcp-link` | 34 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
 | [call-manager](#call-manager) | `fcp-call-manager` | 238 | the store |
-| [conference](#conference) | `fcp-conference-server` | 192 | the store |
+| [conference](#conference) | `fcp-conference-server` | 193 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 94 | the store |
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
 | [media](#media) | `fcp-media-server` | 40 | the store |
@@ -496,10 +496,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): where calls, registrations and trunk claims are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[core.admission]`
 
@@ -941,17 +941,17 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.call_ttl_secs` | integer | `7200` | service | restart (not yet live): cluster membership and the registries are started with it | Seconds the cluster remembers which node holds a call, at most. Default: 7200 (two hours). |
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `[storage] redis_url`, so placement, drain, leases and the other nodes see this one. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): cluster membership and the registries are started with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): cluster membership and the registries are started with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.call_ttl_secs` | integer | `7200` | service | live | Seconds the cluster remembers which node holds a call, at most. Default: 7200 (two hours). |
+| `cluster.enabled` | boolean | `false` | service | restart (store): where calls, leases, registrations and parked calls are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `[storage] redis_url`, so placement, drain, leases and the other nodes see this one. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.lease_settle_secs` | integer | `5` | service | live | Seconds between the ticks that give back the leases of calls that have ended and push out the expiry of the ones still up. |
 | `cluster.lease_tenant_calls` | boolean | `true` | service | restart (counting): how calls are counted is chosen at startup | Count each tenant's concurrent calls across the cluster, by a lease per call in Redis, rather than on this node alone (`docs/CAPACITY_AND_SURVIVABILITY.md` §7). A tenant's `max_concurrent_calls` is a contract with the platform, so this is on wherever there is a cluster to count across; turning it off leaves the per-node count phase 1 shipped. Redis being unreachable falls back to that count by itself. |
 | `cluster.lease_trunk_channels` | boolean | `true` | service | restart (counting): how calls are counted is chosen at startup | Count each trunk's channels across the cluster, rather than on this node alone (`docs/CAPACITY_AND_SURVIVABILITY.md` §7). A carrier sells channels to the platform; counted per node, a two-node cluster offers a trunk twice them. Redis being unreachable falls back to the per-node count by itself. |
-| `cluster.lease_ttl_secs` | integer | `60` | service | restart (not yet live): cluster membership and the registries are started with it | Seconds a call's leases stand without their node refreshing them: the tenant's and the trunk's places, a user's call (call waiting, `max_calls`) and a shared line's appearance. A node killed mid-call cannot give its leases back, so this is how long its calls go on counting — a user who takes one call at a time is busy for it (`docs/DEEP_TESTING.md` D5). Each is refreshed every quarter of it. Default: 60. |
-| `cluster.redis_circuit_breaker_cooldown_secs` | integer | `30` | service | restart (not yet live): cluster membership and the registries are started with it | Seconds the node leaves Redis alone after too many failures before it tries once more. |
-| `cluster.redis_circuit_breaker_threshold` | integer | `5` | service | restart (not yet live): cluster membership and the registries are started with it | Redis failures in a row after which the node stops asking Redis for `redis_circuit_breaker_cooldown_secs` (with `enabled`). |
-| `cluster.region` | string or none |  | node | restart (not yet live): cluster membership and the registries are started with it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.lease_ttl_secs` | integer | `60` | service | live | Seconds a call's leases stand without their node refreshing them: the tenant's and the trunk's places, a user's call (call waiting, `max_calls`) and a shared line's appearance. A node killed mid-call cannot give its leases back, so this is how long its calls go on counting — a user who takes one call at a time is busy for it (`docs/DEEP_TESTING.md` D5). Each is refreshed every quarter of it. Default: 60. |
+| `cluster.redis_circuit_breaker_cooldown_secs` | integer | `30` | service | live | Seconds the node leaves Redis alone after too many failures before it tries once more. |
+| `cluster.redis_circuit_breaker_threshold` | integer | `5` | service | live | Redis failures in a row after which the node stops asking Redis for `redis_circuit_breaker_cooldown_secs` (with `enabled`). |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[e911]`
 
@@ -1374,12 +1374,13 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`: the registry of rooms, placement, inter-node trunks and cross-node control. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): where rooms and their trunks are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `storage.redis_url`: the registry of rooms, placement, inter-node trunks and cross-node control. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.migration_timeout_secs` | integer | `15` | service | live, for new passes | When this node drains, how long (seconds) the holder of a caller's leg has to move the caller to another node after the REFER before the caller is given up on and hung up with the rest (`docs/DISTRIBUTED_CONFERENCING.md`, phase 5). Default: 15. Migration needs `secret`. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
-| `cluster.secret` | string or none | secret | service | restart (not yet live): membership and the cluster's control are made with it at startup | Shared secret conference nodes present to one another for cross-node control (lock, kick, mute, gain, announce, end) over each other's `/internal` HTTP routes. The same value on every conference node. Without it a control request only reaches the node it was sent to. |
+| `cluster.previous_secrets` | list of string | secret | service | live | Secrets accepted from peers but never sent: the old `secret` while a new one rolls through the nodes (`docs/LIVE_SETTINGS.md` §3.2). Set the new secret on every node with the old one here, then remove it once every node has the new one. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.secret` | string or none | secret | service | live | Shared secret conference nodes present to one another for cross-node control (lock, kick, mute, gain, announce, end) over each other's `/internal` HTTP routes. The same value on every conference node. Without it a control request only reaches the node it was sent to. |
 | `cluster.speaker_interval_ms` | integer | `400` | service | live, for new passes | How often a node tells the peers hosting a room who is speaking on it, so every node runs the same active-speaker rule over the same candidates (`docs/DISTRIBUTED_CONFERENCING.md`). It has to be well inside the 800 ms a challenger needs to take the floor, or the nodes would decide on stale levels. 0 turns cross-node speaker agreement off: each node then picks from its own callers and a peer's tile never wins. |
 | `cluster.trunk_reconcile_interval_secs` | integer | `2` | service | live, for new passes | How often inter-node conference trunks are reconciled against the conference registry, in seconds (default: 2). Trunks are also reconciled immediately on every local join and leave; this bounds how long a peer that started hosting a room waits to be trunked. |
 | `cluster.trunk_rtp_timeout_secs` | integer | `30` | service | live, for new passes | An inter-node trunk that has received no RTP for this long (seconds) is presumed dead — its peer crashed, restarted, or lost the session — and is torn down so the reconciler dials it again. Trunks send a frame every 20 ms even when silent, so this measures liveness, not speech. Default: 30. `0` disables the check. |
@@ -1499,7 +1500,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.advertised_address` | string or none (address) |  | node | restart (not yet live): membership is joined at startup with it | Address peer nodes reach this HTTP API on, advertised in cluster membership for cross-node conference control. Defaults to `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by `sip.local_ip`. |
+| `http.advertised_address` | string or none |  | node | live | Address peer nodes reach this HTTP API on, advertised in cluster membership for cross-node conference control. Defaults to `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by `sip.local_ip`. |
 | `http.auth_enabled` | boolean | `false` | service | live | Require `auth_token` on the protected routes. Required on a non-loopback bind. |
 | `http.auth_token` | string or none | secret | service | live | Bearer token for the HTTP API, with `auth_enabled`. |
 | `http.bind_address` | string (address) | `127.0.0.1:8090` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API listens. Loopback by default (`127.0.0.1:8090`); a non-loopback bind needs `auth_enabled` and `auth_token`. |
@@ -1697,10 +1698,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[events]`
 
@@ -1899,10 +1900,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership through `storage.redis_url`, so placement, drain and the admin see this node. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[events]`
 
@@ -2025,10 +2026,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`, so the admin sees this node. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership through `storage.redis_url`, so the admin sees this node. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
@@ -2140,10 +2141,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`, so placement and drain see this node and its peers. Off by default. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): where rooms are placed are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `storage.redis_url`, so placement and drain see this node and its peers. Off by default. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[conference]`
 
@@ -2171,7 +2172,7 @@ One platform setting each, stored under its first name and read by each service 
 | `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart (not yet live): the socket is bound at startup | Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default: `0.0.0.0:8080`. |
 | `http.enable_cors` | boolean | `false` | service | live, for new requests | Answer cross-origin requests from `allowed_origins`. Off by default. |
 | `http.public_join` | boolean | `false` | service | live | Let `POST /v1/rooms/{room}/join` be called without an operator token. The join token inside the request is what admits the caller (the conference server verifies it); the rate limit bounds abuse. |
-| `http.public_url` | string or none (url) |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
+| `http.public_url` | string or none |  | node | live | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
 | `http.rate_limit_requests` | integer | `120` | service | live, for new requests | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
 | `http.rate_limit_window_secs` | integer | `60` | service | live, for new requests | The rate limit's window, in seconds. Default: 60. |
 | `http.serve_join_page` | boolean | `false` | service | live | Serve the built-in join page at `/join` (no credential needed to load it; joining still needs `public_join` or an operator token). |
@@ -2274,11 +2275,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership through `redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.redis_url` | string (url) | secret |  | bootstrap | The Redis membership heartbeats into, and the service beacon (`docs/SERVICES.md`) whether or not this node is a member. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
@@ -2353,10 +2354,10 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership through `storage.redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership through `storage.redis_url`, so the admin and peers see this node. Off by default; the service beacon is written either way. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[http]`
 
@@ -2780,11 +2781,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (not yet live): membership is joined at startup | Join cluster membership, so the admin and peers see this node. Off by default; the service beacon is written either way. |
-| `cluster.heartbeat_interval_secs` | integer | `5` | service | restart (not yet live): membership is joined at startup with it | Seconds between this node's membership heartbeats. Default: 5. |
-| `cluster.heartbeat_ttl_secs` | integer | `15` | service | restart (not yet live): membership is joined at startup with it | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
+| `cluster.enabled` | boolean | `false` | service | live | Join cluster membership, so the admin and peers see this node. Off by default; the service beacon is written either way. |
+| `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
+| `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The Redis membership heartbeats into and the service beacon is written to. Unset, `event_bus.redis_url`; with neither, the node is not listed. |
-| `cluster.region` | string or none |  | node | restart (not yet live): membership is joined at startup with it, and the beacon names it | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
+| `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
 
 ### `[event_bus]`
 

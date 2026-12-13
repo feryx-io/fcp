@@ -63,12 +63,59 @@ pub fn control_peers(
 }
 
 /// Forwards control requests to the other nodes hosting a room.
+/// The cluster's secret as `[cluster] secret` and `previous_secrets` say
+/// now (`docs/LIVE_SETTINGS.md` §3.2): the current one is sent and signs
+/// tickets; it and the previous ones are accepted, so a rotation can roll
+/// through the nodes without one refusing another that has not taken the
+/// new secret yet.
+#[derive(Debug, Default)]
+pub struct ClusterSecrets(std::sync::RwLock<(Option<String>, Vec<String>)>);
+
+impl ClusterSecrets {
+    pub fn new(current: Option<String>, previous: Vec<String>) -> Self {
+        let s = Self::default();
+        s.set(current, previous);
+        s
+    }
+
+    pub fn set(&self, current: Option<String>, previous: Vec<String>) {
+        let current = current.filter(|s| !s.is_empty());
+        let previous = previous.into_iter().filter(|s| !s.is_empty()).collect();
+        *self.0.write().unwrap_or_else(|p| p.into_inner()) = (current, previous);
+    }
+
+    /// The secret sent and signed with; `None` when cross-node control is
+    /// off.
+    pub fn current(&self) -> Option<String> {
+        self.0.read().unwrap_or_else(|p| p.into_inner()).0.clone()
+    }
+
+    /// Every secret accepted: the current one first. Empty when off: a
+    /// previous secret alone accepts nothing.
+    pub fn accepted(&self) -> Vec<String> {
+        let held = self.0.read().unwrap_or_else(|p| p.into_inner());
+        match &held.0 {
+            Some(current) => std::iter::once(current.clone())
+                .chain(held.1.iter().cloned())
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether `presented` is one of the accepted secrets.
+    pub fn accepts(&self, presented: &str) -> bool {
+        self.accepted()
+            .iter()
+            .any(|s| fcp_core::secret::constant_time_eq(presented, s))
+    }
+}
+
 pub struct ClusterControl {
     node_id: String,
     registry: ConferenceRegistry,
     members: Arc<dashmap::DashMap<String, ClusterMember>>,
     http: reqwest::Client,
-    secret: String,
+    secrets: Arc<ClusterSecrets>,
 }
 
 impl ClusterControl {
@@ -76,7 +123,7 @@ impl ClusterControl {
         node_id: String,
         registry: ConferenceRegistry,
         members: Arc<dashmap::DashMap<String, ClusterMember>>,
-        secret: String,
+        secrets: Arc<ClusterSecrets>,
     ) -> Self {
         let http = reqwest::Client::builder()
             .timeout(PEER_TIMEOUT)
@@ -87,12 +134,21 @@ impl ClusterControl {
             registry,
             members,
             http,
-            secret,
+            secrets,
         }
     }
 
     pub fn node_id(&self) -> &str {
         &self.node_id
+    }
+
+    /// Whether cross-node control is on: a `cluster.secret` is set.
+    pub fn is_enabled(&self) -> bool {
+        self.secrets.current().is_some()
+    }
+
+    fn secret(&self) -> String {
+        self.secrets.current().unwrap_or_default()
     }
 
     /// Persist the room-wide lock flag in the registry.
@@ -113,6 +169,9 @@ impl ClusterControl {
         tenant_id: &str,
         room_number: &str,
     ) -> anyhow::Result<Vec<ClusterMember>> {
+        if !self.is_enabled() {
+            return Ok(Vec::new());
+        }
         let hosts = self.registry.hosts(tenant_id, room_number).await?;
         let members: HashMap<String, ClusterMember> = self
             .members
@@ -140,7 +199,7 @@ impl ClusterControl {
         let mut req = self
             .http
             .request(method, &url)
-            .bearer_auth(&self.secret)
+            .bearer_auth(self.secret())
             .header(NODE_HEADER, &self.node_id)
             .header(PLATFORM_TENANT_HEADER, tenant_id);
         if let Some(body) = body {
@@ -205,6 +264,9 @@ impl ClusterControl {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Option<PeerOutcome> {
+        if !self.is_enabled() {
+            return None;
+        }
         let peer = self.member(node_id)?;
         Some(
             self.send(&peer, tenant_id, method, path, body.as_ref())
@@ -222,6 +284,7 @@ impl ClusterControl {
         tenant_id: &str,
         path: &str,
     ) -> anyhow::Result<reqwest::Response> {
+        anyhow::ensure!(self.is_enabled(), "cluster.secret is not set");
         let peer = self
             .member(node_id)
             .ok_or_else(|| anyhow::anyhow!("node {node_id} is not in cluster membership"))?;
@@ -241,7 +304,7 @@ impl ClusterControl {
             .build()?;
         let resp = client
             .get(&url)
-            .bearer_auth(&self.secret)
+            .bearer_auth(self.secret())
             .header(NODE_HEADER, &self.node_id)
             .header(PLATFORM_TENANT_HEADER, tenant_id)
             .send()
@@ -357,6 +420,41 @@ impl ClusterControl {
 
 #[cfg(test)]
 mod tests {
+    use super::ClusterSecrets;
+
+    /// A secret rotated: the new one sent, the old ones still accepted
+    /// until they are dropped (`docs/LIVE_SETTINGS.md` L5).
+    #[test]
+    fn a_rotated_secret_keeps_accepting_the_previous_ones() {
+        let secrets = ClusterSecrets::new(Some("one".into()), Vec::new());
+        assert!(secrets.accepts("one"));
+        assert!(!secrets.accepts("two"));
+
+        secrets.set(Some("two".into()), vec!["one".into()]);
+        assert_eq!(secrets.current().as_deref(), Some("two"));
+        assert!(secrets.accepts("two"));
+        assert!(secrets.accepts("one"), "the previous secret still accepted");
+        assert_eq!(
+            secrets.accepted(),
+            vec!["two".to_string(), "one".to_string()]
+        );
+
+        secrets.set(Some("two".into()), Vec::new());
+        assert!(
+            !secrets.accepts("one"),
+            "dropped once it is no longer listed"
+        );
+
+        // No current secret: control is off, and a previous one alone
+        // opens nothing.
+        secrets.set(None, vec!["two".into()]);
+        assert_eq!(secrets.current(), None);
+        assert!(!secrets.accepts("two"));
+        secrets.set(Some(String::new()), vec![String::new()]);
+        assert_eq!(secrets.current(), None, "an empty secret is none");
+        assert!(!secrets.accepts(""));
+    }
+
     use super::*;
 
     fn member(id: &str, node_type: &str) -> ClusterMember {

@@ -57,8 +57,9 @@ struct AppState {
     call_store: Arc<CallStateStore>,
     registration_store: Arc<RegistrationStateStore>,
     node_registry: Arc<NodeRegistry>,
-    /// This server's region (`[cluster] region` / `FCP_REGION`), if any.
-    local_region: Option<String>,
+    /// This server's region (`[cluster] region` / `FCP_REGION`), if any,
+    /// as the settings say now (`docs/LIVE_SETTINGS.md` L5).
+    local_region: fcp_core::live::Slot<Option<String>>,
     /// What delivers, made again as its settings change: the bridge and
     /// the stream `/ingest` writes to are read from it per request.
     delivery: Arc<Delivery>,
@@ -240,8 +241,22 @@ async fn run() -> Result<()> {
     // fire once, in the region it happened in (`docs/MULTI_REGION.md`).
     let event_bus = Arc::new(InMemoryEventBus::new());
     let remote_event_bus = Arc::new(InMemoryEventBus::new());
-    let local_region = fcp_core::region::resolve_region(config.cluster.region.as_deref());
+    let local_region = fcp_core::live::Slot::new(fcp_core::region::resolve_region(
+        config.cluster.region.as_deref(),
+    ));
 
+    // Membership, joined or left as `[cluster] enabled` says now
+    // (`docs/LIVE_SETTINGS.md` L5): made whenever there is a Redis.
+    let membership = settings.section(|c: &EventsConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            c.websocket.bind_address,
+            None,
+        )
+    });
     // Say this process is there, member or not (`docs/SERVICES.md`).
     #[cfg(feature = "storage-redis")]
     let beacon = config
@@ -252,10 +267,14 @@ async fn run() -> Result<()> {
         .map(|url| {
             let mut beacon = fcp_cluster::ServiceBeacon::new(
                 fcp_cluster::ServiceIdentity::new(&config.service.node_id, "events")
-                    .region(local_region.clone())
+                    .region(local_region.get())
                     .member(config.cluster.enabled)
                     .http(config.websocket.bind_address),
             )
+            .membership_now({
+                let membership = membership.clone();
+                move || (*membership.get()).clone()
+            })
             // The store's version each tick, and what this node applied.
             .settings(settings.beacon());
             if let Some(storage) = &storage_result {
@@ -271,7 +290,8 @@ async fn run() -> Result<()> {
 
     // Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
-    let _cluster_manager = if config.cluster.enabled {
+    #[cfg(feature = "storage-redis")]
+    let _cluster_manager = {
         let redis_url = config
             .cluster
             .redis_url
@@ -306,12 +326,13 @@ async fn run() -> Result<()> {
                         registering_trunks: Vec::new(),
                         view: None,
                     };
-                    let cm = fcp_cluster::ClusterManager::new(redis, member).with_intervals(
-                        config.cluster.heartbeat_interval_secs,
-                        config.cluster.heartbeat_ttl_secs,
-                    );
+                    let cm = fcp_cluster::ClusterManager::new(redis, member);
+                    cm.reconfigure((*membership.get()).clone());
                     let _handle = cm.start();
-                    info!("Cluster membership started");
+                    fcp_settings::client::follow_membership(cm.clone(), membership.clone());
+                    if config.cluster.enabled {
+                        info!("Cluster membership started");
+                    }
                     Some(cm)
                 }
                 Err(e) => {
@@ -320,11 +341,11 @@ async fn run() -> Result<()> {
                 }
             }
         } else {
-            warn!("cluster.enabled = true but no redis_url configured; cluster disabled");
+            if config.cluster.enabled {
+                warn!("cluster.enabled = true but no redis_url configured; cluster disabled");
+            }
             None
         }
-    } else {
-        None
     };
 
     // Create connection manager
@@ -785,7 +806,7 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
             "healthy": node_stats.healthy,
         },
         "region": {
-            "local": state.local_region,
+            "local": state.local_region.get(),
             "bridge": bridge_status(&state),
         },
         "config": {
@@ -803,7 +824,7 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
 fn bridge_prometheus(state: &AppState) -> String {
     let region = state
         .local_region
-        .clone()
+        .get()
         .unwrap_or_default()
         .replace('"', "");
     let labels = if region.is_empty() {
@@ -1814,7 +1835,7 @@ struct Delivery {
     node_registry: Arc<NodeRegistry>,
     /// Where the mailer's events go: the stream while there is one.
     mailer_events: Arc<StreamOrLocal>,
-    local_region: Option<String>,
+    local_region: fcp_core::live::Slot<Option<String>>,
     /// `FCP_EVENTS_NOTIFY_CALL_TOKEN`, laid on `[notifications.call]`.
     notify_call_token: Option<String>,
     deliverers: Deliverers,
@@ -1845,6 +1866,8 @@ impl Delivery {
                     &c.voicemail_email,
                     &c.event_bus,
                     &c.auth.token,
+                    // The region events are stamped and bridged with (L5).
+                    &c.cluster.region,
                 ))
                 .ok()
             };
@@ -1880,6 +1903,9 @@ impl Delivery {
     /// Stop what runs, and make it again from `config`.
     async fn start(&self, config: &EventsConfig) {
         let _remaking = self.remaking.lock().await;
+        self.local_region.set(fcp_core::region::resolve_region(
+            config.cluster.region.as_deref(),
+        ));
         for task in self
             .tasks
             .lock()
@@ -2151,7 +2177,7 @@ impl Delivery {
                 redis_storage.clone(),
                 config.service.node_id.clone(),
             )
-            .with_region(self.local_region.clone()),
+            .with_region(self.local_region.get()),
         );
         self.mailer_events
             .set_stream(Some(Arc::clone(&stream) as Arc<dyn EventPublisher>));
@@ -2175,13 +2201,13 @@ impl Delivery {
                 .collect::<Vec<_>>();
             let bridge = Arc::new(fcp_storage_redis::event_bus::EventBridge::new(
                 redis_storage.clone(),
-                self.local_region.clone(),
+                self.local_region.get(),
                 consumer_name,
                 peers,
             ));
             tasks.extend(bridge.spawn());
             info!(
-                local_region = self.local_region.as_deref().unwrap_or("-"),
+                local_region = self.local_region.get().as_deref().unwrap_or("-"),
                 peers = ?config.event_bus.peer_regions.iter().map(|p| p.region.as_str()).collect::<Vec<_>>(),
                 "Cross-region event bridge started"
             );

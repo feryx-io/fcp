@@ -183,9 +183,12 @@ async fn run() -> Result<()> {
 
     // 6. Cluster registration (optional)
     #[cfg(feature = "storage-redis")]
-    if config.cluster.enabled {
-        start_cluster(&config).await;
-    }
+    // Membership, joined or not and with what, as the settings say now
+    // (`docs/LIVE_SETTINGS.md` L5).
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(membership_of);
+    #[cfg(feature = "storage-redis")]
+    start_cluster(&config, membership.clone()).await;
 
     // Say this process is there, member or not (`docs/SERVICES.md`).
     #[cfg(feature = "storage-redis")]
@@ -197,6 +200,10 @@ async fn run() -> Result<()> {
             .member(config.cluster.enabled)
             .http(&config.http.bind_address),
     )
+    .membership_now({
+        let membership = membership.clone();
+        move || (*membership.get()).clone()
+    })
     // The store's version each tick, and what this node applied.
     .settings(settings.beacon())
     // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
@@ -363,8 +370,29 @@ fn extract_bearer_token(header_value: &str) -> Option<&str> {
 // Cluster
 // ---------------------------------------------------------------------------
 
+/// This node's membership as `config` says.
 #[cfg(feature = "storage-redis")]
-async fn start_cluster(config: &TtsServerConfig) {
+fn membership_of(config: &TtsServerConfig) -> fcp_cluster::Membership {
+    fcp_cluster::Membership::of(
+        config.cluster.enabled,
+        config.cluster.heartbeat_interval_secs,
+        config.cluster.heartbeat_ttl_secs,
+        config.cluster.region.as_deref(),
+        config
+            .http
+            .bind_address
+            .parse()
+            .unwrap_or_else(|_| "0.0.0.0:8093".parse().unwrap()),
+        None,
+    )
+}
+
+/// Membership, joined or left as `[cluster] enabled` says.
+#[cfg(feature = "storage-redis")]
+async fn start_cluster(
+    config: &TtsServerConfig,
+    membership: fcp_settings::client::Settings<fcp_cluster::Membership>,
+) {
     use fcp_cluster::{ClusterManager, ClusterMember};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -375,7 +403,9 @@ async fn start_cluster(config: &TtsServerConfig) {
     let redis = match fcp_storage_redis::RedisStorage::new(redis_config).await {
         Ok(r) => r,
         Err(e) => {
-            warn!(error = %e, "Failed to connect to Redis for cluster — running standalone");
+            if config.cluster.enabled {
+                warn!(error = %e, "Failed to connect to Redis for cluster — running standalone");
+            }
             return;
         }
     };
@@ -406,15 +436,16 @@ async fn start_cluster(config: &TtsServerConfig) {
         view: None,
     };
 
-    let cm = ClusterManager::new(redis, member).with_intervals(
-        config.cluster.heartbeat_interval_secs,
-        config.cluster.heartbeat_ttl_secs,
-    );
+    let cm = ClusterManager::new(redis, member);
+    cm.reconfigure((*membership.get()).clone());
     cm.start();
-    info!(
-        node_id = %config.service.node_id,
-        "Cluster membership registered"
-    );
+    fcp_settings::client::follow_membership(cm.clone(), membership);
+    if config.cluster.enabled {
+        info!(
+            node_id = %config.service.node_id,
+            "Cluster membership registered"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

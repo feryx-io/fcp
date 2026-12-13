@@ -301,6 +301,15 @@ impl Sca {
     /// subscriptions forgotten. A node that dies mid-call leaves its
     /// appearances to lapse `call_lease` after their last refresh
     /// (`docs/DEEP_TESTING.md` D5).
+    /// How long a call's claim on an appearance stands unrefreshed, from
+    /// the next claim on (`docs/LIVE_SETTINGS.md` L5).
+    pub fn set_call_lease(&self, call_lease: Duration) {
+        self.call_lease_secs.store(
+            call_lease.max(Duration::from_secs(4)).as_secs(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     pub fn install(self: &Arc<Self>, call_manager: &Arc<CallManager>, call_lease: Duration) {
         let lease = call_lease.max(Duration::from_secs(4));
         self.call_lease_secs

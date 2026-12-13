@@ -508,7 +508,7 @@ pub struct ConferenceCallHandler {
     used_tickets: migration::UsedTickets,
     /// The secret migration tickets are signed under (`cluster.secret`);
     /// `None` means this node neither issues nor accepts them.
-    cluster_secret: std::sync::RwLock<Option<String>>,
+    cluster_secrets: std::sync::RwLock<Arc<crate::control::ClusterSecrets>>,
     /// How long a caller's leg has to report after a REFER
     /// (`cluster.migration_timeout_secs`).
     migration_timeout: std::sync::RwLock<Duration>,
@@ -1041,7 +1041,7 @@ impl ConferenceCallHandler {
             region: None,
             migrations: migration::Migrations::default(),
             used_tickets: migration::UsedTickets::default(),
-            cluster_secret: std::sync::RwLock::new(None),
+            cluster_secrets: std::sync::RwLock::new(Arc::default()),
             migration_timeout: std::sync::RwLock::new(Duration::from_secs(15)),
             dtmf_muted_samples: None,
             dtmf_unmuted_samples: None,
@@ -1227,9 +1227,13 @@ impl ConferenceCallHandler {
 
     /// The secret migration tickets are minted and verified under, and
     /// how long a REFER may wait for its report. No secret, no migration.
-    pub fn set_migration(&self, secret: Option<String>, timeout: Duration) {
-        *self.cluster_secret.write().unwrap() = secret.filter(|s| !s.is_empty());
+    pub fn set_migration(&self, secrets: Arc<crate::control::ClusterSecrets>, timeout: Duration) {
+        *self.cluster_secrets.write().unwrap() = secrets;
         *self.migration_timeout.write().unwrap() = timeout;
+    }
+
+    fn cluster_secrets(&self) -> Arc<crate::control::ClusterSecrets> {
+        Arc::clone(&self.cluster_secrets.read().unwrap())
     }
 
     /// How long a moved caller is waited for (`cluster.migration_timeout_secs`,
@@ -1243,7 +1247,7 @@ impl ConferenceCallHandler {
     }
 
     pub fn migration_enabled(&self) -> bool {
-        self.cluster_secret.read().unwrap().is_some()
+        self.cluster_secrets().current().is_some()
     }
 
     /// The callers this node could move: every session that is a caller
@@ -1304,10 +1308,8 @@ impl ConferenceCallHandler {
         target: &fcp_cluster::ClusterMember,
     ) -> Result<()> {
         let secret = self
-            .cluster_secret
-            .read()
-            .unwrap()
-            .clone()
+            .cluster_secrets()
+            .current()
             .context("cluster.secret is not set")?;
         let (mut dialog, room_number, ticket) = {
             let s = self
@@ -6395,15 +6397,21 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         let migrate = match sip_parse::header(request.headers(), fcp_core::MIGRATION_TICKET_HEADER)
         {
             Some(value) => {
-                let secret = self.cluster_secret.read().unwrap().clone();
-                let Some(secret) = secret else {
+                let accepted = self.cluster_secrets().accepted();
+                if accepted.is_empty() {
                     warn!(%peer, "Migration ticket received but cluster.secret is not set");
                     let reject =
                         UserAgentServer::create_response(request, 403, "Migration Not Configured");
                     handle.send_final(reject).await;
                     return Ok(());
-                };
-                match MigrationTicket::verify(value.as_str(), secret.as_bytes()) {
+                }
+                // Under the current secret, or one being rotated out.
+                let verified = accepted
+                    .iter()
+                    .map(|secret| MigrationTicket::verify(value.as_str(), secret.as_bytes()))
+                    .reduce(|first, next| if first.is_ok() { first } else { next })
+                    .expect("accepted is not empty");
+                match verified {
                     Ok(ticket) if self.used_tickets.admit(&ticket) => Some(ticket),
                     Ok(ticket) => {
                         warn!(%peer, participant = %ticket.participant_id, "Migration ticket used twice");

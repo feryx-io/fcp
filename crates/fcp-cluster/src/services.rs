@@ -240,6 +240,8 @@ fn short_error(e: &reqwest::Error) -> String {
 /// Writes this process's [`ServiceRecord`] until shut down.
 /// Ticks between measuring a beacon's disks: about a minute.
 const DISK_EVERY: u64 = 12;
+/// Lays the settings' current word over a beacon's identity.
+type IdentityFn = Arc<dyn Fn(&mut ServiceIdentity) + Send + Sync>;
 /// Where a beacon finds the node's SIP block table.
 type AuthBlocksFn = fn() -> Option<Arc<dyn fcp_core::sign_in_security::AuthBlockControl>>;
 
@@ -263,6 +265,9 @@ pub struct ServiceBeacon {
     restart: RestartFn,
     /// Asked to restart, and on its way out.
     restarting: bool,
+    /// What the settings say of the identity now: membership, region and
+    /// addresses (`docs/LIVE_SETTINGS.md` L5), laid over it at each beat.
+    identity_now: Option<IdentityFn>,
     health: ServiceHealth,
     interval: Duration,
     ttl: u64,
@@ -281,10 +286,38 @@ impl ServiceBeacon {
             settings: None,
             restart: restart_by_sigterm(),
             restarting: false,
+            identity_now: None,
             health: ServiceHealth::new(),
             interval: Duration::from_secs(SERVICE_INTERVAL_SECS),
             ttl: SERVICE_TTL_SECS,
         }
+    }
+
+    /// Lay what the settings say now over the identity at each beat:
+    /// whether it is a member, its region and its addresses, all live.
+    pub fn identity_now(
+        mut self,
+        f: impl Fn(&mut ServiceIdentity) + Send + Sync + 'static,
+    ) -> Self {
+        self.identity_now = Some(Arc::new(f));
+        self
+    }
+
+    /// The identity's membership, region and HTTP address as `now` says
+    /// at each beat (`docs/LIVE_SETTINGS.md` L5).
+    pub fn membership_now(
+        self,
+        now: impl Fn() -> crate::Membership + Send + Sync + 'static,
+    ) -> Self {
+        self.identity_now(move |i| {
+            let m = now();
+            i.member = m.joined;
+            i.region = m.region;
+            i.http_address = Some(m.http_address.to_string());
+            if m.public_url.is_some() {
+                i.public_url = m.public_url;
+            }
+        })
     }
 
     pub fn check(mut self, check: Check) -> Self {
@@ -612,7 +645,11 @@ impl ServiceBeacon {
     }
 
     fn record(&self, host: &str, started_at: u64, state: ServiceState) -> ServiceRecord {
-        let i = &self.identity;
+        let mut now = self.identity.clone();
+        if let Some(f) = &self.identity_now {
+            f(&mut now);
+        }
+        let i = &now;
         ServiceRecord {
             id: i.id.clone(),
             kind: i.kind.clone(),

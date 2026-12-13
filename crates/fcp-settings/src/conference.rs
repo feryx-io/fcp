@@ -588,11 +588,7 @@ pub struct HttpSection {
     /// membership for cross-node conference control. Defaults to
     /// `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by
     /// `sip.local_ip`.
-    #[setting(
-        node,
-        restart = "membership is joined at startup with it", because = not_yet_live,
-        format = "address"
-    )]
+    #[setting(node, live)]
     #[serde(default)]
     pub advertised_address: Option<SocketAddr>,
 }
@@ -1463,7 +1459,10 @@ pub struct ClusterSection {
     /// Join cluster membership through `storage.redis_url`: the registry of
     /// rooms, placement, inter-node trunks and cross-node control. Off by
     /// default.
-    #[setting(service, restart = "membership is joined at startup", because = not_yet_live)]
+    #[setting(
+        service,
+        restart = "where rooms and their trunks are kept is chosen at startup: the cluster's Redis, or this node alone", because = store
+    )]
     #[serde(default)]
     pub enabled: bool,
 
@@ -1471,21 +1470,18 @@ pub struct ClusterSection {
     /// `us-east`; falls back to the `FCP_REGION` environment variable.
     /// Placement prefers nodes in the caller's region. See
     /// `docs/MULTI_REGION.md`.
-    #[setting(
-        node,
-        restart = "membership is joined at startup with it, and the beacon names it", because = not_yet_live
-    )]
+    #[setting(node, live)]
     #[serde(default)]
     pub region: Option<String>,
 
     /// Seconds between this node's membership heartbeats. Default: 5.
-    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_secs: u64,
 
     /// Seconds a heartbeat stays valid: a node silent for longer is taken to be
     /// gone. Default: 15; keep it a few heartbeats long.
-    #[setting(service, restart = "membership is joined at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_heartbeat_ttl")]
     pub heartbeat_ttl_secs: u64,
 
@@ -1530,13 +1526,16 @@ pub struct ClusterSection {
     /// each other's `/internal` HTTP routes. The same value on every
     /// conference node. Without it a control request only reaches the
     /// node it was sent to.
-    #[setting(
-        service,
-        restart = "membership and the cluster's control are made with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(service, live, secret)]
     #[serde(default)]
     pub secret: Option<String>,
+    /// Secrets accepted from peers but never sent: the old `secret` while a
+    /// new one rolls through the nodes (`docs/LIVE_SETTINGS.md` §3.2).
+    /// Set the new secret on every node with the old one here, then remove
+    /// it once every node has the new one.
+    #[setting(service, live, secret)]
+    #[serde(default)]
+    pub previous_secrets: Vec<String>,
     /// When this node drains, how long (seconds) the holder of a caller's
     /// leg has to move the caller to another node after the REFER before
     /// the caller is given up on and hung up with the rest
@@ -1583,6 +1582,7 @@ impl Default for ClusterSection {
             trunk_srtp: default_trunk_srtp(),
             speaker_interval_ms: default_speaker_interval(),
             secret: None,
+            previous_secrets: Vec::new(),
             migration_timeout_secs: default_migration_timeout(),
         }
     }

@@ -86,7 +86,13 @@ impl UserCalls {
 
     /// Install on the call manager, and refresh what this node holds every
     /// `refresh_every`.
-    pub fn install(self: &Arc<Self>, call_manager: &CallManager, refresh_every: Duration) {
+    /// `refresh_every` is asked before each refresh: it is live
+    /// (`docs/LIVE_SETTINGS.md` L5).
+    pub fn install(
+        self: &Arc<Self>,
+        call_manager: &CallManager,
+        refresh_every: impl Fn() -> Duration + Send + Sync + 'static,
+    ) {
         let me = Arc::clone(self);
         call_manager.set_on_parties_changed(Arc::new(move |call_id, users| {
             let me = Arc::clone(&me);
@@ -94,10 +100,8 @@ impl UserCalls {
         }));
         let me = Arc::downgrade(self);
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(refresh_every);
-            tick.tick().await;
             loop {
-                tick.tick().await;
+                tokio::time::sleep(refresh_every()).await;
                 let Some(me) = me.upgrade() else { return };
                 me.refresh().await;
             }

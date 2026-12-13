@@ -801,6 +801,27 @@ async fn run() -> Result<()> {
 
     // Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
+    // This node's health address, from its command line: what peers reach.
+    #[cfg(feature = "storage-redis")]
+    let sbc_http_address = fcp_cluster::advertised_address(
+        cli.health_bind
+            .parse()
+            .unwrap_or_else(|_| "0.0.0.0:8080".parse().unwrap()),
+        Some(&local_ip),
+    );
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(move |c: &config::SbcDeployConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            sbc_http_address,
+            None,
+        )
+    });
     let _cluster_manager = if deploy_config.cluster.enabled {
         if let Some(ref url) = deploy_config.redis_url {
             match fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
@@ -838,11 +859,10 @@ async fn run() -> Result<()> {
                         registering_trunks: Vec::new(),
                         view: None,
                     };
-                    let cm = fcp_cluster::ClusterManager::new(redis, member).with_intervals(
-                        deploy_config.cluster.heartbeat_interval_secs,
-                        deploy_config.cluster.heartbeat_ttl_secs,
-                    );
+                    let cm = fcp_cluster::ClusterManager::new(redis, member);
+                    cm.reconfigure((*membership.get()).clone());
                     let _handle = cm.start();
+                    fcp_settings::client::follow_membership(cm.clone(), membership.clone());
                     info!("Cluster membership started");
                     Some(Arc::new(cm))
                 }
@@ -902,6 +922,10 @@ async fn run() -> Result<()> {
                 ))
                 .sip(fcp_cluster::advertised_address(bind_addr, Some(&local_ip))),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
         .auth_blocks(fcp_sip::auth_block::control)
         .load(move || {

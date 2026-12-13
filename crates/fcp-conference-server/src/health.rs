@@ -56,9 +56,9 @@ pub struct ConferenceState {
     /// to the other nodes hosting a room. `None` outside a cluster or
     /// without `cluster.secret`.
     pub control: Option<Arc<ClusterControl>>,
-    /// Secret peer nodes must present on `/internal` routes; `None`
+    /// The secrets peer nodes must present on `/internal` routes; none
     /// disables those routes.
-    pub cluster_secret: Option<String>,
+    pub cluster_secrets: Arc<crate::control::ClusterSecrets>,
     /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6).
     pub drain: Arc<fcp_sip::drain::Drain>,
     /// Cluster membership, when the node is clustered: what `/status` and
@@ -68,6 +68,11 @@ pub struct ConferenceState {
 }
 
 impl ConferenceState {
+    /// Cross-node control while it is on (`cluster.secret` set, live).
+    pub fn control(&self) -> Option<&Arc<ClusterControl>> {
+        self.control.as_ref().filter(|c| c.is_enabled())
+    }
+
     /// Which release every node runs, when this one is clustered.
     fn cluster_versions(&self) -> Option<fcp_cluster::ClusterVersions> {
         #[cfg(feature = "storage-redis")]
@@ -485,7 +490,7 @@ async fn require_cluster_secret(
     req: axum::extract::Request,
     next: middleware::Next,
 ) -> axum::response::Response {
-    let Some(secret) = state.cluster_secret.as_deref() else {
+    if state.cluster_secrets.current().is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({
@@ -493,14 +498,14 @@ async fn require_cluster_secret(
             })),
         )
             .into_response();
-    };
+    }
     let presented = req
         .headers()
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .unwrap_or("");
-    if !fcp_core::secret::constant_time_eq(presented, secret) {
+    if !state.cluster_secrets.accepts(presented) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "Invalid cluster secret" })),
@@ -1619,7 +1624,7 @@ async fn start_recording_handler(
     // the trunks are dialled by. Without it a room hosted on two nodes,
     // started through each of them, would be recorded twice.
     if let Some(peer) = lower_hosting_node(&state, &key).await {
-        if let Some(control) = &state.control {
+        if let Some(control) = state.control() {
             if let Some(outcome) = control
                 .send_to_node(
                     &peer,
@@ -1671,7 +1676,7 @@ async fn start_recording_handler(
 async fn lower_hosting_node(state: &ConferenceState, key: &RoomKey) -> Option<String> {
     let room_number = key.room.as_str();
     let tenant_id = &key.tenant;
-    let control = state.control.as_ref()?;
+    let control = state.control()?;
     let peers = match control
         .hosting_peers(&tenant_id.to_string(), room_number)
         .await
@@ -1938,7 +1943,7 @@ async fn to_the_stage_at(
     body: Option<serde_json::Value>,
 ) -> Option<(StatusCode, Json<serde_json::Value>)> {
     let stage = state.conference_handler.stage_of(key)?;
-    let control = state.control.as_ref()?;
+    let control = state.control()?;
     let outcome = control
         .send_to_node(&stage, &key.tenant.to_string(), method, path, body)
         .await?;
@@ -3232,7 +3237,7 @@ async fn room_wide(
 ) -> (bool, serde_json::Value) {
     let room_number = key.room.as_str();
     let tenant_id = &key.tenant;
-    let Some(control) = &state.control else {
+    let Some(control) = state.control() else {
         return match local {
             Ok(body) => (true, body),
             Err((_, err)) => (false, serde_json::json!({ "error": err })),
@@ -3280,7 +3285,7 @@ async fn wherever_it_is(
 ) -> (StatusCode, Json<serde_json::Value>) {
     let room_number = key.room.as_str();
     let tenant_id = &key.tenant;
-    let (control, err) = match (&state.control, local) {
+    let (control, err) = match (state.control(), local) {
         (_, Ok(body)) => return (StatusCode::OK, Json(body)),
         (Some(control), Err((StatusCode::NOT_FOUND, err))) => (control, err),
         (_, Err((status, err))) => {
@@ -3342,7 +3347,7 @@ async fn set_locked_everywhere(
         return (StatusCode::NOT_FOUND, Json(body));
     }
     // The registry copy is what a node joining the room later inherits.
-    if let Some(control) = &state.control {
+    if let Some(control) = state.control() {
         if let Err(e) = control
             .set_locked(&tenant_id.to_string(), room_number, locked)
             .await
@@ -3763,7 +3768,7 @@ async fn merged_video_status(
 ) -> (StatusCode, Json<serde_json::Value>) {
     let room_number = key.room.as_str();
     let tenant_id = &key.tenant;
-    let Some(control) = &state.control else {
+    let Some(control) = state.control() else {
         return local_response(local);
     };
     let peers = match control
@@ -4827,7 +4832,7 @@ fn peer_for(state: &ConferenceState, node: Option<&str>) -> PeerRoute {
     if node == state.conference_handler.node_id() {
         return PeerRoute::Local;
     }
-    match &state.control {
+    match state.control() {
         Some(control) if control.member(node).is_some() => PeerRoute::Peer(node.to_string()),
         _ => PeerRoute::Unknown(node.to_string()),
     }
@@ -4840,7 +4845,7 @@ async fn stream_from_peer(
     node: &str,
     filename: &str,
 ) -> axum::response::Response {
-    let Some(control) = &state.control else {
+    let Some(control) = state.control() else {
         return json_response(
             StatusCode::SERVICE_UNAVAILABLE,
             serde_json::json!({ "error": "This node is not clustered" }),
@@ -5004,7 +5009,7 @@ async fn hls_file_handler(
             serde_json::json!({ "error": format!("Node {node} is not in cluster membership") }),
         ),
         PeerRoute::Peer(node) => {
-            let Some(control) = &state.control else {
+            let Some(control) = state.control() else {
                 return json_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     serde_json::json!({ "error": "This node is not clustered" }),
@@ -5147,7 +5152,7 @@ async fn delete_recording_handler(
             );
         }
         PeerRoute::Peer(node) => {
-            let Some(control) = &state.control else {
+            let Some(control) = state.control() else {
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(serde_json::json!({ "error": "This node is not clustered" })),

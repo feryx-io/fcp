@@ -209,10 +209,25 @@ async fn run() -> Result<()> {
     } else {
         None
     };
+    // Membership as the settings say now (`docs/LIVE_SETTINGS.md` L5): its
+    // heartbeat, region and addresses taken by its next beat.
+    // Made whenever there is a Redis, so `[cluster] enabled` joins and
+    // leaves.
+    #[cfg(feature = "storage-redis")]
+    let membership = settings.section(|c: &IvrConfig| {
+        fcp_cluster::Membership::of(
+            c.cluster.enabled,
+            c.cluster.heartbeat_interval_secs,
+            c.cluster.heartbeat_ttl_secs,
+            c.cluster.region.as_deref(),
+            fcp_cluster::advertised_address(c.http.bind_address, c.sip.local_ip.as_deref()),
+            None,
+        )
+    });
 
     // Start cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
-    let _cluster_manager = if config.cluster.enabled {
+    let _cluster_manager = {
         if let Some(ref redis) = redis_storage {
             let member = fcp_cluster::ClusterMember {
                 node_id: config.service.node_id.clone(),
@@ -246,23 +261,22 @@ async fn run() -> Result<()> {
                 view: None,
             };
             let cm =
-                fcp_cluster::ClusterManager::new(redis.clone(), member)
-                    .with_intervals(
-                        config.cluster.heartbeat_interval_secs,
-                        config.cluster.heartbeat_ttl_secs,
-                    )
-                    .with_event_publisher(
-                        Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>
-                    );
+                fcp_cluster::ClusterManager::new(redis.clone(), member).with_event_publisher(
+                    Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>,
+                );
+            cm.reconfigure((*membership.get()).clone());
             let _handle = cm.start();
-            info!("Cluster membership started");
+            fcp_settings::client::follow_membership(cm.clone(), membership.clone());
+            if config.cluster.enabled {
+                info!("Cluster membership started");
+            }
             Some(Arc::new(cm))
         } else {
-            warn!("cluster.enabled = true but redis_url is not set; cluster disabled");
+            if config.cluster.enabled {
+                warn!("cluster.enabled = true but redis_url is not set; cluster disabled");
+            }
             None
         }
-    } else {
-        None
     };
 
     // 13. Trunk infrastructure (optional, for Dial node outbound routing)
@@ -555,6 +569,10 @@ async fn run() -> Result<()> {
                 ))
                 .sip(&config.sip.udp_bind),
         )
+        .membership_now({
+            let membership = membership.clone();
+            move || (*membership.get()).clone()
+        })
         .check(fcp_cluster::Check::tenants(
             Arc::clone(&dyn_storage) as Arc<dyn fcp_core::storage::TenantStore>
         ))

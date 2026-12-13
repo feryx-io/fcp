@@ -275,12 +275,15 @@ impl ClusterMember {
 }
 
 /// Manages cluster membership via Redis heartbeats.
+/// Clones share one membership: every mutable part is behind an `Arc`.
+#[derive(Clone)]
 pub struct ClusterManager {
     storage: RedisStorage,
     self_info: ClusterMember,
     members: Arc<DashMap<String, ClusterMember>>,
-    heartbeat_interval_secs: u64,
-    heartbeat_ttl_secs: u64,
+    /// What this node says of itself that its settings decide, as they say
+    /// now (`docs/LIVE_SETTINGS.md` L5): read by every heartbeat.
+    live: Arc<LiveMembership>,
     shutdown_tx: Arc<watch::Sender<bool>>,
     event_publisher: Option<Arc<dyn EventPublisher>>,
     /// Shared counter for active calls, updated externally and read by heartbeat loop.
@@ -310,6 +313,57 @@ pub struct ClusterManager {
     database_probe: Option<DatabaseProbe>,
 }
 
+/// What a node's membership is joined with, from its settings: changed
+/// with [`ClusterManager::reconfigure`] and taken by the next heartbeat,
+/// under the same node id, without leaving first
+/// (`docs/LIVE_SETTINGS.md` §3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Membership {
+    /// Whether the node is in the cluster at all (`[cluster] enabled`).
+    /// Turned off, its heartbeat is removed as at shutdown and its view of
+    /// its peers emptied; turned on, it beats again.
+    pub joined: bool,
+    pub heartbeat_interval_secs: u64,
+    pub heartbeat_ttl_secs: u64,
+    pub region: Option<String>,
+    pub http_address: SocketAddr,
+    pub public_url: Option<String>,
+}
+
+impl Membership {
+    /// From a node's `[cluster]` keys and its addresses, the region
+    /// resolved as at startup (`FCP_REGION` when the settings name none).
+    pub fn of(
+        enabled: bool,
+        heartbeat_interval_secs: u64,
+        heartbeat_ttl_secs: u64,
+        region: Option<&str>,
+        http_address: SocketAddr,
+        public_url: Option<String>,
+    ) -> Self {
+        Self {
+            joined: enabled,
+            heartbeat_interval_secs,
+            heartbeat_ttl_secs,
+            region: resolve_region(region),
+            http_address,
+            public_url,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct LiveMembership(std::sync::RwLock<Membership>);
+
+impl LiveMembership {
+    fn get(&self) -> Membership {
+        self.0
+            .read()
+            .map(|m| m.clone())
+            .unwrap_or_else(|p| p.into_inner().clone())
+    }
+}
+
 /// Asks whether the node reaches its database: `true` when it does.
 pub type DatabaseProbe = Arc<
     dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> + Send + Sync,
@@ -336,12 +390,19 @@ impl ClusterManager {
         let self_info_budget = self_info.video_budget.clone();
         let self_info_trunks = self_info.registering_trunks.clone();
         let self_info_region = self_info.region.clone();
+        let first = Membership {
+            joined: true,
+            heartbeat_interval_secs: 5,
+            heartbeat_ttl_secs: 15,
+            region: self_info.region.clone(),
+            http_address: self_info.http_address,
+            public_url: self_info.public_url.clone(),
+        };
         Self {
             storage,
             self_info,
             members: Arc::new(DashMap::new()),
-            heartbeat_interval_secs: 5,
-            heartbeat_ttl_secs: 15,
+            live: Arc::new(LiveMembership(std::sync::RwLock::new(first))),
             shutdown_tx: Arc::new(shutdown_tx),
             event_publisher: None,
             active_calls_counter: Arc::new(AtomicUsize::new(0)),
@@ -363,14 +424,57 @@ impl ClusterManager {
     }
 
     /// Set custom heartbeat interval and TTL (builder pattern).
-    pub fn with_intervals(mut self, interval_secs: u64, ttl_secs: u64) -> Self {
-        self.heartbeat_interval_secs = interval_secs;
-        self.heartbeat_ttl_secs = ttl_secs;
-        self.view = Arc::new(std::sync::Mutex::new(ViewTracker::new(
-            self.self_info.region.clone(),
-            std::time::Duration::from_secs(ttl_secs),
-        )));
+    pub fn with_intervals(self, interval_secs: u64, ttl_secs: u64) -> Self {
+        let mut m = self.membership();
+        m.heartbeat_interval_secs = interval_secs;
+        m.heartbeat_ttl_secs = ttl_secs;
+        self.reconfigure(m);
         self
+    }
+
+    /// Start out of the cluster (`[cluster] enabled = false`): nothing is
+    /// written until [`reconfigure`](Self::reconfigure) joins it.
+    pub fn with_joined(self, joined: bool) -> Self {
+        let mut m = self.membership();
+        m.joined = joined;
+        self.reconfigure(m);
+        self
+    }
+
+    /// What this node's membership is joined with now.
+    pub fn membership(&self) -> Membership {
+        self.live.get()
+    }
+
+    /// Join with `membership` from the next heartbeat on, under the same
+    /// node id (`docs/LIVE_SETTINGS.md` §3.2): a new interval starts the
+    /// beat again, a new TTL is written with the next beat, a new region or
+    /// address is advertised with it. Returns whether anything changed.
+    pub fn reconfigure(&self, mut membership: Membership) -> bool {
+        membership.heartbeat_interval_secs = membership.heartbeat_interval_secs.max(1);
+        membership.heartbeat_ttl_secs = membership.heartbeat_ttl_secs.max(1);
+        let changed = match self.live.0.write() {
+            Ok(mut held) if *held != membership => {
+                *held = membership.clone();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            if let Ok(mut view) = self.view.lock() {
+                view.retune(
+                    membership.region.clone(),
+                    std::time::Duration::from_secs(membership.heartbeat_ttl_secs),
+                );
+            }
+        }
+        changed
+    }
+
+    /// This node as it advertises itself now: what it was made with, and
+    /// what its settings say of it.
+    fn current_info(&self) -> ClusterMember {
+        advertised(&self.self_info, &self.live.get())
     }
 
     /// Ask `probe` whether this node reaches its database while its view of
@@ -415,8 +519,7 @@ impl ClusterManager {
         let storage = self.storage.clone();
         let mut self_info = self.self_info.clone();
         let members = Arc::clone(&self.members);
-        let interval = self.heartbeat_interval_secs;
-        let ttl = self.heartbeat_ttl_secs;
+        let live = Arc::clone(&self.live);
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         let event_publisher = self.event_publisher.clone();
         let active_calls_counter = Arc::clone(&self.active_calls_counter);
@@ -428,31 +531,70 @@ impl ClusterManager {
         let view = Arc::clone(&self.view);
         let versions = Arc::clone(&self.versions);
         let database_probe = self.database_probe.clone();
-        // A partition often drops packets rather than refusing them, and a
-        // command on a dropped link waits forever. A tick that has not
-        // finished within the heartbeat TTL has failed: by then this node's
-        // own record has expired, whatever the tick was waiting on.
-        let tick_budget = std::time::Duration::from_secs(ttl.max(2));
-
         info!(
             node_id = %self_info.node_id,
             node_type = %self_info.node_type,
             region = self_info.region.as_deref().unwrap_or("-"),
             "Cluster membership starting"
         );
+        let base = self_info.clone();
         tokio::spawn(async move {
+            let mut now_live = live.get();
+            let mut interval = now_live.heartbeat_interval_secs;
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(interval));
+            // Whether this node's heartbeat is in the store: what turning
+            // membership off has to take out.
+            let mut in_store = false;
             loop {
                 tokio::select! {
                     _ = tick.tick() => {}
                     _ = shutdown_rx.changed() => {
                         info!(node_id = %self_info.node_id, "Cluster shutdown signal received");
-                        if let Err(e) = remove_heartbeat(&storage, &self_info.node_id, ttl).await {
-                            error!(error = %e, "Failed to remove heartbeat on shutdown");
+                        if in_store {
+                            if let Err(e) = remove_heartbeat(&storage, &self_info.node_id, now_live.heartbeat_ttl_secs).await {
+                                error!(error = %e, "Failed to remove heartbeat on shutdown");
+                            }
                         }
                         break;
                     }
                 }
+
+                // The settings as they are now (`docs/LIVE_SETTINGS.md` L5).
+                let was = std::mem::replace(&mut now_live, live.get());
+                if now_live.heartbeat_interval_secs != interval {
+                    interval = now_live.heartbeat_interval_secs;
+                    tick = tokio::time::interval(std::time::Duration::from_secs(interval));
+                    tick.tick().await;
+                    info!(
+                        interval_secs = interval,
+                        "Cluster heartbeat interval changed"
+                    );
+                }
+                if !now_live.joined {
+                    if in_store {
+                        if let Err(e) =
+                            remove_heartbeat(&storage, &self_info.node_id, was.heartbeat_ttl_secs)
+                                .await
+                        {
+                            error!(error = %e, "Failed to remove heartbeat on leaving the cluster");
+                        }
+                        in_store = false;
+                        members.clear();
+                        info!(node_id = %self_info.node_id, "Left the cluster ([cluster] enabled = false)");
+                    }
+                    continue;
+                }
+                if !in_store && was != now_live {
+                    info!(node_id = %self_info.node_id, "Joining the cluster again");
+                }
+                let ttl = now_live.heartbeat_ttl_secs;
+                self_info = advertised(&base, &now_live);
+                // A partition often drops packets rather than refusing them,
+                // and a command on a dropped link waits forever. A tick that
+                // has not finished within the heartbeat TTL has failed: by
+                // then this node's own record has expired, whatever the tick
+                // was waiting on.
+                let tick_budget = std::time::Duration::from_secs(ttl.max(2));
 
                 // Read latest active call count from shared counter
                 self_info.active_calls = active_calls_counter.load(Ordering::Relaxed);
@@ -471,6 +613,7 @@ impl ClusterManager {
 
                 let beat_and_look = async {
                     publish_heartbeat(&storage, &self_info, ttl).await?;
+                    in_store = true;
                     discover_members(
                         &storage,
                         &self_info.node_id,
@@ -572,7 +715,11 @@ impl ClusterManager {
     /// flag is repeated with every later heartbeat.
     pub async fn set_draining(&self, draining: bool) -> anyhow::Result<()> {
         self.draining.store(draining, Ordering::Relaxed);
-        let mut info = self.self_info.clone();
+        let live = self.live.get();
+        if !live.joined {
+            return Ok(());
+        }
+        let mut info = self.current_info();
         info.active_calls = self.active_calls_counter.load(Ordering::Relaxed);
         info.draining = draining;
         info.video_budget = self
@@ -586,7 +733,7 @@ impl ClusterManager {
             .map(|t| t.clone())
             .unwrap_or_default();
         info.view = Some(self.view()).filter(|v| !v.is_whole());
-        publish_heartbeat(&self.storage, &info, self.heartbeat_ttl_secs).await?;
+        publish_heartbeat(&self.storage, &info, live.heartbeat_ttl_secs).await?;
         info!(node_id = %info.node_id, draining, "Cluster draining flag published");
         Ok(())
     }
@@ -635,7 +782,11 @@ impl ClusterManager {
     /// see the claim takes the trunk for its own: the sooner the claim is
     /// out, the narrower that window.
     pub async fn publish_now(&self) {
-        let mut info = self.self_info.clone();
+        let live = self.live.get();
+        if !live.joined {
+            return;
+        }
+        let mut info = self.current_info();
         info.active_calls = self.active_calls_counter.load(Ordering::Relaxed);
         info.draining = self.draining.load(Ordering::Relaxed);
         info.video_budget = self
@@ -649,7 +800,7 @@ impl ClusterManager {
             .map(|t| t.clone())
             .unwrap_or_default();
         info.view = Some(self.view()).filter(|v| !v.is_whole());
-        if let Err(e) = publish_heartbeat(&self.storage, &info, self.heartbeat_ttl_secs).await {
+        if let Err(e) = publish_heartbeat(&self.storage, &info, live.heartbeat_ttl_secs).await {
             warn!(error = %e, "Failed to publish cluster heartbeat");
         }
     }
@@ -662,17 +813,24 @@ impl ClusterManager {
     ///
     /// `None` when no live node has loaded the trunk.
     pub fn trunk_owner(&self, trunk_id: &str) -> Option<String> {
+        let mine = || {
+            self.registering_trunks
+                .read()
+                .map(|t| t.iter().any(|id| id == trunk_id))
+                .unwrap_or(false)
+        };
+        if !self.live.get().joined {
+            // Out of the cluster (`[cluster] enabled = false`): alone, so
+            // every trunk it has loaded is its own.
+            return mine().then(|| self.self_info.node_id.clone());
+        }
         if !self.discovered.load(Ordering::Relaxed) {
             // A node that has not yet looked for its peers would take
             // every trunk it loaded for its own and register a second
             // binding at the carrier for one another node already holds.
             return None;
         }
-        let mine = self
-            .registering_trunks
-            .read()
-            .map(|t| t.iter().any(|id| id == trunk_id))
-            .unwrap_or(false);
+        let mine = mine();
         pick_trunk_owner(
             trunk_id,
             mine.then(|| {
@@ -695,7 +853,7 @@ impl ClusterManager {
     /// How often this node beats, in seconds; what a caller waits on to
     /// know its advertisement has reached its peers and theirs it.
     pub fn heartbeat_interval_secs(&self) -> u64 {
-        self.heartbeat_interval_secs
+        self.live.get().heartbeat_interval_secs
     }
 
     /// Whether this node is draining.
@@ -735,8 +893,8 @@ impl ClusterManager {
     // ── Regions ────────────────────────────────────────────────────────
 
     /// This node's region, if it advertises one.
-    pub fn region(&self) -> Option<&str> {
-        self.self_info.region.as_deref()
+    pub fn region(&self) -> Option<String> {
+        self.live.get().region
     }
 
     /// Known members (excluding self) in `region`.
@@ -752,7 +910,7 @@ impl ClusterManager {
     /// this node has no region: without one, nothing is local.
     pub fn local_members(&self) -> Vec<ClusterMember> {
         match self.region() {
-            Some(region) => self.members_in_region(region),
+            Some(region) => self.members_in_region(&region),
             None => Vec::new(),
         }
     }
@@ -765,7 +923,7 @@ impl ClusterManager {
             let local = self
                 .members
                 .iter()
-                .filter(|e| e.value().node_type == node_type && e.value().in_region(region))
+                .filter(|e| e.value().node_type == node_type && e.value().in_region(&region))
                 .min_by_key(|e| headroom_key(e.value()))
                 .map(|e| e.value().clone());
             if local.is_some() {
@@ -787,14 +945,14 @@ impl ClusterManager {
         choose_handover_node(
             &self.members(),
             &self.self_info.node_type,
-            self.region(),
+            self.region().as_deref(),
             &self.self_info.node_id,
         )
     }
 
-    /// Get the local node info.
-    pub fn self_info(&self) -> &ClusterMember {
-        &self.self_info
+    /// Get the local node info, as it advertises itself now.
+    pub fn self_info(&self) -> ClusterMember {
+        self.current_info()
     }
 
     /// Update the active call count for this node.
@@ -835,6 +993,15 @@ impl ClusterManager {
 /// Remove this node's heartbeat key from Redis (graceful shutdown), and
 /// say it left on purpose: a peer that sees it go reads the marker and does
 /// not take a shutdown for a region going quiet (§2.3).
+/// `base` with what the settings say of the node laid over it.
+fn advertised(base: &ClusterMember, live: &Membership) -> ClusterMember {
+    let mut info = base.clone();
+    info.region = live.region.clone();
+    info.http_address = live.http_address;
+    info.public_url = live.public_url.clone();
+    info
+}
+
 async fn remove_heartbeat(
     storage: &RedisStorage,
     node_id: &str,
