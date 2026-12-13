@@ -100,6 +100,17 @@ fn default_max_forwards() -> u8 {
     70
 }
 
+impl B2buaConfig {
+    /// `max_forwards` leaves room for at least one hop: at 0 every leg the
+    /// node starts would be refused 483 by the next.
+    pub fn validate_max_forwards(&self) -> Result<(), String> {
+        if self.max_forwards == 0 {
+            return Err("b2bua.max_forwards must be at least 1".into());
+        }
+        Ok(())
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -134,8 +145,12 @@ pub struct B2buaConfig {
     #[serde(default)]
     pub transfer: TransferConfig,
 
-    /// Max-Forwards for outbound requests (RFC 3261 §8.1.1.6).
-    #[setting(unused = "requests always carry Max-Forwards: 70")]
+    /// The most Max-Forwards a leg this node starts carries (RFC 3261
+    /// §8.1.1.6). A leg carries one fewer than its call arrived with, never
+    /// more than this, and an INVITE that arrives with none left is answered
+    /// 483 Too Many Hops, so a loop between nodes ends. At least 1;
+    /// default 70.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_max_forwards")]
     pub max_forwards: u8,
 
