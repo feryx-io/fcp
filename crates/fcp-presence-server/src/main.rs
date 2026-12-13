@@ -478,7 +478,9 @@ async fn run() -> Result<()> {
     };
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
-    fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &PresenceServerConfig| c.sip.max_messages_per_source),
+    )?;
     let exemptions: Exemptions = {
         let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
         Arc::new(move |sip: &config::SipSection| {

@@ -81,10 +81,7 @@ pub struct SecurityConfig {
     /// trusted_edges`, every trunk's inbound sources and live cluster
     /// members — a carrier or the core behind the SBC passes this rate with
     /// ordinary load. Under it, `[core.rate_limit]` counts requests.
-    #[setting(
-        service,
-        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     pub max_messages_per_source: u32,
 
     /// Addresses and CIDR ranges exempt from `max_messages_per_source`.

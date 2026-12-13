@@ -366,6 +366,18 @@ async fn run() -> Result<()> {
 
     // 14. Create media manager
     let media_manager = create_media_manager(&config).await?;
+    // New calls take ports from `[media] rtp_port_start`..`rtp_port_end`
+    // as they are now (`docs/LIVE_SETTINGS.md` L5).
+    fcp_settings::client::follow_rtp_range(
+        settings.section(|c: &IvrConfig| (c.media.rtp_port_start, c.media.rtp_port_end)),
+        {
+            let pools: Vec<_> = media_manager.port_pool().into_iter().collect();
+            move |start, end| {
+                let pools = pools.clone();
+                async move { fcp_settings::client::set_pool_range(&pools, start, end).await }
+            }
+        },
+    );
 
     // 15. Create CallManager for B2BUA call tracking
     let call_manager = Arc::new(fcp_sip::CallManager::with_storage_and_events(
@@ -656,7 +668,9 @@ async fn run() -> Result<()> {
 
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
-    fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &IvrConfig| c.sip.max_messages_per_source),
+    )?;
     let exemptions: Exemptions = {
         let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
         Arc::new(move |sip: &config::SipSection| {

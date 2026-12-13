@@ -407,6 +407,20 @@ async fn run() -> Result<()> {
     let media_config = (relay_on && media_manager.is_some())
         .then(|| nat::build_fcp_core_media_config(&sbc_config.nat, &effective_ip));
     let has_media_manager = media_manager.is_some();
+    // New calls take ports from `[core.nat] rtp_port_start`..`rtp_port_end`
+    // as they are now (`docs/LIVE_SETTINGS.md` L5).
+    fcp_settings::client::follow_rtp_range(
+        settings.section(|c: &config::SbcDeployConfig| {
+            (c.core.nat.rtp_port_start, c.core.nat.rtp_port_end)
+        }),
+        {
+            let pools: Vec<_> = media_manager.iter().filter_map(|m| m.port_pool()).collect();
+            move |start, end| {
+                let pools = pools.clone();
+                async move { fcp_settings::client::set_pool_range(&pools, start, end).await }
+            }
+        },
+    );
     let effective_ip_for_live = effective_ip.clone();
 
     // 12a. What is recorded and where to (`docs/CONFIGURATION_IN_DATABASE.md`
@@ -721,7 +735,9 @@ async fn run() -> Result<()> {
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c): installed now,
     // and again with the cluster's members once membership starts.
-    fcp_sip::ingress::set_limit(sbc_config.security.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &config::SbcDeployConfig| c.core.security.max_messages_per_source),
+    )?;
     // The cluster's members, once membership starts.
     let cluster_peers: crate::slot::Slot<Option<fcp_sip::ingress::SourceCheck>> =
         crate::slot::Slot::default();

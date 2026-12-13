@@ -237,6 +237,108 @@ async fn run() -> Result<()> {
     // 6. Create ApiServer
     let server = ApiServer::new(api_config).await;
     follow_live(&settings, server.controls());
+    // The HTTP listener follows `http.bind_address` (`docs/LIVE_SETTINGS.md`
+    // L5): forge-api hands it over to be served here.
+    let server = server.with_http_serve(Box::new({
+        let address = settings.section(|c: &MediaServerConfig| c.http.bind_address);
+        let https = settings.section(|c: &MediaServerConfig| (c.tls.enabled, c.tls.bind));
+        let tls_files =
+            settings.section(|c: &MediaServerConfig| (c.tls.cert.clone(), c.tls.key.clone()));
+        move |listener, router, shutdown| {
+            Box::pin(async move {
+                let shutdown = fcp_settings::client::Shutdown::on(shutdown);
+                // HTTPS on `[tls] bind` while `enabled` says so, following
+                // both (`docs/LIVE_SETTINGS.md` L5).
+                tokio::spawn({
+                    let (router, shutdown) = (router.clone(), shutdown.clone());
+                    let identity: Arc<tokio::sync::OnceCell<axum_server::tls_rustls::RustlsConfig>> =
+                        Arc::new(tokio::sync::OnceCell::new());
+                    fcp_settings::client::serve_following_by(
+                        "https",
+                        None,
+                        (false, None),
+                        https,
+                        |(on, bind): &(bool, Option<std::net::SocketAddr>)| bind.filter(|_| *on),
+                        fcp_settings::client::REBIND_GRACE,
+                        move |listener, _, stop| {
+                            let (router, shutdown, identity, tls_files) = (
+                                router.clone(),
+                                shutdown.clone(),
+                                Arc::clone(&identity),
+                                tls_files.clone(),
+                            );
+                            async move {
+                                let made = identity
+                                    .get_or_try_init(|| async { https_identity(tls_files) })
+                                    .await;
+                                let rustls = match made {
+                                    Ok(rustls) => rustls.clone(),
+                                    Err(e) => {
+                                        tracing::error!(error = %format!("{e:#}"), "HTTPS cannot be served");
+                                        fcp_core::live::report_rebuild("https", Some(format!("{e:#}")));
+                                        shutdown.or(stop).await;
+                                        return;
+                                    }
+                                };
+                                let address = listener.local_addr().ok();
+                                let server = match listener
+                                    .into_std()
+                                    .and_then(|l| axum_server::from_tcp_rustls(l, rustls))
+                                {
+                                    Ok(server) => server,
+                                    Err(e) => {
+                                        tracing::error!(error = %e, "The HTTPS listener could not start");
+                                        fcp_core::live::report_rebuild("https", Some(e.to_string()));
+                                        shutdown.or(stop).await;
+                                        return;
+                                    }
+                                };
+                                info!(address = ?address, "HTTPS API listening");
+                                let handle = axum_server::Handle::new();
+                                let stopping = handle.clone();
+                                tokio::spawn(async move {
+                                    tokio::select! {
+                                        _ = shutdown.wait() => stopping.shutdown(),
+                                        _ = stop => stopping.graceful_shutdown(None),
+                                    }
+                                });
+                                if let Err(e) = server
+                                    .handle(handle)
+                                    .serve(router.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                                    .await
+                                {
+                                    tracing::error!(error = %e, "HTTPS server error");
+                                }
+                            }
+                        },
+                    )
+                });
+                fcp_settings::client::serve_following(
+                    "http",
+                    listener,
+                    address,
+                    fcp_settings::client::REBIND_GRACE,
+                    move |listener, stop| {
+                        let (router, shutdown) = (router.clone(), shutdown.clone());
+                        async move {
+                            if let Err(e) = axum::serve(
+                                listener,
+                                router
+                                    .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                            )
+                            .with_graceful_shutdown(shutdown.or(stop))
+                            .await
+                            {
+                                tracing::error!(%e, "The http listener failed");
+                            }
+                        }
+                    },
+                )
+                .await;
+                Ok(())
+            })
+        }
+    }));
 
     // Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
@@ -464,6 +566,15 @@ fn follow_live(
         });
     }
 
+    // New sessions take ports from the range as it is now (L5).
+    let c = controls.clone();
+    fcp_settings::client::follow_rtp_range(
+        settings.section(|s: &MediaServerConfig| (s.media.rtp_port_start, s.media.rtp_port_end)),
+        move |start, end| {
+            let c = c.clone();
+            async move { c.set_port_range(start, end).await }
+        },
+    );
     let c = controls.clone();
     follow(
         settings.section(|s: &MediaServerConfig| (s.auth.disable_auth, s.auth.tokens.clone())),
@@ -501,34 +612,32 @@ fn follow_live(
             Ok(())
         },
     );
+}
 
-    // The HTTPS identity, rebuilt when its paths or the files change.
-    if settings.current().tls.enabled {
-        let tls = settings.section(|s: &MediaServerConfig| (s.tls.cert.clone(), s.tls.key.clone()));
-        let reloading = fcp_core::tls::Reloading::new(
-            "https",
-            move || (*tls.get()).clone(),
-            |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
-                [cert, key].into_iter().flatten().cloned().collect()
-            },
-            |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
-                let (Some(cert), Some(key)) = (cert, key) else {
-                    anyhow::bail!("no certificate and key are set");
-                };
-                https_config(cert, key)
-            },
-        );
-        match reloading {
-            Ok(reloading) => reloading
-                .on_swap(move |config| {
-                    if let Err(e) = controls.set_tls_config(config) {
-                        warn!(error = %e, "HTTPS identity not taken");
-                    }
-                })
-                .keep_for_process(),
-            Err(e) => warn!(error = %format!("{e:#}"), "HTTPS identity not watched"),
-        }
-    }
+/// The HTTPS identity from `[tls] cert` and `key`, rebuilt when the paths
+/// or the files change (`docs/LIVE_SETTINGS.md` L1).
+fn https_identity(
+    tls: fcp_settings::client::Settings<(Option<PathBuf>, Option<PathBuf>)>,
+) -> anyhow::Result<axum_server::tls_rustls::RustlsConfig> {
+    let reloading = fcp_core::tls::Reloading::new(
+        "https",
+        move || (*tls.get()).clone(),
+        |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
+            [cert, key].into_iter().flatten().cloned().collect()
+        },
+        |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
+            let (Some(cert), Some(key)) = (cert, key) else {
+                anyhow::bail!("tls.enabled is true but tls.cert and tls.key are not both set");
+            };
+            https_config(cert, key)
+        },
+    )?;
+    let rustls = axum_server::tls_rustls::RustlsConfig::from_config(reloading.current());
+    let swap = rustls.clone();
+    reloading
+        .on_swap(move |config| swap.reload_from_config(config))
+        .keep_for_process();
+    Ok(rustls)
 }
 
 /// A rustls server config for HTTPS from PEM files.

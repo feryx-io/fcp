@@ -584,7 +584,7 @@ impl ConferenceCallHandler {
     /// Play the ending announcement to everyone in `key`'s room, then
     /// release them. How many were released.
     pub async fn end_with_announcement(&self, key: &RoomKey) -> usize {
-        if let Some(pcm) = self.dtmf_ending_samples.clone() {
+        if let Some(pcm) = self.feedback.at(self.bridge.room_rate(key)).ending {
             self.play_to_all_participants(key, &pcm).await;
         }
         match self.destroy_conference(key).await {

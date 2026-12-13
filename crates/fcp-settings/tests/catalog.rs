@@ -215,26 +215,22 @@ fn restart_rows() -> Vec<(String, String, fcp_settings::Because)> {
     rows
 }
 
-/// The settings phases L1–L5 have still to make live. A new restart-only
-/// setting names one of the seven reasons that are real, or raises this in
-/// plain sight; each phase lowers it to what it leaves
-/// (`docs/LIVE_SETTINGS.md` §3.1, §5).
-const NOT_YET_LIVE_AT_MOST: usize = 28;
-
 #[test]
 fn restart_is_kept_for_its_reasons() {
     use fcp_settings::Because;
     let rows = restart_rows();
+    // None is left to be made live since L5: a new restart-only setting
+    // names one of the seven reasons that are real
+    // (`docs/LIVE_SETTINGS.md` §3.1, §5), or is made live.
     let not_yet: Vec<_> = rows
         .iter()
         .filter(|(_, _, b)| *b == Because::NotYetLive)
+        .map(|(kind, key, _)| format!("{kind}.{key}"))
         .collect();
     assert!(
-        not_yet.len() <= NOT_YET_LIVE_AT_MOST,
-        "{} settings are restart-only and not yet live, more than the {NOT_YET_LIVE_AT_MOST} \
-         allowed: a new restart-only setting names why (socket, pool, directory, device, \
-         lifeline, counting, store), or is made live",
-        not_yet.len()
+        not_yet.is_empty(),
+        "restart-only and not yet live: {not_yet:?}; a restart-only setting names why \
+         (socket, pool, directory, device, lifeline, counting, store), or is made live"
     );
     // The admin's lifelines are the settings a change to which is typed
     // back (§2.8), and nothing else is one.

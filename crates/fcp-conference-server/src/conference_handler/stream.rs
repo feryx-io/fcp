@@ -115,8 +115,9 @@ impl ConferenceCallHandler {
         let (consent, consent_audio, notice) = match self.recordings.get(key) {
             Some(r) => (r.record.consent, r.consent_audio.clone(), None),
             None => {
-                let (consent, audio, plan) =
-                    self.announce_recording_consent(key, conf.sample_rate).await;
+                let (consent, audio, plan) = self
+                    .announce_recording_consent(key, self.bridge.room_rate(key))
+                    .await;
                 (consent, audio, Some(plan.notice_interval))
             }
         };
@@ -167,8 +168,9 @@ impl ConferenceCallHandler {
                 return Err(e);
             }
         };
-        let notice = notice
-            .and_then(|interval| self.spawn_recording_notice(key, interval, conf.sample_rate));
+        let notice = notice.and_then(|interval| {
+            self.spawn_recording_notice(key, interval, self.bridge.room_rate(key))
+        });
         tracing::info!(room = %key.room, sitting = %sitting, recording = %record.id, dir = %dir.display(), video = ?codec.map(|c| c.sdp_name()), "The webinar is streamed");
         self.streams.insert(
             key.clone(),

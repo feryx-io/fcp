@@ -283,11 +283,11 @@ async fn the_media_server_runs_on_settings_the_admin_delivers() {
     // A restart key: pending on the beacon, not applied.
     save(
         admin_http,
-        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "media.rtp_port_start", "value": 12000}]),
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "storage.max_connections", "value": 7}]),
     )
     .await;
-    let b = until_beacon(&redis, "the port range pending", |s| {
-        lists(s, "pending_restart").contains(&"media.rtp_port_start".to_string())
+    let b = until_beacon(&redis, "the pool size pending", |s| {
+        lists(s, "pending_restart").contains(&"storage.max_connections".to_string())
     })
     .await;
     let version = b["settings"]["version"].as_i64().unwrap();

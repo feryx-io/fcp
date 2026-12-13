@@ -116,7 +116,7 @@ impl Default for ServiceSection {
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// Where the API listens. Default: `0.0.0.0:8080`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
@@ -170,12 +170,12 @@ impl Default for HttpSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
@@ -301,13 +301,13 @@ impl Default for RecordingSection {
 pub struct TlsSection {
     /// Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and
     /// `key`.
-    #[setting(node, restart = "the HTTPS listener is started, or not, at startup", because = not_yet_live)]
+    #[setting(node, live = "connections")]
     #[serde(default)]
     pub enabled: bool,
 
     /// Where HTTPS listens, beside HTTP on `[http] bind_address`; it must
     /// differ from it.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default)]
     pub bind: Option<SocketAddr>,
 

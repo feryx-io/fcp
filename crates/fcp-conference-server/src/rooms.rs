@@ -97,6 +97,20 @@ impl RoomBridge {
         self.inner.get_room(&key.bridge_id())
     }
 
+    /// The format and mixing frame size of the rooms made from now on;
+    /// rooms open keep theirs (`docs/LIVE_SETTINGS.md` L5).
+    pub fn set_room_format(&self, format: forge_core::AudioFormat, frame_size: usize) {
+        self.inner.set_room_format(format, frame_size);
+    }
+
+    /// The rate `key`'s room mixes at: its own while it is open, else the
+    /// one the next room is made with (`docs/LIVE_SETTINGS.md` L5).
+    pub fn room_rate(&self, key: &RoomKey) -> u32 {
+        self.get_room(key)
+            .map(|room| room.format().sample_rate)
+            .unwrap_or_else(|_| self.inner.room_format().0.sample_rate)
+    }
+
     /// The room a caller is joining, made if it is not there, whether
     /// this call made it, and the [`Joining`] that keeps it until the
     /// caller is in.

@@ -215,6 +215,74 @@ pub fn follow_cdr(mut section: Settings<fcp_cdr::NodeConfig>, writer: fcp_cdr::C
     });
 }
 
+/// Set the per-source SIP limit and follow it (`docs/LIVE_SETTINGS.md`
+/// L5): the next message from each source is judged by the limit as it is
+/// now. A limit it cannot take keeps the one in force and fails the
+/// beacon's `rebuild` check until one is taken.
+pub fn follow_sip_limit(mut limit: Settings<u32>) -> anyhow::Result<()> {
+    fcp_sip::ingress::set_limit(*limit.get())?;
+    tokio::spawn(async move {
+        while limit.changed().await.is_ok() {
+            let outcome = fcp_sip::ingress::set_limit(*limit.get()).map_err(|e| e.to_string());
+            if let Err(e) = &outcome {
+                warn!(error = %e, "the per-source SIP limit not applied; the one before stays");
+            }
+            fcp_core::live::report_rebuild("sip_limit", outcome.err());
+        }
+    });
+    Ok(())
+}
+
+/// Follow an RTP port range (`docs/LIVE_SETTINGS.md` L5): `apply` is
+/// given each new `(start, end)`, for the calls and sessions made from
+/// then on; those up keep their ports. A range it refuses keeps the one in
+/// use and fails the beacon's `rebuild` check until one is taken.
+pub fn follow_rtp_range<F, Fut>(mut range: Settings<(u16, u16)>, apply: F)
+where
+    F: Fn(u16, u16) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<(), String>> + Send,
+{
+    tokio::spawn(async move {
+        while range.changed().await.is_ok() {
+            let (start, end) = *range.get();
+            let outcome = apply(start, end).await;
+            match &outcome {
+                Ok(()) => info!(
+                    start,
+                    end, "the RTP port range changed; new calls take ports from it"
+                ),
+                Err(e) => {
+                    warn!(start, end, error = %e, "the RTP port range not applied; the one before stays")
+                }
+            }
+            fcp_core::live::report_rebuild("rtp_ports", outcome.err());
+        }
+    });
+}
+
+/// Give each pool the range `start..end` ([`follow_rtp_range`]'s usual
+/// `apply`): any range the node would start on, which is one with an end
+/// above its start.
+pub async fn set_pool_range(
+    pools: &[Arc<forge_rtp::PortPool>],
+    start: u16,
+    end: u16,
+) -> Result<(), String> {
+    if end <= start {
+        return Err(format!(
+            "rtp_port_end ({end}) must be above rtp_port_start ({start})"
+        ));
+    }
+    let config = forge_rtp::PortPoolConfig {
+        min_port: start,
+        max_port: end,
+    };
+    for pool in pools {
+        pool.set_range(config.clone()).await;
+    }
+    Ok(())
+}
+
 struct State {
     /// The configuration the process runs on, as JSON: restart keys as it
     /// started.
@@ -1168,34 +1236,108 @@ pub const REBIND_GRACE: std::time::Duration = std::time::Duration::from_secs(30)
 pub async fn serve_following<F, Fut>(
     name: &'static str,
     first: tokio::net::TcpListener,
-    mut address: Settings<std::net::SocketAddr>,
+    address: Settings<std::net::SocketAddr>,
     grace: std::time::Duration,
     serve: F,
 ) where
     F: Fn(tokio::net::TcpListener, StopSignal) -> Fut + Send + Sync + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let start = |listener: tokio::net::TcpListener| {
+    let initial = first.local_addr().unwrap_or_else(|_| *address.get());
+    serve_following_by(
+        name,
+        Some(first),
+        initial,
+        address,
+        |a: &std::net::SocketAddr| Some(*a),
+        grace,
+        move |listener, _, stop| serve(listener, stop),
+    )
+    .await
+}
+
+/// [`serve_following`] for a listener that follows more than its address:
+/// `serve` is given what `setting` says as it starts each listener, and
+/// `address` says where (`None`: serve nothing until it says somewhere).
+/// `initial` is what `first` was started for.
+/// A change that leaves the address as it was serves it again: the old
+/// listener is stopped first and the address bound again, so a scheme
+/// turned on or off (HTTPS) is taken by the next connection.
+pub async fn serve_following_by<T, A, F, Fut>(
+    name: &'static str,
+    first: Option<tokio::net::TcpListener>,
+    initial: T,
+    mut setting: Settings<T>,
+    address: A,
+    grace: std::time::Duration,
+    serve: F,
+) where
+    T: Clone + PartialEq + Send + Sync + 'static,
+    A: Fn(&T) -> Option<std::net::SocketAddr> + Send,
+    F: Fn(tokio::net::TcpListener, T, StopSignal) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let start = |listener: tokio::net::TcpListener, now: T| {
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         Running {
             stop: Some(tx),
-            task: tokio::spawn(serve(listener, StopSignal(rx))),
+            task: tokio::spawn(serve(listener, now, StopSignal(rx))),
         }
     };
-    let mut bound = first.local_addr().ok();
-    let mut running = start(first);
+    let mut current = initial;
+    let mut bound = first.as_ref().and_then(|l| l.local_addr().ok());
+    let mut running = match first {
+        Some(first) => start(first, current.clone()),
+        None => Running::idle(),
+    };
     loop {
-        tokio::select! {
-            _ = &mut running.task => return,
-            changed = address.changed() => {
-                if changed.is_err() {
-                    let _ = (&mut running.task).await;
-                    return;
+        let now = (*setting.get()).clone();
+        if now == current {
+            tokio::select! {
+                _ = &mut running.task => return,
+                changed = setting.changed() => {
+                    if changed.is_err() {
+                        let _ = (&mut running.task).await;
+                        return;
+                    }
                 }
             }
+            continue;
         }
-        let wanted = *address.get();
-        if bound.is_some_and(|b| same_address(b, wanted)) {
+        let was = std::mem::replace(&mut current, now.clone());
+        let Some(wanted) = address(&now) else {
+            // Serve nothing: the old listener stops.
+            if bound.take().is_some() {
+                tracing::info!(listener = name, "The listener stopped");
+            }
+            std::mem::replace(&mut running, Running::idle())
+                .stop(std::time::Duration::from_secs(5))
+                .await;
+            fcp_core::live::report_rebuild(name, None);
+            continue;
+        };
+        if let Some(b) = bound.filter(|b| same_address(*b, wanted)) {
+            if address(&was) != Some(wanted) {
+                // The same address, said another way: nothing to do.
+                continue;
+            }
+            // Something else changed: the address served again.
+            std::mem::replace(&mut running, Running::idle())
+                .stop(std::time::Duration::from_secs(5))
+                .await;
+            match bind_retrying(b).await {
+                Ok(listener) => {
+                    tracing::info!(listener = name, address = %b, "The listener started again");
+                    running = start(listener, now);
+                    fcp_core::live::report_rebuild(name, None);
+                }
+                Err(e) => {
+                    tracing::error!(listener = name, address = %b, error = %e,
+                        "The listener could not start again");
+                    fcp_core::live::report_rebuild(name, Some(format!("{b}: {e}")));
+                    bound = None;
+                }
+            }
             continue;
         }
         let listener = match tokio::net::TcpListener::bind(wanted).await {
@@ -1216,7 +1358,7 @@ pub async fn serve_following<F, Fut>(
                         fcp_core::live::report_rebuild(name, Some(format!("{wanted}: {e}")));
                         running = match bound {
                             Some(old) => match bind_retrying(old).await {
-                                Ok(l) => start(l),
+                                Ok(l) => start(l, was.clone()),
                                 Err(_) => Running::idle(),
                             },
                             None => Running::idle(),
@@ -1232,14 +1374,14 @@ pub async fn serve_following<F, Fut>(
                 continue;
             }
         };
-        let now = listener.local_addr().ok();
-        tracing::info!(listener = name, from = ?bound, to = ?now, "The listener moved");
-        let old = std::mem::replace(&mut running, start(listener));
+        let to = listener.local_addr().ok();
+        tracing::info!(listener = name, from = ?bound, to = ?to, "The listener moved");
+        let old = std::mem::replace(&mut running, start(listener, now));
         tokio::spawn(async move {
             tokio::time::sleep(grace).await;
             old.stop(std::time::Duration::from_secs(60)).await;
         });
-        bound = now;
+        bound = to;
         fcp_core::live::report_rebuild(name, None);
     }
 }
@@ -1393,6 +1535,45 @@ mod serve_following_tests {
             .unwrap()
             .local_addr()
             .unwrap()
+    }
+
+    /// Until `check` holds, or five seconds.
+    async fn until(what: &str, check: impl AsyncFn() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !check().await {
+            assert!(tokio::time::Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_beside_the_address_serves_it_again_and_none_stops_it() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = first.local_addr().unwrap();
+        // What is followed: whether to serve, and what to answer.
+        let (tx, rx) = watch::channel(Arc::new((true, "plain")));
+        tokio::spawn(serve_following_by(
+            "test-scheme",
+            Some(first),
+            (true, "plain"),
+            Settings::from_receiver(rx),
+            move |(on, _): &(bool, &'static str)| on.then_some(at),
+            Duration::from_secs(30),
+            |l, (_, word), stop| answer(l, stop, word),
+        ));
+        assert_eq!(ask(at).await.as_deref(), Some("plain"));
+        tx.send(Arc::new((true, "secure"))).unwrap();
+        until("the address answers as it now says", async || {
+            ask(at).await.as_deref() == Some("secure")
+        })
+        .await;
+        tx.send(Arc::new((false, "secure"))).unwrap();
+        until("nothing served", async || ask(at).await.is_none()).await;
+        tx.send(Arc::new((true, "back"))).unwrap();
+        until("served again", async || {
+            ask(at).await.as_deref() == Some("back")
+        })
+        .await;
     }
 
     #[tokio::test]

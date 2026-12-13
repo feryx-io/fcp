@@ -281,7 +281,7 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(service, restart = "the SIP transport takes its per-source limit once", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -770,12 +770,12 @@ impl Default for CallsSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 

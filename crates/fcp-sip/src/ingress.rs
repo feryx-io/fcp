@@ -13,7 +13,7 @@ use crate::emergency::TrustedEdges;
 use crate::trunk_ingress::InboundTrunks;
 use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
-use tracing::{info, warn};
+use tracing::info;
 
 /// Messages a second one source may send when the configuration says
 /// nothing: several times what a busy office behind one NAT sends.
@@ -28,8 +28,8 @@ pub fn default_messages_per_source() -> u32 {
 pub type SourceCheck = Arc<dyn Fn(IpAddr) -> bool + Send + Sync>;
 
 /// Set this process's limit: `per_source` messages a second from one
-/// address, `0` for none. Before the first listener starts; afterwards the
-/// limit in force is kept, and said so.
+/// address, `0` for none. Set again while running, the next message from
+/// each source is judged by the new limit (`docs/LIVE_SETTINGS.md` L5).
 pub fn set_limit(per_source: u32) -> anyhow::Result<()> {
     let config = if per_source == 0 {
         sip_transport::RateLimitConfig::disabled()
@@ -38,19 +38,12 @@ pub fn set_limit(per_source: u32) -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("max_messages_per_source = {per_source}: {e}"))?
             .with_idle_timeout(60)
     };
-    let udp = sip_transport::set_udp_rate_limit(config.clone());
-    let stream = sip_transport::set_stream_rate_limit(config);
-    if udp && stream {
-        info!(
-            per_source,
-            "SIP messages per source address limited (0 is none)"
-        );
-    } else {
-        warn!(
-            per_source,
-            "The per-source SIP limit was set before; the first setting stays"
-        );
-    }
+    sip_transport::update_udp_rate_limit(config.clone());
+    sip_transport::update_stream_rate_limit(config);
+    info!(
+        per_source,
+        "SIP messages per source address limited (0 is none)"
+    );
     Ok(())
 }
 

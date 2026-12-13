@@ -106,8 +106,9 @@ impl ConferenceCallHandler {
         let (consent_audio, notice) = match shared {
             Some(audio) => (audio, None),
             None => {
-                let (consent, audio, plan) =
-                    self.announce_recording_consent(key, conf.sample_rate).await;
+                let (consent, audio, plan) = self
+                    .announce_recording_consent(key, self.bridge.room_rate(key))
+                    .await;
                 if consent == fcp_core::RecordingConsent::Refused {
                     anyhow::bail!(
                         "the recording announcement could not be played and the tenant's policy \
@@ -145,8 +146,9 @@ impl ConferenceCallHandler {
         let sitting = self.sitting_id(key);
         let recorder =
             crate::recording::Recorder::start(&format!("rtmp-{sitting}"), &room, settings)?;
-        let notice = notice
-            .and_then(|interval| self.spawn_recording_notice(key, interval, conf.sample_rate));
+        let notice = notice.and_then(|interval| {
+            self.spawn_recording_notice(key, interval, self.bridge.room_rate(key))
+        });
         let watcher = self.watch_push(key, &sitting, &host, Arc::clone(&status));
         tracing::info!(room = %key.room, sitting = %sitting, ingest = %host, "The webinar is pushed over RTMP");
         self.pushes.insert(

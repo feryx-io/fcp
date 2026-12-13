@@ -77,11 +77,11 @@ pub struct NatConfig {
     pub external_ip: Option<String>,
 
     /// First UDP port of the media relay's range. Default: 10000.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     pub rtp_port_start: u16,
 
     /// Last UDP port of the media relay's range, inclusive. Default: 20000.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     pub rtp_port_end: u16,
 
     /// Rewrite SDP to send media through this SBC; needs `enabled`. Off, media

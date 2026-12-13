@@ -512,12 +512,8 @@ pub struct ConferenceCallHandler {
     /// How long a caller's leg has to report after a REFER
     /// (`cluster.migration_timeout_secs`).
     migration_timeout: std::sync::RwLock<Duration>,
-    /// Pre-loaded DTMF feedback audio: "Muted" / "Unmuted" PCM samples
-    pub dtmf_muted_samples: Option<Arc<Vec<i16>>>,
-    pub dtmf_unmuted_samples: Option<Arc<Vec<i16>>>,
-    pub dtmf_locked_samples: Option<Arc<Vec<i16>>>,
-    pub dtmf_unlocked_samples: Option<Arc<Vec<i16>>>,
-    pub dtmf_ending_samples: Option<Arc<Vec<i16>>>,
+    /// The keypad commands' spoken feedback, at each room's rate.
+    pub feedback: crate::feedback::FeedbackClips,
     /// Recordings under way on this node, by room (§11).
     recordings: DashMap<RoomKey, ActiveRecording>,
     /// Per-participant recordings under way: (room, participant) → row.
@@ -1043,11 +1039,7 @@ impl ConferenceCallHandler {
             used_tickets: migration::UsedTickets::default(),
             cluster_secrets: std::sync::RwLock::new(Arc::default()),
             migration_timeout: std::sync::RwLock::new(Duration::from_secs(15)),
-            dtmf_muted_samples: None,
-            dtmf_unmuted_samples: None,
-            dtmf_locked_samples: None,
-            dtmf_unlocked_samples: None,
-            dtmf_ending_samples: None,
+            feedback: Default::default(),
             recordings: DashMap::new(),
             participant_recordings: DashMap::new(),
             self_ref: std::sync::RwLock::new(std::sync::Weak::new()),
@@ -2604,7 +2596,7 @@ impl ConferenceCallHandler {
         // The room is told, as for a room recording: the participant is
         // heard with everyone they speak to (docs/COMPLIANCE_FOLLOWUPS.md
         // §8.3).
-        let sample_rate = self.conference_config.read().sample_rate;
+        let sample_rate = self.bridge.room_rate(key);
         let (consent, _, _) = self.announce_recording_consent(key, sample_rate).await;
         if consent == fcp_core::RecordingConsent::Refused {
             anyhow::bail!(
@@ -2864,8 +2856,9 @@ impl ConferenceCallHandler {
 
         // The room hears the tenant's announcement before the first
         // sample, and so does everyone who joins while this runs.
-        let (consent, consent_audio, plan) =
-            self.announce_recording_consent(key, conf.sample_rate).await;
+        let (consent, consent_audio, plan) = self
+            .announce_recording_consent(key, self.bridge.room_rate(key))
+            .await;
         if consent == fcp_core::RecordingConsent::Refused {
             anyhow::bail!(
                 "room {room_number} not recorded: the recording announcement could not be \
@@ -2943,7 +2936,11 @@ impl ConferenceCallHandler {
                 record: record.clone(),
                 consent_audio,
                 writer,
-                notice: self.spawn_recording_notice(key, plan.notice_interval, conf.sample_rate),
+                notice: self.spawn_recording_notice(
+                    key,
+                    plan.notice_interval,
+                    self.bridge.room_rate(key),
+                ),
             },
         );
         info!(
@@ -3528,7 +3525,7 @@ impl ConferenceCallHandler {
         let conf = self.conference_config.read().clone();
         {
             let mut greeting_samples: Option<Vec<i16>> = None;
-            let player = forge_conference::AudioFeedbackPlayer::new(conf.sample_rate);
+            let player = forge_conference::AudioFeedbackPlayer::new(self.bridge.room_rate(key));
 
             // Priority: greeting_prompt (WAV from prompt store) > greeting_tts > meeting default > none
             if let Some(prompt_name) = greeting_prompt {
@@ -3591,7 +3588,7 @@ impl ConferenceCallHandler {
                     payload_type,
                     frame_size,
                     &None, // no SRTP for dial-out
-                    conf.sample_rate,
+                    self.bridge.room_rate(key),
                 )
                 .await;
                 info!(room = %room_number, destination = %destination, samples = samples.len(), "Played dial-out greeting");
@@ -3625,6 +3622,7 @@ impl ConferenceCallHandler {
         let bridge_room = Arc::clone(&room);
         let bridge_pid = participant_id.clone();
         let bridge_socket = Arc::clone(&rtp_socket);
+        let clips = self.feedback.at(self.bridge.room_rate(key));
         let audio_bridge_handle = tokio::spawn(audio_bridge::run_audio_bridge(
             bridge_room,
             bridge_pid,
@@ -3640,12 +3638,12 @@ impl ConferenceCallHandler {
             false, // dial-out participants are not hosts
             stats_clone,
             None, // no SRTP for dial-out (plain RTP)
-            conf.sample_rate,
-            self.dtmf_muted_samples.clone(),
-            self.dtmf_unmuted_samples.clone(),
-            self.dtmf_locked_samples.clone(),
-            self.dtmf_unlocked_samples.clone(),
-            self.dtmf_ending_samples.clone(),
+            self.bridge.room_rate(key),
+            clips.muted,
+            clips.unmuted,
+            clips.locked,
+            clips.unlocked,
+            clips.ending,
             None,
         ));
 
@@ -3754,7 +3752,7 @@ impl ConferenceCallHandler {
                         let fs: usize = if codec == "G722" { 320 } else { 160 };
                         let srtp = session.srtp_context.clone();
                         let pcm = samples.to_vec();
-                        let sr = self.conference_config.read().sample_rate;
+                        let sr = self.bridge.room_rate(key);
                         handles.push(tokio::spawn(async move {
                             if let Ok(mut enc) = create_codec_instance(&codec) {
                                 play_prompt_to_rtp(
@@ -6046,7 +6044,7 @@ impl ConferenceCallHandler {
             false,
             Arc::clone(&stats),
             srtp_context.clone(),
-            conf.sample_rate,
+            leg.room.format().sample_rate,
             None,
             None,
             None,
@@ -7167,7 +7165,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         } else if Self::meeting_requires_pin(&meeting) {
             let max_attempts = conf.max_pin_attempts;
             let pin_timeout = Duration::from_secs(conf.pin_timeout_secs);
-            let mixer_sample_rate = conf.sample_rate;
+            let mixer_sample_rate = room.format().sample_rate;
             let (info_digits_tx, info_digits_rx) = tokio::sync::mpsc::unbounded_channel();
             let pin_decoder = create_codec_instance(&codec_name)?;
             let mut pin_collector =
@@ -7612,7 +7610,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             let encoder = create_codec_instance(&codec_name)?;
             let decoder = create_codec_instance(&codec_name)?;
             let jitter_buffer_ms = conf.jitter_buffer_ms;
-            let mixer_sample_rate = conf.sample_rate;
+            let mixer_sample_rate = room.format().sample_rate;
 
             let dtmf_handler = if conf.dtmf_enabled {
                 Some(self.get_or_create_dtmf_handler(&key))
@@ -7653,7 +7651,8 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                     .await
                 {
                     if let Some(ref path) = prompt.audio_path {
-                        let player = forge_conference::AudioFeedbackPlayer::new(conf.sample_rate);
+                        let player =
+                            forge_conference::AudioFeedbackPlayer::new(room.format().sample_rate);
                         if let Some(pcm) = player.load_audio_file(path) {
                             debug!(room = %room_number, "Loaded announcement from conf_moh prompt");
                             announcement_samples = Some(Arc::new(pcm));
@@ -7673,8 +7672,9 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                         .await
                     {
                         if let Some(ref path) = prompt.audio_path {
-                            let player =
-                                forge_conference::AudioFeedbackPlayer::new(conf.sample_rate);
+                            let player = forge_conference::AudioFeedbackPlayer::new(
+                                room.format().sample_rate,
+                            );
                             if let Some(pcm) = player.load_audio_file(path) {
                                 debug!(room = %room_number, "Loaded hold music from conf_moh_music prompt");
                                 music_samples = Some(Arc::new(pcm));
@@ -7689,11 +7689,12 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             let moh_frame_size = frame_size;
             let moh_rtp_socket = Arc::clone(&rtp_socket);
             let moh_srtp = srtp_context.clone();
-            let wait_muted_samples = self.dtmf_muted_samples.clone();
-            let wait_unmuted_samples = self.dtmf_unmuted_samples.clone();
-            let wait_locked_samples = self.dtmf_locked_samples.clone();
-            let wait_unlocked_samples = self.dtmf_unlocked_samples.clone();
-            let wait_ending_samples = self.dtmf_ending_samples.clone();
+            let clips = self.feedback.at(room.format().sample_rate);
+            let wait_muted_samples = clips.muted;
+            let wait_unmuted_samples = clips.unmuted;
+            let wait_locked_samples = clips.locked;
+            let wait_unlocked_samples = clips.unlocked;
+            let wait_ending_samples = clips.ending;
 
             let wait_handle = tokio::spawn(async move {
                 // Spawn a background task that plays: announcement → music/silence → repeat
@@ -8131,7 +8132,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             // Count OTHER real participants (exclude audio feedback + self)
             let total_in_mixer = room.participant_count();
             let others_count = total_in_mixer.saturating_sub(2); // -1 for audio_feedback, -1 for self
-            let mixer_rate = conf.sample_rate;
+            let mixer_rate = room.format().sample_rate;
             let mut welcome_encoder = create_codec_instance(&codec_name)?;
             let player = forge_conference::AudioFeedbackPlayer::new(mixer_rate);
             let mut welcome_played = false;
@@ -8259,6 +8260,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         let bridge_socket = Arc::clone(&rtp_socket);
         let stats_clone = Arc::clone(&stats);
         let bridge_srtp = srtp_context.clone();
+        let clips = self.feedback.at(room.format().sample_rate);
         let audio_bridge_handle = tokio::spawn(audio_bridge::run_audio_bridge(
             bridge_room,
             bridge_participant,
@@ -8274,12 +8276,12 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             is_host,
             stats_clone,
             bridge_srtp,
-            conf.sample_rate,
-            self.dtmf_muted_samples.clone(),
-            self.dtmf_unmuted_samples.clone(),
-            self.dtmf_locked_samples.clone(),
-            self.dtmf_unlocked_samples.clone(),
-            self.dtmf_ending_samples.clone(),
+            room.format().sample_rate,
+            clips.muted,
+            clips.unmuted,
+            clips.locked,
+            clips.unlocked,
+            clips.ending,
             None,
         ));
 
@@ -8532,7 +8534,7 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                 let bridge_participant = session.participant_id.clone();
                 let bridge_socket = Arc::clone(&session.rtp_socket);
                 let jitter_buffer_ms = conf.jitter_buffer_ms;
-                let reinvite_mixer_rate = conf.sample_rate;
+                let reinvite_mixer_rate = bridge_room.format().sample_rate;
                 let reinvite_dtmf = if conf.dtmf_enabled {
                     Some(self.get_or_create_dtmf_handler(&session.room_key()))
                 } else {
@@ -8548,11 +8550,12 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                 let reinvite_dtmf_clock_rate =
                     find_telephone_event_clock_rate(&offered_codecs, sdp_offer);
                 let reinvite_srtp = session.srtp_context.clone();
-                let reinvite_muted = self.dtmf_muted_samples.clone();
-                let reinvite_unmuted = self.dtmf_unmuted_samples.clone();
-                let reinvite_locked = self.dtmf_locked_samples.clone();
-                let reinvite_unlocked = self.dtmf_unlocked_samples.clone();
-                let reinvite_ending = self.dtmf_ending_samples.clone();
+                let clips = self.feedback.at(bridge_room.format().sample_rate);
+                let reinvite_muted = clips.muted;
+                let reinvite_unmuted = clips.unmuted;
+                let reinvite_locked = clips.locked;
+                let reinvite_unlocked = clips.unlocked;
+                let reinvite_ending = clips.ending;
                 let new_handle = tokio::spawn(async move {
                     // Wait for old bridge to actually stop (with timeout) before starting new one
                     match tokio::time::timeout(Duration::from_millis(500), old_handle).await {
