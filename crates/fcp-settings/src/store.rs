@@ -771,7 +771,7 @@ mod tests {
         let err = c
             .resolve_address(&SettingAddress::service(
                 "registrar",
-                "registrar.max_expires",
+                "service.service_type",
             ))
             .unwrap_err();
         assert!(err.contains("never read"), "{err}");

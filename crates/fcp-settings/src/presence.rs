@@ -367,10 +367,10 @@ impl Default for StorageSection {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresenceSection {
-    /// Subscriptions the node holds at most.
-    #[setting(
-        unused = "nothing limits subscriptions by it; the service's limit is `max_presentities`"
-    )]
+    /// Subscriptions the node holds at most, every presentity's together:
+    /// past it a new one is answered 503 with Retry-After. Zero is no
+    /// limit. Default: 0.
+    #[setting(service, live)]
     #[serde(default = "default_max_subscriptions")]
     pub max_subscriptions: usize,
 
@@ -408,7 +408,7 @@ impl Default for PresenceSection {
 }
 
 fn default_max_subscriptions() -> usize {
-    10000
+    0
 }
 
 fn default_max_presentities() -> usize {

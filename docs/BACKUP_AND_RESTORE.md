@@ -813,6 +813,24 @@ Changes that need something of a configuration the operator keeps:
   it (the nightly's upgrade found it, and D8 was held at v0.25.781), and a
   database that had would be refused by the edited checksum. Upgrade from
   v0.25.781 to v0.25.787 or later, never to v0.25.783–786.
+- **v0.25.806: limits that were written and never read now hold**
+  (`docs/SETTINGS_AUDIT.md` U2). A REGISTER asking for less than
+  `[registrar] min_expires` (60 unless set) is answered 423 Interval Too
+  Brief with `Min-Expires`, where it was raised to the minimum; one asking
+  for more than `max_expires` (86400) gets that, and one naming none
+  `default_expires` (3600). The presence per-presentity rates
+  (`subscribe_rate_limit_per_aor` 50, `publish_rate_limit_per_aor` 60 a
+  minute) are their own, where a presentity was held to the per-address
+  rate; the presence server's `max_subscriptions` default is now 0 (no
+  limit) and, when set, a SUBSCRIBE past it is answered 503 with
+  Retry-After. The events server closes a WebSocket that sends a message
+  over `websocket.max_message_size` (1 MiB) and drops a client that lets
+  4,096 events pile up unread. The media server and the WebRTC gateway cut
+  connections still open `service.shutdown_timeout_secs` (30) after a stop,
+  where they waited however long. The API gateway's cache shares one Redis
+  connection, and it and the job queue connect within
+  `redis.connection_timeout` (5 s). A setting left at its default changes
+  nothing a phone or client following the RFCs would notice.
 
 ### 5.5 Proved
 

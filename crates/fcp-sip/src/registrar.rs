@@ -11,7 +11,7 @@ use fcp_events::{EventPublisher, PlatformEvent, RegistrationEvent};
 use sip_core::{Method, Request, Response};
 use sip_registrar::{AsyncLocationStore, Binding};
 use smol_str::SmolStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::{debug, info, warn};
@@ -742,6 +742,36 @@ impl Ha1CredentialStore for CredentialStoreAdapter {
     }
 }
 
+/// Check `[registrar] default_expires`, `min_expires` and `max_expires`:
+/// a minimum of at least a second, a maximum no shorter than it and at most
+/// a day (a binding is never kept longer), and a default between them.
+pub fn validate_expiry_limits(default: u32, min: u32, max: u32) -> Result<(), String> {
+    if min == 0 {
+        return Err("registrar.min_expires must be at least 1".into());
+    }
+    if max < min {
+        return Err(format!(
+            "registrar.max_expires ({max}) must not be below min_expires ({min})"
+        ));
+    }
+    if max > 86_400 {
+        return Err(format!(
+            "registrar.max_expires ({max}) must be at most 86400: a binding is kept a day at most"
+        ));
+    }
+    if !(min..=max).contains(&default) {
+        return Err(format!(
+            "registrar.default_expires ({default}) must be within min_expires..=max_expires ({min}..={max})"
+        ));
+    }
+    Ok(())
+}
+
+/// A REGISTER asked for less than the shortest expiry granted, which it
+/// names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TooBrief(u32);
+
 /// FCP Registrar service that handles REGISTER requests.
 ///
 /// This implements registration handling with custom HA1 authentication.
@@ -777,14 +807,16 @@ pub struct FcpRegistrar {
     /// Registrations written on devices (`docs/PROVISIONING.md` §8).
     device_registrations: Option<Arc<crate::device_sync::DeviceRegistrations>>,
 
-    /// Default registration expiry in seconds
-    default_expires: u32,
+    /// The expiry granted a REGISTER that names none, in seconds
+    /// (`[registrar] default_expires`).
+    default_expires: AtomicU32,
 
-    /// Minimum registration expiry in seconds
-    min_expires: u32,
+    /// The shortest expiry granted: a REGISTER asking for less is answered
+    /// 423 Interval Too Brief naming it (RFC 3261 §10.3 step 7).
+    min_expires: AtomicU32,
 
-    /// Maximum registration expiry in seconds
-    max_expires: u32,
+    /// The longest expiry granted: a REGISTER asking for more is given this.
+    max_expires: AtomicU32,
 
     /// Event publisher for emitting registration events
     event_publisher: Option<Arc<dyn EventPublisher>>,
@@ -877,9 +909,9 @@ impl FcpRegistrar {
             credential_store,
             identity: None,
             device_registrations: None,
-            default_expires: 3600,
-            min_expires: 60,
-            max_expires: 86400,
+            default_expires: AtomicU32::new(3600),
+            min_expires: AtomicU32::new(60),
+            max_expires: AtomicU32::new(86400),
             event_publisher: None,
             realm: std::sync::RwLock::new(realm_str),
             tenant_store: None,
@@ -1143,6 +1175,23 @@ impl FcpRegistrar {
     /// Whether a digest must be signed for the Request-URI it arrives on
     /// (`[registrar] digest_uri_check`, on by default, #307). Off, a
     /// mismatch is logged and accepted.
+    /// The expiries granted (`[registrar] default_expires`, `min_expires`,
+    /// `max_expires`), as [`Self::set_expiry_limits`].
+    pub fn with_expiry_limits(self, default: u32, min: u32, max: u32) -> Self {
+        self.set_expiry_limits(default, min, max);
+        self
+    }
+
+    /// Change the expiries granted, for the next REGISTER. The default is
+    /// kept between the two limits.
+    pub fn set_expiry_limits(&self, default: u32, min: u32, max: u32) {
+        let max = max.max(min);
+        self.min_expires.store(min, Ordering::Relaxed);
+        self.max_expires.store(max, Ordering::Relaxed);
+        self.default_expires
+            .store(default.clamp(min, max), Ordering::Relaxed);
+    }
+
     pub fn with_digest_uri_check(self, check: bool) -> Self {
         self.digest_uri_check.store(check, Ordering::Relaxed);
         self.refresh_authenticator();
@@ -1667,8 +1716,18 @@ impl FcpRegistrar {
             }
         }
 
-        // Extract expiry
-        let expires = self.extract_expires(request);
+        // Extract expiry; one too brief is refused, naming the shortest
+        // granted (RFC 3261 §10.3 step 7).
+        let expires = match self.extract_expires(request) {
+            Ok(expires) => expires,
+            Err(TooBrief(min)) => {
+                let mut response = self.create_error_response(request, 423, "Interval Too Brief");
+                let _ = response
+                    .headers_mut()
+                    .push(SmolStr::new("Min-Expires"), SmolStr::new(min.to_string()));
+                return response;
+            }
+        };
 
         // Handle query (Expires: 0 means deregistration)
         if expires == 0 {
@@ -1754,7 +1813,9 @@ impl FcpRegistrar {
             // A push binding outlives its connection: its app re-registers
             // when it runs and is woken when a call needs it.
             let expires = match (&push, &self.push_config()) {
-                (Some(_), Some(config)) => self.expires_up_to(request, config.max_expires()),
+                (Some(_), Some(config)) => self
+                    .expires_up_to(request, config.max_expires())
+                    .unwrap_or(expires),
                 _ => expires,
             };
             let stored_contact = Self::normalize_contact_for_matching(contact_uri);
@@ -1972,12 +2033,28 @@ impl FcpRegistrar {
     }
 
     /// Extract expires value from request
-    fn extract_expires(&self, request: &Request) -> u32 {
-        self.expires_up_to(request, self.max_expires)
+    fn extract_expires(&self, request: &Request) -> Result<u32, TooBrief> {
+        self.expires_up_to(request, self.max_expires.load(Ordering::Relaxed))
     }
 
-    /// The expiry a REGISTER asks for, kept between the minimum and `max`.
-    fn expires_up_to(&self, request: &Request, max: u32) -> u32 {
+    /// The expiry a REGISTER asks for, at most `max`; `TooBrief` naming the
+    /// minimum when it asks for less (and not for 0, which removes).
+    fn expires_up_to(&self, request: &Request, max: u32) -> Result<u32, TooBrief> {
+        let min = self.min_expires.load(Ordering::Relaxed);
+        let grant = |exp: u32, source: &str| {
+            if exp < min {
+                debug!(requested = exp, min, source, "Expiry too brief");
+                return Err(TooBrief(min));
+            }
+            let granted = exp.min(max.max(min));
+            debug!(
+                requested = exp,
+                accepted = granted,
+                source,
+                "Client requested expires value"
+            );
+            Ok(granted)
+        };
         // Check Contact header params first
         if let Some(contact) = request.headers().get("Contact") {
             if let Some(expires_str) = contact
@@ -1989,16 +2066,9 @@ impl FcpRegistrar {
                         // Don't clamp expires=0 (unregister requests)
                         if exp == 0 {
                             debug!("Client requested expires=0 (deregistration)");
-                            return 0;
+                            return Ok(0);
                         }
-                        let clamped = exp.clamp(self.min_expires, max.max(self.min_expires));
-                        debug!(
-                            requested = exp,
-                            accepted = clamped,
-                            source = "Contact header",
-                            "Client requested expires value"
-                        );
-                        return clamped;
+                        return grant(exp, "Contact header");
                     }
                 }
             }
@@ -2010,25 +2080,19 @@ impl FcpRegistrar {
                 // Don't clamp expires=0 (unregister requests)
                 if exp == 0 {
                     debug!("Client requested expires=0 (deregistration)");
-                    return 0;
+                    return Ok(0);
                 }
-                let clamped = exp.clamp(self.min_expires, max.max(self.min_expires));
-                debug!(
-                    requested = exp,
-                    accepted = clamped,
-                    source = "Expires header",
-                    "Client requested expires value"
-                );
-                return clamped;
+                return grant(exp, "Expires header");
             }
         }
 
         // Default
-        debug!(
-            default = self.default_expires,
-            "No expires specified by client, using default"
-        );
-        self.default_expires
+        let default = self
+            .default_expires
+            .load(Ordering::Relaxed)
+            .clamp(min, max.max(min));
+        debug!(default, "No expires specified by client, using default");
+        Ok(default)
     }
 
     /// Create a binding from request parameters
@@ -3241,6 +3305,63 @@ mod tests {
         let mut row = registration_at(contact, None);
         row.aor = "sip:bob@example.com".to_string();
         storage.put_registration(row).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_registration_too_brief_is_refused_naming_the_shortest() {
+        // `docs/SETTINGS_AUDIT.md` §3: the expiry limits read at last, and
+        // too brief answered as RFC 3261 §10.3 says rather than raised.
+        let dir = std::env::temp_dir().join("fcp-test-registration-expiry-limits");
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let storage = Arc::new(FileBackedStorage::new(dir.clone()).await.unwrap());
+        let registrar = FcpRegistrar::new(storage.clone(), None, None, false)
+            .with_default_tenant_id(TenantId::nil())
+            .with_expiry_limits(600, 120, 1800);
+
+        let brief = registrar
+            .handle_register(&bob_register("sip:bob@10.0.0.1:5060", 30, 1))
+            .await;
+        assert_eq!(brief.start_line().code(), 423);
+        assert_eq!(
+            brief.headers().get("Min-Expires").map(|v| v.to_string()),
+            Some("120".to_string())
+        );
+        assert!(storage
+            .get_registrations("sip:bob@example.com")
+            .await
+            .unwrap()
+            .is_empty());
+
+        let long = registrar
+            .handle_register(&bob_register("sip:bob@10.0.0.1:5060", 7200, 2))
+            .await;
+        assert_eq!(long.start_line().code(), 200);
+        let contact = long.headers().get("Contact").unwrap().to_string();
+        assert!(contact.contains("expires=1800"), "{contact}");
+
+        // Removing is never too brief.
+        let gone = registrar
+            .handle_register(&bob_register("sip:bob@10.0.0.1:5060", 0, 3))
+            .await;
+        assert_eq!(gone.start_line().code(), 200);
+
+        // Live: a lower minimum takes the next REGISTER.
+        registrar.set_expiry_limits(600, 10, 1800);
+        let now_fine = registrar
+            .handle_register(&bob_register("sip:bob@10.0.0.1:5060", 30, 4))
+            .await;
+        assert_eq!(now_fine.start_line().code(), 200);
+
+        tokio::fs::remove_dir_all(dir).await.ok();
+    }
+
+    #[test]
+    fn expiry_limits_are_checked() {
+        assert!(validate_expiry_limits(3600, 60, 86_400).is_ok());
+        assert!(validate_expiry_limits(3600, 0, 86_400).is_err());
+        assert!(validate_expiry_limits(3600, 600, 300).is_err());
+        assert!(validate_expiry_limits(3600, 60, 90_000).is_err());
+        assert!(validate_expiry_limits(30, 60, 86_400).is_err());
     }
 
     #[tokio::test]

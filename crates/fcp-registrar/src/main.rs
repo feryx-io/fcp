@@ -467,6 +467,11 @@ fn create_registrar(
     // (docs/ENTERPRISE_CALLING.md §3.8).
     .with_identity(Arc::clone(storage))
     .with_digest_uri_check(config.registrar.digest_uri_check)
+    .with_expiry_limits(
+        config.registrar.default_expires,
+        config.registrar.min_expires,
+        config.registrar.max_expires,
+    )
     // Who took each registration, for the admin's Registrations page; a
     // flow is never named after this node, which relays no calls.
     .with_node_label(config.service.node_id.clone());
@@ -647,6 +652,12 @@ async fn apply_live(
                 auth = now.registrar.auth_enabled,
                 "REGISTER authentication switched"
             );
+        }
+        {
+            let r = &now.registrar;
+            registrar
+                .borrow()
+                .set_expiry_limits(r.default_expires, r.min_expires, r.max_expires);
         }
         if serde_json::to_value(&was.admission).ok() != serde_json::to_value(&now.admission).ok() {
             if let Err(e) = admission.update_config(now.admission.resolve()) {

@@ -164,6 +164,7 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
         }
         registrar.set_auth_invites(r.auth_invites);
         registrar.set_digest_uri_check(r.digest_uri_check);
+        registrar.set_expiry_limits(r.default_expires, r.min_expires, r.max_expires);
         registrar.set_realm(r.realm.clone());
         if was.registrar.domain_aliases != r.domain_aliases {
             registrar.set_domain_aliases(r.domain_aliases.clone());
@@ -229,11 +230,7 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
             presence.update_config(now.presence.clone());
         }
         if let Some(presence_sip) = &parts.presence_sip {
-            presence_sip.reconfigure(
-                now.presence.default_subscription_expiry_secs,
-                now.presence.subscribe_rate_limit_per_ip,
-                now.presence.publish_rate_limit_per_ip,
-            );
+            presence_sip.reconfigure(now.presence.default_subscription_expiry_secs);
         }
         info!("Presence settings changed");
     }

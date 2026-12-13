@@ -15,15 +15,24 @@ pub struct JobQueue {
 }
 
 impl JobQueue {
-    /// Create a new job queue
-    pub async fn new(redis_url: &str, queue_prefix: String) -> Result<Self> {
+    /// Create a new job queue, connecting within `connect_timeout` (and
+    /// each reconnection after).
+    pub async fn new(
+        redis_url: &str,
+        queue_prefix: String,
+        connect_timeout: std::time::Duration,
+    ) -> Result<Self> {
         let client = Client::open(redis_url).context("Failed to create Redis client")?;
 
-        let connection_manager = ConnectionManager::new(client.clone())
-            .await
-            .context("Failed to create Redis connection manager")?;
+        let connection_manager = ConnectionManager::new_with_config(
+            client.clone(),
+            redis::aio::ConnectionManagerConfig::new().set_connection_timeout(connect_timeout),
+        )
+        .await
+        .context("Failed to create Redis connection manager")?;
 
-        info!(redis_url = %redis_url, "Connected to Redis");
+        // The URL is not logged: it may carry the password.
+        info!("Connected to Redis");
 
         Ok(Self {
             _client: client,

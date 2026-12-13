@@ -127,7 +127,8 @@ fn a_key_never_read_is_found_in_a_file() {
         .map(|(k, _)| k)
         .collect();
     found.sort();
-    assert_eq!(found, vec!["registrar.max_expires", "service.service_type"]);
+    // `max_expires` is read since U2 (`docs/SETTINGS_AUDIT.md`): not found.
+    assert_eq!(found, vec!["service.service_type"]);
     // And the file still loads, with a warning.
     let parsed: fcp_settings::registrar::RegistrarConfig = fcp_settings::parse_file(
         "registrar",

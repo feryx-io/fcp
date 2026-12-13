@@ -456,19 +456,23 @@ pub struct RegistrarSection {
     #[serde(default = "default_realm")]
     pub realm: String,
 
-    /// Registration expiry in seconds when a REGISTER names none; never
-    /// read.
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The expiry granted a REGISTER that names none, in seconds: between
+    /// `min_expires` and `max_expires`. Default 3600.
+    #[setting(service, live)]
     #[serde(default = "default_expires")]
     pub default_expires: u32,
 
-    /// The shortest registration granted, in seconds; never read.
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The shortest expiry granted, in seconds: a REGISTER asking for less
+    /// (other than 0, which removes) is answered 423 Interval Too Brief with
+    /// `Min-Expires` (RFC 3261 §10.3). At least 1; default 60.
+    #[setting(service, live)]
     #[serde(default = "default_min_expires")]
     pub min_expires: u32,
 
-    /// The longest registration granted, in seconds; never read.
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The longest expiry granted, in seconds: a REGISTER asking for more is
+    /// given this. At most 86400; default 86400. A push binding keeps
+    /// `[push] max_expires`.
+    #[setting(service, live)]
     #[serde(default = "default_max_expires")]
     pub max_expires: u32,
 
@@ -1320,6 +1324,12 @@ fn validate_http_config(http: &HttpSection) -> Result<()> {
 }
 
 fn validate_registrar_config(sip: &SipSection, registrar: &RegistrarSection) -> Result<()> {
+    fcp_sip::registrar::validate_expiry_limits(
+        registrar.default_expires,
+        registrar.min_expires,
+        registrar.max_expires,
+    )
+    .map_err(anyhow::Error::msg)?;
     if !registrar.enabled {
         return Ok(());
     }

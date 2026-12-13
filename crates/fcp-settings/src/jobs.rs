@@ -108,8 +108,9 @@ pub struct RedisConfig {
     #[serde(default = "default_pool_size")]
     pub pool_size: usize,
 
-    /// How long connecting to Redis may take, in seconds.
-    #[setting(unused = "the queue opens one connection, with the client's own timeout")]
+    /// How long connecting to Redis may take, in seconds: the job queue's
+    /// connection, at start and at each reconnection. Default: 5.
+    #[setting(service, restart = "the queue's connection is made with it at start", because = pool)]
     #[schemars(with = "u64")]
     #[serde(default = "default_connection_timeout_secs", with = "serde_duration")]
     pub connection_timeout: Duration,

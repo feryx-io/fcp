@@ -747,8 +747,9 @@ async fn run() -> Result<()> {
         },
     ));
 
-    // 12. Serve with graceful shutdown
-    let shutdown_timeout = Duration::from_secs(config.service.shutdown_timeout_secs);
+    // 12. Serve with graceful shutdown, for at most
+    // `service.shutdown_timeout_secs` (live: read when the stop comes).
+    let shutdown_limit = settings.section(|c: &GatewayConfig| c.service.shutdown_timeout_secs);
     let shutdown_notify = Arc::new(Notify::new());
     let shutdown_task = {
         let shutdown_notify = Arc::clone(&shutdown_notify);
@@ -780,13 +781,7 @@ async fn run() -> Result<()> {
                 drain.start().await;
             }
 
-            if !shutdown_timeout.is_zero() {
-                info!(
-                    timeout_secs = shutdown_timeout.as_secs(),
-                    "Draining connections..."
-                );
-            }
-
+            info!("Closing the HTTP API");
             shutdown_notify.notify_waiters();
         })
     };
@@ -815,7 +810,8 @@ async fn run() -> Result<()> {
     } else {
         info!("HTTP API listening on {}", config.http.bind_address);
     }
-    fcp_settings::client::serve_following_by(
+    let stopping = shutdown.clone();
+    let serving = fcp_settings::client::serve_following_by(
         "http",
         Some(listener),
         (config.http.bind_address, config.tls.enabled),
@@ -884,12 +880,13 @@ async fn run() -> Result<()> {
                 }
             }
         },
-    )
+    );
+    fcp_settings::client::within_shutdown_limit(serving, stopping, || {
+        Duration::from_secs(*shutdown_limit.get())
+    })
     .await;
-    let server_result: anyhow::Result<()> = Ok(());
 
     shutdown_task.abort();
-    server_result?;
 
     sip_listener.stop().await.ok();
 

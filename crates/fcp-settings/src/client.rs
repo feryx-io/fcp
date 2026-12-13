@@ -1417,6 +1417,38 @@ impl Shutdown {
     }
 }
 
+/// Run `serve` until it ends, or until `limit` (read when the shutdown
+/// comes, so a change takes effect at the next stop) has passed since
+/// `shutdown`: connections still open then are cut rather than waited on
+/// for ever (`service.shutdown_timeout_secs`). True when it was cut. A
+/// limit of zero waits as long as the connections take.
+pub async fn within_shutdown_limit(
+    serve: impl std::future::Future<Output = ()>,
+    shutdown: Shutdown,
+    limit: impl Fn() -> std::time::Duration,
+) -> bool {
+    tokio::pin!(serve);
+    tokio::select! {
+        _ = &mut serve => return false,
+        _ = shutdown.wait() => {}
+    }
+    let limit = limit();
+    if limit.is_zero() {
+        serve.await;
+        return false;
+    }
+    tokio::select! {
+        _ = &mut serve => false,
+        _ = tokio::time::sleep(limit) => {
+            tracing::warn!(
+                timeout_secs = limit.as_secs(),
+                "Connections still open at the shutdown limit: cut"
+            );
+            true
+        }
+    }
+}
+
 /// One listener being served, and how to stop it. Dropped, it is cut: so
 /// [`serve_following`] dropped (its task aborted) leaves nothing serving
 /// but an old address in its grace.
