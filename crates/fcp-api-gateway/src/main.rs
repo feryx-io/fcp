@@ -156,74 +156,47 @@ async fn run() -> Result<()> {
         settings.section(|c: &config::GatewayConfig| c.rate_limit.clone()),
     );
 
-    // Configure CORS
-    let allowed_methods = [
-        Method::GET,
-        Method::POST,
-        Method::PUT,
-        Method::DELETE,
-        Method::PATCH,
-    ];
-    let cors = if config.cors.enabled {
-        if config.cors.allow_all_origins {
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(allowed_methods)
-                .allow_headers(Any)
-        } else if !config.cors.allowed_origins.is_empty() {
-            // Parse configured origins into HeaderValues
-            let origins: Vec<axum::http::HeaderValue> = config
-                .cors
-                .allowed_origins
-                .iter()
-                .filter_map(|o| o.parse().ok())
-                .collect();
-            CorsLayer::new()
-                .allow_origin(origins)
-                .allow_methods(allowed_methods)
-                .allow_headers([
-                    axum::http::header::CONTENT_TYPE,
-                    axum::http::header::AUTHORIZATION,
-                ])
-        } else {
-            // No origins configured and allow_all_origins is false — deny all cross-origin
-            warn!("CORS enabled but no origins configured and allow_all_origins=false; cross-origin requests will be rejected");
-            CorsLayer::new()
-                .allow_methods(allowed_methods)
-                .allow_headers([
-                    axum::http::header::CONTENT_TYPE,
-                    axum::http::header::AUTHORIZATION,
-                ])
+    // The router with its CORS and compression as the settings have them,
+    // built again when they change (`docs/LIVE_SETTINGS.md` L4); its state
+    // is shared, so a new router keeps the cache, limits and backends.
+    let build = {
+        let (proxy_state, cache_state, rate_limiter_state) = (
+            proxy_state.clone(),
+            cache_state.clone(),
+            rate_limiter_state.clone(),
+        );
+        move |config: &config::GatewayConfig| {
+            build_router(
+                config,
+                proxy_state.clone(),
+                cache_state.clone(),
+                rate_limiter_state.clone(),
+            )
         }
-    } else {
-        // CORS disabled — no CORS headers at all (browser same-origin policy enforced)
-        CorsLayer::new()
     };
-
-    // Build router with middleware stack
-    let app = Router::new()
-        // Gateway health/status endpoints
-        .route("/health", get(health_check))
-        .route("/gateway/status", get(gateway_status))
-        // All other routes go through proxy
-        .fallback(proxy::proxy_handler)
-        // Add middleware (executed in reverse order)
-        .layer(middleware::from_fn_with_state(
-            cache_state,
-            cache::cache_middleware,
-        ))
-        .layer(middleware::from_fn_with_state(
-            rate_limiter_state,
-            rate_limit::rate_limit_middleware,
-        ))
-        .layer(cors)
-        .layer(TraceLayer::new_for_http())
-        .with_state(proxy_state.clone());
-    let app = if config.gateway.compression_enabled {
-        app.layer(CompressionLayer::new())
-    } else {
-        app
-    };
+    let current = fcp_core::live::Slot::new(build(&config));
+    {
+        let current = current.clone();
+        let mut layers = settings
+            .section(|c: &config::GatewayConfig| (c.cors.clone(), c.gateway.compression_enabled));
+        let settings = settings.clone();
+        tokio::spawn(async move {
+            while layers.changed().await.is_ok() {
+                current.set(build(&settings.current()));
+                info!("CORS and compression changed");
+            }
+        });
+    }
+    let app = Router::new().fallback(move |request: axum::extract::Request| {
+        let router = current.get();
+        async move {
+            use tower::ServiceExt;
+            match router.oneshot(request).await {
+                Ok(response) => response,
+                Err(never) => match never {},
+            }
+        }
+    });
 
     // Start server
     let bind_addr = config.gateway.bind_address;
@@ -268,6 +241,83 @@ async fn run() -> Result<()> {
 
     info!("FCP API Gateway shutdown complete");
     Ok(())
+}
+
+/// The gateway's router: its routes, the cache, the rate limiter, CORS and
+/// compression as `config` has them.
+fn build_router(
+    config: &config::GatewayConfig,
+    proxy_state: proxy::ProxyState,
+    cache_state: cache::CacheState,
+    rate_limiter_state: rate_limit::RateLimiterState,
+) -> Router {
+    // Configure CORS
+    let allowed_methods = [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::DELETE,
+        Method::PATCH,
+    ];
+    let cors = if config.cors.enabled {
+        if config.cors.allow_all_origins {
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(allowed_methods)
+                .allow_headers(Any)
+        } else if !config.cors.allowed_origins.is_empty() {
+            // Parse configured origins into HeaderValues
+            let origins: Vec<axum::http::HeaderValue> = config
+                .cors
+                .allowed_origins
+                .iter()
+                .filter_map(|o| o.parse().ok())
+                .collect();
+            CorsLayer::new()
+                .allow_origin(origins)
+                .allow_methods(allowed_methods)
+                .allow_headers([
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::header::AUTHORIZATION,
+                ])
+        } else {
+            // No origins configured and allow_all_origins is false — deny all cross-origin
+            warn!("CORS enabled but no origins configured and allow_all_origins=false; cross-origin requests will be rejected");
+            CorsLayer::new()
+                .allow_methods(allowed_methods)
+                .allow_headers([
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::header::AUTHORIZATION,
+                ])
+        }
+    } else {
+        // CORS disabled — no CORS headers at all (browser same-origin policy enforced)
+        CorsLayer::new()
+    };
+
+    let app = Router::new()
+        // Gateway health/status endpoints
+        .route("/health", get(health_check))
+        .route("/gateway/status", get(gateway_status))
+        // All other routes go through proxy
+        .fallback(proxy::proxy_handler)
+        // Add middleware (executed in reverse order)
+        .layer(middleware::from_fn_with_state(
+            cache_state,
+            cache::cache_middleware,
+        ))
+        .layer(middleware::from_fn_with_state(
+            rate_limiter_state,
+            rate_limit::rate_limit_middleware,
+        ))
+        .layer(cors)
+        .layer(TraceLayer::new_for_http())
+        .with_state(proxy_state);
+    if config.gateway.compression_enabled {
+        app.layer(CompressionLayer::new())
+    } else {
+        app
+    }
 }
 
 /// Resolve on Ctrl+C or SIGTERM so container orchestrators can stop the

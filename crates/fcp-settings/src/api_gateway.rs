@@ -110,10 +110,7 @@ pub struct GatewaySettings {
     pub request_timeout: Duration,
 
     /// Compress responses a client accepts compressed.
-    #[setting(
-        service,
-        restart = "the compression layer is built into the router at startup", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_true")]
     pub compression_enabled: bool,
 }
@@ -381,26 +378,17 @@ impl Default for CacheConfig {
 #[serde(deny_unknown_fields)]
 pub struct CorsConfig {
     /// Answer browsers' cross-origin requests (CORS).
-    #[setting(
-        platform,
-        restart = "the CORS layer is built into the router at startup", because = not_yet_live
-    )]
+    #[setting(platform, live = "requests")]
     #[serde(default = "default_true")]
     pub enabled: bool,
 
     /// Answer every origin's preflight; `allowed_origins` is then ignored.
-    #[setting(
-        platform,
-        restart = "the CORS layer is built into the router at startup", because = not_yet_live
-    )]
+    #[setting(platform, live = "requests")]
     #[serde(default = "default_true")]
     pub allow_all_origins: bool,
 
     /// The origins browsers may call from, when `allow_all_origins` is off.
-    #[setting(
-        platform,
-        restart = "the CORS layer is built into the router at startup", because = not_yet_live
-    )]
+    #[setting(platform, live = "requests")]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 

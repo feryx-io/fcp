@@ -177,6 +177,17 @@ async fn run() -> Result<()> {
         history_store,
         replica: replica_health,
     } = initialize_storage(&config).await?;
+    // The replica's lag threshold, taken when it changes
+    // (`docs/LIVE_SETTINGS.md` L4).
+    {
+        let replica = replica_health.clone();
+        let mut lag = settings.section(|c: &PresenceServerConfig| c.storage.max_replica_lag_secs);
+        tokio::spawn(async move {
+            while lag.changed().await.is_ok() {
+                replica.set_max_lag(Duration::from_secs(*lag.get()));
+            }
+        });
+    }
 
     // Create PresenceConfig from our config
     let presence_config = presence_config(&config);
@@ -525,23 +536,42 @@ async fn run() -> Result<()> {
     // Start webhook dispatcher (if configured and webhook feature enabled)
     #[cfg(feature = "webhook")]
     let webhook_dispatcher = {
-        let dispatcher = if config.webhooks.as_ref().is_some_and(|w| w.enabled) {
-            let wh = config.webhooks.as_ref().unwrap();
-            let d = Arc::new(fcp_presence::webhook::WebhookDispatcher::new(
-                wh.max_retries,
-                wh.base_delay_ms,
-                wh.max_delay_ms,
-            ));
-            let _handle = fcp_presence::webhook::spawn_webhook_consumer(
-                event_bus.clone() as Arc<dyn fcp_events::EventSubscriber>,
-                Arc::clone(&d),
-            );
-            info!("Webhook dispatcher started");
-            Some(d)
-        } else {
-            None
-        };
-        dispatcher
+        // Made always, delivering while `[webhooks] enabled`, its timings
+        // and switch followed (`docs/LIVE_SETTINGS.md` L4).
+        let wh = config.webhooks.clone().unwrap_or_default();
+        let d = Arc::new(fcp_presence::webhook::WebhookDispatcher::new(
+            wh.max_retries,
+            wh.base_delay_ms,
+            wh.max_delay_ms,
+        ));
+        d.configure(
+            wh.enabled,
+            wh.max_retries,
+            wh.base_delay_ms,
+            wh.max_delay_ms,
+        );
+        let _handle = fcp_presence::webhook::spawn_webhook_consumer(
+            event_bus.clone() as Arc<dyn fcp_events::EventSubscriber>,
+            Arc::clone(&d),
+        );
+        {
+            let d = Arc::clone(&d);
+            let mut section =
+                settings.section(|c: &PresenceServerConfig| c.webhooks.clone().unwrap_or_default());
+            tokio::spawn(async move {
+                while section.changed().await.is_ok() {
+                    let wh = section.get();
+                    d.configure(
+                        wh.enabled,
+                        wh.max_retries,
+                        wh.base_delay_ms,
+                        wh.max_delay_ms,
+                    );
+                    info!(enabled = wh.enabled, "Webhook settings changed");
+                }
+            });
+        }
+        Some(d)
     };
     #[cfg(not(feature = "webhook"))]
     let _webhook_dispatcher: Option<()> = None;
@@ -611,16 +641,39 @@ async fn run() -> Result<()> {
         webhook_dispatcher,
     });
 
-    // Determine XCAP root path from config
-    let xcap_root = config
-        .xcap
-        .as_ref()
-        .filter(|x| x.enabled)
-        .map(|x| x.root_path.clone())
-        .unwrap_or_else(|| "/xcap-root".to_string());
-
+    // The routes, with XCAP under its root while `[xcap] enabled`, made
+    // again when that changes (`docs/LIVE_SETTINGS.md` L4); each request
+    // goes to the router as it is.
+    let xcap = settings.section(|c: &PresenceServerConfig| match &c.xcap {
+        // No `[xcap]`: on, at its default root.
+        None => Some("/xcap-root".to_string()),
+        Some(x) => x.enabled.then(|| x.root_path.clone()),
+    });
+    let current = fcp_core::live::Slot::new(http_api::router(
+        Arc::clone(&app_state),
+        xcap.get().as_deref(),
+    ));
+    {
+        let (current, app_state, mut xcap) = (current.clone(), Arc::clone(&app_state), xcap);
+        tokio::spawn(async move {
+            while xcap.changed().await.is_ok() {
+                let root = xcap.get();
+                current.set(http_api::router(Arc::clone(&app_state), root.as_deref()));
+                info!(xcap = ?root, "XCAP routes changed");
+            }
+        });
+    }
+    let router = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let router = current.get();
+        async move {
+            use tower::ServiceExt;
+            match router.oneshot(request).await {
+                Ok(response) => response,
+                Err(never) => match never {},
+            }
+        }
+    });
     let http_bind = config.http.bind_address;
-    let router = http_api::router(app_state, Some(&xcap_root));
 
     let http_handle = tokio::spawn(async move {
         let listener = tokio::net::TcpListener::bind(http_bind)

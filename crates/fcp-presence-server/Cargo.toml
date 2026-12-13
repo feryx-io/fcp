@@ -43,6 +43,7 @@ sip-uac = { package = "siphon-uac", path = "../../external/siphon-rs/crates/sip-
 
 # HTTP API
 axum = "0.7"
+tower = { version = "0.5", features = ["util"] }
 
 # CLI and configuration
 clap = { version = "4", features = ["derive", "env"] }

@@ -126,169 +126,60 @@ async fn run() -> Result<()> {
         }
         None => (None, None, None),
     };
-    // The platform's providers: the stored ones (C9e), and of the file's
-    // those no stored one of its purpose names (the file's until they move,
-    // drift once they have). Read once: providers are made at startup.
-    let stored = match &accounts {
-        Some(store) => match store.list_platform_speech_providers().await {
-            Ok(rows) => rows,
-            Err(e) => {
-                warn!(error = %e, "The platform's stored speech providers could not be read; the file's alone");
-                Vec::new()
-            }
-        },
-        None => Vec::new(),
-    };
-    // A server without a database cannot read the stored providers: it
-    // makes its file's own, moved or not, rather than none.
-    let file_providers = if config.storage.database_url.is_some() {
-        config.clone()
-    } else {
-        let mut own = config.clone();
-        own.tts.providers = file_config.tts.providers.clone();
-        own.stt.providers = file_config.stt.providers.clone();
-        own
-    };
-    let (tts_providers, stt_providers, stored_stt) = config::with_stored(&file_providers, &stored);
-    if tts_providers.is_empty() && stt_providers.is_empty() {
-        anyhow::bail!(
-            "No speech provider: none stored (Speech › Platform providers) and none under \
-             [tts].providers or [stt.providers]"
-        );
-    }
-    if !stored.is_empty() {
-        info!(
-            stored = stored.len(),
-            "Speech providers read from the database"
-        );
-    }
-
-    // 4. Create TTS providers
-    let mut services: HashMap<String, Arc<fcp_media::tts::TtsService>> = HashMap::new();
-
-    for entry in &tts_providers {
-        let provider_config = match build_provider_config(entry) {
-            Ok(provider_config) => provider_config,
-            Err(error) => {
-                warn!(
-                    provider = %entry.name,
-                    error = %error,
-                    "Invalid TTS provider configuration — skipping"
-                );
-                continue;
-            }
-        };
-        let tts_config = fcp_media::tts::TtsConfig {
-            provider: provider_config,
-            cache_dir: config.tts.cache_dir.clone(),
-            cache_max_size_mb: config.tts.cache_max_size_mb,
-            default_language: config.tts.default_language.clone(),
-            default_voice: config.tts.default_voice.clone(),
-        };
-
-        match fcp_media::tts::TtsService::new(tts_config).await {
-            Ok(svc) => {
-                info!(
-                    provider = %entry.name,
-                    provider_type = %entry.provider_type,
-                    device = %entry.device,
-                    "TTS provider initialized"
-                );
-                services.insert(entry.name.clone(), Arc::new(svc));
-            }
-            Err(e) => {
-                warn!(
-                    provider = %entry.name,
-                    error = %e,
-                    "Failed to initialize TTS provider — skipping"
-                );
-            }
-        }
-    }
-
-    if !tts_providers.is_empty() {
-        if services.is_empty() {
-            anyhow::bail!("No TTS providers initialized");
-        }
-
-        if !services.contains_key(&config.tts.default_provider) {
-            anyhow::bail!(
-                "Default provider '{}' is not available after initialization",
-                config.tts.default_provider
-            );
-        }
-    }
-
-    // Speech recognition: every named provider. One of the file's that
-    // cannot be made refuses the start — a misconfigured recognizer is not
-    // skipped; a stored one is, said in the log, as the API checked it.
-    let mut stt = HashMap::new();
-    for (name, provider) in &stt_providers {
-        let made = fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
-            provider: provider.clone(),
-            language: config.stt.language.clone(),
-        })
-        .await
-        .with_context(|| format!("speech provider '{name}'"));
-        let service = match made {
-            Ok(service) => service,
-            Err(e) if stored_stt.contains(name) => {
-                warn!(provider = %name, error = %format!("{e:#}"), "A stored speech provider could not be made — skipping");
-                continue;
-            }
-            Err(e) => return Err(e),
-        };
-        info!(provider = %name, kind = %service.provider_name(), "speech provider initialized");
-        stt.insert(name.clone(), Arc::new(service));
-    }
-
-    if let Some(name) = &config.stt.default_provider {
-        if !stt.contains_key(name) {
-            warn!(provider = %name, "[stt] default_provider names no recognizer this server made, stored or the file's");
-        }
-    }
-    let app_state = Arc::new(AppState {
-        default_provider: config.tts.default_provider.clone(),
-        services,
-        stt,
-        stt_default: config
-            .stt
-            .default_provider
-            .clone()
-            .or_else(|| stt_providers.keys().next().cloned()),
-        config: config.clone(),
+    // The providers and recognizers, made from the settings and the stored
+    // providers, and made again when the defaults, language, voice or
+    // cache size change (`docs/LIVE_SETTINGS.md` L4): a new state and its
+    // router take the next request; one that cannot be made keeps the one
+    // in use and fails the beacon's `rebuild` check.
+    let parts = Arc::new(SpeechParts {
+        file_config: file_config.clone(),
         speech,
-        speech_cache: Default::default(),
         accounts,
-        account_services: Default::default(),
-        account_recognizers: Default::default(),
-        held_back: Default::default(),
         usage,
     });
-
-    // 5. Axum router. `[auth]` is read per request (live).
     let auth = settings.section(|c: &TtsServerConfig| c.auth.clone());
-    let app = Router::new()
-        // Unprotected
-        .route("/health", get(routes::health))
-        // Protected
-        .route("/v1/synthesize", post(routes::synthesize))
-        .route("/v1/voices", get(routes::list_voices))
-        .route("/v1/providers", get(routes::list_providers))
-        .route("/v1/cache/stats", get(routes::cache_stats))
-        .route("/v1/cache", delete(routes::clear_cache))
-        .route(
-            "/v1/transcribe",
-            // A recording of up to half an hour at 16 kHz.
-            post(transcribe::transcribe).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
-        )
-        .route("/v1/transcribe/stream", get(transcribe::transcribe_stream))
-        .layer(middleware::from_fn(move |req, next| {
-            let auth = auth.get();
-            require_api_token(auth, req, next)
-        }))
-        .layer(CorsLayer::permissive())
-        .with_state(app_state);
+    let app_state = build_state(&config, &parts).await?;
+    let current = fcp_core::live::Slot::new(build_router(app_state, auth.clone()));
+    {
+        let (current, parts, settings) = (current.clone(), Arc::clone(&parts), settings.clone());
+        let mut made = settings.section(|c: &TtsServerConfig| {
+            (
+                c.tts.default_provider.clone(),
+                c.tts.cache_max_size_mb,
+                c.tts.default_language.clone(),
+                c.tts.default_voice.clone(),
+                c.stt.default_provider.clone(),
+                c.stt.language.clone(),
+            )
+        });
+        tokio::spawn(async move {
+            while made.changed().await.is_ok() {
+                let config = settings.current();
+                match build_state(&config, &parts).await {
+                    Ok(state) => {
+                        current.set(build_router(state, auth.clone()));
+                        info!("Speech providers made again");
+                        fcp_core::live::report_rebuild("speech", None);
+                    }
+                    Err(e) => {
+                        let error = format!("{e:#}");
+                        warn!(error = %error, "Speech providers not made again; those in use are kept");
+                        fcp_core::live::report_rebuild("speech", Some(error));
+                    }
+                }
+            }
+        });
+    }
+    let app = Router::new().fallback(move |request: axum::extract::Request| {
+        let router = current.get();
+        async move {
+            use tower::ServiceExt;
+            match router.oneshot(request).await {
+                Ok(response) => response,
+                Err(never) => match never {},
+            }
+        }
+    });
 
     // 6. Cluster registration (optional)
     #[cfg(feature = "storage-redis")]
@@ -591,6 +482,186 @@ fn split_tokens(v: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// What the speech state is made with besides the settings.
+struct SpeechParts {
+    file_config: TtsServerConfig,
+    speech: Option<Arc<dyn fcp_core::speech::SpeechSettingsStore>>,
+    accounts: Option<Arc<dyn fcp_core::speech::SpeechAccountStore>>,
+    usage: Option<Arc<usage::UsageCounter>>,
+}
+
+/// The providers and recognizers as `config` and the stored providers have
+/// them.
+async fn build_state(config: &TtsServerConfig, parts: &SpeechParts) -> Result<Arc<AppState>> {
+    // The platform's providers: the stored ones (C9e), and of the file's
+    // those no stored one of its purpose names (the file's until they move,
+    // drift once they have). Read once: providers are made at startup.
+    let stored = match &parts.accounts {
+        Some(store) => match store.list_platform_speech_providers().await {
+            Ok(rows) => rows,
+            Err(e) => {
+                warn!(error = %e, "The platform's stored speech providers could not be read; the file's alone");
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+    // A server without a database cannot read the stored providers: it
+    // makes its file's own, moved or not, rather than none.
+    let file_providers = if config.storage.database_url.is_some() {
+        config.clone()
+    } else {
+        let mut own = config.clone();
+        own.tts.providers = parts.file_config.tts.providers.clone();
+        own.stt.providers = parts.file_config.stt.providers.clone();
+        own
+    };
+    let (tts_providers, stt_providers, stored_stt) = config::with_stored(&file_providers, &stored);
+    if tts_providers.is_empty() && stt_providers.is_empty() {
+        anyhow::bail!(
+            "No speech provider: none stored (Speech › Platform providers) and none under \
+             [tts].providers or [stt.providers]"
+        );
+    }
+    if !stored.is_empty() {
+        info!(
+            stored = stored.len(),
+            "Speech providers read from the database"
+        );
+    }
+
+    // 4. Create TTS providers
+    let mut services: HashMap<String, Arc<fcp_media::tts::TtsService>> = HashMap::new();
+
+    for entry in &tts_providers {
+        let provider_config = match build_provider_config(entry) {
+            Ok(provider_config) => provider_config,
+            Err(error) => {
+                warn!(
+                    provider = %entry.name,
+                    error = %error,
+                    "Invalid TTS provider configuration — skipping"
+                );
+                continue;
+            }
+        };
+        let tts_config = fcp_media::tts::TtsConfig {
+            provider: provider_config,
+            cache_dir: config.tts.cache_dir.clone(),
+            cache_max_size_mb: config.tts.cache_max_size_mb,
+            default_language: config.tts.default_language.clone(),
+            default_voice: config.tts.default_voice.clone(),
+        };
+
+        match fcp_media::tts::TtsService::new(tts_config).await {
+            Ok(svc) => {
+                info!(
+                    provider = %entry.name,
+                    provider_type = %entry.provider_type,
+                    device = %entry.device,
+                    "TTS provider initialized"
+                );
+                services.insert(entry.name.clone(), Arc::new(svc));
+            }
+            Err(e) => {
+                warn!(
+                    provider = %entry.name,
+                    error = %e,
+                    "Failed to initialize TTS provider — skipping"
+                );
+            }
+        }
+    }
+
+    if !tts_providers.is_empty() {
+        if services.is_empty() {
+            anyhow::bail!("No TTS providers initialized");
+        }
+
+        if !services.contains_key(&config.tts.default_provider) {
+            anyhow::bail!(
+                "Default provider '{}' is not available after initialization",
+                config.tts.default_provider
+            );
+        }
+    }
+
+    // Speech recognition: every named provider. One of the file's that
+    // cannot be made refuses the start — a misconfigured recognizer is not
+    // skipped; a stored one is, said in the log, as the API checked it.
+    let mut stt = HashMap::new();
+    for (name, provider) in &stt_providers {
+        let made = fcp_media::stt::SttService::new(fcp_media::stt::SttConfig {
+            provider: provider.clone(),
+            language: config.stt.language.clone(),
+        })
+        .await
+        .with_context(|| format!("speech provider '{name}'"));
+        let service = match made {
+            Ok(service) => service,
+            Err(e) if stored_stt.contains(name) => {
+                warn!(provider = %name, error = %format!("{e:#}"), "A stored speech provider could not be made — skipping");
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        info!(provider = %name, kind = %service.provider_name(), "speech provider initialized");
+        stt.insert(name.clone(), Arc::new(service));
+    }
+
+    if let Some(name) = &config.stt.default_provider {
+        if !stt.contains_key(name) {
+            warn!(provider = %name, "[stt] default_provider names no recognizer this server made, stored or the file's");
+        }
+    }
+    Ok(Arc::new(AppState {
+        default_provider: config.tts.default_provider.clone(),
+        services,
+        stt,
+        stt_default: config
+            .stt
+            .default_provider
+            .clone()
+            .or_else(|| stt_providers.keys().next().cloned()),
+        config: config.clone(),
+        speech: parts.speech.clone(),
+        speech_cache: Default::default(),
+        accounts: parts.accounts.clone(),
+        account_services: Default::default(),
+        account_recognizers: Default::default(),
+        held_back: Default::default(),
+        usage: parts.usage.clone(),
+    }))
+}
+
+/// The routes over `app_state`. `[auth]` is read per request (live).
+fn build_router(
+    app_state: Arc<AppState>,
+    auth: fcp_settings::client::Settings<fcp_settings::tts::AuthSection>,
+) -> Router {
+    Router::new()
+        // Unprotected
+        .route("/health", get(routes::health))
+        // Protected
+        .route("/v1/synthesize", post(routes::synthesize))
+        .route("/v1/voices", get(routes::list_voices))
+        .route("/v1/providers", get(routes::list_providers))
+        .route("/v1/cache/stats", get(routes::cache_stats))
+        .route("/v1/cache", delete(routes::clear_cache))
+        .route(
+            "/v1/transcribe",
+            // A recording of up to half an hour at 16 kHz.
+            post(transcribe::transcribe).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/v1/transcribe/stream", get(transcribe::transcribe_stream))
+        .layer(middleware::from_fn(move |req, next| {
+            let auth = auth.get();
+            require_api_token(auth, req, next)
+        }))
+        .layer(CorsLayer::permissive())
+        .with_state(app_state)
 }
 
 #[cfg(test)]

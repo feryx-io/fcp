@@ -106,11 +106,12 @@ async fn run() -> Result<()> {
 
     let link = Arc::new(
         Link::new(
-            config.clone(),
+            settings.clone(),
             settings.section(|c: &LinkFileConfig| c.site.push_token.clone()),
         )
         .await?,
     );
+    link.follow();
     let state = AppState {
         link: Arc::clone(&link),
     };

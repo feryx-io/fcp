@@ -260,12 +260,16 @@ count = 1
 [retry]
 max_retries = 4
 
+[cdr]
+database_url = "{db}"
+
 {settings}
 [logging]
 level = "info"
 format = "compact"
 "#,
         redis = rig.redis_url,
+        db = rig.db.url(),
         settings = rig.settings_section(),
     )
 }
@@ -389,7 +393,9 @@ async fn every_live_key_is_taken() {
             admin_token: ADMIN_TOKEN,
             kind: KIND,
             node: NODE,
-            keep: &[],
+            // The health listener is how the sweep sees the node; the roles
+            // have their own test below.
+            keep: &["health.enabled", "cdr.enabled", "cdr_archive.enabled"],
             healthy: Box::new(move || {
                 let health = health.clone();
                 Box::pin(async move {
@@ -401,4 +407,77 @@ async fn every_live_key_is_taken() {
         })
         .await;
     eprintln!("{sweep:#?}");
+}
+
+/// The worker count, the health listener and the CDR processor follow
+/// their settings without a restart (`docs/LIVE_SETTINGS.md` L4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_jobs_roles_follow_their_switches() {
+    let Some(rig) = Rig::new().await else { return };
+    let _admin = rig.admin().await;
+    let http = free_port();
+    let conf = node_config(&rig, http);
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    assert_eq!(status(http).await["workers"]["total"], 1);
+    assert!(status(http).await["cdr"].is_null());
+
+    // More workers, then fewer: those past the count leave between jobs.
+    save(
+        rig.admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "workers.count", "value": 3}]),
+    )
+    .await;
+    eventually("three workers", async || {
+        status(http).await["workers"]["total"] == 3
+    })
+    .await;
+    save(
+        rig.admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "workers.count", "value": 1}]),
+    )
+    .await;
+    eventually("one worker again", async || {
+        status(http).await["workers"]["total"] == 1
+    })
+    .await;
+
+    // The CDR processor started by its switch, and stopped by it.
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "cdr.enabled", "value": true}]),
+    )
+    .await;
+    eventually("the CDR processor running", async || {
+        status(http).await["cdr"].is_object()
+    })
+    .await;
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "cdr.enabled", "value": false}]),
+    )
+    .await;
+    eventually("the CDR processor stopped", async || {
+        status(http).await["cdr"].is_null()
+    })
+    .await;
+
+    // The health listener closed, then opened again.
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "health.enabled", "value": false}]),
+    )
+    .await;
+    eventually("the listener closed", async || !bound(http)).await;
+    save(
+        rig.admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "health.enabled", "value": true}]),
+    )
+    .await;
+    eventually("the listener open", async || {
+        code(http, "/health", "").await == 200
+    })
+    .await;
+    let b = beacon(&rig.redis).await;
+    assert!(lists(&b["settings"], "pending_restart").is_empty(), "{b}");
+    rig.db.drop_db().await;
 }

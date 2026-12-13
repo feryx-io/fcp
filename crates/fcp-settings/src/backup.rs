@@ -163,11 +163,7 @@ pub struct BackupSection {
     pub service_paths: BTreeMap<String, PathBuf>,
     /// The Docker socket, present when restores are switched on by
     /// `docker-compose.restore.yml` (for a full restore, B3c).
-    #[setting(
-        node,
-        restart = "what restores can do is decided at startup from what is mounted", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "requests", format = "path")]
     #[serde(default = "default_docker_socket")]
     pub docker_socket: PathBuf,
 }

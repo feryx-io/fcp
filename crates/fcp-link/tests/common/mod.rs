@@ -198,7 +198,14 @@ pub struct CloudOptions<'a> {
     pub cloud_redis_url: Option<String>,
     /// The link's `[voicemail_email]` section, as TOML lines.
     pub site_voicemail_email: Option<String>,
+    /// The link takes its settings from the test's admin, standing in for
+    /// the site's (`docs/LIVE_SETTINGS.md` L4); needs `cloud_redis_url` to
+    /// be the site's Redis, where the admin says its settings changed.
+    pub link_settings: bool,
 }
+
+/// The node token the admin delivers settings with, when `link_settings`.
+pub const SETTINGS_TOKEN: &str = "link-test-settings-node-token";
 
 /// As [`cloud_with_site_at`], with everything a cloud may be started with.
 pub async fn cloud_with_site_opts(opts: CloudOptions<'_>) -> Option<Cloud> {
@@ -218,6 +225,11 @@ pub async fn cloud_with_site_opts(opts: CloudOptions<'_>) -> Option<Cloud> {
     let cluster_section = match &opts.cloud_redis_url {
         Some(url) => format!("\n[cluster]\nredis_url = \"{url}\"\n"),
         None => String::new(),
+    };
+    let settings_section = if opts.link_settings {
+        format!("\n[settings]\nnode_token = \"{SETTINGS_TOKEN}\"\n")
+    } else {
+        String::new()
     };
     let call_manager_section = match &opts.call_manager_url {
         Some(url) => format!("\n[call_manager]\nurl = \"{url}\"\n"),
@@ -248,7 +260,7 @@ node_id = "link-test-admin"
 bind_address = "127.0.0.1:{http}"
 auth_enabled = true
 auth_token = "{ADMIN_TOKEN}"
-{firmware_section}{call_manager_section}{cluster_section}
+{firmware_section}{call_manager_section}{cluster_section}{settings_section}
 [storage]
 database_url = "{db}"
 
@@ -341,6 +353,7 @@ request_timeout_secs = 3
 
 {site_section}
 {mail_section}
+{link_settings}
 [health]
 bind_address = "127.0.0.1:{link_health}"
 
@@ -350,6 +363,14 @@ format = "compact"
 "#,
         dir = toml_path(dir.path()),
         ca = toml_path(&ca.ca_path),
+        link_settings = if opts.link_settings {
+            format!(
+                "[settings]\nadmin_url = \"http://127.0.0.1:{http}\"\ntoken = \"{SETTINGS_TOKEN}\"\ncache_file = \"{}\"\n",
+                toml_path(&dir.path().join("link.settings.json"))
+            )
+        } else {
+            String::new()
+        },
         mail_section = opts
             .site_voicemail_email
             .as_deref()

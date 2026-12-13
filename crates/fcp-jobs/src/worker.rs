@@ -15,11 +15,14 @@ use tracing::{debug, error, info, warn};
 pub struct WorkerPool {
     queue: Arc<JobQueue>,
     /// Read per job: the poll interval and job timeout are live
-    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8); the count is not.
+    /// (`docs/CONFIGURATION_IN_DATABASE.md` C8), and the count too
+    /// (`docs/LIVE_SETTINGS.md` L4): see [`WorkerPool::resize`].
     config: Settings<WorkerConfig>,
     retry_config: Settings<RetryConfig>,
     active_workers: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
+    /// The workers running, by number.
+    running: Arc<parking_lot::Mutex<std::collections::BTreeSet<usize>>>,
 }
 
 impl WorkerPool {
@@ -35,6 +38,7 @@ impl WorkerPool {
             retry_config,
             active_workers: Arc::new(AtomicUsize::new(0)),
             shutdown: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
         }
     }
 
@@ -42,34 +46,45 @@ impl WorkerPool {
     pub async fn start(&self) -> Vec<tokio::task::JoinHandle<()>> {
         let count = self.config.get().count;
         info!(worker_count = count, "Starting worker pool");
-
-        let mut handles = Vec::new();
-
-        for worker_id in 0..count {
-            let queue = self.queue.clone();
-            let config = self.config.clone();
-            let retry_config = self.retry_config.clone();
-            let active_workers = self.active_workers.clone();
-            let shutdown = self.shutdown.clone();
-
-            let handle = tokio::spawn(async move {
-                let worker = Worker {
-                    id: worker_id,
-                    queue,
-                    config,
-                    retry_config,
-                    active_workers,
-                    shutdown,
-                };
-
-                worker.run().await;
-            });
-
-            handles.push(handle);
-        }
-
+        let handles = self.resize();
         info!("Worker pool started");
         handles
+    }
+
+    /// Run `workers.count` workers as it is now: those numbered at or past
+    /// it finish the job in hand and leave; missing ones below it are
+    /// started. Returns the new workers' handles.
+    pub fn resize(&self) -> Vec<tokio::task::JoinHandle<()>> {
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Vec::new();
+        }
+        let count = self.config.get().count;
+        let mut running = self.running.lock();
+        let mut handles = Vec::new();
+        for worker_id in 0..count {
+            if !running.insert(worker_id) {
+                continue;
+            }
+            let worker = Worker {
+                id: worker_id,
+                queue: self.queue.clone(),
+                config: self.config.clone(),
+                retry_config: self.retry_config.clone(),
+                active_workers: self.active_workers.clone(),
+                shutdown: self.shutdown.clone(),
+            };
+            let running = self.running.clone();
+            handles.push(tokio::spawn(async move {
+                worker.run().await;
+                running.lock().remove(&worker.id);
+            }));
+        }
+        handles
+    }
+
+    /// How many workers are running.
+    pub fn worker_count(&self) -> usize {
+        self.running.lock().len()
     }
 
     /// Shutdown the worker pool
@@ -115,6 +130,11 @@ impl Worker {
             // Check for shutdown signal
             if self.shutdown.load(Ordering::SeqCst) {
                 info!(worker_id = self.id, "Worker received shutdown signal");
+                break;
+            }
+            // Fewer workers wanted: this one leaves between jobs.
+            if self.id >= self.config.get().count {
+                info!(worker_id = self.id, "Worker count lowered: worker stopped");
                 break;
             }
 

@@ -107,14 +107,15 @@ struct Inner {
 }
 
 pub struct Link {
-    /// What the link started on: what it runs is started once with it.
-    config: LinkFileConfig,
+    /// The settings as the site's admin delivers them; what the link runs
+    /// is made again when they change ([`Link::follow`],
+    /// `docs/LIVE_SETTINGS.md` L4).
+    settings: fcp_settings::client::SettingsClient<LinkFileConfig>,
     /// `[site] push_token`, read per push: live
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C8).
     push_token: fcp_settings::client::Settings<Option<String>>,
     state_dir: PathBuf,
     inner: Mutex<Inner>,
-    reader: Option<fcp_cluster::ClusterReader>,
     /// The site's stores, when `[site] database_url` is set.
     stores: Option<SiteStores>,
     /// The sync, once enrolled and the stores are known.
@@ -128,19 +129,27 @@ pub struct Link {
     /// seconds each, a heartbeat built in six, and the link's `cloud`
     /// check saying no heartbeat was answered while the cloud kept
     /// receiving them (#378).
-    events_redis: Option<fcp_storage_redis::RedisStorage>,
+    events_redis: tokio::sync::Mutex<Option<fcp_storage_redis::RedisStorage>>,
     ship: Mutex<Option<Arc<crate::ship::Shipper>>>,
     events: Mutex<Option<Arc<crate::events::EventForwarder>>>,
     /// The site's Redis for the voicemail mailer, when `[voicemail_email]`
     /// is on and the site has a database too.
-    mail_redis: Option<fcp_storage_redis::RedisStorage>,
+    mail_redis: tokio::sync::Mutex<Option<fcp_storage_redis::RedisStorage>>,
     mail: Mutex<Option<Arc<crate::mail::SiteMailer>>>,
-    /// The site's Redis for its log lines, when `[site] forward_logs`.
-    logs_redis: Option<fcp_storage_redis::RedisStorage>,
     logs: Mutex<Option<Arc<crate::logs::LogForwarder>>>,
     requests: Mutex<Option<Arc<crate::requests::Requester>>>,
+    /// The tasks carrying records, events, mail, logs and requests, and
+    /// those of the sync and firmware: stopped to be made again.
+    up_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    sync_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    /// Serializes making the tasks again with starting them.
+    remaking: tokio::sync::Mutex<()>,
     /// The site's database size, read at most hourly (T5).
     database: Mutex<Option<(std::time::Instant, fcp_core::service_health::DatabaseSize)>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn secs(t: SystemTime) -> u64 {
@@ -151,9 +160,10 @@ fn secs(t: SystemTime) -> u64 {
 
 impl Link {
     pub async fn new(
-        config: LinkFileConfig,
+        settings: fcp_settings::client::SettingsClient<LinkFileConfig>,
         push_token: fcp_settings::client::Settings<Option<String>>,
     ) -> Result<Self> {
+        let config = settings.current();
         let state_dir = PathBuf::from(&config.link.state_dir);
         std::fs::create_dir_all(&state_dir)
             .with_context(|| format!("creating the state directory {}", state_dir.display()))?;
@@ -172,32 +182,6 @@ impl Link {
             ),
             None => None,
         };
-        let events_redis = match (&redis, config.site.forward_events) {
-            (Some(redis), true) => Some(
-                redis
-                    .detached()
-                    .await
-                    .context("connecting to the site's Redis for its events")?,
-            ),
-            _ => None,
-        };
-        let mail_redis = match (&redis, config.voicemail_email.enabled) {
-            (Some(redis), true) if config.site.database_url.is_some() => Some(
-                redis
-                    .detached()
-                    .await
-                    .context("connecting to the site's Redis for its voicemail email")?,
-            ),
-            _ => None,
-        };
-        let logs_redis = if config.site.forward_logs {
-            redis.clone()
-        } else {
-            None
-        };
-        let reader = redis.clone().map(|storage| {
-            fcp_cluster::ClusterReader::new(storage, config.site.heartbeat_ttl_secs)
-        });
         let stores = match &config.site.database_url {
             Some(url) => {
                 let stores = crate::sync::open_site(url, config.site.max_connections).await?;
@@ -216,8 +200,8 @@ impl Link {
                 .unwrap_or(config.link.heartbeat_interval_secs)
                 .max(1),
         );
-        Ok(Self {
-            config,
+        let link = Self {
+            settings,
             push_token,
             state_dir,
             inner: Mutex::new(Inner {
@@ -227,20 +211,140 @@ impl Link {
                 sent: 0,
                 interval,
             }),
-            reader,
             stores,
             sync: Mutex::new(None),
             redis,
-            events_redis,
+            events_redis: tokio::sync::Mutex::new(None),
             ship: Mutex::new(None),
             events: Mutex::new(None),
-            mail_redis,
+            mail_redis: tokio::sync::Mutex::new(None),
             mail: Mutex::new(None),
-            logs_redis,
             logs: Mutex::new(None),
             database: Mutex::new(None),
             requests: Mutex::new(None),
-        })
+            up_tasks: Mutex::new(Vec::new()),
+            sync_tasks: Mutex::new(Vec::new()),
+            remaking: tokio::sync::Mutex::new(()),
+        };
+        // The connections of their own, made now so a Redis that is not
+        // there refuses the start as before.
+        link.connect().await?;
+        Ok(link)
+    }
+
+    /// The settings as they are now.
+    fn config(&self) -> Arc<LinkFileConfig> {
+        self.settings.current()
+    }
+
+    /// The site's cluster, read with the heartbeat TTL of the moment.
+    fn reader(&self) -> Option<fcp_cluster::ClusterReader> {
+        let ttl = self.config().site.heartbeat_ttl_secs;
+        self.redis
+            .clone()
+            .map(|storage| fcp_cluster::ClusterReader::new(storage, ttl))
+    }
+
+    /// The Redis connections the event forwarder and the mailer read on,
+    /// made when they are first wanted and kept.
+    async fn connect(&self) -> Result<()> {
+        let config = self.config();
+        let Some(redis) = &self.redis else {
+            return Ok(());
+        };
+        if config.site.forward_events {
+            let mut slot = self.events_redis.lock().await;
+            if slot.is_none() {
+                *slot = Some(
+                    redis
+                        .detached()
+                        .await
+                        .context("connecting to the site's Redis for its events")?,
+                );
+            }
+        }
+        if config.voicemail_email.enabled && config.site.database_url.is_some() {
+            let mut slot = self.mail_redis.lock().await;
+            if slot.is_none() {
+                *slot = Some(
+                    redis
+                        .detached()
+                        .await
+                        .context("connecting to the site's Redis for its voicemail email")?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Follow the settings: the tasks a change touches are stopped and made
+    /// again from the settings of the moment (`docs/LIVE_SETTINGS.md` L4).
+    /// A task stopped mid-batch leaves its cursor where it was, so what it
+    /// had in hand is sent again; the cloud takes each record once.
+    pub fn follow(self: &Arc<Self>) {
+        let mut up = self.settings.section(|c: &LinkFileConfig| {
+            (
+                c.link.request_timeout_secs,
+                c.site.ship_batch,
+                c.site.ship_interval_secs,
+                c.site.forward_events,
+                c.site.forward_logs,
+                c.site.file_roots.clone(),
+                c.voicemail_email.clone(),
+            )
+        });
+        let link = Arc::clone(self);
+        tokio::spawn(async move {
+            while up.changed().await.is_ok() {
+                let _held = link.remaking.lock().await;
+                for task in std::mem::take(&mut *lock(&link.up_tasks)) {
+                    task.abort();
+                }
+                *lock(&link.ship) = None;
+                *lock(&link.events) = None;
+                *lock(&link.mail) = None;
+                *lock(&link.logs) = None;
+                *lock(&link.requests) = None;
+                match link.connect().await {
+                    Ok(()) => fcp_core::live::report_rebuild("link", None),
+                    Err(e) => {
+                        let error = format!("{e:#}");
+                        warn!(error = %error, "The site's Redis could not be reached for what the link carries");
+                        fcp_core::live::report_rebuild("link", Some(error));
+                    }
+                }
+                link.start_records_up().await;
+                info!("Settings changed: what the link carries up was made again");
+            }
+        });
+        let mut sync = self
+            .settings
+            .section(|c: &LinkFileConfig| (c.link.request_timeout_secs, c.site.feed_wait_secs));
+        let link = Arc::clone(self);
+        tokio::spawn(async move {
+            while sync.changed().await.is_ok() {
+                let _held = link.remaking.lock().await;
+                for task in std::mem::take(&mut *lock(&link.sync_tasks)) {
+                    task.abort();
+                }
+                *lock(&link.sync) = None;
+                link.start_sync();
+                info!("Settings changed: the sync was made again");
+            }
+        });
+        let mut interval = self
+            .settings
+            .section(|c: &LinkFileConfig| c.link.heartbeat_interval_secs);
+        let link = Arc::clone(self);
+        tokio::spawn(async move {
+            // Before enrollment the file's interval; after it, the cloud's.
+            while interval.changed().await.is_ok() {
+                let mut inner = lock(&link.inner);
+                if inner.enrollment.is_none() {
+                    inner.interval = Duration::from_secs((*interval.get()).max(1));
+                }
+            }
+        });
     }
 
     fn syncer(&self) -> Option<Arc<Syncer>> {
@@ -314,11 +418,26 @@ impl Link {
     /// Start what runs for as long as the link does, once enrolled:
     /// records up, the site's events, the cloud's requests
     /// (`docs/HYBRID_CONTROL_PLANE.md` §3.3).
-    fn start_records_up(&self) {
+    async fn start_records_up(&self) {
+        let config = self.config();
+        let events_redis = self
+            .events_redis
+            .lock()
+            .await
+            .clone()
+            .filter(|_| config.site.forward_events);
+        let mail_redis = self
+            .mail_redis
+            .lock()
+            .await
+            .clone()
+            .filter(|_| config.voicemail_email.enabled);
+        let logs_redis = self.redis.clone().filter(|_| config.site.forward_logs);
+        let mut spawned = Vec::new();
         let Some((secret, tenant, _site)) = self.enrolled() else {
             return;
         };
-        let link_url = self.config.link.link_url.clone();
+        let link_url = config.link.link_url.clone();
         // Shipping: with a site database.
         if let Some(stores) = &self.stores {
             let mut slot = self.ship.lock().unwrap_or_else(|e| e.into_inner());
@@ -331,14 +450,14 @@ impl Link {
                         secret.clone(),
                         tenant,
                         &self.state_dir,
-                        self.config.site.ship_batch,
-                        Duration::from_secs(self.config.site.ship_interval_secs.max(1)),
+                        config.site.ship_batch,
+                        Duration::from_secs(config.site.ship_interval_secs.max(1)),
                     )
                 }) {
                     Ok(shipper) => {
                         let shipper = Arc::new(shipper);
                         let run = Arc::clone(&shipper);
-                        tokio::spawn(async move { run.run().await });
+                        spawned.push(tokio::spawn(async move { run.run().await }));
                         *slot = Some(shipper);
                     }
                     Err(e) => warn!(error = %e, "Records cannot be shipped"),
@@ -346,7 +465,7 @@ impl Link {
             }
         }
         // Events: with a site Redis.
-        if let Some(redis) = &self.events_redis {
+        if let Some(redis) = &events_redis {
             let mut slot = self.events.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 match self.client(true) {
@@ -355,7 +474,7 @@ impl Link {
                             redis.clone(),
                             redis.key("event_stream"),
                             crate::events::CONSUMER_GROUP.to_string(),
-                            self.config.service.node_id.clone(),
+                            config.service.node_id.clone(),
                         );
                         let forwarder = Arc::new(crate::events::EventForwarder::new(
                             consumer,
@@ -365,7 +484,7 @@ impl Link {
                             tenant,
                         ));
                         let run = Arc::clone(&forwarder);
-                        tokio::spawn(async move { run.run().await });
+                        spawned.push(tokio::spawn(async move { run.run().await }));
                         *slot = Some(forwarder);
                     }
                     Err(e) => warn!(error = %e, "Events cannot be forwarded"),
@@ -374,26 +493,25 @@ impl Link {
         }
         // The site's voicemail by email (docs/VOICEMAIL_PIN_AND_EMAIL.md
         // §2.7): sent here, whether or not the cloud is reachable.
-        if let (Some(redis), Some(stores)) = (&self.mail_redis, &self.stores) {
+        if let (Some(redis), Some(stores)) = (&mail_redis, &self.stores) {
             let mut slot = self.mail.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 let mailer = Arc::new(crate::mail::SiteMailer::new(
-                    &self.config.voicemail_email,
+                    &config.voicemail_email,
                     Arc::clone(&stores.postgres),
                     redis.clone(),
-                    &self.config.service.node_id,
+                    &config.service.node_id,
                     tenant,
                 ));
                 let run = Arc::clone(&mailer);
-                let interval =
-                    Duration::from_secs(self.config.voicemail_email.interval_secs.max(1));
-                tokio::spawn(async move { run.run(interval).await });
+                let interval = Duration::from_secs(config.voicemail_email.interval_secs.max(1));
+                spawned.push(tokio::spawn(async move { run.run(interval).await }));
                 *slot = Some(mailer);
             }
         }
         // The site's warnings and errors, up to the cloud's Logs page
         // (`docs/LOG_VIEWER.md` §5).
-        if let Some(redis) = &self.logs_redis {
+        if let Some(redis) = &logs_redis {
             let mut slot = self.logs.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
                 match self.client(true) {
@@ -405,7 +523,7 @@ impl Link {
                             secret.clone(),
                         ));
                         let run = Arc::clone(&forwarder);
-                        tokio::spawn(async move { run.run().await });
+                        spawned.push(tokio::spawn(async move { run.run().await }));
                         *slot = Some(forwarder);
                     }
                     Err(e) => warn!(error = %e, "The site's warnings cannot be carried up"),
@@ -420,29 +538,25 @@ impl Link {
                 // up to 25 s.
                 match self.client_with(true, Duration::from_secs(600)) {
                     Ok(client) => {
-                        let roots = self
-                            .config
-                            .site
-                            .file_roots
-                            .iter()
-                            .map(PathBuf::from)
-                            .collect();
+                        let roots = config.site.file_roots.iter().map(PathBuf::from).collect();
                         let requester = Arc::new(crate::requests::Requester::new(
                             client, &link_url, secret, roots,
                         ));
                         let run = Arc::clone(&requester);
-                        tokio::spawn(async move { run.run().await });
+                        spawned.push(tokio::spawn(async move { run.run().await }));
                         *slot = Some(requester);
                     }
                     Err(e) => warn!(error = %e, "The cloud's requests cannot be collected"),
                 }
             }
         }
+        lock(&self.up_tasks).extend(spawned);
     }
 
     /// Start following the cloud's configuration, once, when enrolled
     /// and the site's database is open.
     fn start_sync(&self) {
+        let config = self.config();
         let Some(stores) = &self.stores else {
             return;
         };
@@ -477,9 +591,7 @@ impl Link {
         // every quiet stretch ended as a sync error.
         let client = match self.client_with(
             true,
-            Duration::from_secs(
-                self.config.link.request_timeout_secs + self.config.site.feed_wait_secs,
-            ),
+            Duration::from_secs(config.link.request_timeout_secs + config.site.feed_wait_secs),
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -491,31 +603,31 @@ impl Link {
         match Syncer::new(
             stores.clone(),
             client,
-            &self.config.link.link_url,
+            &config.link.link_url,
             secret,
             tenant,
             site,
             &self.state_dir,
-            self.config.site.feed_wait_secs,
+            config.site.feed_wait_secs,
         ) {
             Ok(syncer) => {
                 // The site's firmware, fetched for the targets it holds
                 // (docs/PROVISIONING.md §11).
                 let syncer = match (
-                    &self.config.site.firmware_dir,
+                    &config.site.firmware_dir,
                     self.client_with(true, Duration::from_secs(6 * 3600)),
                 ) {
                     (Some(dir), Ok(download)) => {
                         let cache = Arc::new(crate::firmware::FirmwareCache::new(
                             download,
-                            &self.config.link.link_url,
+                            &config.link.link_url,
                             secret_for_firmware,
                             tenant,
                             Arc::clone(&stores.storage),
                             dir,
                         ));
                         let run = Arc::clone(&cache);
-                        tokio::spawn(async move { run.run().await });
+                        lock(&self.sync_tasks).push(tokio::spawn(async move { run.run().await }));
                         syncer.with_firmware(cache)
                     }
                     (Some(_), Err(e)) => {
@@ -526,7 +638,7 @@ impl Link {
                 };
                 let syncer = Arc::new(syncer);
                 let run = Arc::clone(&syncer);
-                tokio::spawn(async move { run.run().await });
+                lock(&self.sync_tasks).push(tokio::spawn(async move { run.run().await }));
                 *slot = Some(syncer);
             }
             Err(e) => warn!(error = %e, "The sync could not start"),
@@ -555,8 +667,11 @@ impl Link {
                     }
                 }
             }
-            self.start_sync();
-            self.start_records_up();
+            {
+                let _held = self.remaking.lock().await;
+                self.start_sync();
+                self.start_records_up().await;
+            }
             let interval = match self.heartbeat().await {
                 Ok(interval) => interval,
                 Err(e) => {
@@ -580,13 +695,13 @@ impl Link {
     }
 
     fn token(&self) -> Result<String> {
-        if let Some(t) = &self.config.link.enrollment_token {
+        if let Some(t) = &self.config().link.enrollment_token {
             let t = t.trim();
             if !t.is_empty() {
                 return Ok(t.to_string());
             }
         }
-        if let Some(path) = &self.config.link.enrollment_token_file {
+        if let Some(path) = &self.config().link.enrollment_token_file {
             let t = fcp_core::secrets::read_file_or_secret_to_string(path)
                 .with_context(|| format!("reading the enrollment token from {path}"))?;
             let t = t.trim();
@@ -605,13 +720,13 @@ impl Link {
     fn client(&self, with_identity: bool) -> Result<reqwest::Client> {
         self.client_with(
             with_identity,
-            Duration::from_secs(self.config.link.request_timeout_secs),
+            Duration::from_secs(self.config().link.request_timeout_secs),
         )
     }
 
     fn client_with(&self, with_identity: bool, timeout: Duration) -> Result<reqwest::Client> {
         let mut builder = reqwest::Client::builder().timeout(timeout).use_rustls_tls();
-        if let Some(ca) = &self.config.link.cloud_ca {
+        if let Some(ca) = &self.config().link.cloud_ca {
             let pem = std::fs::read(ca).with_context(|| format!("reading link.cloud_ca {ca}"))?;
             for cert in reqwest::Certificate::from_pem_bundle(&pem)
                 .with_context(|| format!("parsing link.cloud_ca {ca}"))?
@@ -641,7 +756,7 @@ impl Link {
         params.distinguished_name = rcgen::DistinguishedName::new();
         params
             .distinguished_name
-            .push(rcgen::DnType::CommonName, &self.config.service.node_id);
+            .push(rcgen::DnType::CommonName, &self.config().service.node_id);
         let csr = params
             .serialize_request(&key)
             .context("the certificate signing request")?
@@ -649,7 +764,7 @@ impl Link {
             .context("the certificate signing request as PEM")?;
         let url = format!(
             "{}/link/v1/enroll",
-            self.config.link.cloud_url.trim_end_matches('/')
+            self.config().link.cloud_url.trim_end_matches('/')
         );
         info!(url = %url, "Enrolling");
         let response = self
@@ -707,7 +822,7 @@ impl Link {
     /// when the site's Redis is known.
     async fn look(&self) -> SiteHeartbeat {
         let mut nodes = Vec::new();
-        if let Some(reader) = &self.reader {
+        if let Some(reader) = &self.reader() {
             match reader.list_nodes().await {
                 Ok(list) => {
                     for node in list {
@@ -1005,7 +1120,7 @@ impl Link {
             .context("not enrolled")?;
         let url = format!(
             "{}/link/v1/push",
-            self.config.link.link_url.trim_end_matches('/')
+            self.config().link.link_url.trim_end_matches('/')
         );
         let response = self
             .client(true)?
@@ -1035,7 +1150,7 @@ impl Link {
         let beat = self.look().await;
         let url = format!(
             "{}/link/v1/heartbeat",
-            self.config.link.link_url.trim_end_matches('/')
+            self.config().link.link_url.trim_end_matches('/')
         );
         let response = self
             .client(true)?

@@ -17,7 +17,7 @@ use clap::Parser;
 use std::sync::Arc;
 use tokio::signal;
 use tower_http::trace::TraceLayer;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::cli::Cli;
 use crate::config::JobsConfig;
@@ -113,6 +113,18 @@ async fn run() -> Result<()> {
 
     // Start workers
     let worker_handles = worker_pool.start().await;
+    let worker_pool = Arc::new(worker_pool);
+    // The count followed (`docs/LIVE_SETTINGS.md` L4).
+    {
+        let pool = Arc::clone(&worker_pool);
+        let mut count = settings.section(|c: &JobsConfig| c.workers.count);
+        tokio::spawn(async move {
+            while count.changed().await.is_ok() {
+                pool.resize();
+                info!(workers = *count.get(), "Worker count changed");
+            }
+        });
+    }
 
     // The CDR processor role (docs/CDR_PIPELINE.md)
     let cdr_role = if config.cdr.enabled {
@@ -140,59 +152,92 @@ async fn run() -> Result<()> {
     let state = AppState {
         config: settings.section(|c: &JobsConfig| c.clone()),
         queue: Arc::new(queue),
-        worker_pool: Arc::new(worker_pool),
+        worker_pool: Arc::clone(&worker_pool),
         cdr: Arc::new(tokio::sync::RwLock::new(cdr_role.clone())),
         cdr_archive: Arc::new(tokio::sync::RwLock::new(archive_role.clone())),
     };
-    // A running role is made again with its section when that changes.
-    if cdr_role.is_some() {
-        remake_on_change(
-            settings.section(|c: &JobsConfig| c.cdr.clone()),
-            settings.clone(),
-            Arc::clone(&state.cdr),
-            "CDR processor",
-            |config| Box::pin(async move { cdr::CdrRole::start(&config).await }),
-            |role| Box::pin(async move { role.stop().await }),
-        );
-    }
-    if archive_role.is_some() {
-        remake_on_change(
-            settings.section(|c: &JobsConfig| c.cdr_archive.clone()),
-            settings.clone(),
-            Arc::clone(&state.cdr_archive),
-            "CDR archive",
-            |config| Box::pin(async move { archive::CdrArchiveRole::start(&config).await }),
-            |role| Box::pin(async move { role.stop() }),
-        );
-    }
+    // A role is made again with its section when that changes, started
+    // when it comes to be enabled and stopped when it no longer is
+    // (`docs/LIVE_SETTINGS.md` L4).
+    remake_on_change(
+        settings.section(|c: &JobsConfig| c.cdr.clone()),
+        settings.clone(),
+        Arc::clone(&state.cdr),
+        "CDR processor",
+        |config| config.cdr.enabled,
+        |config| Box::pin(async move { cdr::CdrRole::start(&config).await }),
+        |role| Box::pin(async move { role.stop().await }),
+    );
+    remake_on_change(
+        settings.section(|c: &JobsConfig| c.cdr_archive.clone()),
+        settings.clone(),
+        Arc::clone(&state.cdr_archive),
+        "CDR archive",
+        |config| config.cdr_archive.enabled,
+        |config| Box::pin(async move { archive::CdrArchiveRole::start(&config).await }),
+        |role| Box::pin(async move { role.stop() }),
+    );
 
-    // Start health check server if enabled
-    let server_handle = if config.health.enabled {
-        let app = Router::new()
-            .route("/health", get(health_handler))
-            .route("/status", get(status_handler))
-            .route("/metrics", get(metrics_handler))
-            .layer(TraceLayer::new_for_http())
-            .with_state(state.clone());
-
-        let bind_addr = config.health.bind_address;
-        info!(bind_address = %bind_addr, "Starting health check server");
-
-        let listener = tokio::net::TcpListener::bind(bind_addr)
-            .await
-            .with_context(|| format!("Failed to bind to {}", bind_addr))?;
-
-        Some(tokio::spawn(async move {
+    // The health listener, started and stopped with `health.enabled`
+    // (`docs/LIVE_SETTINGS.md` L4). At startup a bind that fails stops the
+    // node, as before; later, it is said on the beacon.
+    let health_app = Router::new()
+        .route("/health", get(health_handler))
+        .route("/status", get(status_handler))
+        .route("/metrics", get(metrics_handler))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state.clone());
+    let serve_health = |listener: tokio::net::TcpListener, app: Router| {
+        tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, app)
                 .with_graceful_shutdown(shutdown_signal())
                 .await
             {
                 error!(error = %e, "Health check server error");
             }
-        }))
+        })
+    };
+    let bind_addr = config.health.bind_address;
+    let server = Arc::new(tokio::sync::Mutex::new(if config.health.enabled {
+        info!(bind_address = %bind_addr, "Starting health check server");
+        let listener = tokio::net::TcpListener::bind(bind_addr)
+            .await
+            .with_context(|| format!("Failed to bind to {}", bind_addr))?;
+        Some(serve_health(listener, health_app.clone()))
     } else {
         None
-    };
+    }));
+    {
+        let server = Arc::clone(&server);
+        let mut enabled = settings.section(|c: &JobsConfig| c.health.enabled);
+        tokio::spawn(async move {
+            while enabled.changed().await.is_ok() {
+                let mut running = server.lock().await;
+                match (*enabled.get(), running.is_some()) {
+                    (true, false) => match tokio::net::TcpListener::bind(bind_addr).await {
+                        Ok(listener) => {
+                            info!(bind_address = %bind_addr, "Health check server started");
+                            *running = Some(serve_health(listener, health_app.clone()));
+                            fcp_core::live::report_rebuild("health", None);
+                        }
+                        Err(e) => {
+                            let error = format!("cannot bind {bind_addr}: {e}");
+                            warn!(error = %error, "Health check server not started");
+                            fcp_core::live::report_rebuild("health", Some(error));
+                        }
+                    },
+                    (false, true) => {
+                        if let Some(handle) = running.take() {
+                            handle.abort();
+                        }
+                        info!("Health check server stopped");
+                        fcp_core::live::report_rebuild("health", None);
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
 
     // Say this process is there (`docs/SERVICES.md`).
     let mut beacon = fcp_cluster::ServiceBeacon::new(
@@ -261,7 +306,7 @@ async fn run() -> Result<()> {
     beacon.shutdown().await;
 
     // Shutdown health check server
-    if let Some(handle) = server_handle {
+    if let Some(handle) = server.lock().await.take() {
         handle.abort();
     }
 
@@ -273,13 +318,15 @@ type Boxed<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send
 
 /// Make `role` again whenever `section` changes: the old one stopped (its
 /// batch in hand finished), a new one started from the whole configuration
-/// of the moment. A new one that cannot start leaves none running, said,
-/// and is tried again at the next change.
+/// of the moment when `enabled` says so. A new one that cannot start leaves
+/// none running, said on the beacon's `rebuild` check, and is tried again
+/// at the next change.
 fn remake_on_change<S, R>(
     mut section: fcp_settings::client::Settings<S>,
     settings: fcp_settings::client::SettingsClient<JobsConfig>,
     role: Role<R>,
     name: &'static str,
+    enabled: fn(&JobsConfig) -> bool,
     start: fn(JobsConfig) -> Boxed<'static, Result<R>>,
     stop: fn(Arc<R>) -> Boxed<'static, ()>,
 ) where
@@ -293,13 +340,21 @@ fn remake_on_change<S, R>(
             if let Some(old) = old {
                 stop(old).await;
             }
+            if !enabled(&config) {
+                info!(role = name, "Settings changed: the role is off");
+                fcp_core::live::report_rebuild(name, None);
+                continue;
+            }
             match start(config).await {
                 Ok(new) => {
                     info!(role = name, "Settings changed: the role was made again");
                     *role.write().await = Some(Arc::new(new));
+                    fcp_core::live::report_rebuild(name, None);
                 }
                 Err(e) => {
-                    error!(role = name, error = %format!("{e:#}"), "Settings changed: the role could not be made again")
+                    let error = format!("{e:#}");
+                    error!(role = name, error = %error, "Settings changed: the role could not be made again");
+                    fcp_core::live::report_rebuild(name, Some(error));
                 }
             }
         }
@@ -363,7 +418,7 @@ async fn status_handler(State(state): State<AppState>) -> impl IntoResponse {
         "version": env!("CARGO_PKG_VERSION"),
         "node_id": config.service.node_id,
         "workers": {
-            "total": config.workers.count,
+            "total": state.worker_pool.worker_count(),
             "active": state.worker_pool.active_workers(),
         },
         "queue": {

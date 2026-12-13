@@ -106,7 +106,7 @@ pub struct ServiceSection {
     /// nil tenant unless set.
     #[setting(
         platform,
-        restart = "handed to the presence handler and the HTTP API at startup", because = not_yet_live
+        restart = "where tenantless presence is filed: what is already under it stays there", because = store
     )]
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
@@ -324,10 +324,7 @@ pub struct StorageSection {
 
     /// Replication lag (seconds) beyond which reads return to the primary;
     /// also the read-after-write window. Default: 5.
-    #[setting(
-        service,
-        restart = "the replica is set up with it when the pool is made", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
@@ -512,12 +509,12 @@ pub struct XcapSection {
     /// Serve XCAP at `root_path`. On by default. Off, `root_path` is ignored
     /// and XCAP is still served at `/xcap-root`: the setting moves it, it does
     /// not turn it off.
-    #[setting(service, restart = "the HTTP routes are made at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_xcap_enabled")]
     pub enabled: bool,
     /// The path XCAP is served under, on the HTTP API and behind its
     /// `api_token`. Default: `/xcap-root`.
-    #[setting(service, restart = "the HTTP routes are made at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_xcap_root")]
     pub root_path: String,
 }
@@ -546,26 +543,23 @@ impl Default for XcapSection {
 pub struct WebhookSection {
     /// Deliver presence events to the webhooks registered at `/v1/webhooks`.
     /// Off by default.
-    #[setting(
-        service,
-        restart = "the webhook dispatcher is started, or not, at startup", because = not_yet_live
-    )]
+    #[setting(service, live)]
     #[serde(default)]
     pub enabled: bool,
 
     /// Times a failed delivery is tried again. Default: 3.
-    #[setting(service, restart = "the webhook dispatcher is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_webhook_max_retries")]
     pub max_retries: u32,
 
     /// Milliseconds before a failed delivery's first retry, doubled each time.
     /// Default: 1000.
-    #[setting(service, restart = "the webhook dispatcher is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_webhook_base_delay_ms")]
     pub base_delay_ms: u64,
 
     /// The longest wait between retries, in milliseconds. Default: 30000.
-    #[setting(service, restart = "the webhook dispatcher is made at startup with it", because = not_yet_live)]
+    #[setting(service, live)]
     #[serde(default = "default_webhook_max_delay_ms")]
     pub max_delay_ms: u64,
 }
