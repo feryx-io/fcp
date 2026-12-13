@@ -3,8 +3,8 @@
 //! admin, Postgres and Redis:
 //! - at its first start it imports its own file through the admin, once,
 //!   and runs on what the store resolves to for it;
-//! - nothing in it is live: forge-api's server is built once, so its
-//!   tokens wait for a restart;
+//! - its tokens, CORS, rate limit, AI endpoints and mixer buffer are
+//!   taken live through forge-api's controls (`docs/LIVE_SETTINGS.md` L3);
 //! - a restart key changed is pending on its beacon, not applied;
 //! - with the admin down it restarts from its last-known-good file, with
 //!   the restart key taken at that start;
@@ -268,20 +268,29 @@ async fn the_media_server_runs_on_settings_the_admin_delivers() {
     assert!(cache.exists(), "the last-known-good file");
     assert_eq!(api_code(http, "file-token").await, 200);
 
-    // Nothing in the media server is live: its tokens are a restart key,
-    // pending on the beacon, and the old one still answers.
+    // The tokens are live: the new one answers, the old one no longer.
     save(
         admin_http,
         json!([{"layer": "service", "service": KIND, "key": "auth.tokens", "value": ["store-token"]}]),
     )
     .await;
-    let b = until_beacon(&redis, "the tokens pending", |s| {
-        lists(s, "pending_restart").contains(&"auth.tokens".to_string())
+    eventually("the new token is taken", async || {
+        api_code(http, "store-token").await == 200
+    })
+    .await;
+    assert_eq!(api_code(http, "file-token").await, 401);
+
+    // A restart key: pending on the beacon, not applied.
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "media.rtp_port_start", "value": 12000}]),
+    )
+    .await;
+    let b = until_beacon(&redis, "the port range pending", |s| {
+        lists(s, "pending_restart").contains(&"media.rtp_port_start".to_string())
     })
     .await;
     let version = b["settings"]["version"].as_i64().unwrap();
-    assert_eq!(api_code(http, "file-token").await, 200);
-    assert_eq!(api_code(http, "store-token").await, 401);
     node.stop().await;
 
     // The admin goes: the node restarts on its last-known-good file, with
@@ -409,4 +418,138 @@ async fn every_live_key_is_taken() {
         })
         .await;
     eprintln!("{sweep:#?}");
+}
+
+/// The node's `rebuild` check as its beacon has it.
+async fn rebuild_check(redis: &fcp_storage_redis::RedisStorage) -> Value {
+    let b = beacon(redis).await;
+    b["checks"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["name"] == "rebuild").cloned())
+        .unwrap_or(Value::Null)
+}
+
+/// `docs/LIVE_SETTINGS.md` L3: forge-api's server taking its settings while
+/// it runs — CORS for a listed origin, an origin that is no header value
+/// refused (the policy in use kept, the beacon saying so), a lower rate
+/// limit — with nothing waiting for a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_media_servers_api_is_set_live() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &admin_health,
+        ENV,
+    )
+    .await;
+    let http = free_port();
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        free_port(),
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+
+    // CORS: off, no origin is allowed; on with the origin listed, it is.
+    const ORIGIN: &str = "https://app.example";
+    let allowed = || async {
+        reqwest::Client::new()
+            .get(loopback(http, "/health"))
+            .header("Origin", ORIGIN)
+            .send()
+            .await
+            .ok()
+            .and_then(|r| {
+                r.headers()
+                    .get("access-control-allow-origin")
+                    .map(|v| v.to_str().unwrap_or_default().to_string())
+            })
+    };
+    assert_eq!(allowed().await, None, "CORS starts off");
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "http.enable_cors", "value": true},
+            {"layer": "service", "service": KIND, "key": "http.allowed_origins", "value": [ORIGIN]},
+        ]),
+    )
+    .await;
+    eventually("the origin is allowed", async || {
+        allowed().await.as_deref() == Some(ORIGIN)
+    })
+    .await;
+
+    // An origin that is no header value: refused, the policy in use kept.
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "http.allowed_origins",
+                "value": [ORIGIN, "https://bad\u{1}origin"]}]),
+    )
+    .await;
+    eventually("the refusal is on the beacon", async || {
+        rebuild_check(&redis).await["ok"] == json!(false)
+    })
+    .await;
+    assert_eq!(
+        allowed().await.as_deref(),
+        Some(ORIGIN),
+        "the policy in use"
+    );
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": KIND, "key": "http.allowed_origins", "value": [ORIGIN]}]),
+    )
+    .await;
+    eventually("a good list clears the check", async || {
+        rebuild_check(&redis).await["ok"] == json!(true)
+    })
+    .await;
+
+    // The rate limit: two requests a minute, the third refused.
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": KIND, "key": "http.rate_limit_requests", "value": 2},
+            {"layer": "service", "service": KIND, "key": "http.rate_limit_window_secs", "value": 60},
+        ]),
+    )
+    .await;
+    eventually("the third request in the window is refused", async || {
+        api_code(http, "file-token").await == 429
+    })
+    .await;
+
+    let b = beacon(&redis).await;
+    assert!(
+        lists(&b["settings"], "pending_restart").is_empty(),
+        "nothing waits for a restart: {b}"
+    );
 }

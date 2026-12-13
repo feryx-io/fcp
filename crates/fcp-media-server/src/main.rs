@@ -10,6 +10,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use forge_api::ApiServer;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -235,6 +236,7 @@ async fn run() -> Result<()> {
 
     // 6. Create ApiServer
     let server = ApiServer::new(api_config).await;
+    follow_live(&settings, server.controls());
 
     // Initialize cluster membership (if configured)
     #[cfg(feature = "storage-redis")]
@@ -417,4 +419,114 @@ fn split_tokens(v: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// What forge-api's server takes while it runs (`docs/LIVE_SETTINGS.md`
+/// L3): the tokens, CORS, the rate limit, the AI endpoints and the mixer's
+/// buffer for the next request or room, and the HTTPS identity for the next
+/// handshake, kept current with its settings and files. A change the server
+/// refuses keeps what it has and fails the beacon's `rebuild` check.
+fn follow_live(
+    settings: &fcp_settings::client::SettingsClient<MediaServerConfig>,
+    controls: forge_api::server::ApiControls,
+) {
+    fn follow<S, F>(mut section: fcp_settings::client::Settings<S>, apply: F)
+    where
+        S: Send + Sync + 'static,
+        F: Fn(&S) -> Result<(), String> + Send + 'static,
+    {
+        tokio::spawn(async move {
+            while section.changed().await.is_ok() {
+                let result = apply(&section.get());
+                if let Err(e) = &result {
+                    warn!(error = %e, "a setting was not applied; the value in use is kept");
+                }
+                fcp_core::live::report_rebuild("http", result.err());
+            }
+        });
+    }
+
+    let c = controls.clone();
+    follow(
+        settings.section(|s: &MediaServerConfig| (s.auth.disable_auth, s.auth.tokens.clone())),
+        move |(disable, tokens)| c.set_auth(*disable, tokens, &[]),
+    );
+    let c = controls.clone();
+    follow(
+        settings
+            .section(|s: &MediaServerConfig| (s.http.enable_cors, s.http.allowed_origins.clone())),
+        move |(enabled, origins)| c.set_cors(*enabled, origins),
+    );
+    let c = controls.clone();
+    follow(
+        settings.section(|s: &MediaServerConfig| {
+            (s.http.rate_limit_requests, s.http.rate_limit_window_secs)
+        }),
+        move |(requests, window)| {
+            c.set_rate_limit(*requests, Duration::from_secs(*window));
+            Ok(())
+        },
+    );
+    let c = controls.clone();
+    follow(
+        settings.section(|s: &MediaServerConfig| s.ai.allowed_endpoints.clone()),
+        move |endpoints| {
+            c.set_ai_allowed_endpoints(endpoints.clone());
+            Ok(())
+        },
+    );
+    let c = controls.clone();
+    follow(
+        settings.section(|s: &MediaServerConfig| s.media.mixer_max_buffer_frames),
+        move |frames| {
+            c.set_mixer_max_buffer_frames(*frames);
+            Ok(())
+        },
+    );
+
+    // The HTTPS identity, rebuilt when its paths or the files change.
+    if settings.current().tls.enabled {
+        let tls = settings.section(|s: &MediaServerConfig| (s.tls.cert.clone(), s.tls.key.clone()));
+        let reloading = fcp_core::tls::Reloading::new(
+            "https",
+            move || (*tls.get()).clone(),
+            |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
+                [cert, key].into_iter().flatten().cloned().collect()
+            },
+            |(cert, key): &(Option<PathBuf>, Option<PathBuf>)| {
+                let (Some(cert), Some(key)) = (cert, key) else {
+                    anyhow::bail!("no certificate and key are set");
+                };
+                https_config(cert, key)
+            },
+        );
+        match reloading {
+            Ok(reloading) => reloading
+                .on_swap(move |config| {
+                    if let Err(e) = controls.set_tls_config(config) {
+                        warn!(error = %e, "HTTPS identity not taken");
+                    }
+                })
+                .keep_for_process(),
+            Err(e) => warn!(error = %format!("{e:#}"), "HTTPS identity not watched"),
+        }
+    }
+}
+
+/// A rustls server config for HTTPS from PEM files.
+fn https_config(cert: &Path, key: &Path) -> anyhow::Result<rustls::ServerConfig> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs = CertificateDer::pem_file_iter(cert)
+        .with_context(|| format!("certificate {}", cert.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| format!("certificate {}", cert.display()))?;
+    let key =
+        PrivateKeyDer::from_pem_file(key).with_context(|| format!("key {}", key.display()))?;
+    let mut config = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .context("certificate and key")?;
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(config)
 }

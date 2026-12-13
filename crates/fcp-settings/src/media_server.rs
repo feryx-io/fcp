@@ -121,22 +121,22 @@ pub struct HttpSection {
     pub bind_address: SocketAddr,
 
     /// Answer cross-origin requests from `allowed_origins`. Off by default.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub enable_cors: bool,
 
     /// The origins a browser may call the API from, with `enable_cors`.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
 
     /// Requests one client may make in `rate_limit_window_secs`. Default: 120.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_rate_limit_requests")]
     pub rate_limit_requests: usize,
 
     /// The rate limit's window, in seconds. Default: 60.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_rate_limit_window_secs")]
     pub rate_limit_window_secs: u64,
 }
@@ -202,7 +202,7 @@ pub struct MediaSection {
 
     /// Frames the mixer may buffer per input (1 to 4096). Default:
     /// forge-core's, 50.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "rooms")]
     #[serde(default = "default_mixer_max_buffer_frames")]
     pub mixer_max_buffer_frames: usize,
 }
@@ -312,19 +312,11 @@ pub struct TlsSection {
     pub bind: Option<SocketAddr>,
 
     /// The HTTPS certificate (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     pub cert: Option<PathBuf>,
 
     /// The HTTPS private key (PEM).
-    #[setting(
-        node,
-        restart = "the listener's TLS identity is loaded at startup", because = not_yet_live,
-        format = "path"
-    )]
+    #[setting(node, live = "connections", format = "path")]
     pub key: Option<PathBuf>,
 }
 
@@ -335,17 +327,13 @@ pub struct AuthSection {
     /// Let the server start with no `tokens`, which leaves the API open to
     /// anyone: for local development only. Without it, a server with no
     /// token is refused at startup; with tokens set, it changes nothing.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default)]
     pub disable_auth: bool,
 
     /// Bearer tokens a caller must present. None by default: a server with auth
     /// on and no token is refused at startup (#367).
-    #[setting(
-        service,
-        restart = "forge-api's server is built with it at startup", because = not_yet_live,
-        secret
-    )]
+    #[setting(service, live = "requests", secret)]
     #[serde(default)]
     pub tokens: Vec<String>,
 }
@@ -356,7 +344,7 @@ pub struct AuthSection {
 pub struct AiSection {
     /// The AI services' URLs an AI session may connect to; any other is
     /// refused. Default: forge-core's list.
-    #[setting(service, restart = "forge-api's server is built with it at startup", because = not_yet_live)]
+    #[setting(service, live = "requests")]
     #[serde(default = "default_ai_allowed_endpoints")]
     pub allowed_endpoints: Vec<String>,
 }
