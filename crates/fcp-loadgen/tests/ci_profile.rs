@@ -68,6 +68,8 @@ local_ip = "127.0.0.1"
 [registrar]
 auth_enabled = true
 realm = "{REALM}"
+# The storm re-registers every few seconds; a real node's minimum is 60.
+min_expires = 1
 
 [storage]
 database_url = "{db}"

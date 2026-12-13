@@ -37,7 +37,7 @@ pub mod redis_store;
 pub mod webhook;
 
 pub use config::PresenceConfig;
-pub use manager::PresenceManager;
+pub use manager::{PresenceManager, SubscriptionsFull};
 pub use types::{
     ActiveCallInfo, CallDirection, DialogState, EventStateComposition, NotifyRetryEntry,
     PresenceAuthPolicy, PresenceInfo, PresenceState, PresenceUpdate, TimeWindow, Watcher,

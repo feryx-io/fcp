@@ -18,7 +18,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [backup](#backup) | `fcp-backup` | 30 | the store |
 | [link](#link) | `fcp-link` | 34 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 238 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 239 | the store |
 | [conference](#conference) | `fcp-conference-server` | 193 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 94 | the store |
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
@@ -83,10 +83,10 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `registrar.auth_enabled` | boolean | `true` | service | live | Challenge REGISTERs with SIP digest authentication. |
-| `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Default registration expiry in seconds |
+| `registrar.default_expires` | integer | `3600` | service | live | The expiry granted a REGISTER that names none, in seconds: between `min_expires` and `max_expires`. Default 3600. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
-| `registrar.max_expires` | integer | `86400` |  | never read: the expiry is the device's, within siphon-rs's limits | Maximum registration expiry in seconds |
-| `registrar.min_expires` | integer | `60` |  | never read: the expiry is the device's, within siphon-rs's limits | Minimum registration expiry in seconds |
+| `registrar.max_expires` | integer | `86400` | service | live | The longest expiry granted, in seconds: a REGISTER asking for more is given this. At most 86400; default 86400. A push binding keeps `[push] max_expires`. |
+| `registrar.min_expires` | integer | `60` | service | live | The shortest expiry granted, in seconds: a REGISTER asking for less (other than 0, which removes) is answered 423 Interval Too Brief with `Min-Expires` (RFC 3261 §10.3). At least 1; default 60. |
 | `registrar.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in; the platform's, set once (`docs/SINGLE-NODE-SETUP.md`). |
 
 ### `[service]`
@@ -207,7 +207,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis.connection_timeout` | integer | `5` |  | never read: the cache opens one client, with its own timeout | How long connecting to Redis may take, in seconds. |
+| `redis.connection_timeout` | integer | `5` | service | restart (pool): the cache's one connection is made with it, at its first use | How long connecting to Redis may take, in seconds: the cache's one connection, made at its first use. Default: 5. |
 | `redis.pool_size` | integer | `100` |  | never read: the cache opens one client | Connections kept to Redis. |
 | `redis.url` | string (url) | secret |  | bootstrap | The Redis the job queue, beacon and logs use. |
 
@@ -300,7 +300,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis.connection_timeout` | integer | `5` |  | never read: the queue opens one connection, with the client's own timeout | How long connecting to Redis may take, in seconds. |
+| `redis.connection_timeout` | integer | `5` | service | restart (pool): the queue's connection is made with it at start | How long connecting to Redis may take, in seconds: the job queue's connection, at start and at each reconnection. Default: 5. |
 | `redis.pool_size` | integer | `20` |  | never read: the queue opens one connection | Connections kept to Redis. |
 | `redis.queue_prefix` | string | `fcp:jobs` | platform | restart (store): every jobs node and the producers name the queue's keys with it: jobs queued under the old prefix stay there | Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same. |
 | `redis.url` | string (url) | secret |  | bootstrap | The Redis the job queue, beacon and logs use. |
@@ -1092,6 +1092,7 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000. |
 | `presence.max_publish_expiry_secs` | integer | `3600` | service | live | The longest a PUBLISH lasts, in seconds; a device asking for more gets this. Default: 3600. |
 | `presence.max_subscription_expiry_secs` | integer | `86400` | service | live | The longest subscription granted, in seconds; a SUBSCRIBE asking for more gets this. Default: 86400. |
+| `presence.max_subscriptions` | integer | `0` | service | live | Subscriptions the node holds at most, every presentity's together: past it a new one is answered 503 with Retry-After. Zero is no limit. Default: 0. |
 | `presence.max_watchers_per_presentity` | integer | `100` | service | live | Watchers one presentity may have; zero is no limit. Default: 100. |
 | `presence.min_publish_expiry_secs` | integer | `60` | service | live | The shortest a PUBLISH lasts, in seconds; a device asking for less gets this. Default: 60. |
 | `presence.min_subscription_expiry_secs` | integer | `60` | service | live | The shortest subscription granted, in seconds; a SUBSCRIBE asking for less gets this. Default: 60. |
@@ -1099,9 +1100,9 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.notify_retry_base_delay_ms` | integer | `1000` | service | live | Milliseconds before a failed NOTIFY's first retry, doubled each time. Default: 1000. |
 | `presence.notify_retry_max_delay_ms` | integer | `30000` | service | live | The longest wait between NOTIFY retries, in milliseconds. Default: 30000. |
 | `presence.publish_expiry_warn_threshold_pct` | integer | `80` | service | live | Percent of a publication's lifetime after which an expiry warning event is raised. Default: 80. |
-| `presence.publish_rate_limit_per_aor` | integer | `60` |  | never read: only the per-address limits are enforced | PUBLISHes a minute for one presentity; never read. |
+| `presence.publish_rate_limit_per_aor` | integer | `60` | service | live | PUBLISHes a minute for one presentity, from every source together. Default: 60. |
 | `presence.publish_rate_limit_per_ip` | integer | `30` | service | live | PUBLISHes a minute one source address may send. Default: 30. |
-| `presence.subscribe_rate_limit_per_aor` | integer | `50` |  | never read: only the per-address limits are enforced | SUBSCRIBEs a minute for one presentity; never read. |
+| `presence.subscribe_rate_limit_per_aor` | integer | `50` | service | live | SUBSCRIBEs a minute for one presentity, from every watcher together. Default: 50. |
 | `presence.subscribe_rate_limit_per_ip` | integer | `20` | service | live | SUBSCRIBEs a minute one source address may send. Default: 20. |
 | `presence.winfo_enabled` | boolean | `false` | service | live | Answer subscriptions to the watcher-info event package (`presence.winfo`, RFC 3857). Default: off. |
 
@@ -1143,12 +1144,12 @@ One platform setting each, stored under its first name and read by each service 
 | `registrar.auth_enabled` | boolean | `true` | service | live | Challenge REGISTERs with SIP digest authentication. Required when a SIP listener is on a non-loopback address. |
 | `registrar.auth_invites` | boolean | `true` | service | live | Require a digest on INVITE as well as on REGISTER (`docs/EDGE_SECURITY.md` §2.1). On by default since v0.25.397 (off for v0.25.224–396, with a warning at startup; `docs/DEEP_TESTING.md` D2 found the promised flip never made). Off, a call is authorised by the address it came from, so anything that can source packets from a registered device's address — the same NAT, the same office LAN, a compromised handset beside it — places calls as that user, at that tenant's cost; a warning says so at startup. Without `auth_enabled` there are no credentials to check, and nothing is challenged either way. When it is on, a carrier arriving on an enabled trunk and a peer in `[e911] trusted_edges` are still admitted by source; everything else, loopback included, is challenged. An embedded component that INVITEs this node over loopback therefore needs a place in `trusted_edges` or credentials of its own. |
 | `registrar.cache_ttl_secs` | integer | `30` | service | live | Seconds a registration lookup is kept before the store is read again (`docs/MULTI_REGION_FOLLOWUPS.md` §2.1, phase 2). Zero reads the store on every lookup, as this node did before the cache. A REGISTER or deregistration this node handles is seen by its next lookup whatever the TTL. One another node handles is seen when its registration event arrives — which needs `[events] use_redis`, and in another region the events server's bridge — and within the TTL at the latest when no event does: a standalone `fcp-registrar` publishes none, so behind one this is how long a phone that has just registered can go unfound here. |
-| `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Registration expiry in seconds when a REGISTER names none; never read. |
+| `registrar.default_expires` | integer | `3600` | service | live | The expiry granted a REGISTER that names none, in seconds: between `min_expires` and `max_expires`. Default 3600. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
 | `registrar.domain_aliases` | list of string | `[]` | platform | live | Domains that name the same place, e.g. `["fcp.local", "192.168.1.225", "pbx.example.com"]`: a lookup of `alice@192.168.1.225` also finds `alice@fcp.local` and `alice@pbx.example.com`. Empty, each domain stands alone. |
 | `registrar.enabled` | boolean | `true` | node | live, for new requests | Run the SIP registrar on this node. Off, it takes no REGISTERs and, with `[[trunks]]`, runs as a session manager. |
-| `registrar.max_expires` | integer | `86400` |  | never read: the expiry is the device's, within siphon-rs's limits | The longest registration granted, in seconds; never read. |
-| `registrar.min_expires` | integer | `60` |  | never read: the expiry is the device's, within siphon-rs's limits | The shortest registration granted, in seconds; never read. |
+| `registrar.max_expires` | integer | `86400` | service | live | The longest expiry granted, in seconds: a REGISTER asking for more is given this. At most 86400; default 86400. A push binding keeps `[push] max_expires`. |
+| `registrar.min_expires` | integer | `60` | service | live | The shortest expiry granted, in seconds: a REGISTER asking for less (other than 0, which removes) is answered 423 Interval Too Brief with `Min-Expires` (RFC 3261 §10.3). At least 1; default 60. |
 | `registrar.provisioning_url` | string or none (url) |  | platform | live | Where the admin is, e.g. `https://pbx.example.com`: told to every phone a REGISTER succeeds for in `X-FCP-Provisioning-Url`, so the softphone finds its settings and branding (`docs/SOFTPHONE.md` §2.5). Unset, the header is not sent. |
 | `registrar.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in; the platform's, set once (`docs/SINGLE-NODE-SETUP.md`). |
 
@@ -2074,7 +2075,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `service.node_id` | string | `media-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `media` |  | bootstrap | The kind of service this node is in cluster membership, `media`: leave it unset. |
-| `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the API's connections however long they take; the value is only logged | Seconds a stop was to wait for the API's connections to finish. |
+| `service.shutdown_timeout_secs` | integer | `30` | service | live | Seconds a stop waits for the API's open connections to finish before it cuts them; 0 waits as long as they take. Read when the stop comes. Default: 30. |
 
 ### `[settings]`
 
@@ -2200,7 +2201,7 @@ One platform setting each, stored under its first name and read by each service 
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain gives the browsers on this node to move to another one before it ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A room session is told where to go and moves itself; a call to a SIP phone has nowhere to go and is simply waited for. Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `webrtc-gw-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `webrtc-gateway` |  | bootstrap | The kind of service this node is in cluster membership, `webrtc-gateway`: leave it unset. |
-| `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the HTTP connections however long they take; the value is only logged | Seconds a stop was to wait for the HTTP connections to finish. |
+| `service.shutdown_timeout_secs` | integer | `30` | service | live | Seconds a stop waits for the HTTP open connections to finish before it cuts them; 0 waits as long as they take. Read when the stop comes. Default: 30. |
 
 ### `[settings]`
 
@@ -2380,7 +2381,7 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. Default: 60. |
 | `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000 (before C6, 0 when the whole `[presence]` table was left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
-| `presence.max_subscriptions` | integer | `10000` |  | never read: nothing limits subscriptions by it; the service's limit is `max_presentities` | Subscriptions the node holds at most. |
+| `presence.max_subscriptions` | integer | `0` | service | live | Subscriptions the node holds at most, every presentity's together: past it a new one is answered 503 with Retry-After. Zero is no limit. Default: 0. |
 
 ### `[redis]`
 
@@ -2928,4 +2929,4 @@ One platform setting each, stored under its first name and read by each service 
 | `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | live, for new connections | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
 | `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
 | `websocket.heartbeat_interval` | integer | `30` | service | live, for new connections | Seconds between pings to each WebSocket client. Default: 30. |
-| `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |
+| `websocket.max_message_size` | integer | `1048576` | service | live, for new connections | The largest message, and frame, a WebSocket client may send, in bytes: a larger one closes the connection. Taken by each new connection. At least 1024; default 1048576 (1 MiB). |

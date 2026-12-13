@@ -18,8 +18,14 @@ use fcp_settings::client::Settings;
 /// Cache state
 #[derive(Clone)]
 pub struct CacheState {
-    /// Redis connection manager
+    /// The Redis client, and the one connection every request shares: made
+    /// at the first use, and reconnecting by itself after (before, each
+    /// request opened a connection of its own; `docs/SETTINGS_AUDIT.md`
+    /// §2.7).
     client: Option<redis::Client>,
+    connection: std::sync::Arc<tokio::sync::OnceCell<redis::aio::ConnectionManager>>,
+    /// How long connecting may take (`redis.connection_timeout`).
+    connect_timeout: std::time::Duration,
 
     /// Configuration, read per request (live,
     /// `docs/CONFIGURATION_IN_DATABASE.md` C8).
@@ -103,15 +109,35 @@ impl CacheState {
 
         Self {
             client,
+            connection: std::sync::Arc::new(tokio::sync::OnceCell::new()),
+            connect_timeout: redis_config.connection_timeout,
             config: cache_config,
         }
     }
 
+    /// The shared connection, made the first time; an error while it cannot
+    /// be made (a later request tries again).
+    async fn connection(&self) -> redis::RedisResult<redis::aio::ConnectionManager> {
+        let client = self.client.as_ref().ok_or_else(|| {
+            redis::RedisError::from((redis::ErrorKind::ClientError, "no Redis client"))
+        })?;
+        let timeout = self.connect_timeout;
+        self.connection
+            .get_or_try_init(|| async {
+                let config = redis::aio::ConnectionManagerConfig::new()
+                    .set_connection_timeout(timeout)
+                    .set_number_of_retries(1);
+                client.get_connection_manager_with_config(config).await
+            })
+            .await
+            .cloned()
+    }
+
     /// Get cached response from Redis
     async fn get_cached(&self, key: &str) -> Option<CachedResponse> {
-        let client = self.client.as_ref()?;
+        self.client.as_ref()?;
 
-        match client.get_multiplexed_async_connection().await {
+        match self.connection().await {
             Ok(mut conn) => match conn.get::<_, Vec<u8>>(key).await {
                 Ok(data) => match serde_json::from_slice::<CachedResponse>(&data) {
                     Ok(entry) => {
@@ -134,10 +160,9 @@ impl CacheState {
 
     /// Store response in Redis
     async fn set_cached(&self, key: &str, value: CachedResponse) {
-        let client = match self.client.as_ref() {
-            Some(c) => c,
-            None => return,
-        };
+        if self.client.is_none() {
+            return;
+        }
 
         let ttl_secs = self.config.get().default_ttl.as_secs();
         let serialized = match serde_json::to_vec(&value) {
@@ -148,7 +173,7 @@ impl CacheState {
             }
         };
 
-        match client.get_multiplexed_async_connection().await {
+        match self.connection().await {
             Ok(mut conn) => {
                 if let Err(e) = conn.set_ex::<_, _, ()>(key, serialized, ttl_secs).await {
                     error!(error = %e, "Failed to cache response");

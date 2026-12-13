@@ -1475,3 +1475,53 @@ async fn test_backward_compat_simple_policy() {
     assert!(mgr.is_watcher_authorized("bob@example.com", "alice@example.com", "dialog"));
     assert!(!mgr.is_watcher_authorized("eve@example.com", "alice@example.com", "dialog"));
 }
+
+/// `[presence] max_subscriptions`: a node at its most refuses the next
+/// subscription with `SubscriptionsFull` (answered 503 by the SIP handler),
+/// and takes it again once one goes or the limit is raised.
+#[tokio::test]
+async fn a_node_at_its_most_subscriptions_refuses_the_next() {
+    let mgr = PresenceManager::new(
+        PresenceConfig {
+            max_subscriptions: 2,
+            ..test_config()
+        },
+        None,
+    );
+    let tenant = TenantId::new();
+    let first = make_watcher("w1@example.com", "alice@example.com", &tenant, "presence");
+    mgr.add_watcher(first.clone()).await.unwrap();
+    mgr.add_watcher(make_watcher(
+        "w2@example.com",
+        "bob@example.com",
+        &tenant,
+        "presence",
+    ))
+    .await
+    .unwrap();
+
+    let third = make_watcher("w3@example.com", "carol@example.com", &tenant, "presence");
+    let refused = mgr.add_watcher(third.clone()).await.unwrap_err();
+    assert_eq!(
+        refused.downcast_ref::<fcp_presence::SubscriptionsFull>(),
+        Some(&fcp_presence::SubscriptionsFull(2))
+    );
+
+    mgr.remove_watcher(&first.presentity_aor, &first.subscription_id)
+        .await;
+    mgr.add_watcher(third).await.unwrap();
+
+    // Zero is no limit, live.
+    mgr.update_config(PresenceConfig {
+        max_subscriptions: 0,
+        ..test_config()
+    });
+    mgr.add_watcher(make_watcher(
+        "w4@example.com",
+        "dan@example.com",
+        &tenant,
+        "presence",
+    ))
+    .await
+    .unwrap();
+}

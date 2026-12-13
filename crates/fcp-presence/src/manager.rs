@@ -68,6 +68,19 @@ pub struct PresenceManager {
     federation: Option<Arc<crate::federation::FederationManager>>,
 }
 
+/// The node holds `[presence] max_subscriptions` subscriptions already: a
+/// new one is refused, and asked again later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubscriptionsFull(pub usize);
+
+impl std::fmt::Display for SubscriptionsFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the node holds its most subscriptions ({})", self.0)
+    }
+}
+
+impl std::error::Error for SubscriptionsFull {}
+
 impl PresenceManager {
     /// Create a new PresenceManager.
     pub fn new(config: PresenceConfig, events: Option<Arc<dyn EventPublisher>>) -> Self {
@@ -425,7 +438,13 @@ impl PresenceManager {
 
     /// Add a watcher subscription for a presentity.
     pub async fn add_watcher(&self, watcher: Watcher) -> Result<()> {
-        let max = self.config.read().max_watchers_per_presentity;
+        let (max, max_total) = {
+            let config = self.config.read();
+            (config.max_watchers_per_presentity, config.max_subscriptions)
+        };
+        if max_total > 0 && self.total_watcher_count() >= max_total {
+            return Err(SubscriptionsFull(max_total).into());
+        }
 
         let presentity_aor = watcher.presentity_aor.clone();
         let watcher_aor = watcher.watcher_aor.clone();

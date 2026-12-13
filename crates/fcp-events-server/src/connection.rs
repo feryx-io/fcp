@@ -11,6 +11,10 @@ use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
+/// Events waiting for one WebSocket client at most: past it the client is
+/// dropped (see [`ConnectionManager::publish`]).
+pub const EVENTS_PER_CONNECTION: usize = 4096;
+
 /// Unique connection identifier
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ConnectionId(Uuid);
@@ -35,14 +39,14 @@ pub struct Connection {
     pub allow_all_tenants: bool,
     pub subscriptions: Vec<EventFilter>,
     pub last_activity: Instant,
-    pub sender: mpsc::UnboundedSender<PlatformEvent>,
+    pub sender: mpsc::Sender<PlatformEvent>,
 }
 
 impl Connection {
     pub fn new(
         tenant_id: TenantId,
         allow_all_tenants: bool,
-        sender: mpsc::UnboundedSender<PlatformEvent>,
+        sender: mpsc::Sender<PlatformEvent>,
     ) -> Self {
         Self {
             id: ConnectionId::new(),
@@ -124,7 +128,7 @@ impl ConnectionManager {
         &self,
         tenant_id: TenantId,
         allow_all_tenants: bool,
-        sender: mpsc::UnboundedSender<PlatformEvent>,
+        sender: mpsc::Sender<PlatformEvent>,
     ) -> Result<ConnectionId, String> {
         // Check global connection limit
         use std::sync::atomic::Ordering;
@@ -204,16 +208,21 @@ impl ConnectionManager {
         }
     }
 
-    /// Publish event to all matching connections
+    /// Publish event to all matching connections. A client that has let
+    /// [`EVENTS_PER_CONNECTION`] events pile up unread is dropped, so a
+    /// slow reader cannot grow the server's memory without end
+    /// (`docs/SETTINGS_AUDIT.md` §2.7); it reconnects and reads on.
     pub fn publish(&self, event: PlatformEvent, event_tenant: Option<&TenantId>) {
         let mut send_count = 0;
         let mut error_count = 0;
+        let mut too_slow = Vec::new();
 
         for conn_ref in self.connections.iter() {
             let conn = conn_ref.value();
             if conn.matches_event(&event, event_tenant) {
-                match conn.sender.send(event.clone()) {
+                match conn.sender.try_send(event.clone()) {
                     Ok(_) => send_count += 1,
+                    Err(mpsc::error::TrySendError::Full(_)) => too_slow.push(conn.id),
                     Err(e) => {
                         error!(
                             connection_id = %conn.id,
@@ -224,6 +233,14 @@ impl ConnectionManager {
                     }
                 }
             }
+        }
+        for conn_id in too_slow {
+            warn!(
+                connection_id = %conn_id,
+                queued = EVENTS_PER_CONNECTION,
+                "Dropping a connection that reads too slowly"
+            );
+            self.unregister(conn_id);
         }
 
         debug!(send_count, error_count, "Published event to connections");
@@ -288,7 +305,7 @@ pub async fn handle_websocket(
     conn_id: ConnectionId,
     tenant_id: TenantId,
     manager: Arc<ConnectionManager>,
-    mut event_rx: mpsc::UnboundedReceiver<PlatformEvent>,
+    mut event_rx: mpsc::Receiver<PlatformEvent>,
     batch_size: usize,
     batch_timeout: Duration,
 ) {
@@ -492,7 +509,7 @@ mod tests {
 
     #[test]
     fn test_tenant_scoped_connection_only_matches_own_tenant() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(8);
         let tenant_id = TenantId::new();
         let other_tenant = TenantId::new();
         let conn = Connection::new(tenant_id, false, tx);
@@ -506,7 +523,7 @@ mod tests {
 
     #[test]
     fn test_admin_connection_can_match_any_tenant() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(8);
         let tenant_id = TenantId::new();
         let other_tenant = TenantId::new();
         let conn = Connection::new(tenant_id, true, tx);

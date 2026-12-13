@@ -175,10 +175,10 @@ pub struct ServiceSection {
     #[serde(default = "default_node_id")]
     pub node_id: String,
 
-    /// Seconds a stop was to wait for the HTTP connections to finish.
-    #[setting(
-        unused = "a stop waits for the HTTP connections however long they take; the value is only logged"
-    )]
+    /// Seconds a stop waits for the HTTP open connections to finish
+    /// before it cuts them; 0 waits as long as they take. Read when the stop
+    /// comes. Default: 30.
+    #[setting(service, live)]
     #[serde(default = "default_shutdown_timeout_secs")]
     pub shutdown_timeout_secs: u64,
 

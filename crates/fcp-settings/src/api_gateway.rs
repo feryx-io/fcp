@@ -268,8 +268,9 @@ pub struct RedisConfig {
     #[serde(default = "default_redis_pool_size")]
     pub pool_size: usize,
 
-    /// How long connecting to Redis may take, in seconds.
-    #[setting(unused = "the cache opens one client, with its own timeout")]
+    /// How long connecting to Redis may take, in seconds: the cache's one
+    /// connection, made at its first use. Default: 5.
+    #[setting(service, restart = "the cache's one connection is made with it, at its first use", because = pool)]
     #[schemars(with = "u64")]
     #[serde(default = "default_redis_timeout_secs", with = "serde_duration")]
     pub connection_timeout: Duration,

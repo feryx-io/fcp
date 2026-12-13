@@ -241,18 +241,23 @@ pub struct RegistrarSection {
     #[serde(default = "default_true")]
     pub digest_uri_check: bool,
 
-    /// Default registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The expiry granted a REGISTER that names none, in seconds: between
+    /// `min_expires` and `max_expires`. Default 3600.
+    #[setting(service, live)]
     #[serde(default = "default_expires")]
     pub default_expires: u32,
 
-    /// Minimum registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The shortest expiry granted, in seconds: a REGISTER asking for less
+    /// (other than 0, which removes) is answered 423 Interval Too Brief with
+    /// `Min-Expires` (RFC 3261 §10.3). At least 1; default 60.
+    #[setting(service, live)]
     #[serde(default = "default_min_expires")]
     pub min_expires: u32,
 
-    /// Maximum registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The longest expiry granted, in seconds: a REGISTER asking for more is
+    /// given this. At most 86400; default 86400. A push binding keeps
+    /// `[push] max_expires`.
+    #[setting(service, live)]
     #[serde(default = "default_max_expires")]
     pub max_expires: u32,
 }
@@ -492,6 +497,9 @@ pub fn validate_config(config: &RegistrarConfig) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is still
 /// held to it.
 pub fn validate_node_file(config: &RegistrarConfig) -> Result<()> {
+    let r = &config.registrar;
+    fcp_sip::registrar::validate_expiry_limits(r.default_expires, r.min_expires, r.max_expires)
+        .map_err(anyhow::Error::msg)?;
     fcp_sip::auth_block::validate(
         config.sip.max_auth_failures_per_source,
         config.sip.auth_block_secs,

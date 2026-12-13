@@ -803,6 +803,7 @@ fn presence_config(config: &PresenceServerConfig) -> fcp_presence::PresenceConfi
         // `[presence] enabled` switches its own).
         enabled: true,
         max_presentities: config.presence.max_presentities,
+        max_subscriptions: config.presence.max_subscriptions,
         default_subscription_expiry_secs: config.presence.default_subscription_expiry_secs,
         cleanup_interval_secs: config.presence.cleanup_interval_secs,
         ..Default::default()
@@ -833,12 +834,9 @@ async fn apply_live(
         }
         if !same(&was.presence, &now.presence) {
             parts.manager.update_config(presence_config(&now));
-            let rates = parts.manager.config();
-            parts.handler.reconfigure(
-                now.presence.default_subscription_expiry_secs,
-                rates.subscribe_rate_limit_per_ip,
-                rates.publish_rate_limit_per_ip,
-            );
+            parts
+                .handler
+                .reconfigure(now.presence.default_subscription_expiry_secs);
             info!("Presence settings changed");
         }
         let auth = |c: &PresenceServerConfig| {
