@@ -384,16 +384,30 @@ async fn run() -> Result<()> {
     let local_ip = derive_local_ip(&cli.bind);
     let effective_ip = nat::effective_media_ip(&sbc_config.nat, &local_ip);
 
-    let (media_manager, media_config) = if sbc_config.nat.enabled && sbc_config.nat.rewrite_sdp {
-        let fcp_media_cfg = nat::build_fcp_media_config(&sbc_config.nat, &effective_ip);
-        let mgr = fcp_media::MediaManager::new(fcp_media_cfg)
-            .await
-            .context("Failed to create media manager for NAT/SDP rewriting")?;
-        let core_cfg = nat::build_fcp_core_media_config(&sbc_config.nat, &effective_ip);
-        (Some(Arc::new(mgr)), Some(core_cfg))
-    } else {
-        (None, None)
+    // The media manager is made whether or not the relay is on, which
+    // `[core.nat] enabled` and `rewrite_sdp` decide per call
+    // (`docs/LIVE_SETTINGS.md` L4); it binds nothing until a call is
+    // anchored. Off, a manager that cannot be made is only warned of.
+    let relay_on = sbc_config.nat.enabled && sbc_config.nat.rewrite_sdp;
+    let media_manager = match fcp_media::MediaManager::new(nat::build_fcp_media_config(
+        &sbc_config.nat,
+        &effective_ip,
+    ))
+    .await
+    {
+        Ok(manager) => Some(Arc::new(manager)),
+        Err(e) if !relay_on => {
+            warn!(error = %e, "No media relay: it cannot be made, and turning it on needs a restart");
+            None
+        }
+        Err(e) => {
+            return Err(e).context("Failed to create media manager for NAT/SDP rewriting");
+        }
     };
+    let media_config = (relay_on && media_manager.is_some())
+        .then(|| nat::build_fcp_core_media_config(&sbc_config.nat, &effective_ip));
+    let has_media_manager = media_manager.is_some();
+    let effective_ip_for_live = effective_ip.clone();
 
     // 12a. What is recorded and where to (`docs/CONFIGURATION_IN_DATABASE.md`
     // C9d3): the platform's `siprec` rows, read now and kept current, beside
@@ -417,22 +431,26 @@ async fn run() -> Result<()> {
         .await;
     }
 
-    // Recording store and local capture manager
-    let (recording_store, local_capture) = if sbc_config.siprec.local_capture_enabled {
-        let store = Arc::new(recording_store::RecordingStore::new());
-        let capture = local_capture::LocalCaptureManager::new(
-            sbc_config.siprec.clone(),
-            Arc::clone(&siprec_targets),
-            Arc::clone(
-                media_manager
-                    .as_ref()
-                    .expect("media manager required for local capture (enable nat.rewrite_sdp)"),
-            ),
-            Arc::clone(&store),
-        );
-        (Some(store), capture.map(Arc::new))
-    } else {
-        (None, None)
+    // Recording store and local capture manager: made with the media relay,
+    // whether or not local capture is on, which is read per call
+    // (`docs/LIVE_SETTINGS.md` L4).
+    let (recording_store, local_capture) = match &media_manager {
+        Some(media) => {
+            let store = Arc::new(recording_store::RecordingStore::new());
+            let capture = local_capture::LocalCaptureManager::new(
+                sbc_config.siprec.clone(),
+                Arc::clone(&siprec_targets),
+                Arc::clone(media),
+                Arc::clone(&store),
+            );
+            (Some(store), Some(Arc::new(capture)))
+        }
+        None => {
+            if sbc_config.siprec.local_capture_enabled {
+                warn!("[core.siprec] local_capture_enabled needs the media relay ([core.nat] enabled and rewrite_sdp): nothing is recorded locally");
+            }
+            (None, None)
+        }
     };
 
     if sbc_config.siprec.local_capture_enabled {
@@ -443,43 +461,37 @@ async fn run() -> Result<()> {
         );
     }
 
-    // 12b. Create SIPREC recorder (if configured)
-    let siprec_recorder =
-        siprec::SiprecRecorder::new(Arc::clone(&siprec_targets), Arc::clone(&uac));
-    let siprec_recorder = siprec_recorder.map(Arc::new);
+    // 12b. The SIPREC recorder, which records by the policy as it is.
+    let siprec_recorder = Arc::new(siprec::SiprecRecorder::new(
+        Arc::clone(&siprec_targets),
+        Arc::clone(&uac),
+    ));
 
-    // 12b2. Create quality tracker early (needed by hooks AND TrunkRouter)
-    let quality_tracker = if sbc_config.lcr.enabled || sbc_config.metrics.per_trunk_metrics {
+    // 12b2. The quality tracker (needed by hooks AND TrunkRouter), made
+    // always and recording while LCR or per-trunk metrics are on (L4).
+    let quality_tracker = {
         let trunk_names: Vec<String> = trunk_set
             .platform()
             .iter()
             .map(|t| t.name.clone())
             .collect();
-        Some(Arc::new(fcp_sbc_core::TrunkQualityTracker::new(
+        let tracker = fcp_sbc_core::TrunkQualityTracker::new(
             &trunk_names,
             sbc_config.lcr.quality_window_secs,
-        )))
-    } else {
-        None
+        );
+        tracker.set_enabled(sbc_config.lcr.enabled || sbc_config.metrics.per_trunk_metrics);
+        Some(Arc::new(tracker))
     };
 
     // 12c. Create event hooks so call/registration lifecycle updates admission/metrics/trunk health
     let sbc_hooks: Arc<dyn fcp_events::EventPublisher> = {
-        let hooks = match &siprec_recorder {
-            Some(recorder) => SbcEventHooks::with_recorder(
-                Arc::clone(&admission),
-                Arc::clone(&sbc_metrics),
-                Arc::clone(recorder),
-                Some(Arc::clone(&trunk_health)),
-                local_capture,
-            ),
-            None => SbcEventHooks::new(
-                Arc::clone(&admission),
-                Arc::clone(&sbc_metrics),
-                Some(Arc::clone(&trunk_health)),
-                local_capture,
-            ),
-        };
+        let hooks = SbcEventHooks::with_recorder(
+            Arc::clone(&admission),
+            Arc::clone(&sbc_metrics),
+            Arc::clone(&siprec_recorder),
+            Some(Arc::clone(&trunk_health)),
+            local_capture.clone(),
+        );
         // Wire quality tracker into hooks if available
         let hooks = if let Some(ref qt) = quality_tracker {
             hooks.with_quality(Arc::clone(qt))
@@ -536,15 +548,14 @@ async fn run() -> Result<()> {
     // The registrar takes the sites' links: each REGISTER is challenged
     // against the link accounts minted at enrollment. With no storage
     // there are no sites, and nothing registers here.
-    let site_accounts: Arc<dyn fcp_core::CredentialStore> =
-        Arc::new(fcp_sip::link_peers::SiteAccounts::new(
-            Arc::clone(&trunk_set) as Arc<dyn fcp_sip::trunk_ingress::InboundTrunks>,
-            sbc_config.external_domain.clone(),
-        ));
+    let site_accounts = Arc::new(fcp_sip::link_peers::SiteAccounts::new(
+        Arc::clone(&trunk_set) as Arc<dyn fcp_sip::trunk_ingress::InboundTrunks>,
+        sbc_config.external_domain.clone(),
+    ));
     let registrar = Arc::new(
         FcpRegistrar::with_events(
             reg_store,
-            Some(site_accounts),
+            Some(Arc::clone(&site_accounts) as Arc<dyn fcp_core::CredentialStore>),
             Some(sbc_config.external_domain.clone()),
             Arc::clone(&sbc_hooks),
             true,
@@ -592,7 +603,7 @@ async fn run() -> Result<()> {
             media_profile,
             effective_ip,
             sbc_config.nat.rtp_port_start,
-            Some(registrar),
+            Some(Arc::clone(&registrar)),
             None, // no routing service
             Arc::clone(&call_manager),
             Some(Arc::clone(&uac)),
@@ -942,7 +953,7 @@ async fn run() -> Result<()> {
         siprec: Some(Arc::clone(&siprec_targets)),
         api_token: cli.health_api_token.clone(),
         drain: Arc::clone(&drain),
-        replica: replica_health,
+        replica: replica_health.clone(),
         link_peers: Some(link_peers),
     });
     tokio::spawn(async move {
@@ -1038,6 +1049,13 @@ async fn run() -> Result<()> {
             drain: Arc::clone(&drain),
             exemptions: Arc::clone(&exemptions),
             trunk_set: Arc::clone(&trunk_set),
+            registrar: Arc::clone(&registrar),
+            site_accounts: Arc::clone(&site_accounts),
+            siprec: Arc::clone(&siprec_targets),
+            local_capture: local_capture.clone(),
+            replica: replica_health.clone(),
+            media_ip: effective_ip_for_live,
+            has_media_manager,
         },
     );
 

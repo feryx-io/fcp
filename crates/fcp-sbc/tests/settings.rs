@@ -650,6 +650,47 @@ async fn the_sbc_runs_on_settings_the_admin_delivers() {
     })
     .await;
 
+    // Live (`docs/LIVE_SETTINGS.md` L4): the SIPREC policy, read per call.
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": "sbc", "key": "core.siprec.policy", "value": "All"}]),
+    )
+    .await;
+    eventually("the SIPREC policy All", async || {
+        get(&siprec, None).await["policy"] == "All"
+    })
+    .await;
+
+    // Live: the trunk quality tracker records while LCR or per-trunk
+    // metrics are on, and is shown only then.
+    let quality = loopback(http, "/admin/quality");
+    assert!(
+        get(&quality, None).await.get("carrier").is_some(),
+        "the carrier tracked while LCR is on"
+    );
+    save(
+        admin_http,
+        json!([
+            {"layer": "service", "service": "sbc", "key": "core.lcr.enabled", "value": false},
+            {"layer": "service", "service": "sbc", "key": "core.metrics.per_trunk_metrics", "value": false},
+            {"layer": "service", "service": "sbc", "key": "core.lcr.quality_window_secs", "value": 600}
+        ]),
+    )
+    .await;
+    eventually("the quality tracker off", async || {
+        get(&quality, None).await == json!({})
+    })
+    .await;
+    save(
+        admin_http,
+        json!([{"layer": "service", "service": "sbc", "key": "core.metrics.per_trunk_metrics", "value": true}]),
+    )
+    .await;
+    eventually("the quality tracker on again", async || {
+        get(&quality, None).await.get("carrier").is_some()
+    })
+    .await;
+
     // A restart key: pending on the beacon, not applied.
     let ws2 = free_port();
     save(

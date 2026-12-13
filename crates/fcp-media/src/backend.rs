@@ -65,6 +65,10 @@ pub enum Leg {
 /// Implemented by `EmbeddedBackend`, forge-media in-process.
 #[async_trait]
 pub trait MediaBackend: Send + Sync {
+    /// Transcoding and DTMF for the sessions made from now on
+    /// (`docs/LIVE_SETTINGS.md` L4); a session already up keeps its own.
+    fn set_relay_switches(&self, _transcoding: bool, _dtmf: bool) {}
+
     /// Create a new media session
     async fn create_session(
         &self,
@@ -474,6 +478,12 @@ pub mod embedded {
         /// forge-media session manager
         session_manager: Arc<SessionManager>,
 
+        /// What each new session is made with, and the switches set over it
+        /// since (`docs/LIVE_SETTINGS.md` L4): transcoding and DTMF.
+        session_config: forge_engine::MediaSessionConfig,
+        transcoding: std::sync::atomic::AtomicBool,
+        dtmf: std::sync::atomic::AtomicBool,
+
         /// Audio playback manager
         playback_manager: Arc<PlaybackManager>,
 
@@ -745,6 +755,7 @@ pub mod embedded {
                 ..Default::default()
             };
 
+            let base_session_config = session_config.clone();
             let manager_config = SessionManagerConfig {
                 port_pool_config,
                 session_config,
@@ -813,6 +824,9 @@ pub mod embedded {
 
             Ok(Self {
                 session_manager,
+                session_config: base_session_config,
+                transcoding: std::sync::atomic::AtomicBool::new(config.enable_transcoding),
+                dtmf: std::sync::atomic::AtomicBool::new(config.enable_dtmf),
                 playback_manager,
                 sessions: DashMap::new(),
                 playback_handles: DashMap::new(),
@@ -822,6 +836,19 @@ pub mod embedded {
                 bridge: Arc::new(forge_engine::MediaBridgeManager::new()),
                 listeners: Arc::new(DashMap::new()),
             })
+        }
+    }
+
+    impl EmbeddedBackend {
+        /// The session config with the switches as they are now.
+        fn session_config_now(&self) -> forge_engine::MediaSessionConfig {
+            use std::sync::atomic::Ordering::Relaxed;
+            let mut config = self.session_config.clone();
+            let dtmf = self.dtmf.load(Relaxed);
+            config.dtmf_config.enable_rfc2833 = dtmf;
+            config.dtmf_config.enable_inband = dtmf;
+            config.transcoding_config.enable_transcoding = self.transcoding.load(Relaxed);
+            config
         }
     }
 
@@ -891,6 +918,12 @@ pub mod embedded {
 
     #[async_trait]
     impl MediaBackend for EmbeddedBackend {
+        fn set_relay_switches(&self, transcoding: bool, dtmf: bool) {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.transcoding.store(transcoding, Relaxed);
+            self.dtmf.store(dtmf, Relaxed);
+        }
+
         async fn latch_leg(&self, call_id: &CallId, leg: Leg, source: IpAddr) -> Result<()> {
             let session_info = self
                 .sessions
@@ -1064,7 +1097,7 @@ pub mod embedded {
                     None, // SDP will be set later
                     None, // from_tag will be set later
                     None, // to_tag will be set later
-                    None, // Use default config
+                    Some(self.session_config_now()),
                 )
                 .await
                 .map_err(|e| Error::ForgeMedia(e.to_string()))?;

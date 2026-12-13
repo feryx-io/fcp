@@ -178,13 +178,23 @@ impl LinkPeers {
 /// Each account is its trunk's tenant's; nothing is ever written.
 pub struct SiteAccounts {
     trunks: Arc<dyn crate::trunk_ingress::InboundTrunks>,
-    /// The realm the registrar challenges with, which the HA1 is made in.
-    realm: String,
+    /// The realm the registrar challenges with, which the HA1 is made in:
+    /// set again with the SBC's `external_domain` (`docs/LIVE_SETTINGS.md`
+    /// L4).
+    realm: fcp_core::live::Slot<String>,
 }
 
 impl SiteAccounts {
     pub fn new(trunks: Arc<dyn crate::trunk_ingress::InboundTrunks>, realm: String) -> Self {
-        Self { trunks, realm }
+        Self {
+            trunks,
+            realm: fcp_core::live::Slot::new(realm),
+        }
+    }
+
+    /// The realm accounts are answered in from now on.
+    pub fn set_realm(&self, realm: String) {
+        self.realm.set(realm);
     }
 
     fn account(&self, username: &str) -> Option<fcp_core::User> {
@@ -199,7 +209,7 @@ impl SiteAccounts {
             digest_password: None,
             sip_ha1_hash: Some(fcp_core::storage::password::compute_ha1(
                 &credentials.username,
-                &self.realm,
+                &self.realm.load(),
                 &credentials.password,
             )),
             sip_provisioning_password: None,

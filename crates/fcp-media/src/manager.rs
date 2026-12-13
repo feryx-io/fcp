@@ -693,6 +693,12 @@ impl MediaManager {
         self.tts_service.get()
     }
 
+    /// Transcoding and DTMF for the calls that start from now
+    /// (`docs/LIVE_SETTINGS.md` L4); a call already up keeps its own.
+    pub fn set_relay_switches(&self, transcoding: bool, dtmf: bool) {
+        self.backend.set_relay_switches(transcoding, dtmf);
+    }
+
     /// The slot the TTS service is kept in: for a subsystem that keeps
     /// it, and for the binary to make it again (`docs/LIVE_SETTINGS.md`).
     pub fn tts_slot(&self) -> &crate::TtsSlot {

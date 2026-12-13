@@ -42,23 +42,6 @@ pub struct SbcEventHooks {
 }
 
 impl SbcEventHooks {
-    pub fn new(
-        admission: Arc<AdmissionController>,
-        metrics: Arc<SbcRuntimeMetrics>,
-        trunk_health: Option<Arc<TrunkHealthMonitor>>,
-        local_capture: Option<Arc<LocalCaptureManager>>,
-    ) -> Self {
-        Self {
-            admission,
-            metrics,
-            recorder: None,
-            trunk_health,
-            local_capture,
-            quality: None,
-            call_quality_state: DashMap::new(),
-        }
-    }
-
     pub fn with_recorder(
         admission: Arc<AdmissionController>,
         metrics: Arc<SbcRuntimeMetrics>,

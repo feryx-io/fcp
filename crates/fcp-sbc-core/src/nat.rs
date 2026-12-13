@@ -65,14 +65,14 @@ impl Default for TurnServerConfig {
 pub struct NatConfig {
     /// Relay media through this SBC (with `rewrite_sdp`) and write
     /// `external_ip` into SDP. On by default.
-    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub enabled: bool,
 
     /// The public address written into SDP when `enabled`. Unset or empty, the
     /// address the node finds for itself.
     #[setting(
         node,
-        restart = "the media relay is built at startup and its address handed to the call handler", because = not_yet_live
+        restart = "the media relay's sockets are made at startup and every leg's SDP names it", because = socket
     )]
     pub external_ip: Option<String>,
 
@@ -86,7 +86,7 @@ pub struct NatConfig {
 
     /// Rewrite SDP to send media through this SBC; needs `enabled`. Off, media
     /// flows between the endpoints. On by default.
-    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     pub rewrite_sdp: bool,
 
     /// STUN servers for finding the public address.
@@ -110,13 +110,13 @@ pub struct NatConfig {
 
     /// Convert between codecs when the two legs share none, in the relay. Off
     /// by default.
-    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enable_transcoding: bool,
 
     /// Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by
     /// default.
-    #[setting(service, restart = "the media relay is built at startup", because = not_yet_live)]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub enable_dtmf: bool,
 

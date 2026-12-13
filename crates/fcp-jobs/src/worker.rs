@@ -23,6 +23,10 @@ pub struct WorkerPool {
     shutdown: Arc<AtomicBool>,
     /// The workers running, by number.
     running: Arc<parking_lot::Mutex<std::collections::BTreeSet<usize>>>,
+    /// How many workers are wanted: set by [`WorkerPool::resize_to`] from
+    /// the change that asked for it, so the workers and the pool never
+    /// judge by two different readings of the settings.
+    wanted: Arc<AtomicUsize>,
 }
 
 impl WorkerPool {
@@ -39,6 +43,7 @@ impl WorkerPool {
             active_workers: Arc::new(AtomicUsize::new(0)),
             shutdown: Arc::new(AtomicBool::new(false)),
             running: Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
+            wanted: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -46,19 +51,19 @@ impl WorkerPool {
     pub async fn start(&self) -> Vec<tokio::task::JoinHandle<()>> {
         let count = self.config.get().count;
         info!(worker_count = count, "Starting worker pool");
-        let handles = self.resize();
+        let handles = self.resize_to(count);
         info!("Worker pool started");
         handles
     }
 
-    /// Run `workers.count` workers as it is now: those numbered at or past
-    /// it finish the job in hand and leave; missing ones below it are
-    /// started. Returns the new workers' handles.
-    pub fn resize(&self) -> Vec<tokio::task::JoinHandle<()>> {
+    /// Run `count` workers: those numbered at or past it finish the job in
+    /// hand and leave; missing ones below it are started. Returns the new
+    /// workers' handles.
+    pub fn resize_to(&self, count: usize) -> Vec<tokio::task::JoinHandle<()>> {
+        self.wanted.store(count, Ordering::SeqCst);
         if self.shutdown.load(Ordering::SeqCst) {
             return Vec::new();
         }
-        let count = self.config.get().count;
         let mut running = self.running.lock();
         let mut handles = Vec::new();
         for worker_id in 0..count {
@@ -70,6 +75,7 @@ impl WorkerPool {
                 queue: self.queue.clone(),
                 config: self.config.clone(),
                 retry_config: self.retry_config.clone(),
+                wanted: self.wanted.clone(),
                 active_workers: self.active_workers.clone(),
                 shutdown: self.shutdown.clone(),
             };
@@ -117,6 +123,7 @@ struct Worker {
     queue: Arc<JobQueue>,
     config: Settings<WorkerConfig>,
     retry_config: Settings<RetryConfig>,
+    wanted: Arc<AtomicUsize>,
     active_workers: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
 }
@@ -133,7 +140,7 @@ impl Worker {
                 break;
             }
             // Fewer workers wanted: this one leaves between jobs.
-            if self.id >= self.config.get().count {
+            if self.id >= self.wanted.load(Ordering::SeqCst) {
                 info!(worker_id = self.id, "Worker count lowered: worker stopped");
                 break;
             }

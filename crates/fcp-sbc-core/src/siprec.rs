@@ -34,10 +34,7 @@ pub use fcp_core::siprec::{RecordingServer, SelectiveRecordingRule};
 pub struct SiprecConfig {
     /// Which calls are recorded: `None` (the default), `All`, or `Selective` by
     /// `rules`.
-    #[setting(
-        service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     pub policy: RecordingPolicy,
 
     /// The SIPREC recording servers calls are sent to, by priority.
@@ -60,27 +57,21 @@ pub struct SiprecConfig {
 
     /// Also record calls the policy selects to files on this node, through the
     /// media relay. Off by default.
-    #[setting(
-        service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default)]
     pub local_capture_enabled: bool,
 
     /// Where local recordings are written. Default: `./recordings`.
     #[setting(
         node,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = directory,
+        restart = "a recording's file is under it; what is written stays where it was", because = directory,
         format = "path"
     )]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 
     /// Format of local recordings: `wav` (the default) or `opus`.
-    #[setting(
-        service,
-        restart = "the recorder and local capture are made at startup and handed to the call hooks", because = not_yet_live
-    )]
+    #[setting(service, live = "calls")]
     #[serde(default = "default_recording_format")]
     pub recording_format: String,
 }

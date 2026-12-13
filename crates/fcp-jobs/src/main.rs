@@ -120,7 +120,9 @@ async fn run() -> Result<()> {
         let mut count = settings.section(|c: &JobsConfig| c.workers.count);
         tokio::spawn(async move {
             while count.changed().await.is_ok() {
-                pool.resize();
+                // The count this change carries: another section may not
+                // have been told yet.
+                pool.resize_to(*count.get());
                 info!(workers = *count.get(), "Worker count changed");
             }
         });

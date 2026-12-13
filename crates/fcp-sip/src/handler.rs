@@ -1913,6 +1913,17 @@ impl SipMessageHandler {
         self.media_profile.set(profile);
     }
 
+    /// The media relay for calls that start from now, or none: whether
+    /// calls are anchored at all, and its transcoding and DTMF
+    /// (`docs/LIVE_SETTINGS.md` L4: the SBC's `[nat]`). Without a media
+    /// manager nothing is anchored whatever this says.
+    pub fn set_media_relay(&self, config: Option<fcp_core::config::MediaConfig>) {
+        if let (Some(media), Some(config)) = (&self.media_manager, &config) {
+            media.set_relay_switches(config.enable_transcoding, config.enable_dtmf);
+        }
+        self.media_config.set(config);
+    }
+
     /// `[media] enable_recording` and `hold_music`, for calls that start
     /// from now (`docs/LIVE_SETTINGS.md` L2).
     pub fn set_media_switches(&self, enable_recording: bool, hold_music: bool) {

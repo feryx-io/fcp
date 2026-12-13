@@ -51,6 +51,20 @@ pub struct Parts {
     /// What the SBC routes by: the header rules are made with its
     /// platform trunks.
     pub trunk_set: Arc<fcp_sbc_core::TrunkSet>,
+    /// The registrar and the sites' link accounts, which answer in the
+    /// SBC's `external_domain`.
+    pub registrar: Arc<fcp_sip::registrar::FcpRegistrar>,
+    pub site_accounts: Arc<fcp_sip::link_peers::SiteAccounts>,
+    /// What is recorded: the policy and the file's servers and rules, and
+    /// local capture while the media relay runs.
+    pub siprec: Arc<crate::siprec::Targets>,
+    pub local_capture: Option<Arc<crate::local_capture::LocalCaptureManager>>,
+    /// The read replica, whose lag limit is `[core.storage]`'s.
+    pub replica: fcp_storage_postgres::ReplicaHealth,
+    /// The address the media relay advertises (`[core.nat] external_ip` as
+    /// the SBC started), and whether there is a relay to turn on.
+    pub media_ip: String,
+    pub has_media_manager: bool,
 }
 
 /// The header rules' engine while `[core.header_manipulation]` is on, each
@@ -239,16 +253,74 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
 
     // [core.lcr]: the router's policy (its routes are the file's).
     if !same(&was.lcr, &now.lcr) {
-        if now.lcr.enabled && now.lcr.min_asr > 0.0 && parts.quality.is_none() {
-            warn!(
-                "[core.lcr] min_asr needs the trunk quality tracker, which is made at \
-                 startup with per_trunk_metrics or LCR on: it applies from the next start"
-            );
-        }
         parts
             .trunk_router
             .set_lcr(now.lcr.clone(), parts.quality.clone());
         info!(enabled = now.lcr.enabled, "LCR changed");
+    }
+
+    // The quality tracker: its window, and whether it records at all.
+    if let Some(quality) = &parts.quality {
+        quality.set_window_secs(now.lcr.quality_window_secs);
+        quality.set_enabled(now.lcr.enabled || now.metrics.per_trunk_metrics);
+    }
+
+    // external_domain: the realm the registrar challenges in and the sites'
+    // link accounts are answered in (`docs/LIVE_SETTINGS.md` L4).
+    if was.external_domain != now.external_domain {
+        parts.registrar.set_realm(now.external_domain.clone());
+        parts.site_accounts.set_realm(now.external_domain.clone());
+        info!(domain = %now.external_domain, "The SBC's domain changed");
+    }
+
+    // [core.nat]: whether calls are anchored, and transcoding and DTMF in
+    // the relay, for new calls.
+    if (
+        was.nat.enabled,
+        was.nat.rewrite_sdp,
+        was.nat.enable_transcoding,
+        was.nat.enable_dtmf,
+    ) != (
+        now.nat.enabled,
+        now.nat.rewrite_sdp,
+        now.nat.enable_transcoding,
+        now.nat.enable_dtmf,
+    ) {
+        let on = now.nat.enabled && now.nat.rewrite_sdp;
+        if on && !parts.has_media_manager {
+            warn!("[core.nat] the media relay could not be made at startup: it is on from the next start");
+        }
+        parts.handler.set_media_relay(
+            (on && parts.has_media_manager)
+                .then(|| crate::nat::build_fcp_core_media_config(&now.nat, &parts.media_ip)),
+        );
+        info!(
+            relay = on,
+            transcoding = now.nat.enable_transcoding,
+            dtmf = now.nat.enable_dtmf,
+            "The media relay changed"
+        );
+    }
+
+    // [core.siprec]: the policy, the format and local capture, per call.
+    if !same(&was.siprec, &now.siprec) {
+        parts.siprec.set_config(now.siprec.clone());
+        match &parts.local_capture {
+            Some(capture) => capture.set_config(now.siprec.clone()),
+            None if now.siprec.local_capture_enabled => warn!(
+                "[core.siprec] local_capture_enabled needs the media relay ([core.nat] \
+                 enabled and rewrite_sdp), made at startup: nothing is recorded locally"
+            ),
+            None => {}
+        }
+        info!(policy = ?now.siprec.policy, "SIPREC settings changed");
+    }
+
+    // [core.storage] max_replica_lag_secs: judged from the next probe.
+    if was.storage.max_replica_lag_secs != now.storage.max_replica_lag_secs {
+        parts.replica.set_max_lag(std::time::Duration::from_secs(
+            now.storage.max_replica_lag_secs,
+        ));
     }
 }
 
