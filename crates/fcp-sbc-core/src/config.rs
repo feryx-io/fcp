@@ -318,6 +318,7 @@ impl SbcConfig {
         self.b2bua.topology_hiding.validate()?;
         self.b2bua.forking.validate()?;
         self.b2bua.transfer.validate()?;
+        self.b2bua.validate_max_forwards()?;
         self.b2bua.session_timer.validate()?;
 
         // SBC sub-configs

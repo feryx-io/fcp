@@ -813,6 +813,23 @@ Changes that need something of a configuration the operator keeps:
   it (the nightly's upgrade found it, and D8 was held at v0.25.781), and a
   database that had would be refused by the edited checksum. Upgrade from
   v0.25.781 to v0.25.787 or later, never to v0.25.783–786.
+- **v0.25.805: a transfer is held to the class of service of whoever asks
+  for it, and calls count their hops** (`docs/SETTINGS_AUDIT.md` §2.1–2.3).
+  A blind transfer the node carries out, or the API asks for, is checked
+  as a call the referrer places. That means the referrer's class, or the
+  transferred party's when the referrer is no user. When neither is a
+  user, only a transfer to somewhere internal goes ahead. A refusal is
+  answered 403 with a Reason. Before, a user barred from international
+  calls could transfer an inbound caller to an international number. A
+  transfer the class forbids now fails: check the classes of users who
+  transfer callers out, or set `[b2bua.transfer] validate_refer_to =
+  false` to keep the old behaviour. Every leg a node starts now carries
+  one Max-Forwards fewer than its call arrived with, never more than
+  `[b2bua] max_forwards` (70, at least 1), and an INVITE that arrives with
+  none left is answered 483 Too Many Hops, so a routing loop between nodes
+  ends. The transfer policy now tells an attended transfer (a Refer-To
+  naming a call to replace) from a blind one: `attended_only` refused
+  every attended transfer and `blind_only` let them through.
 
 ### 5.5 Proved
 

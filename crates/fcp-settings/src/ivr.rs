@@ -621,6 +621,10 @@ pub fn validate_config(config: &IvrConfig) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &IvrConfig) -> Result<()> {
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_sip_config(&config.sip)
 }
 

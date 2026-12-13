@@ -380,7 +380,18 @@ async fn transfer(
         }
         _ => None,
     };
+    // Held to the class of service of the party dropped, as a phone's own
+    // transfer is (docs/SETTINGS_AUDIT.md §2.1).
+    let refused = match (call(&state, &id, &body), party(&body), dialed.as_deref()) {
+        (Ok((call_id, handler)), Ok(party), Some(dialed)) => {
+            handler.transfer_refusal_for(&call_id, party, dialed).await
+        }
+        _ => None,
+    };
     answer((|| {
+        if let Some(why) = refused {
+            return Err(CallControlError::new(403, why));
+        }
         let (call_id, handler) = call(&state, &id, &body)?;
         let party = party(&body)?;
         let target = body

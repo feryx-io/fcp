@@ -83,8 +83,12 @@ pub struct TransferConfig {
     #[setting(service, live = "calls")]
     pub rate_limit_per_dialog: u32,
 
-    /// Check the Refer-To URI before forwarding.
-    #[setting(unused = "nothing in the code reads it")]
+    /// Hold a blind transfer the node carries out, or the API asks for, to
+    /// the class of service of the party who asked: of the referrer, else of
+    /// the transferred party; when neither is a user, only a transfer to
+    /// somewhere internal is carried out. A refusal is answered 403. On by
+    /// default (`docs/SETTINGS_AUDIT.md` §2.1).
+    #[setting(service, live = "calls")]
     pub validate_refer_to: bool,
 
     /// Detect transfer loops.

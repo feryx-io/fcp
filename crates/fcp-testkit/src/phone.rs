@@ -325,6 +325,15 @@ impl Inner {
             video.as_deref(),
             "sendrecv",
         ));
+        // A Max-Forwards the test names replaces the stack's own 70, where
+        // an extra header would follow it and go unread.
+        let mut headers = headers;
+        let filter = headers.get("Max-Forwards").map(str::to_string).map(|v| {
+            sip_uac::RequestFilter::new(move |r| {
+                let _ = r.headers_mut().set_or_push("Max-Forwards", &v);
+            })
+        });
+        headers.remove("Max-Forwards");
         let options = match multipart {
             Some(mut body) => {
                 // The SDP first, then whatever the caller added.
@@ -343,7 +352,7 @@ impl Inner {
                     body: Some(sip_uac::InviteBody::multipart(&body)),
                     extra_headers: headers,
                     from: None,
-                    filter: None,
+                    filter: filter.clone(),
                     destination: None,
                     credentials: None,
                 }
@@ -352,7 +361,7 @@ impl Inner {
                 body: Some(sip_uac::InviteBody::sdp(&offer)),
                 extra_headers: headers,
                 from: None,
-                filter: None,
+                filter: filter.clone(),
                 destination: None,
                 credentials: None,
             },

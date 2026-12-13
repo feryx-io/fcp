@@ -1674,6 +1674,10 @@ fn validate_recording_and_device(c: &ConferenceSection) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &ConferenceServerConfig) -> Result<()> {
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_recording_and_device(&config.conference)?;
     // RTP port range
     if config.media.rtp_port_start >= config.media.rtp_port_end {
