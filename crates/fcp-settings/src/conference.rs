@@ -313,10 +313,7 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(
-        service,
-        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 
@@ -651,12 +648,12 @@ impl Default for LoggingSection {
 #[serde(deny_unknown_fields)]
 pub struct MediaSection {
     /// The first UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_start")]
     pub rtp_port_start: u16,
 
     /// The last UDP port of this node's RTP range.
-    #[setting(node, restart = "the RTP port range is allocated at startup", because = not_yet_live)]
+    #[setting(node, live = "calls")]
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
@@ -833,13 +830,13 @@ impl Default for AiSection {
 pub struct ConferenceSection {
     /// The mixer's sample rate in hertz: 8000, 16000, 32000 or 48000. Default:
     /// 8000.
-    #[setting(service, restart = "the conference bridge is built at startup", because = not_yet_live)]
+    #[setting(service, live = "rooms")]
     #[serde(default = "default_sample_rate")]
     pub sample_rate: u32,
 
     /// Samples in a mixer frame: 20 ms at `sample_rate` (160 at 8 kHz). Another
     /// value is warned of.
-    #[setting(service, restart = "the conference bridge is built at startup", because = not_yet_live)]
+    #[setting(service, live = "rooms")]
     #[serde(default = "default_frame_size")]
     pub frame_size: usize,
 

@@ -240,7 +240,8 @@ async fn run() -> Result<()> {
     //    The media port range is split: the lower half feeds the relay (ICE
     //    sockets and SIP-side RTP), the upper half forge-api's own media
     //    sessions, so the two pools never bind the same port.
-    let (relay_ports, forge_ports) = split_port_range(&config)?;
+    let (relay_ports, forge_ports) =
+        split_port_range(config.media.rtp_port_start, config.media.rtp_port_end)?;
     let relay_range = format!("{}-{}", relay_ports.min_port, relay_ports.max_port);
     let forge_range = format!("{}-{}", forge_ports.min_port, forge_ports.max_port);
     let session_manager_config = SessionManagerConfig {
@@ -248,6 +249,8 @@ async fn run() -> Result<()> {
         ..Default::default()
     };
     let session_manager = ForgeSessionManager::new(session_manager_config, None);
+    let forge_pool = session_manager.port_pool();
+    let relay_pool = PortPool::new(relay_ports);
     let metrics_handle = Arc::new(MetricsHandle::init());
     let conference_bridge = Arc::new(forge_conference::ConferenceBridge::default());
     let core_event_bus = Arc::new(forge_core::EventBus::new());
@@ -446,7 +449,7 @@ async fn run() -> Result<()> {
     let mut session_manager = SessionManager::new(
         uac,
         app_state.webrtc_manager.clone(),
-        PortPool::new(relay_ports),
+        relay_pool.clone(),
         Arc::clone(&placement),
         session_cfg,
     )
@@ -459,6 +462,20 @@ async fn run() -> Result<()> {
         session_manager = session_manager.with_cdr(cdr_settings(&config, writer));
     }
     let sessions = Arc::new(session_manager);
+    // New sessions take ports from `[media] rtp_port_start`..`rtp_port_end`
+    // as they are now, split the same way (`docs/LIVE_SETTINGS.md` L5).
+    fcp_settings::client::follow_rtp_range(
+        settings.section(|c: &GatewayConfig| (c.media.rtp_port_start, c.media.rtp_port_end)),
+        move |start, end| {
+            let (relay_pool, forge_pool) = (relay_pool.clone(), forge_pool.clone());
+            async move {
+                let (relay, forge) = split_port_range(start, end).map_err(|e| e.to_string())?;
+                relay_pool.set_range(relay).await;
+                forge_pool.set_range(forge).await;
+                Ok(())
+            }
+        },
+    );
 
     // How this node leaves service (`docs/CAPACITY_AND_SURVIVABILITY.md`
     // §6): the same sequence whether it starts at `POST /drain` or at
@@ -547,7 +564,9 @@ async fn run() -> Result<()> {
         .context("Invalid SIP UDP bind address")?;
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
-    fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &GatewayConfig| c.sip.max_messages_per_source),
+    )?;
     let exemptions: Exemptions = {
         let members = _cluster_manager.as_ref().map(|cm| cm.sip_peer_check());
         Arc::new(move |sip: &config::SipSection| {
@@ -772,70 +791,47 @@ async fn run() -> Result<()> {
         })
     };
 
-    // Served on `http.bind_address` and following it
-    // (`docs/LIVE_SETTINGS.md` L5): over TLS when it is on.
-    let address = settings.section(|c: &GatewayConfig| c.http.bind_address);
+    // Served on `http.bind_address` over TLS when `tls.enabled` says so,
+    // following both (`docs/LIVE_SETTINGS.md` L5): a move is served beside
+    // the old address for its grace; TLS turned on or off serves the same
+    // address again the other way.
+    let listening = settings.section(|c: &GatewayConfig| (c.http.bind_address, c.tls.enabled));
     let shutdown =
         fcp_settings::client::Shutdown::on(Arc::clone(&shutdown_notify).notified_owned());
     let listener = tokio::net::TcpListener::bind(config.http.bind_address)
         .await
         .context("Failed to bind HTTP listener")?;
-    let server_result: anyhow::Result<()> = if config.tls.enabled {
-        let tls = tls_config(settings.section(|c: &GatewayConfig| {
-            let path = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string());
-            (path(&c.tls.cert), path(&c.tls.key))
-        }))
-        .await?;
+    // The certificate, made the first time TLS is on and kept current with
+    // the files after (L1).
+    let tls_files = settings.section(|c: &GatewayConfig| {
+        let path = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string());
+        (path(&c.tls.cert), path(&c.tls.key))
+    });
+    let tls: Arc<tokio::sync::OnceCell<RustlsConfig>> = Arc::new(tokio::sync::OnceCell::new());
+    if config.tls.enabled {
+        tls.get_or_try_init(|| tls_config(tls_files.clone()))
+            .await?;
         info!("HTTPS API listening on {}", config.http.bind_address);
-        fcp_settings::client::serve_following(
-            "http",
-            listener,
-            address,
-            fcp_settings::client::REBIND_GRACE,
-            move |listener, stop| {
-                let (app, tls, shutdown) = (app.clone(), tls.clone(), shutdown.clone());
-                async move {
-                    let server = match listener
-                        .into_std()
-                        .and_then(|l| axum_server::from_tcp_rustls(l, tls))
-                    {
-                        Ok(server) => server,
-                        Err(e) => {
-                            tracing::error!(error = %e, "The HTTPS listener could not start");
-                            return;
-                        }
-                    };
-                    let handle = axum_server::Handle::new();
-                    let stopping = handle.clone();
-                    tokio::spawn(async move {
-                        // Moved: its connections finish (cut after the
-                        // grace's own wait). Shut down: at once, as before.
-                        tokio::select! {
-                            _ = shutdown.wait() => stopping.shutdown(),
-                            _ = stop => stopping.graceful_shutdown(None),
-                        }
-                    });
-                    if let Err(e) = server
-                        .handle(handle)
-                        .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                        .await
-                    {
-                        tracing::error!(error = %e, "HTTPS server error");
-                    }
-                }
-            },
-        )
-        .await;
-        Ok(())
     } else {
-        fcp_settings::client::serve_following(
-            "http",
-            listener,
-            address,
-            fcp_settings::client::REBIND_GRACE,
-            move |listener, stop| {
-                let (app, shutdown) = (app.clone(), shutdown.clone());
-                async move {
+        info!("HTTP API listening on {}", config.http.bind_address);
+    }
+    fcp_settings::client::serve_following_by(
+        "http",
+        Some(listener),
+        (config.http.bind_address, config.tls.enabled),
+        listening,
+        |(address, _): &(std::net::SocketAddr, bool)| Some(*address),
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, (_, secure), stop| {
+            let (app, tls, tls_files, shutdown) = (
+                app.clone(),
+                Arc::clone(&tls),
+                tls_files.clone(),
+                shutdown.clone(),
+            );
+            async move {
+                if !secure {
+                    fcp_core::live::report_rebuild("https", None);
                     if let Err(e) = axum::serve(
                         listener,
                         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -845,12 +841,52 @@ async fn run() -> Result<()> {
                     {
                         tracing::error!(error = %e, "HTTP server error");
                     }
+                    return;
                 }
-            },
-        )
-        .await;
-        Ok(())
-    };
+                let rustls = match tls.get_or_try_init(|| tls_config(tls_files)).await {
+                    Ok(rustls) => rustls.clone(),
+                    Err(e) => {
+                        // Nothing served until the settings change: the
+                        // listener is not ended, which would be shutdown.
+                        tracing::error!(error = %e, "HTTPS cannot be served");
+                        fcp_core::live::report_rebuild("https", Some(format!("{e:#}")));
+                        shutdown.or(stop).await;
+                        return;
+                    }
+                };
+                fcp_core::live::report_rebuild("https", None);
+                let server = match listener
+                    .into_std()
+                    .and_then(|l| axum_server::from_tcp_rustls(l, rustls))
+                {
+                    Ok(server) => server,
+                    Err(e) => {
+                        tracing::error!(error = %e, "The HTTPS listener could not start");
+                        return;
+                    }
+                };
+                let handle = axum_server::Handle::new();
+                let stopping = handle.clone();
+                tokio::spawn(async move {
+                    // Moved: its connections finish (cut after the grace's
+                    // own wait). Shut down: at once, as before.
+                    tokio::select! {
+                        _ = shutdown.wait() => stopping.shutdown(),
+                        _ = stop => stopping.graceful_shutdown(None),
+                    }
+                });
+                if let Err(e) = server
+                    .handle(handle)
+                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                    .await
+                {
+                    tracing::error!(error = %e, "HTTPS server error");
+                }
+            }
+        },
+    )
+    .await;
+    let server_result: anyhow::Result<()> = Ok(());
 
     shutdown_task.abort();
     server_result?;
@@ -877,9 +913,11 @@ async fn run() -> Result<()> {
 
 /// The media port range in two halves: the relay's (ICE sockets and
 /// SIP-side RTP) and forge-api's media sessions'.
-fn split_port_range(config: &GatewayConfig) -> Result<(PortPoolConfig, PortPoolConfig)> {
-    let start = config.media.rtp_port_start;
-    let end = config.media.rtp_port_end;
+fn split_port_range(start: u16, end: u16) -> Result<(PortPoolConfig, PortPoolConfig)> {
+    anyhow::ensure!(
+        end > start,
+        "media port range {start}-{end}: rtp_port_end must be above rtp_port_start"
+    );
     let mid = start + (end - start) / 2;
     let mid = mid & !1;
     let relay = PortPoolConfig::new(start & !1, mid - 1)

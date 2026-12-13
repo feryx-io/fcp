@@ -168,10 +168,7 @@ pub struct SipSection {
     /// peers (live cluster members; where the node has them, its trusted
     /// edges and trunks) — a peer that carries many parties' traffic
     /// passes this rate with ordinary load.
-    #[setting(
-        service,
-        restart = "the SIP transport's limiter is set once, before the first packet", because = not_yet_live
-    )]
+    #[setting(service, live = "requests")]
     #[serde(default = "fcp_sip::ingress::default_messages_per_source")]
     pub max_messages_per_source: u32,
 

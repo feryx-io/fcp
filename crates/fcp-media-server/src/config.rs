@@ -21,10 +21,9 @@ pub fn to_api_server_config(config: &MediaServerConfig) -> ApiServerConfig {
         rate_limit_requests_per_window: config.http.rate_limit_requests,
         rate_limit_window_secs: config.http.rate_limit_window_secs,
         trusted_proxies: Vec::new(),
-        enable_https: config.tls.enabled,
-        https_bind: config.tls.bind,
-        tls_cert: config.tls.cert.clone(),
-        tls_key: config.tls.key.clone(),
+        // HTTPS is served by the binary, following `[tls]`
+        // (`docs/LIVE_SETTINGS.md` L5): forge-api serves HTTP only.
+        enable_https: false,
         recording_base_dir: config.recording.base_dir.clone(),
         recording_root_jail: config.recording.root_jail.clone(),
         prompts_base_dir: config.recording.prompts_dir.clone(),

@@ -239,7 +239,9 @@ async fn run() -> Result<()> {
     };
     // What one source may send, and the sources exempt
     // (`docs/DEEP_TESTING.md` D2c).
-    fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &RegistrarConfig| c.sip.max_messages_per_source),
+    )?;
     fcp_sip::ingress::Exemptions::new()
         .networks(
             "[sip] trusted_sources",

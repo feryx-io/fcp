@@ -37,6 +37,7 @@ mod cli;
 mod conference_handler;
 mod control;
 mod drain;
+mod feedback;
 mod health;
 mod migration;
 mod rooms;
@@ -754,6 +755,21 @@ async fn run() -> Result<()> {
         PortPoolConfig::new(config.media.rtp_port_start, config.media.rtp_port_end)
             .context("Invalid RTP port range")?,
     ));
+    // New calls take ports from `[media] rtp_port_start`..`rtp_port_end`
+    // as they are now (`docs/LIVE_SETTINGS.md` L5).
+    fcp_settings::client::follow_rtp_range(
+        settings
+            .section(|c: &ConferenceServerConfig| (c.media.rtp_port_start, c.media.rtp_port_end)),
+        {
+            let pools: Vec<_> = std::iter::once(Arc::clone(&port_pool))
+                .chain(_media_manager.port_pool())
+                .collect();
+            move |start, end| {
+                let pools = pools.clone();
+                async move { fcp_settings::client::set_pool_range(&pools, start, end).await }
+            }
+        },
+    );
 
     // 17. Create ConferenceBridge + ConferenceCallHandler
     // Use config sample_rate for the mixer (8kHz for G.711, 16kHz for G.722 wideband)
@@ -771,6 +787,22 @@ async fn run() -> Result<()> {
         ConferenceBridge::new(audio_format, config.conference.frame_size, mixer_options)
             .context("Failed to create ConferenceBridge")?,
     )));
+    // Rooms made from now on mix at `[conference] sample_rate` and
+    // `frame_size` as they are now; rooms open keep theirs, and each
+    // participant is bridged at its room's rate (`docs/LIVE_SETTINGS.md` L5).
+    {
+        let bridge = Arc::clone(&bridge);
+        let mut format = settings.section(|c: &ConferenceServerConfig| {
+            (c.conference.sample_rate, c.conference.frame_size)
+        });
+        tokio::spawn(async move {
+            while format.changed().await.is_ok() {
+                let (rate, frame_size) = *format.get();
+                bridge.set_room_format(AudioFormat::new(rate, 1, ForgeAudioCodec::PCM), frame_size);
+                info!(rate, frame_size, "Rooms made from now on mix at this rate");
+            }
+        });
+    }
 
     let local_uri = create_local_uri(&config)?;
     let local_addr = config
@@ -941,40 +973,26 @@ async fn run() -> Result<()> {
     // Load pre-synthesized mute/unmute audio samples for DTMF feedback
     // The system prompts': these sounds are loaded once for every room.
     if let Some(prompt_store) = dyn_storage.prompt_store() {
-        let player = forge_conference::AudioFeedbackPlayer::new(config.conference.sample_rate);
-        for (prompt_name, field_setter) in [
-            ("conf_muted", "muted" as &str),
-            ("conf_unmuted", "unmuted"),
-            ("conf_locked", "locked"),
-            ("conf_unlocked", "unlocked"),
-            ("conf_ending", "ending"),
+        for prompt_name in [
+            "conf_muted",
+            "conf_unmuted",
+            "conf_locked",
+            "conf_unlocked",
+            "conf_ending",
         ] {
             if let Ok(Some(prompt)) = prompt_store.resolve_prompt(None, prompt_name, None).await {
-                if let Some(ref path) = prompt.audio_path {
-                    if let Some(samples) = player.load_audio_file(path) {
-                        match field_setter {
-                            "muted" => {
-                                conference_handler.dtmf_muted_samples = Some(Arc::new(samples))
-                            }
-                            "unmuted" => {
-                                conference_handler.dtmf_unmuted_samples = Some(Arc::new(samples))
-                            }
-                            "locked" => {
-                                conference_handler.dtmf_locked_samples = Some(Arc::new(samples))
-                            }
-                            "unlocked" => {
-                                conference_handler.dtmf_unlocked_samples = Some(Arc::new(samples))
-                            }
-                            "ending" => {
-                                conference_handler.dtmf_ending_samples = Some(Arc::new(samples))
-                            }
-                            _ => {}
-                        }
-                        info!(prompt = prompt_name, "Loaded DTMF feedback audio");
-                    }
+                if let Some(path) = prompt.audio_path {
+                    conference_handler
+                        .feedback
+                        .set_path(prompt_name, path.display().to_string());
                 }
             }
         }
+        // Loaded now at the rate rooms are made with; another rate when a
+        // room at it first wants them.
+        let _ = conference_handler
+            .feedback
+            .at(config.conference.sample_rate);
     }
 
     // Generate default join/exit tone WAV files (short beeps, not TTS).
@@ -1588,7 +1606,9 @@ async fn run() -> Result<()> {
 
     // What one source may send, and the peers that carry many parties'
     // traffic and are exempt (`docs/DEEP_TESTING.md` D2c).
-    fcp_sip::ingress::set_limit(config.sip.max_messages_per_source)?;
+    fcp_settings::client::follow_sip_limit(
+        settings.section(|c: &ConferenceServerConfig| c.sip.max_messages_per_source),
+    )?;
     let exemptions: Exemptions = {
         let members = _cluster_manager.as_ref().map(|(cm, _)| cm.sip_peer_check());
         Arc::new(move |sip: &config::SipSection| {
@@ -1932,7 +1952,8 @@ async fn run() -> Result<()> {
                         if room.take_end_conference_request() {
                             let handler = Arc::clone(&dialout_handler);
                             let rn = room_id.clone();
-                            let ending_samples = handler.dtmf_ending_samples.clone();
+                            let ending_samples =
+                                handler.feedback.at(room.format().sample_rate).ending;
                             // A webinar ends by a host's hand (§2.6).
                             handler.sitting_destroyed(&rn, "host");
                             tokio::spawn(async move {

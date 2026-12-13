@@ -12,6 +12,7 @@ fcp-sbc-core = { path = "../fcp-sbc-core" }
 fcp-cdr = { path = "../fcp-cdr" }
 fcp-b2bua-core = { path = "../fcp-b2bua-core" }
 fcp-media = { path = "../fcp-media" }
+forge-rtp = { path = "../../external/forge-media/crates/forge-rtp" }
 fcp-pbx = { path = "../fcp-pbx" }
 fcp-queue = { path = "../fcp-queue" }
 fcp-presence = { path = "../fcp-presence" }

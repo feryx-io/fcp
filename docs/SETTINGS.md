@@ -113,7 +113,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.sips_bind` | string (address) | `0.0.0.0:5061` | node | restart (socket): the socket is bound at startup | SIP over TLS: where it listens. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The SIP listener's TLS certificate (PEM). |
@@ -672,8 +672,8 @@ One platform setting each, stored under its first name and read by each service 
 | `core.nat.external_ip` | string or none |  | node | restart (socket): the media relay's sockets are made at startup and every leg's SDP names it | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
 | `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
 | `core.nat.rewrite_sdp` | boolean | `true` | service | live, for new calls | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
-| `core.nat.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | Last UDP port of the media relay's range, inclusive. Default: 20000. |
-| `core.nat.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | First UDP port of the media relay's range. Default: 10000. |
+| `core.nat.rtp_port_end` | integer | `20000` | node | live, for new calls | Last UDP port of the media relay's range, inclusive. Default: 20000. |
+| `core.nat.rtp_port_start` | integer | `10000` | node | live, for new calls | First UDP port of the media relay's range. Default: 10000. |
 | `core.nat.stun_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them | STUN servers for finding the public address. |
 | `core.nat.turn_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them; the credentials are not passed at all | TURN servers for relayed media, with their credentials. |
 | `core.nat.xdp_enabled` | boolean | `false` |  | never read: the media layer the SBC builds does not use XDP | Forward RTP in the kernel with XDP. |
@@ -731,7 +731,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.security.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
 | `core.security.max_headers` | integer | `100` |  | never read: range-checked, but no header count is ever compared with it | The most headers one message may carry. |
 | `core.security.max_message_size` | integer | `65536` | service | live | The largest SIP message accepted, in bytes (1 to 1,048,576); a larger one is answered 513. Default: 65536. |
-| `core.security.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
+| `core.security.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
 | `core.security.max_tracked_sources` | integer | `100000` |  | never read: range-checked, but nothing is sized by it | The most source addresses tracked for limits. |
 | `core.security.max_uri_length` | integer | `2048` |  | never read: range-checked, but no URI length is ever compared with it | The longest URI accepted, in bytes. |
 | `core.security.media_acl` | any |  |  | never read: checked, but no media is filtered by address | A separate address list for media. |
@@ -1002,8 +1002,8 @@ One platform setting each, stored under its first name and read by each service 
 | `media.prompts_dir` | string (path) | `/tmp/fcp/audio/prompts` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where prompts' audio is played from: each tenant's under a directory of its own, written by the admin into its `prompts_dir`, so the two are one directory. The built-in hold music is written here at startup. |
 | `media.public_ip` | string or none |  | node | restart (socket): the media manager, its recorder, prompts and TTS are made at startup | The address phones send media to, put in this node's SDP. Needed behind NAT or in Docker; unset, `[sip] local_ip` or the detected address. |
 | `media.recording_dir` | string (path) | `./recordings` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where call recordings are written: under it, each tenant's calls by day. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first port of this node's RTP range. |
 | `media.tts_cache_dir` | string (path) | `/tmp/fcp/tts_cache` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where the speech the node has made is kept, to be played again without being made again. |
 | `media.tts_engine` | string or none |  | service | live, for new calls | A local text-to-speech engine, e.g. `kokoro`, run by `tts_python`, used when `tts_remote_url` is unset. With neither, the node has no speech. |
 | `media.tts_python` | string or none (path) |  | node | live, for new calls | The Python interpreter that runs the local engine, e.g. `.venv/bin/python3`. |
@@ -1194,7 +1194,7 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC and the local URI are built at startup with it | The address this node puts in its SIP address, Contact and Via, and advertises to the cluster. Unset with `udp_bind` on every interface, it is detected from the host, and `[media] public_ip` takes it too when that is unset. |
 | `sip.local_uri` | string or none (uri) |  | node | restart (socket): the local URI is built into the handler and the UAC at startup | This node's own SIP address, in the requests it sends. Unset, it is made from `local_ip` (or the bind address) and `udp_bind`'s port. |
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport takes its per-source limit once | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.sips_bind` | string (address) | `0.0.0.0:5061` | node | restart (socket): the socket is bound at startup | SIP over TLS: where it listens once `tls_cert_path` and `tls_key_path` are set; without them there is no TLS listener. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_ca_path` | string or none (path) |  | node | live, for new connections | A CA certificate (PEM) trusted for the TLS connections this node opens — a trunk to a cloud SBC whose certificate is not from a public CA (`docs/HYBRID_CONTROL_PLANE.md` §3.6) — beside the system's roots. |
@@ -1402,7 +1402,7 @@ One platform setting each, stored under its first name and read by each service 
 | `conference.enable_srtp` | boolean | `false` | service | live | Answer SDES-SRTP (`a=crypto`) for callers that offer it. Off by default. |
 | `conference.enable_vad` | boolean | `true` |  | never read: nothing reads it | Voice activity detection. |
 | `conference.exit_sound` | string or none |  | service | live | The WAV file played when someone leaves, when a meeting names none of its own. Unset, a built-in tone. |
-| `conference.frame_size` | integer | `160` | service | restart (not yet live): the conference bridge is built at startup | Samples in a mixer frame: 20 ms at `sample_rate` (160 at 8 kHz). Another value is warned of. |
+| `conference.frame_size` | integer | `160` | service | live, for new rooms | Samples in a mixer frame: 20 ms at `sample_rate` (160 at 8 kHz). Another value is warned of. |
 
 ### `[conference.hls]`
 
@@ -1474,7 +1474,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `conference.sample_rate` | integer | `8000` | service | restart (not yet live): the conference bridge is built at startup | The mixer's sample rate in hertz: 8000, 16000, 32000 or 48000. Default: 8000. |
+| `conference.sample_rate` | integer | `8000` | service | live, for new rooms | The mixer's sample rate in hertz: 8000, 16000, 32000 or 48000. Default: 8000. |
 | `conference.session_expires_secs` | integer | `1800` | service | live, for new passes | The session timer (RFC 4028) in seconds: a session not refreshed within it is taken to be dead and ended. 0 turns session timers off. Default: 1800. |
 | `conference.video_benchmark_seconds` | integer | `10` | node | restart (device): the benchmark runs once, at startup | Seconds the video self-benchmark may take at start, pricing each usable codec on this node's codec pool before the first cluster heartbeat (design §9.3). `0` skips it and uses the phase 0 table. Default: 10. |
 | `conference.video_budget_headroom` | number | `0.8` | node | live, for new rooms | Share of the codec pool's time the video budget may commit (0.05–1.0); the rest absorbs content harder than the benchmark's and the async side's work. Default: 0.8. |
@@ -1520,8 +1520,8 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
 | `media.public_ip` | string or none |  | node | restart (socket): the conference handler and the media addresses are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
 
 ### `[service]`
 
@@ -1549,7 +1549,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP, and advertises in cluster membership in place of an unspecified bind. Unset, it is detected from the host's interfaces. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the UAC, the SIP handler and the conference handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:conference@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP-over-TLS listener bind address (e.g. `0.0.0.0:5061`). Needs `tls_cert_path` / `tls_key_path`. Inter-node conference trunks arrive here and nowhere else. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS certificate (PEM). |
@@ -1744,8 +1744,8 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
 
 ### `[service]`
 
@@ -1771,7 +1771,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the UAC, the SIP handler and the flow handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:ivr@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS certificate (PEM). |
 | `sip.tls_key_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS private key (PEM). |
@@ -1932,8 +1932,8 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
 
 ### `[service]`
 
@@ -1959,7 +1959,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC, the SIP handler and the local URI are made with it at startup | The address this node puts in its Contact and SDP. Unset, it is detected from the host's interfaces. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the UAC, the SIP handler and the flow handler are made with it at startup | This node's own SIP URI, its From and Contact. Unset, `sip:voicemail@<local_ip>`, with the port when it is not 5060. |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS certificate (PEM). |
 | `sip.tls_key_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS private key (PEM). |
@@ -2036,7 +2036,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.allowed_origins` | list of string | `[]` | service | live, for new requests | The origins a browser may call the API from, with `enable_cors`. |
-| `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart (not yet live): the socket is bound at startup | Where the API listens. Default: `0.0.0.0:8080`. |
+| `http.bind_address` | string (address) | `0.0.0.0:8080` | node | live, for new connections | Where the API listens. Default: `0.0.0.0:8080`. |
 | `http.enable_cors` | boolean | `false` | service | live, for new requests | Answer cross-origin requests from `allowed_origins`. Off by default. |
 | `http.rate_limit_requests` | integer | `120` | service | live, for new requests | Requests one client may make in `rate_limit_window_secs`. Default: 120. |
 | `http.rate_limit_window_secs` | integer | `60` | service | live, for new requests | The rate limit's window, in seconds. Default: 60. |
@@ -2054,8 +2054,8 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `media.mixer_max_buffer_frames` | integer | `50` | service | live, for new rooms | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
 | `media.public_ip` | string or none |  |  | never read: forge-api is never given it: its SDP addresses are its own | Public IP for RTP. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
 | `media.xdp_enabled` | boolean | `false` | node | restart (device): the XDP socket is set up at startup | Carry RTP over AF_XDP on `xdp_interface`, for packet rates the kernel's sockets cannot. Off by default. |
 | `media.xdp_interface` | string | `lo` | node | restart (device): the XDP socket is set up at startup | The network interface XDP attaches to. Default: `lo`. |
 | `media.xdp_mode` | string | `generic` | node | restart (device): the XDP socket is set up at startup | XDP's mode: `generic` (any driver, the default) or `native` (in the driver, faster, where it is supported). |
@@ -2099,9 +2099,9 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `tls.bind` | string or none (address) |  | node | restart (not yet live): the socket is bound at startup | Where HTTPS listens, beside HTTP on `[http] bind_address`; it must differ from it. |
+| `tls.bind` | string or none (address) |  | node | live, for new connections | Where HTTPS listens, beside HTTP on `[http] bind_address`; it must differ from it. |
 | `tls.cert` | string or none (path) |  | node | live, for new connections | The HTTPS certificate (PEM). |
-| `tls.enabled` | boolean | `false` | node | restart (not yet live): the HTTPS listener is started, or not, at startup | Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and `key`. |
+| `tls.enabled` | boolean | `false` | node | live, for new connections | Serve the API over HTTPS on `bind` as well. Needs `bind`, `cert` and `key`. |
 | `tls.key` | string or none (path) |  | node | live, for new connections | The HTTPS private key (PEM). |
 
 ## webrtc-gateway
@@ -2190,8 +2190,8 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.public_ip` | string or none |  | node | restart (socket): the session manager is made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
-| `media.rtp_port_end` | integer | `20000` | node | restart (not yet live): the RTP port range is allocated at startup | The last UDP port of this node's RTP range. |
-| `media.rtp_port_start` | integer | `10000` | node | restart (not yet live): the RTP port range is allocated at startup | The first UDP port of this node's RTP range. |
+| `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
+| `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
 
 ### `[service]`
 
@@ -2217,7 +2217,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC and the session manager are made with it at startup | The address this node puts in its Contact and SDP, behind NAT. Unset, it is detected. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the session manager is made with it at startup | This node's own SIP URI, e.g. `sip:webrtc-gw@example.com`: its From and Contact. |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.outbound_proxy` | string or none |  | service | live, for new calls | The call manager calls go through (`host:port`). A bare destination (`1001`, `911`) is sent as `sip:<destination>@<outbound_proxy>`, and an emergency call always is; without it the gateway refuses emergency calls. |
 | `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. |
@@ -2233,7 +2233,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `tls.cert` | string or none (path) |  | node | live, for new connections | The HTTPS certificate (PEM). |
-| `tls.enabled` | boolean | `false` | node | restart (not yet live): HTTPS or HTTP is chosen at startup | Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs `cert` and `key`. |
+| `tls.enabled` | boolean | `false` | node | live, for new connections | Serve the API over HTTPS on `[http] bind_address` instead of HTTP. Needs `cert` and `key`. |
 | `tls.key` | string or none (path) |  | node | live, for new connections | The HTTPS private key (PEM). |
 
 ### `[webrtc.browser_ice_servers[]]`
@@ -2418,7 +2418,7 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.local_ip` | string or none |  | node | restart (socket): the transports, the UAC and the local URI are made with it at startup | The address this node puts in its Contact and Via, and advertises in cluster membership. Unset with an unspecified bind (`0.0.0.0`), it is detected from the host's interfaces. |
 | `sip.local_uri` | string or none |  | node | restart (socket): the UAC and the local URI are made with it at startup | This node's own SIP URI, its From and Contact on the NOTIFYs it sends. Unset, `sip:presence@<local_ip>` with the UDP port unless it is 5060. |
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `sip.max_messages_per_source` | integer | `200` | service | restart (not yet live): the SIP transport's limiter is set once, before the first packet | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
+| `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in: the platform's, the same as the registrars' and call managers' `[registrar] realm` and the admin's `[sip] realm`. Each binary reads its own copy today; the admin's is the one the stored hashes are made in, so a realm that differs here fails digest authentication. Default: `fcp.local`. |
 | `sip.tcp_bind` | string (address) | `127.0.0.1:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. Default: `127.0.0.1:5060`. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The secure WebSocket listener's TLS certificate (PEM). |

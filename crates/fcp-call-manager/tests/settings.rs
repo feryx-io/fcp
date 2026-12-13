@@ -2167,3 +2167,98 @@ async fn the_call_managers_features_are_switched_live() {
         "nothing waits for a restart: {b}"
     );
 }
+
+/// The port the node answers `call` on: its audio line's.
+fn audio_port(sdp: &str) -> Option<u16> {
+    sdp.lines()
+        .find_map(|l| l.strip_prefix("m=audio "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|port| port.parse().ok())
+}
+
+/// The RTP range is taken by the calls made after it changes
+/// (`docs/LIVE_SETTINGS.md` L5): a call is anchored on a port of the new
+/// range, without a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_rtp_range_is_taken_by_the_next_call() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
+
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let first = allocate_rtp_range(40);
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &dir.path().join("cm.settings.json"),
+        first,
+    );
+    let cm = Service::start("call-manager", BIN, &conf, &loopback(http, "/health")).await;
+
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let alice_phone = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    let bob_phone = Phone::new(&bob.username, &bob.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    bob_phone.auto_answer(true);
+    let anchored_on = || async {
+        let call = alice_phone.call("1002").await.map_err(|e| e.to_string())?;
+        call.answered(SOON).await.map_err(|e| e.to_string())?;
+        let port = call.answer_sdp().as_deref().and_then(audio_port);
+        let _ = call.hangup().await;
+        port.ok_or_else(|| "no audio port in the answer".to_string())
+    };
+    let port = anchored_on().await.unwrap();
+    assert!((first..first + 40).contains(&port), "{port} in {first}..");
+
+    let moved = allocate_rtp_range(40);
+    save(
+        admin_http,
+        json!([
+            {"layer": "node", "service": "call-manager", "target": NODE,
+             "key": "media.rtp_port_start", "value": moved},
+            {"layer": "node", "service": "call-manager", "target": NODE,
+             "key": "media.rtp_port_end", "value": moved + 40},
+        ]),
+    )
+    .await;
+    eventually("a new call is anchored in the new range", || async {
+        let port = anchored_on().await?;
+        if (moved..moved + 40).contains(&port) {
+            Ok(())
+        } else {
+            Err(format!("anchored on {port}, not in {moved}.."))
+        }
+    })
+    .await;
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
