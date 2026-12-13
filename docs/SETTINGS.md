@@ -2141,7 +2141,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (store): where rooms are placed are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `storage.redis_url`, so placement and drain see this node and its peers. Off by default. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): where rooms are placed is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `storage.redis_url`, so placement and drain see this node and its peers. Off by default. |
 | `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
 | `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |

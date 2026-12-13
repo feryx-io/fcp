@@ -562,16 +562,37 @@ fn insert(config: &mut Value, key: &str, value: Value) {
     }
 }
 
-/// The views a change could alter for `service`: the kind, and each node
-/// that has values of its own.
-fn views<'a>(service: &Service, rows: impl Iterator<Item = &'a Row>) -> Vec<Option<String>> {
-    let nodes: BTreeSet<String> = rows
+/// The views a change could alter for `service`: each node that has values
+/// of its own, and each node of the kind the admin knows (`known`: its id
+/// and beacon kind), which runs on the kind's values where it has none of
+/// its own. The kind's values alone (`None`) are a view only while no node
+/// of the kind is known or has values: a configuration no node runs is not
+/// refused for what only a node's own values give it, such as its
+/// listeners' addresses or certificate.
+fn views<'a>(
+    service: &Service,
+    rows: impl Iterator<Item = &'a Row>,
+    known: Option<&[(String, String)]>,
+) -> Vec<Option<String>> {
+    let mut nodes: BTreeSet<String> = rows
         .filter(|r| r.address.layer == Layer::Node && r.address.service == service.kind)
         .map(|r| r.address.target.clone())
         .collect();
-    std::iter::once(None)
-        .chain(nodes.into_iter().map(Some))
-        .collect()
+    let Some(known) = known else {
+        return std::iter::once(None)
+            .chain(nodes.into_iter().map(Some))
+            .collect();
+    };
+    nodes.extend(
+        known
+            .iter()
+            .filter(|(_, kind)| kind_of_beacon(kind) == service.kind)
+            .map(|(id, _)| id.clone()),
+    );
+    if nodes.is_empty() {
+        return vec![None];
+    }
+    nodes.into_iter().map(Some).collect()
 }
 
 /// Check that the rows after a change resolve, for every service the
@@ -593,6 +614,19 @@ pub fn validate_change(
     validate_change_as(catalog, touched, before, after, false)
 }
 
+/// [`validate_change`] for the nodes the admin knows (`known`: each one's
+/// id and beacon kind, `service_instances`): each is checked on what it
+/// would run, the kind's values alone only while a kind has no node.
+pub fn validate_change_on(
+    catalog: &Catalog,
+    touched: &BTreeSet<String>,
+    before: &[Row],
+    after: &[Row],
+    known: &[(String, String)],
+) -> Result<(), String> {
+    validate_views(catalog, touched, before, after, false, Some(known))
+}
+
 /// [`validate_change`], for a node's own file imported at its first start
 /// when `node_file` ([`crate::catalog::Service::check_node_file`]).
 pub fn validate_change_as(
@@ -601,6 +635,17 @@ pub fn validate_change_as(
     before: &[Row],
     after: &[Row],
     node_file: bool,
+) -> Result<(), String> {
+    validate_views(catalog, touched, before, after, node_file, None)
+}
+
+fn validate_views(
+    catalog: &Catalog,
+    touched: &BTreeSet<String>,
+    before: &[Row],
+    after: &[Row],
+    node_file: bool,
+    known: Option<&[(String, String)]>,
 ) -> Result<(), String> {
     let check = |service: &crate::catalog::Service, config| {
         if node_file {
@@ -613,7 +658,7 @@ pub fn validate_change_as(
         if !touched.contains(service.kind) {
             continue;
         }
-        for node in views(service, before.iter().chain(after.iter())) {
+        for node in views(service, before.iter().chain(after.iter()), known) {
             let was = resolve(service, keys, before, node.as_deref());
             let now = resolve(service, keys, after, node.as_deref());
             let Err(problem) = check(service, now.config) else {
@@ -846,6 +891,88 @@ mod tests {
         // The backup service already refuses for want of its database URL
         // (bootstrap): that refusal is the same before and after.
         assert!(validate_change(&c, &touched, &[], &zero).is_ok());
+    }
+
+    /// A kind's change is checked on what each node the admin knows would
+    /// run, not on the kind's values alone where every node has its own
+    /// (`docs/LIVE_SETTINGS.md` L6).
+    #[test]
+    fn a_kinds_change_is_checked_on_its_nodes() {
+        let c = catalog();
+        let known = |nodes: &[(&str, &str)]| -> Vec<(String, String)> {
+            nodes
+                .iter()
+                .map(|(id, kind)| (id.to_string(), kind.to_string()))
+                .collect()
+        };
+        // The registrar's authentication off for the kind, where its one
+        // node listens on loopback alone: taken. Its default listener,
+        // which no node runs, is not asked about.
+        let loopback: Vec<Row> = ["sip.udp_bind", "sip.tcp_bind", "sip.sips_bind"]
+            .iter()
+            .map(|k| Row {
+                address: SettingAddress::node("registrar", "reg-1", k),
+                value: json!("127.0.0.1:5060"),
+            })
+            .collect();
+        let mut off = loopback.clone();
+        off.push(Row {
+            address: SettingAddress::service("registrar", "registrar.auth_enabled"),
+            value: json!(false),
+        });
+        let touched: BTreeSet<String> = ["registrar".to_string()].into();
+        let one = known(&[("reg-1", "registrar")]);
+        validate_change_on(&c, &touched, &loopback, &off, &one).unwrap();
+        // The old check refused it for the default listener.
+        assert!(validate_change(&c, &touched, &loopback, &off).is_err());
+        // A second node known on the defaults would run it: refused, by name.
+        let two = known(&[("reg-1", "registrar"), ("reg-2", "registrar")]);
+        let err = validate_change_on(&c, &touched, &loopback, &off, &two).unwrap_err();
+        assert!(
+            err.starts_with("registrar on node reg-2 would refuse"),
+            "{err}"
+        );
+        // No node known or with values: the kind's values are what is checked.
+        let bare = vec![Row {
+            address: SettingAddress::service("registrar", "registrar.auth_enabled"),
+            value: json!(false),
+        }];
+        let err = validate_change_on(&c, &touched, &[], &bare, &[]).unwrap_err();
+        assert!(err.starts_with("registrar would refuse"), "{err}");
+
+        // Sites' links on for the admin, whose node has its certificate:
+        // taken; without one on that node, refused.
+        let cert: Vec<Row> = [
+            ("link.cert", "/certs/link.pem"),
+            ("link.key", "/certs/link.key"),
+        ]
+        .iter()
+        .map(|(k, v)| Row {
+            address: SettingAddress::node("admin", "admin-1", k),
+            value: json!(v),
+        })
+        .collect();
+        let mut on = cert.clone();
+        on.push(Row {
+            address: SettingAddress::service("admin", "link.enabled"),
+            value: json!(true),
+        });
+        let touched: BTreeSet<String> = ["admin".to_string()].into();
+        let admin = known(&[("admin-1", "admin")]);
+        validate_change_on(&c, &touched, &cert, &on, &admin).unwrap();
+        let both = known(&[("admin-1", "admin"), ("admin-2", "admin")]);
+        let err = validate_change_on(&c, &touched, &cert, &on, &both).unwrap_err();
+        assert!(
+            err.contains("on node admin-2") && err.contains("link.cert"),
+            "{err}"
+        );
+        // A beacon's kind is spelt with underscores.
+        let cm = known(&[("cm-1", "call_manager")]);
+        let (cm_service, _) = c.service("call-manager").unwrap();
+        assert_eq!(
+            views(cm_service, std::iter::empty(), Some(&cm)),
+            vec![Some("cm-1".to_string())]
+        );
     }
 
     #[test]
