@@ -3762,6 +3762,15 @@ impl SipMessageHandler {
             }
         }
 
+        // No hops left: a loop between nodes, or a sender that counts
+        // too low, ends here (RFC 3261 §16.3 step 3).
+        if crate::hops::exhausted(request) {
+            info!(source = %peer, "Refusing an INVITE with no hops left");
+            let response = self.create_simple_response(request, 483, "Too Many Hops");
+            handle.send_final(response).await;
+            return Ok(());
+        }
+
         // A retrieve another node sent here for a held appearance of a call
         // this node holds (`docs/ENTERPRISE_CALLING.md` §3.9). The handoff
         // token is the appearance's own, which only a node that read the
@@ -8931,13 +8940,26 @@ impl SipMessageHandler {
             }
             (_, sdp) => sdp,
         };
+        // One hop fewer than the call arrived with (§2.2 of
+        // `docs/SETTINGS_AUDIT.md`).
+        let hops = crate::hops::onward(
+            self.call_manager.get_call(&call_id_clone).and_then(|c| {
+                c.original_invite
+                    .as_ref()
+                    .and_then(crate::hops::arrived_with)
+            }),
+            self.b2bua().max_forwards,
+        );
         let invite_options = |sdp: Option<&str>| sip_uac::InviteOptions {
             body: sdp.map(sip_uac::InviteBody::sdp),
             extra_headers: extra_headers.clone(),
             from: egress.from_uri(),
             // The trunk's own header rules, run on the finished
             // INVITE (`docs/TENANT_TRUNKS.md` §6).
-            filter: egress.request_filter(header_rules.as_ref()),
+            filter: Some(crate::hops::filter(
+                hops,
+                egress.request_filter(header_rules.as_ref()),
+            )),
             destination: destination.clone(),
             // The trunk's own account answers its challenge.
             credentials: egress
@@ -12686,7 +12708,7 @@ impl SipMessageHandler {
                     if !self
                         .b2bua()
                         .transfer
-                        .is_allowed(fcp_b2bua_core::TransferType::Blind)
+                        .is_allowed(crate::transfer::kind_of(refer_to_raw.as_str()))
                         || !self.settings.allow_refer
                     {
                         warn!(call_id = %call.id, "REFER denied by the transfer policy");
@@ -12718,7 +12740,7 @@ impl SipMessageHandler {
                 if !self
                     .b2bua()
                     .transfer
-                    .is_allowed(fcp_b2bua_core::TransferType::Blind)
+                    .is_allowed(crate::transfer::kind_of(refer_to_raw.as_str()))
                 {
                     warn!(call_id = %call.id, "REFER denied by B2BUA transfer policy");
                     return Ok(self.create_simple_response(request, 403, "Refer Not Allowed"));
@@ -15087,6 +15109,21 @@ impl SipMessageHandler {
             }
         }
 
+        let to = self.transfer_target(call, referrer, &target.user).await;
+        // A blind transfer dials somewhere new, so it is checked as a call
+        // the referrer places. An attended one joins a call the referrer
+        // already placed, and was checked then.
+        if target.replaces.is_none() {
+            if let Some(why) = self.transfer_refusal(call, referrer, &to).await {
+                info!(call_id = %call.id, target = %to, "Transfer refused: {why}");
+                let mut response = self.create_simple_response(request, 403, "Forbidden");
+                let reason = format!("SIP;cause=403;text=\"{why}\"");
+                let _ = response
+                    .headers_mut()
+                    .push(SmolStr::new("Reason"), SmolStr::new(reason));
+                return response;
+            }
+        }
         if self.conference_migrations.insert(call.id, ()).is_some() {
             return self.create_simple_response(request, 491, "Request Pending");
         }
@@ -15097,7 +15134,6 @@ impl SipMessageHandler {
             attended = target.replaces.is_some(),
             "Carrying out a transfer"
         );
-        let to = self.transfer_target(call, referrer, &target.user).await;
         let run = self.transfer_run(
             uac,
             call,
@@ -15109,6 +15145,92 @@ impl SipMessageHandler {
         );
         crate::spawn_here(run.run());
         self.create_simple_response(request, 202, "Accepted")
+    }
+
+    /// Why a transfer by `referrer` to `destination` is refused, if it is
+    /// (`docs/SETTINGS_AUDIT.md` §2.1): a transfer is a call the referrer
+    /// places for the other party, so it is held to the referrer's class of
+    /// service, as a forward is held to its user's. A referrer that is no
+    /// user (a trunk's caller, a phone without an owner) is held to the
+    /// transferred party's class; when neither is a user, only a transfer
+    /// to somewhere internal is carried out. Off with
+    /// `[b2bua.transfer] validate_refer_to = false`.
+    pub async fn transfer_refusal(
+        &self,
+        call: &fcp_b2bua_core::Call,
+        referrer: fcp_b2bua_core::LegSide,
+        destination: &str,
+    ) -> Option<String> {
+        if !self.b2bua().transfer.validate_refer_to {
+            return None;
+        }
+        let storage = self.storage.as_ref()?;
+        let dialed = crate::class_of_service::uri_user(destination);
+        let max_digits = self.b2bua().max_extension_digits as usize;
+        let user = match self.party_user(call, referrer).await {
+            Some(user) => Some(user),
+            None => self.party_user(call, referrer.other()).await,
+        };
+        let Some(user) = user else {
+            let classified = crate::class_of_service::classify_for_tenant(
+                storage,
+                &call.tenant_id,
+                dialed,
+                max_digits,
+            )
+            .await;
+            return (classified.class != fcp_core::DestinationClass::Internal).then(|| {
+                format!(
+                    "neither party is a user, and {} calls are not transferred for them",
+                    classified.class
+                )
+            });
+        };
+        crate::class_of_service::check_dial(storage, &call.tenant_id, &user, dialed, max_digits)
+            .await
+            .err()
+            .map(|refusal| refusal.detail())
+    }
+
+    /// [`Self::transfer_refusal`] for a transfer the API asks for, keeping
+    /// `keep`: the party dropped is the one who asked.
+    pub async fn transfer_refusal_for(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        keep: fcp_b2bua_core::LegSide,
+        destination: &str,
+    ) -> Option<String> {
+        let call = self.call_manager.get_call(call_id)?;
+        self.transfer_refusal(&call, keep.other(), destination)
+            .await
+    }
+
+    /// The user a party of the call is: the call's own record of its caller
+    /// or callee, else who its URI names (an extension, a username, or a
+    /// device's guest or owner).
+    async fn party_user(
+        &self,
+        call: &fcp_b2bua_core::Call,
+        side: fcp_b2bua_core::LegSide,
+    ) -> Option<fcp_core::UserId> {
+        let storage = self.storage.as_ref()?;
+        let (known, uri) = match side {
+            fcp_b2bua_core::LegSide::A => (
+                call.caller_user_id,
+                call.original_invite
+                    .as_ref()
+                    .and_then(|invite| extract_from_uri(invite).ok())
+                    .and_then(|u| u.user().map(str::to_string)),
+            ),
+            fcp_b2bua_core::LegSide::B => (
+                call.callee_user_id,
+                call.b_leg.as_ref().and_then(|b| user_of_uri(&b.remote_uri)),
+            ),
+        };
+        if known.is_some() {
+            return known;
+        }
+        crate::hoteling::caller_user(storage, &call.tenant_id, &uri?).await
     }
 
     /// What a transfer the API asks for, keeping `keep`, dials for

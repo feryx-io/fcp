@@ -556,7 +556,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `core.b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `core.b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `core.b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `core.b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[core.b2bua.media_anchoring]`
 
@@ -606,7 +606,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `core.b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
 | `core.b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `core.b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `core.b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[core.b2bua]`
 
@@ -859,7 +859,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
@@ -909,7 +909,7 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
 | `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1302,7 +1302,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
@@ -1352,7 +1352,7 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
 | `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1637,7 +1637,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
@@ -1687,7 +1687,7 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
 | `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1839,7 +1839,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
@@ -1889,7 +1889,7 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
 | `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 

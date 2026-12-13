@@ -26,6 +26,25 @@ pub struct ReferTarget {
     pub replaces: Option<String>,
 }
 
+impl ReferTarget {
+    /// An attended transfer names the call it replaces; any other is blind.
+    pub fn kind(&self) -> fcp_b2bua_core::TransferType {
+        if self.replaces.is_some() {
+            fcp_b2bua_core::TransferType::Attended
+        } else {
+            fcp_b2bua_core::TransferType::Blind
+        }
+    }
+}
+
+/// What kind of transfer a Refer-To asks for, for the transfer policy: a
+/// Refer-To that cannot be read is judged as blind.
+pub fn kind_of(refer_to: &str) -> fcp_b2bua_core::TransferType {
+    parse_refer_to(refer_to)
+        .map(|t| t.kind())
+        .unwrap_or(fcp_b2bua_core::TransferType::Blind)
+}
+
 /// Parse a Refer-To value: `<sip:1003@host;params?Replaces=…>` or a bare
 /// URI. `None` when there is no user part to dial.
 pub fn parse_refer_to(raw: &str) -> Option<ReferTarget> {
@@ -617,6 +636,27 @@ mod tests {
             "+15551234567"
         );
         assert_eq!(parse_refer_to("<sip:pbx.example.com>"), None);
+    }
+
+    #[test]
+    fn a_transfer_naming_a_call_to_replace_is_attended() {
+        use fcp_b2bua_core::{TransferConfig, TransferPolicy, TransferType};
+        let attended = "<sip:1003@10.0.0.1?Replaces=abc%40host%3Bto-tag%3D1%3Bfrom-tag%3D2>";
+        let blind = "<sip:1003@10.0.0.1>";
+        assert_eq!(kind_of(attended), TransferType::Attended);
+        assert_eq!(kind_of(blind), TransferType::Blind);
+        assert_eq!(kind_of("garbage"), TransferType::Blind);
+
+        // The policy is asked about the transfer as it is: `attended_only`
+        // lets an attended one through and refuses a blind one.
+        let only = |policy| TransferConfig {
+            policy,
+            ..TransferConfig::default()
+        };
+        assert!(only(TransferPolicy::AttendedOnly).is_allowed(kind_of(attended)));
+        assert!(!only(TransferPolicy::AttendedOnly).is_allowed(kind_of(blind)));
+        assert!(only(TransferPolicy::BlindOnly).is_allowed(kind_of(blind)));
+        assert!(!only(TransferPolicy::BlindOnly).is_allowed(kind_of(attended)));
     }
 
     #[test]

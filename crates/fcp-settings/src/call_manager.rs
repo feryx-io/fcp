@@ -1265,6 +1265,10 @@ pub fn validate_config(config: &CallManagerConfig) -> Result<()> {
 /// compose stack's seed (a public `[http] bind_address`) was refused as a
 /// whole. A change made at the admin is still held to the whole rule.
 pub fn validate_node_file(config: &CallManagerConfig) -> Result<()> {
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_events_config(&config.events)?;
     validate_registrar_config(&config.sip, &config.registrar)?;
     fcp_sip::auth_block::validate(
