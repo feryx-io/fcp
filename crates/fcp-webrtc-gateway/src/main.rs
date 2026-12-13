@@ -772,43 +772,84 @@ async fn run() -> Result<()> {
         })
     };
 
-    let server_result = if config.tls.enabled {
+    // Served on `http.bind_address` and following it
+    // (`docs/LIVE_SETTINGS.md` L5): over TLS when it is on.
+    let address = settings.section(|c: &GatewayConfig| c.http.bind_address);
+    let shutdown =
+        fcp_settings::client::Shutdown::on(Arc::clone(&shutdown_notify).notified_owned());
+    let listener = tokio::net::TcpListener::bind(config.http.bind_address)
+        .await
+        .context("Failed to bind HTTP listener")?;
+    let server_result: anyhow::Result<()> = if config.tls.enabled {
         let tls = tls_config(settings.section(|c: &GatewayConfig| {
             let path = |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.display().to_string());
             (path(&c.tls.cert), path(&c.tls.key))
         }))
         .await?;
-        let https_addr = config.http.bind_address;
-        info!("HTTPS API listening on {}", https_addr);
-
-        let https_service = app
-            .clone()
-            .into_make_service_with_connect_info::<std::net::SocketAddr>();
-        let https_shutdown = Arc::clone(&shutdown_notify);
-        let https_server = async move {
-            tokio::select! {
-                res = axum_server::bind_rustls(https_addr, tls).serve(https_service) => {
-                    res.map_err(|e| anyhow::anyhow!("HTTPS server error: {}", e))
+        info!("HTTPS API listening on {}", config.http.bind_address);
+        fcp_settings::client::serve_following(
+            "http",
+            listener,
+            address,
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let (app, tls, shutdown) = (app.clone(), tls.clone(), shutdown.clone());
+                async move {
+                    let server = match listener
+                        .into_std()
+                        .and_then(|l| axum_server::from_tcp_rustls(l, tls))
+                    {
+                        Ok(server) => server,
+                        Err(e) => {
+                            tracing::error!(error = %e, "The HTTPS listener could not start");
+                            return;
+                        }
+                    };
+                    let handle = axum_server::Handle::new();
+                    let stopping = handle.clone();
+                    tokio::spawn(async move {
+                        // Moved: its connections finish (cut after the
+                        // grace's own wait). Shut down: at once, as before.
+                        tokio::select! {
+                            _ = shutdown.wait() => stopping.shutdown(),
+                            _ = stop => stopping.graceful_shutdown(None),
+                        }
+                    });
+                    if let Err(e) = server
+                        .handle(handle)
+                        .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                        .await
+                    {
+                        tracing::error!(error = %e, "HTTPS server error");
+                    }
                 }
-                _ = https_shutdown.notified() => Ok(())
-            }
-        };
-
-        https_server.await
+            },
+        )
+        .await;
+        Ok(())
     } else {
-        let listener = tokio::net::TcpListener::bind(config.http.bind_address)
-            .await
-            .context("Failed to bind HTTP listener")?;
-        let http_service = app
-            .clone()
-            .into_make_service_with_connect_info::<std::net::SocketAddr>();
-        let http_shutdown = Arc::clone(&shutdown_notify);
-        axum::serve(listener, http_service)
-            .with_graceful_shutdown(async move {
-                http_shutdown.notified().await;
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("HTTP server error: {}", e))
+        fcp_settings::client::serve_following(
+            "http",
+            listener,
+            address,
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let (app, shutdown) = (app.clone(), shutdown.clone());
+                async move {
+                    if let Err(e) = axum::serve(
+                        listener,
+                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .with_graceful_shutdown(shutdown.or(stop))
+                    .await
+                    {
+                        tracing::error!(error = %e, "HTTP server error");
+                    }
+                }
+            },
+        )
+        .await;
+        Ok(())
     };
 
     shutdown_task.abort();

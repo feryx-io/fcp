@@ -296,6 +296,11 @@ async fn run() -> Result<()> {
                 .http(config.http.bind_address)
                 .sip(&config.sip.udp_bind),
         )
+        // The address as it is now (`docs/LIVE_SETTINGS.md` L5).
+        .identity_now({
+            let http = settings.section(|c: &RegistrarConfig| c.http.bind_address);
+            move |i| i.http_address = Some(http.get().to_string())
+        })
         // The cluster's sign-in security (docs/SIGN_IN_SECURITY.md).
         .auth_blocks(fcp_sip::auth_block::control)
         .check(fcp_cluster::Check::tenants(
@@ -329,7 +334,7 @@ async fn run() -> Result<()> {
         api_token: settings.section(|c: &RegistrarConfig| c.http.api_token.clone()),
         replica: replica_health,
     });
-    let http_bind = config.http.bind_address;
+    let http_bind = settings.section(|c: &RegistrarConfig| c.http.bind_address);
     tokio::spawn(async move {
         if let Err(e) = run_health_server(http_bind, app_state).await {
             tracing::error!(%e, "HTTP health server exited");
@@ -677,7 +682,11 @@ async fn apply_live(
 /// are open; the operator routes — `/status`, `/drain` — are behind
 /// `[http] api_token`, as on every other binary
 /// (`docs/DEPLOYMENT_GAPS.md` §1.3).
-async fn run_health_server(bind_addr: std::net::SocketAddr, state: Arc<AppState>) -> Result<()> {
+/// Serves on `bind_addr` and follows it (`docs/LIVE_SETTINGS.md` L5).
+async fn run_health_server(
+    bind_addr: fcp_settings::client::Settings<std::net::SocketAddr>,
+    state: Arc<AppState>,
+) -> Result<()> {
     let public = Router::new()
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler));
@@ -693,9 +702,28 @@ async fn run_health_server(bind_addr: std::net::SocketAddr, state: Arc<AppState>
         ));
     let app = public.merge(protected).with_state(state);
 
+    let address = bind_addr;
+    let bind_addr = *address.get();
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     info!(%bind_addr, "HTTP health server started");
-    axum::serve(listener, app).await?;
+    fcp_settings::client::serve_following(
+        "http",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let app = app.clone();
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .await
+                {
+                    tracing::error!(%e, "The http listener failed");
+                }
+            }
+        },
+    )
+    .await;
     Ok(())
 }
 

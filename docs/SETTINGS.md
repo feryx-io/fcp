@@ -59,7 +59,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.api_token` | string or none | secret | service | live | Bearer token for the operator routes — `/status` and `/drain`. `/health` and `/ready` never need it, so probes stay simple. A public bind requires this to be set (`docs/DEPLOYMENT_GAPS.md` §1.3). |
-| `http.bind_address` | string (address) | `127.0.0.1:8083` | node | restart (not yet live): the socket is bound at startup | Bind address for the health, status and drain endpoints. Loopback by default, like every other binary's; a non-loopback bind needs `api_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8083` | node | live, for new connections | Bind address for the health, status and drain endpoints. Loopback by default, like every other binary's; a non-loopback bind needs `api_token`. |
 
 ### `[logging]`
 
@@ -184,7 +184,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `gateway.bind_address` | string (address) | `0.0.0.0:8000` | node | restart (not yet live): the socket is bound at startup | Where the gateway listens: its public address. |
+| `gateway.bind_address` | string (address) | `0.0.0.0:8000` | node | live, for new connections | Where the gateway listens: its public address. |
 | `gateway.compression_enabled` | boolean | `true` | service | live, for new requests | Compress responses a client accepts compressed. |
 | `gateway.request_timeout` | integer | `30` | service | live | How long a request to a backend may take, in seconds. |
 
@@ -286,7 +286,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `health.bind_address` | string (address) | `0.0.0.0:8082` | node | restart (not yet live): the socket is bound at startup | Bind address for `/health` and `/ready`. |
+| `health.bind_address` | string (address) | `0.0.0.0:8082` | node | live, for new connections | Bind address for `/health` and `/ready`. |
 | `health.enabled` | boolean | `true` | node | live | Serve `/health` and `/ready`. |
 
 ### `[logging]`
@@ -375,7 +375,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.bind_address` | string (address) | `127.0.0.1:8096` | node | restart (not yet live): the socket is bound at startup | `/health` and `/ready`, and the admin's API (`/v1/...`). |
+| `http.bind_address` | string (address) | `127.0.0.1:8096` | node | live, for new connections | `/health` and `/ready`, and the admin's API (`/v1/...`). |
 | `http.token` | string or none | secret | service | live | The bearer token the admin's calls carry; unset, the API answers none. `FCP_BACKUP_API_TOKEN` wins. |
 
 ### `[logging]`
@@ -424,7 +424,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `health.bind_address` | string (address) | `127.0.0.1:8096` | node | restart (not yet live): the socket is bound at startup | Bind address for `/health` and `/ready`. |
+| `health.bind_address` | string (address) | `127.0.0.1:8096` | node | live, for new connections | Bind address for `/health` and `/ready`. |
 
 ### `[link]`
 
@@ -983,7 +983,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.api_token` | string or none | secret | service | live | Bearer token for the HTTP API's protected routes, also taken as `?token=` by the wallboard WebSocket. Required with a non-loopback `bind_address`. |
-| `http.bind_address` | string (address) | `127.0.0.1:8084` | node | restart (not yet live): the socket is bound at startup | Where the node's HTTP API listens: health, status, calls, drain. Loopback by default; a non-loopback bind needs `api_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8084` | node | live, for new connections | Where the node's HTTP API listens: health, status, calls, drain. Loopback by default; a non-loopback bind needs `api_token`. |
 
 ### `[logging]`
 
@@ -1393,7 +1393,7 @@ One platform setting each, stored under its first name and read by each service 
 | `conference.allowed_codecs` | list of string or none |  | service | live | The audio codecs participants may use (`PCMU`, `PCMA`, `G722`, `G729`, `OPUS`, `L16`); unset, all the node supports. |
 | `conference.announcements_dir` | string (path) | `/var/fcp/conference/announcements` | node | restart (directory): it is made at startup and the beacon measures it | Where announcement WAV files are kept: relative sound paths are found here. Made at startup if missing. |
 | `conference.auto_destroy_empty_rooms` | boolean | `true` | service | live | End a room when its last participant leaves, unless its meeting is permanent. On by default. |
-| `conference.bfcp_bind` | string or none (address) |  | node | restart (not yet live): the socket is bound at startup | Where BFCP (RFC 8855) floor control for SIP room systems listens, UDP and TCP on the same address (design §15.6, 7e): a caller whose offer carries `m=application … UDP/BFCP` or `TCP/BFCP` beside an `a=content:slides` section is answered as its floor control server here. Unset, such sections are rejected and the floor is implicit. |
+| `conference.bfcp_bind` | string or none (address) |  | node | live, for new calls | Where BFCP (RFC 8855) floor control for SIP room systems listens, UDP and TCP on the same address (design §15.6, 7e): a caller whose offer carries `m=application … UDP/BFCP` or `TCP/BFCP` beside an `a=content:slides` section is answered as its floor control server here. Unset, such sections are rejected and the floor is implicit. |
 | `conference.cache_ttl_secs` | integer | `5` | service | live | Seconds a meeting looked up is kept in memory; 0 looks it up each time. Default: 5. |
 | `conference.content_idle_secs` | integer | `30` | service | live | Seconds a presenter may send nothing before the shared screen's floor is given up (design §15.6). Judged on packets, not frames: a slide that has not changed is still being shared. Default: 30. |
 | `conference.default_max_participants` | integer | `0` |  | never read: a room's limit is its meeting's `max_participants` | Default participant limit for new rooms. |
@@ -1503,7 +1503,7 @@ One platform setting each, stored under its first name and read by each service 
 | `http.advertised_address` | string or none |  | node | live | Address peer nodes reach this HTTP API on, advertised in cluster membership for cross-node conference control. Defaults to `bind_address`, with an unspecified IP (`0.0.0.0`) replaced by `sip.local_ip`. |
 | `http.auth_enabled` | boolean | `false` | service | live | Require `auth_token` on the protected routes. Required on a non-loopback bind. |
 | `http.auth_token` | string or none | secret | service | live | Bearer token for the HTTP API, with `auth_enabled`. |
-| `http.bind_address` | string (address) | `127.0.0.1:8090` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API listens. Loopback by default (`127.0.0.1:8090`); a non-loopback bind needs `auth_enabled` and `auth_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8090` | node | live, for new connections | Where the HTTP API listens. Loopback by default (`127.0.0.1:8090`); a non-loopback bind needs `auth_enabled` and `auth_token`. |
 | `http.max_body_size_kb` | integer | `64` | service | live, for new requests | The largest request body, in kilobytes. Default: 64. |
 | `http.rate_limit_rps` | integer or none |  | service | live, for new requests | Requests a second one source address may make of the protected routes; unset or 0, no limit. |
 
@@ -1729,7 +1729,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.api_token` | string or none | secret | service | live | Bearer token for the HTTP API. A public bind requires it. |
-| `http.bind_address` | string (address) | `127.0.0.1:8086` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API (health, status, flows, drain) listens. Loopback by default (`127.0.0.1:8086`); a non-loopback bind needs `api_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8086` | node | live, for new connections | Where the HTTP API (health, status, flows, drain) listens. Loopback by default (`127.0.0.1:8086`); a non-loopback bind needs `api_token`. |
 
 ### `[logging]`
 
@@ -1917,7 +1917,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.api_token` | string or none | secret | service | live | Bearer token for the HTTP API. A public bind requires it. |
-| `http.bind_address` | string (address) | `127.0.0.1:8087` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API (health, status, mailboxes, greetings, drain) listens. Loopback by default (`127.0.0.1:8087`); a non-loopback bind needs `api_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8087` | node | live, for new connections | Where the HTTP API (health, status, mailboxes, greetings, drain) listens. Loopback by default (`127.0.0.1:8087`); a non-loopback bind needs `api_token`. |
 
 ### `[logging]`
 
@@ -2169,7 +2169,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.allowed_origins` | list of string | `[]` | service | live, for new requests | The origins a browser may call the API from, with `enable_cors`. |
-| `http.bind_address` | string (address) | `0.0.0.0:8080` | node | restart (not yet live): the socket is bound at startup | Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default: `0.0.0.0:8080`. |
+| `http.bind_address` | string (address) | `0.0.0.0:8080` | node | live, for new connections | Where the HTTP (or, with `[tls] enabled`, HTTPS) API listens. Default: `0.0.0.0:8080`. |
 | `http.enable_cors` | boolean | `false` | service | live, for new requests | Answer cross-origin requests from `allowed_origins`. Off by default. |
 | `http.public_join` | boolean | `false` | service | live | Let `POST /v1/rooms/{room}/join` be called without an operator token. The join token inside the request is what admits the caller (the conference server verifies it); the rate limit bounds abuse. |
 | `http.public_url` | string or none |  | node | live | Where a browser reaches this node — `https://gw2.example.com` — advertised in the cluster heartbeat so a draining peer can send its browsers here (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). `bind_address` is no use for that: it is what the node listens on, often `0.0.0.0`. A gateway that sets nothing takes no handovers, and its own browsers are told to come back where they are — which is right behind a load balancer and wrong without one. |
@@ -2285,7 +2285,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `http.bind_address` | string (address) | `127.0.0.1:8093` | node | restart (not yet live): the socket is bound at startup | Where the speech API (`/v1/synthesize`, `/v1/transcribe`, health) listens. Loopback by default. |
+| `http.bind_address` | string (address) | `127.0.0.1:8093` | node | live, for new connections | Where the speech API (`/v1/synthesize`, `/v1/transcribe`, health) listens. Loopback by default. |
 
 ### `[logging]`
 
@@ -2364,7 +2364,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `http.api_token` | string or none | secret | service | live | Bearer token for every HTTP route but health. A public bind requires it. |
-| `http.bind_address` | string (address) | `127.0.0.1:8080` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API (health, status, drain, webhooks, XCAP) listens. Loopback by default (`127.0.0.1:8080`); a non-loopback bind needs `api_token`. |
+| `http.bind_address` | string (address) | `127.0.0.1:8080` | node | live, for new connections | Where the HTTP API (health, status, drain, webhooks, XCAP) listens. Loopback by default (`127.0.0.1:8080`); a non-loopback bind needs `api_token`. |
 
 ### `[logging]`
 
@@ -2631,12 +2631,12 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `link.bind` | string (address) | `127.0.0.1:8447` | node | restart (not yet live): the socket is bound at startup | Where enrolled links heartbeat, sync and ship records, under mutual TLS. Default: `127.0.0.1:8447`. |
+| `link.bind` | string (address) | `127.0.0.1:8447` | node | live, for new connections | Where enrolled links heartbeat, sync and ship records, under mutual TLS. Default: `127.0.0.1:8447`. |
 | `link.ca_dir` | string (path) | `/var/lib/fcp/link-ca` | node | restart (directory): the link CA is loaded, or made, from it: the sites' certificates are signed by it | Where the link CA lives (`link-ca.crt`, `link-ca.key`), made on first start when absent. Every admin serving links must hold the same CA. Default: `/var/lib/fcp/link-ca`. |
 | `link.cert` | string or none (path) |  | node | live, for new connections | The link listeners' certificate (PEM). Required when `enabled`. |
 | `link.certificate_days` | integer | `365` | platform | live | Days a site's certificate is good for. Default: 365; at least 1. |
 | `link.enabled` | boolean | `false` | service | live | Let sites enroll here and keep their links. Off by default. On, `cert` and `key` must be set. |
-| `link.enroll_bind` | string (address) | `127.0.0.1:8446` | node | restart (not yet live): the socket is bound at startup | Where links enroll, over TLS. Default: `127.0.0.1:8446`. |
+| `link.enroll_bind` | string (address) | `127.0.0.1:8446` | node | live, for new connections | Where links enroll, over TLS. Default: `127.0.0.1:8446`. |
 | `link.heartbeat_interval_secs` | integer | `30` | platform | live | Seconds links are told to heartbeat every. Default: 30. |
 | `link.heartbeat_stale_secs` | integer | `90` | platform | live | Seconds without a heartbeat after which a site's link is down. Default: 90; more than `heartbeat_interval_secs`. |
 | `link.key` | string or none (path) |  | node | live, for new connections | The link listeners' private key (PEM). Required when `enabled`. |
@@ -2925,7 +2925,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `websocket.batch_size` | integer | `10` | service | live | Events sent to a client in one message at most. Default: 10. |
 | `websocket.batch_timeout` | integer | `100` | service | live | Milliseconds a batch waits to fill before it is sent. Default: 100. |
-| `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | restart (not yet live): the socket is bound at startup | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
+| `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | live, for new connections | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
 | `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
 | `websocket.heartbeat_interval` | integer | `30` | service | live, for new connections | Seconds between pings to each WebSocket client. Default: 30. |
 | `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |

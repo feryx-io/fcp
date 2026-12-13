@@ -2324,7 +2324,7 @@ async fn run() -> Result<()> {
         #[cfg(feature = "storage-redis")]
         cluster: _cluster_manager.as_ref().map(|(cm, _, _)| Arc::clone(cm)),
     });
-    let http_bind = config.http.bind_address;
+    let http_bind = settings.section(|c: &CallManagerConfig| c.http.bind_address);
     tokio::spawn(async move {
         if let Err(e) = health::run_http_server(http_bind, app_state).await {
             tracing::error!(%e, "HTTP API server exited");

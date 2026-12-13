@@ -109,7 +109,7 @@ impl Default for ServiceSection {
 pub struct HttpSection {
     /// Where the speech API (`/v1/synthesize`, `/v1/transcribe`, health)
     /// listens. Loopback by default.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: String,
 }

@@ -217,7 +217,11 @@ async fn trunks_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse
 }
 
 /// Run the HTTP health/status/calls server.
-pub async fn run_http_server(bind_addr: SocketAddr, state: Arc<AppState>) -> anyhow::Result<()> {
+/// Serves on `address` and follows it (`docs/LIVE_SETTINGS.md` L5).
+pub async fn run_http_server(
+    address: fcp_settings::client::Settings<SocketAddr>,
+    state: Arc<AppState>,
+) -> anyhow::Result<()> {
     let protected = Router::new()
         .route("/status", get(status_handler))
         // What this node would do with a call, for the admin API's route
@@ -332,9 +336,27 @@ pub async fn run_http_server(bind_addr: SocketAddr, state: Arc<AppState>) -> any
         .merge(protected)
         .with_state(state);
 
+    let bind_addr = *address.get();
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     info!(%bind_addr, "HTTP API server started");
-    axum::serve(listener, app).await?;
+    fcp_settings::client::serve_following(
+        "http",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let app = app.clone();
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .await
+                {
+                    tracing::error!(%e, "HTTP API listener failed");
+                }
+            }
+        },
+    )
+    .await;
     Ok(())
 }
 

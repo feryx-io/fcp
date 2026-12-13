@@ -749,3 +749,77 @@ async fn the_ivr_joins_and_leaves_its_cluster_live() {
     assert!(bound(http));
     assert_eq!(beacon(&redis).await["state"], "serving");
 }
+
+/// The HTTP API moves to a new address without a restart: the new one
+/// serves at once, the old one through its grace (`docs/LIVE_SETTINGS.md`
+/// L5), and the beacon names the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ivrs_http_listener_moves() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let _admin = Service::start_with(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &admin_conf,
+        &loopback(admin_http, "/api/v1/health"),
+        ENV,
+    )
+    .await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("node.settings.json");
+    let conf = node_config(
+        sip,
+        http,
+        dir.path(),
+        db.url(),
+        &redis_url,
+        admin_http,
+        &cache,
+    );
+    let _node = Service::start(KIND, BIN, &conf, &loopback(http, "/health")).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+
+    let moved = free_port();
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": KIND, "target": NODE,
+                "key": "http.bind_address", "value": format!("127.0.0.1:{moved}")}]),
+    )
+    .await;
+    let healthy = async |port: u16| {
+        reqwest::get(loopback(port, "/health"))
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    };
+    eventually("the new address serves", async || healthy(moved).await).await;
+    assert!(
+        healthy(http).await,
+        "the old one still serves, through its grace"
+    );
+    eventually("the beacon names the new address", async || {
+        beacon(&redis)
+            .await
+            .to_string()
+            .contains(&format!(":{moved}"))
+    })
+    .await;
+    assert_eq!(beacon(&redis).await["state"], "serving", "never restarted");
+}

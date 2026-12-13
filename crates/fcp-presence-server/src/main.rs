@@ -692,13 +692,29 @@ async fn run() -> Result<()> {
         }
     });
     let http_bind = config.http.bind_address;
+    // The address followed (`docs/LIVE_SETTINGS.md` L5).
+    let http_address = settings.section(|c: &PresenceServerConfig| c.http.bind_address);
 
     let http_handle = tokio::spawn(async move {
         let listener = tokio::net::TcpListener::bind(http_bind)
             .await
             .expect("Failed to bind HTTP listener");
         info!(bind = %http_bind, "HTTP API listening");
-        axum::serve(listener, router).await.ok();
+        fcp_settings::client::serve_following(
+            "http",
+            listener,
+            http_address,
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let router = router.clone();
+                async move {
+                    let _ = axum::serve(listener, router)
+                        .with_graceful_shutdown(stop)
+                        .await;
+                }
+            },
+        )
+        .await;
     });
 
     // Log startup summary
