@@ -269,7 +269,7 @@ pub struct HealthConfig {
     pub enabled: bool,
 
     /// Bind address for `/health` and `/ready`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_health_bind")]
     pub bind_address: SocketAddr,
 }

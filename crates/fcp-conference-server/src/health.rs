@@ -539,8 +539,9 @@ async fn require_auth(
 }
 
 /// Run the HTTP API server.
+/// Serves on `bind_addr` and follows it (`docs/LIVE_SETTINGS.md` L5).
 pub async fn run_http_server(
-    bind_addr: SocketAddr,
+    bind_addr: fcp_settings::client::Settings<std::net::SocketAddr>,
     state: Arc<ConferenceState>,
 ) -> anyhow::Result<()> {
     let auth = state.auth.clone();
@@ -577,13 +578,31 @@ pub async fn run_http_server(
         }))
         .layer(cors);
 
+    let address = bind_addr;
+    let bind_addr = *address.get();
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     info!(%bind_addr, "HTTP API server started");
-    axum::serve(
+    fcp_settings::client::serve_following(
+        "http",
         listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let app = app.clone();
+            async move {
+                if let Err(e) = axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(stop)
+                .await
+                {
+                    tracing::error!(%e, "The http listener failed");
+                }
+            }
+        },
     )
-    .await?;
+    .await;
     Ok(())
 }
 

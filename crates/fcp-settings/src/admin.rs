@@ -339,12 +339,12 @@ pub struct LinkConfig {
     #[serde(default)]
     pub enabled: bool,
     /// Where links enroll, over TLS. Default: `127.0.0.1:8446`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_link_enroll_bind")]
     pub enroll_bind: SocketAddr,
     /// Where enrolled links heartbeat, sync and ship records, under mutual TLS.
     /// Default: `127.0.0.1:8447`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_link_bind")]
     pub bind: SocketAddr,
     /// The link listeners' certificate (PEM). Required when `enabled`.

@@ -75,7 +75,7 @@ fn default_node_id() -> String {
 #[serde(deny_unknown_fields)]
 pub struct HttpSection {
     /// `/health` and `/ready`, and the admin's API (`/v1/...`).
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_bind")]
     pub bind_address: String,
     /// The bearer token the admin's calls carry; unset, the API answers

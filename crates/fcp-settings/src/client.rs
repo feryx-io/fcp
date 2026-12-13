@@ -153,6 +153,11 @@ pub struct Settings<S> {
 }
 
 impl<S> Settings<S> {
+    /// A value that follows `rx`: one a caller derives itself, or a test's.
+    pub fn from_receiver(rx: watch::Receiver<Arc<S>>) -> Self {
+        Self { rx, _fixed: None }
+    }
+
     /// A value that never changes (a test, or a node on its file alone).
     pub fn fixed(value: S) -> Self {
         let (tx, rx) = watch::channel(Arc::new(value));
@@ -1141,4 +1146,349 @@ pub fn follow_membership(
             }
         }
     });
+}
+
+/// How long an HTTP listener's old address keeps serving after it moves
+/// (`docs/LIVE_SETTINGS.md` L5): long enough for a probe, a proxy or a
+/// peer to learn the new one.
+pub const REBIND_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Serves on `first` and follows `address` (`docs/LIVE_SETTINGS.md` L5).
+///
+/// When the address changes, the new one is bound first and served beside
+/// the old, which stops after `grace`: nothing is refused on the way. When
+/// the new address cannot be bound while the old is held (the same port on
+/// another interface), the old one is stopped first and the new bound
+/// then. A bind that fails leaves the old address serving and is reported
+/// on the beacon's `rebuild` check under `name`.
+///
+/// `serve` runs one listener until its stop future resolves (or the
+/// process shuts down). This returns when the listener serving returns of
+/// itself: the process is shutting down.
+pub async fn serve_following<F, Fut>(
+    name: &'static str,
+    first: tokio::net::TcpListener,
+    mut address: Settings<std::net::SocketAddr>,
+    grace: std::time::Duration,
+    serve: F,
+) where
+    F: Fn(tokio::net::TcpListener, StopSignal) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let start = |listener: tokio::net::TcpListener| {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        Running {
+            stop: Some(tx),
+            task: tokio::spawn(serve(listener, StopSignal(rx))),
+        }
+    };
+    let mut bound = first.local_addr().ok();
+    let mut running = start(first);
+    loop {
+        tokio::select! {
+            _ = &mut running.task => return,
+            changed = address.changed() => {
+                if changed.is_err() {
+                    let _ = (&mut running.task).await;
+                    return;
+                }
+            }
+        }
+        let wanted = *address.get();
+        if bound.is_some_and(|b| same_address(b, wanted)) {
+            continue;
+        }
+        let listener = match tokio::net::TcpListener::bind(wanted).await {
+            Ok(listener) => listener,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse
+                    && bound.is_some_and(|b| b.port() == wanted.port()) =>
+            {
+                // The port is ours on another interface: let it go first.
+                std::mem::replace(&mut running, Running::idle())
+                    .stop(std::time::Duration::from_secs(5))
+                    .await;
+                match bind_retrying(wanted).await {
+                    Ok(listener) => listener,
+                    Err(e) => {
+                        tracing::error!(listener = name, address = %wanted, error = %e,
+                            "The listener could not move: back on its old address");
+                        fcp_core::live::report_rebuild(name, Some(format!("{wanted}: {e}")));
+                        running = match bound {
+                            Some(old) => match bind_retrying(old).await {
+                                Ok(l) => start(l),
+                                Err(_) => Running::idle(),
+                            },
+                            None => Running::idle(),
+                        };
+                        continue;
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!(listener = name, address = %wanted, error = %e,
+                    "The listener could not move: it stays where it is");
+                fcp_core::live::report_rebuild(name, Some(format!("{wanted}: {e}")));
+                continue;
+            }
+        };
+        let now = listener.local_addr().ok();
+        tracing::info!(listener = name, from = ?bound, to = ?now, "The listener moved");
+        let old = std::mem::replace(&mut running, start(listener));
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            old.stop(std::time::Duration::from_secs(60)).await;
+        });
+        bound = now;
+        fcp_core::live::report_rebuild(name, None);
+    }
+}
+
+/// The process's shutdown, as one future that any number of listeners
+/// await: [`serve_following`] starts a listener per address, and each stops
+/// with the process.
+#[derive(Clone)]
+pub struct Shutdown(watch::Receiver<bool>);
+
+impl Shutdown {
+    /// Resolves once `signal` has.
+    pub fn on(signal: impl std::future::Future<Output = ()> + Send + 'static) -> Self {
+        let (tx, rx) = watch::channel(false);
+        tokio::spawn(async move {
+            signal.await;
+            let _ = tx.send(true);
+        });
+        Self(rx)
+    }
+
+    /// Waits for the shutdown.
+    pub async fn wait(mut self) {
+        let _ = self.0.wait_for(|down| *down).await;
+    }
+
+    /// Waits for the shutdown or `stop`, whichever is first.
+    pub async fn or(self, stop: StopSignal) {
+        tokio::select! {
+            _ = self.wait() => {}
+            _ = stop => {}
+        }
+    }
+}
+
+/// One listener being served, and how to stop it. Dropped, it is cut: so
+/// [`serve_following`] dropped (its task aborted) leaves nothing serving
+/// but an old address in its grace.
+struct Running {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Running {
+    /// Serving nothing, until the next change.
+    fn idle() -> Self {
+        Self {
+            stop: None,
+            task: tokio::spawn(std::future::pending()),
+        }
+    }
+
+    /// Stops it, waiting up to `wait` for its connections to end before
+    /// cutting them.
+    async fn stop(mut self, wait: std::time::Duration) {
+        match self.stop.take() {
+            Some(stop) => {
+                let _ = stop.send(());
+                // Connections that outlast the wait (a WebSocket) are cut.
+                if tokio::time::timeout(wait, &mut self.task).await.is_err() {
+                    self.task.abort();
+                }
+            }
+            None => self.task.abort(),
+        }
+    }
+}
+
+/// Resolves when a listener started by [`serve_following`] is to stop:
+/// give it to `with_graceful_shutdown`.
+pub struct StopSignal(tokio::sync::oneshot::Receiver<()>);
+
+impl std::future::Future for StopSignal {
+    type Output = ();
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<()> {
+        // A sender dropped without a send is not a stop: the move that
+        // made it was abandoned.
+        match std::pin::Pin::new(&mut self.0).poll(cx) {
+            std::task::Poll::Ready(Ok(())) => std::task::Poll::Ready(()),
+            std::task::Poll::Ready(Err(_)) => std::task::Poll::Pending,
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
+/// Whether listening on `bound` already is listening on `wanted`: a port
+/// of 0 asks for any.
+fn same_address(bound: std::net::SocketAddr, wanted: std::net::SocketAddr) -> bool {
+    bound.ip() == wanted.ip() && (wanted.port() == 0 || bound.port() == wanted.port())
+}
+
+/// Binds `address`, waiting up to two seconds for a listener let go just
+/// before to release it.
+async fn bind_retrying(address: std::net::SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let mut last = None;
+    for _ in 0..20 {
+        match tokio::net::TcpListener::bind(address).await {
+            Ok(l) => return Ok(l),
+            Err(e) => last = Some(e),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("not bound")))
+}
+
+#[cfg(test)]
+mod serve_following_tests {
+    use super::*;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A listener that answers each connection with `name` and closes it.
+    async fn answer(listener: tokio::net::TcpListener, stop: StopSignal, name: &'static str) {
+        tokio::pin!(stop);
+        loop {
+            tokio::select! {
+                _ = &mut stop => return,
+                accepted = listener.accept() => {
+                    if let Ok((mut s, _)) = accepted {
+                        let _ = s.write_all(name.as_bytes()).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn ask(at: SocketAddr) -> Option<String> {
+        let mut s =
+            tokio::time::timeout(Duration::from_secs(1), tokio::net::TcpStream::connect(at))
+                .await
+                .ok()?
+                .ok()?;
+        let mut got = String::new();
+        s.read_to_string(&mut got).await.ok()?;
+        Some(got)
+    }
+
+    fn free() -> SocketAddr {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_moved_listener_serves_both_addresses_through_its_grace() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let old = first.local_addr().unwrap();
+        let (tx, rx) = watch::channel(Arc::new(old));
+        let grace = Duration::from_millis(500);
+        tokio::spawn(serve_following(
+            "test",
+            first,
+            Settings::from_receiver(rx),
+            grace,
+            |l, stop| answer(l, stop, "here"),
+        ));
+        assert_eq!(ask(old).await.as_deref(), Some("here"));
+
+        let new = free();
+        tx.send(Arc::new(new)).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while ask(new).await.is_none() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the new address serves"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            ask(old).await.as_deref(),
+            Some("here"),
+            "the old one too, for now"
+        );
+        tokio::time::sleep(grace + Duration::from_millis(300)).await;
+        assert_eq!(ask(old).await, None, "the old one stops after its grace");
+        assert_eq!(ask(new).await.as_deref(), Some("here"));
+    }
+
+    #[tokio::test]
+    async fn an_address_that_cannot_be_had_leaves_the_old_one_serving() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let old = first.local_addr().unwrap();
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (tx, rx) = watch::channel(Arc::new(old));
+        tokio::spawn(serve_following(
+            "test-taken",
+            first,
+            Settings::from_receiver(rx),
+            Duration::from_millis(100),
+            |l, stop| answer(l, stop, "still"),
+        ));
+        tx.send(Arc::new(taken.local_addr().unwrap())).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !fcp_core::live::failures()
+            .iter()
+            .any(|(n, _)| n == "test-taken")
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the failure is reported"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(ask(old).await.as_deref(), Some("still"));
+    }
+
+    #[tokio::test]
+    async fn the_same_port_on_another_interface_moves_by_letting_go_first() {
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let old = first.local_addr().unwrap();
+        let (tx, rx) = watch::channel(Arc::new(old));
+        tokio::spawn(serve_following(
+            "test-wide",
+            first,
+            Settings::from_receiver(rx),
+            Duration::from_secs(30),
+            |l, stop| answer(l, stop, "wide"),
+        ));
+        let wide: SocketAddr = format!("0.0.0.0:{}", old.port()).parse().unwrap();
+        tx.send(Arc::new(wide)).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            // Still reached on loopback, now through the wildcard.
+            if ask(old).await.is_some()
+                && !fcp_core::live::failures()
+                    .iter()
+                    .any(|(n, _)| n == "test-wide")
+                && tokio::net::TcpListener::bind(old).await.is_err()
+            {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "moved to the wildcard"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }

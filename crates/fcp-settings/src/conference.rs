@@ -559,7 +559,7 @@ impl Default for StorageSection {
 pub struct HttpSection {
     /// Where the HTTP API listens. Loopback by default (`127.0.0.1:8090`); a
     /// non-loopback bind needs `auth_enabled` and `auth_token`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 
@@ -980,7 +980,7 @@ pub struct ConferenceSection {
     /// offer carries `m=application … UDP/BFCP` or `TCP/BFCP` beside an
     /// `a=content:slides` section is answered as its floor control server
     /// here. Unset, such sections are rejected and the floor is implicit.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "calls", format = "address")]
     #[serde(default)]
     pub bfcp_bind: Option<std::net::SocketAddr>,
 

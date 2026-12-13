@@ -344,19 +344,32 @@ async fn the_gateway_runs_on_settings_the_admin_delivers() {
     })
     .await;
 
-    // A restart key: pending on the beacon, not applied.
+    // The listener moves live (`docs/LIVE_SETTINGS.md` L5): nothing is
+    // pending, and the beacon names the new address.
     let moved = free_port();
     save(
         rig.admin_http,
         json!([{"layer": "node", "service": KIND, "target": NODE, "key": "gateway.bind_address", "value": format!("127.0.0.1:{moved}")}]),
     )
     .await;
-    let b = until_beacon(&rig.redis, "the restart key pending", |s| {
-        lists(s, "pending_restart").contains(&"gateway.bind_address".to_string())
-    })
-    .await;
+    eventually("the listener moved", async || bound(moved)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let b = loop {
+        let b = beacon(&rig.redis).await;
+        if b["http_address"] == format!("127.0.0.1:{moved}") {
+            break b;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the beacon names the new address: {b}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert!(
+        !lists(&b["settings"], "pending_restart").contains(&"gateway.bind_address".to_string()),
+        "a live key is not pending"
+    );
     let version = b["settings"]["version"].as_i64().unwrap();
-    assert!(!bound(moved), "a restart key is not applied live");
     node.stop().await;
 
     // The admin goes: the node restarts on its last-known-good file, with

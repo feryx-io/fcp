@@ -66,7 +66,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
         .find(|k| k["key"] == "http.bind_address")
         .unwrap();
     assert_eq!(bind["scope"], "node");
-    assert_eq!(bind["apply"], "restart");
+    assert_eq!(bind["apply"], "live");
     assert_eq!(bind["layers"], json!(["service", "node"]));
     assert!(
         keys.iter().all(|k| k["key"] != "events.webhooks"),
@@ -178,10 +178,12 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
 
-    // With the token, as a secret, and the platform's events server: valid,
-    // and a restart for the node whose listener it is.
+    // With the token, as a secret, and the platform's events server: valid.
+    // The listener moves live (`docs/LIVE_SETTINGS.md` L5); the node's SIP
+    // pool, saved with it, waits for a restart.
     let change = json!({ "changes": [
         public_bind,
+        {"layer": "node", "target": "cm-2", "key": "storage.max_connections", "value": 7},
         {"layer": "service", "service": "call-manager", "key": "http.api_token", "value": "s3cret-node-token"},
         {"layer": "platform", "key": "events.server_url", "value": "http://events:8081/ingest"},
         {"layer": "platform", "key": "events.auth_token", "reference": "gcp-sm://projects/p/secrets/events"},
@@ -196,7 +198,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     assert_eq!(check.json["valid"], true, "{}", check.text);
     assert_eq!(
         check.json["restart"],
-        json!([{"node": "cm-2", "kind": "call-manager", "keys": ["http.bind_address"]}])
+        json!([{"node": "cm-2", "kind": "call-manager", "keys": ["storage.max_connections"]}])
     );
     assert_eq!(
         app.storage.settings_version().await.unwrap(),
@@ -210,7 +212,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     assert!(!saved.text.contains("s3cret-node-token"), "{}", saved.text);
     let first = saved.json["change"]["id"].as_i64().unwrap();
     assert_eq!(saved.json["change"]["actor"], "static_token");
-    assert_eq!(saved.json["change"]["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(saved.json["change"]["entries"].as_array().unwrap().len(), 5);
     assert_eq!(saved.json["restart"][0]["node"], "cm-2");
 
     // Announced and audited by its keys, never a secret.
@@ -407,7 +409,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
             Method::PUT,
             "/api/v1/system/settings",
             Some(json!({ "changes": [
-                {"layer": "service", "service": "call-manager", "key": "http.bind_address", "value": "127.0.0.1:9084"}
+                {"layer": "service", "service": "call-manager", "key": "sip.tcp_bind", "value": "127.0.0.1:5094"}
             ]})),
         )
         .await;
@@ -422,7 +424,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     let kind_gone = app
         .admin(
             Method::DELETE,
-            "/api/v1/system/settings/service/call-manager/http.bind_address",
+            "/api/v1/system/settings/service/call-manager/sip.tcp_bind",
             None,
         )
         .await;
@@ -547,6 +549,7 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     let cm1 = r#"
         [storage]
         database_url = "postgres://db/fcp"
+        max_connections = 7
         [events]
         server_url = "http://events-a:8090/ingest"
         redis_channel = "old"
@@ -601,6 +604,7 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     for want in [
         "platform  events.server_url",
         "node cm-1 http.bind_address",
+        "node cm-1 storage.max_connections",
         "service call-manager b2bua.session_timer.enabled",
     ] {
         assert!(writes.contains(&want.to_string()), "{want}: {writes:?}");

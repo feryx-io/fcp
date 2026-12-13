@@ -497,10 +497,27 @@ async fn run() -> Result<()> {
 
     info!(bind_address = %bind_addr, "WebSocket server listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("Server error")?;
+    // The address followed (`docs/LIVE_SETTINGS.md` L5).
+    let address = settings.section(|c: &EventsConfig| c.websocket.bind_address);
+    let shutdown = fcp_settings::client::Shutdown::on(shutdown_signal());
+    fcp_settings::client::serve_following(
+        "websocket",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let (app, shutdown) = (app.clone(), shutdown.clone());
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown.or(stop))
+                    .await
+                {
+                    tracing::error!(%e, "The HTTP listener failed");
+                }
+            }
+        },
+    )
+    .await;
 
     // Shutdown cluster manager
     #[cfg(feature = "storage-redis")]

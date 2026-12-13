@@ -361,7 +361,7 @@ pub struct HttpSection {
     /// Bind address for the health, status and drain endpoints. Loopback
     /// by default, like every other binary's; a non-loopback bind needs
     /// `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 

@@ -816,6 +816,77 @@ fn deliver(user: &mut User, message: Message, response: bool, now: Instant, send
     }
 }
 
+/// The addresses BFCP is served on (`docs/LIVE_SETTINGS.md` L5): every one
+/// it has been given, since a call keeps the one it was answered with.
+pub struct Served {
+    floors: Arc<Floors>,
+    on: std::collections::HashMap<SocketAddr, [tokio::task::JoinHandle<()>; 2]>,
+}
+
+impl Served {
+    pub fn new(floors: Arc<Floors>) -> Self {
+        Self {
+            floors,
+            on: Default::default(),
+        }
+    }
+
+    /// Serves `bind` too, UDP and TCP; nothing to do when it is already.
+    /// The same port on another interface cannot be bound beside the old:
+    /// the old is let go first, and the calls answered with it lose their
+    /// floor control.
+    pub async fn serve(&mut self, bind: SocketAddr) -> std::io::Result<()> {
+        if self.on.contains_key(&bind) {
+            return Ok(());
+        }
+        let (udp, tcp) = match Self::bind(bind).await {
+            Ok(both) => both,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                let clashing: Vec<SocketAddr> = self
+                    .on
+                    .keys()
+                    .filter(|a| a.port() == bind.port())
+                    .copied()
+                    .collect();
+                if clashing.is_empty() {
+                    return Err(e);
+                }
+                for old in clashing {
+                    warn!(%old, new = %bind, "BFCP's old address let go for the new one on its port");
+                    if let Some(tasks) = self.on.remove(&old) {
+                        tasks.iter().for_each(|t| t.abort());
+                    }
+                }
+                let mut last = e;
+                let mut got = None;
+                for _ in 0..20 {
+                    match Self::bind(bind).await {
+                        Ok(both) => {
+                            got = Some(both);
+                            break;
+                        }
+                        Err(e) => last = e,
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                got.ok_or(last)?
+            }
+            Err(e) => return Err(e),
+        };
+        let udp = tokio::spawn(Arc::clone(&self.floors).serve_udp(Arc::new(udp)));
+        let tcp = tokio::spawn(Arc::clone(&self.floors).serve_tcp(tcp));
+        self.on.insert(bind, [udp, tcp]);
+        info!(%bind, "BFCP floor control listening (UDP and TCP)");
+        Ok(())
+    }
+
+    async fn bind(bind: SocketAddr) -> std::io::Result<(UdpSocket, TcpListener)> {
+        let udp = UdpSocket::bind(bind).await?;
+        let tcp = TcpListener::bind(bind).await?;
+        Ok((udp, tcp))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

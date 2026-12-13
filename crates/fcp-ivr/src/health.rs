@@ -56,7 +56,11 @@ pub fn ivr_router() -> Router<Arc<IvrState>> {
 }
 
 /// Run the HTTP health/status/flows server.
-pub async fn run_http_server(bind_addr: SocketAddr, state: Arc<IvrState>) -> anyhow::Result<()> {
+/// Serves on `bind_addr` and follows it (`docs/LIVE_SETTINGS.md` L5).
+pub async fn run_http_server(
+    bind_addr: fcp_settings::client::Settings<SocketAddr>,
+    state: Arc<IvrState>,
+) -> anyhow::Result<()> {
     let protected = protected_router().route_layer(middleware::from_fn_with_state(
         Arc::clone(&state),
         require_api_token,
@@ -64,9 +68,28 @@ pub async fn run_http_server(bind_addr: SocketAddr, state: Arc<IvrState>) -> any
 
     let app = public_router().merge(protected).with_state(state);
 
+    let address = bind_addr;
+    let bind_addr = *address.get();
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     info!(%bind_addr, "HTTP API server started");
-    axum::serve(listener, app).await?;
+    fcp_settings::client::serve_following(
+        "http",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let app = app.clone();
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .await
+                {
+                    tracing::error!(%e, "The http listener failed");
+                }
+            }
+        },
+    )
+    .await;
     Ok(())
 }
 

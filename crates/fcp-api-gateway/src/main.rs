@@ -215,6 +215,11 @@ async fn run() -> Result<()> {
     let beacon = fcp_cluster::ServiceBeacon::new(
         fcp_cluster::ServiceIdentity::new(&config.service.node_id, "api_gateway").http(bind_addr),
     )
+    // The address as it is now (`docs/LIVE_SETTINGS.md` L5).
+    .identity_now({
+        let http = settings.section(|c: &config::GatewayConfig| c.gateway.bind_address);
+        move |i| i.http_address = Some(http.get().to_string())
+    })
     // The store's version each tick, and what this node applied.
     .settings(settings.beacon())
     .start(fcp_storage_redis::RedisConfig {
@@ -222,13 +227,30 @@ async fn run() -> Result<()> {
         ..Default::default()
     });
 
-    // Spawn server task
+    // Spawn server task, its address followed (`docs/LIVE_SETTINGS.md` L5)
+    let address = settings.section(|c: &config::GatewayConfig| c.gateway.bind_address);
     let server_handle = tokio::spawn(async move {
-        axum::serve(
+        fcp_settings::client::serve_following(
+            "http",
             listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            address,
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let app = app.clone();
+                async move {
+                    if let Err(e) = axum::serve(
+                        listener,
+                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .with_graceful_shutdown(stop)
+                    .await
+                    {
+                        tracing::error!(error = %e, "The http listener failed");
+                    }
+                }
+            },
         )
-        .await
+        .await;
     });
 
     // Wait for shutdown signal

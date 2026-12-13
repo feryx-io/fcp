@@ -83,8 +83,9 @@ pub fn voicemail_router() -> Router<Arc<VoicemailState>> {
 }
 
 /// Run the HTTP health/status/voicemail server.
+/// Serves on `bind_addr` and follows it (`docs/LIVE_SETTINGS.md` L5).
 pub async fn run_http_server(
-    bind_addr: SocketAddr,
+    bind_addr: fcp_settings::client::Settings<SocketAddr>,
     state: Arc<VoicemailState>,
 ) -> anyhow::Result<()> {
     let protected = protected_router().route_layer(middleware::from_fn_with_state(
@@ -94,9 +95,28 @@ pub async fn run_http_server(
 
     let app = public_router().merge(protected).with_state(state);
 
+    let address = bind_addr;
+    let bind_addr = *address.get();
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     info!(%bind_addr, "HTTP API server started");
-    axum::serve(listener, app).await?;
+    fcp_settings::client::serve_following(
+        "http",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let app = app.clone();
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(stop)
+                    .await
+                {
+                    tracing::error!(%e, "The http listener failed");
+                }
+            }
+        },
+    )
+    .await;
     Ok(())
 }
 

@@ -189,15 +189,31 @@ async fn run() -> Result<()> {
         .route("/metrics", get(metrics_handler))
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
-    let serve_health = |listener: tokio::net::TcpListener, app: Router| {
-        tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await
-            {
-                error!(error = %e, "Health check server error");
-            }
-        })
+    // Its address followed too (`docs/LIVE_SETTINGS.md` L5).
+    let shutdown = fcp_settings::client::Shutdown::on(shutdown_signal());
+    let serve_health = {
+        let address = settings.section(|c: &JobsConfig| c.health.bind_address);
+        let shutdown = shutdown.clone();
+        move |listener: tokio::net::TcpListener| {
+            let (app, shutdown) = (health_app.clone(), shutdown.clone());
+            tokio::spawn(fcp_settings::client::serve_following(
+                "health",
+                listener,
+                address.clone(),
+                fcp_settings::client::REBIND_GRACE,
+                move |listener, stop| {
+                    let (app, shutdown) = (app.clone(), shutdown.clone());
+                    async move {
+                        if let Err(e) = axum::serve(listener, app)
+                            .with_graceful_shutdown(shutdown.or(stop))
+                            .await
+                        {
+                            error!(error = %e, "Health check server error");
+                        }
+                    }
+                },
+            ))
+        }
     };
     let bind_addr = config.health.bind_address;
     let server = Arc::new(tokio::sync::Mutex::new(if config.health.enabled {
@@ -205,21 +221,23 @@ async fn run() -> Result<()> {
         let listener = tokio::net::TcpListener::bind(bind_addr)
             .await
             .with_context(|| format!("Failed to bind to {}", bind_addr))?;
-        Some(serve_health(listener, health_app.clone()))
+        Some(serve_health(listener))
     } else {
         None
     }));
     {
         let server = Arc::clone(&server);
-        let mut enabled = settings.section(|c: &JobsConfig| c.health.enabled);
+        let mut health = settings.section(|c: &JobsConfig| c.health.clone());
         tokio::spawn(async move {
-            while enabled.changed().await.is_ok() {
+            while health.changed().await.is_ok() {
+                let now = health.get();
+                let bind_addr = now.bind_address;
                 let mut running = server.lock().await;
-                match (*enabled.get(), running.is_some()) {
+                match (now.enabled, running.is_some()) {
                     (true, false) => match tokio::net::TcpListener::bind(bind_addr).await {
                         Ok(listener) => {
                             info!(bind_address = %bind_addr, "Health check server started");
-                            *running = Some(serve_health(listener, health_app.clone()));
+                            *running = Some(serve_health(listener));
                             fcp_core::live::report_rebuild("health", None);
                         }
                         Err(e) => {
@@ -246,6 +264,11 @@ async fn run() -> Result<()> {
         fcp_cluster::ServiceIdentity::new(&config.service.node_id, "jobs")
             .http(config.health.bind_address),
     )
+    // The address as it is now (`docs/LIVE_SETTINGS.md` L5).
+    .identity_now({
+        let http = settings.section(|c: &JobsConfig| c.health.bind_address);
+        move |i| i.http_address = Some(http.get().to_string())
+    })
     // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
     .disks([(
         "cdr_archive.work_dir",
@@ -281,7 +304,7 @@ async fn run() -> Result<()> {
     info!("FCP Jobs service started successfully");
 
     // Wait for shutdown signal
-    shutdown_signal().await;
+    shutdown.wait().await;
 
     info!("Shutdown signal received, stopping workers");
 

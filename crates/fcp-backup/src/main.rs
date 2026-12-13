@@ -145,6 +145,11 @@ async fn run() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "backup")
                 .http(&config.http.bind_address),
         )
+        // The address as it is now (`docs/LIVE_SETTINGS.md` L5).
+        .identity_now({
+            let http = settings.section(|c: &config::BackupConfig| c.http.bind_address.clone());
+            move |i| i.http_address = Some(http.get().to_string())
+        })
         // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
         .disks([(
             "backup.work_dir",
@@ -183,13 +188,51 @@ async fn run() -> Result<()> {
     if config.http.token.as_deref().is_none_or(str::is_empty) {
         info!("fcp-backup: no [http] token, so the admin cannot list or download snapshots");
     }
+    // The address followed (`docs/LIVE_SETTINGS.md` L5); one that does not
+    // parse is refused when saved.
+    let address = {
+        let first = bind.parse::<std::net::SocketAddr>().ok();
+        settings.section(move |c: &config::BackupConfig| c.http.bind_address.parse().ok().or(first))
+    };
     tokio::spawn(async move {
-        match tokio::net::TcpListener::bind(&bind).await {
-            Ok(l) => {
-                let _ = axum::serve(l, app).await;
+        let listener = match tokio::net::TcpListener::bind(&bind).await {
+            Ok(l) => l,
+            Err(e) => {
+                error!(bind = %bind, error = %e, "fcp-backup could not bind its HTTP port");
+                return;
             }
-            Err(e) => error!(bind = %bind, error = %e, "fcp-backup could not bind its HTTP port"),
-        }
+        };
+        let Some(first) = *address.get() else {
+            let _ = axum::serve(listener, app).await;
+            return;
+        };
+        let (tx, rx) = tokio::sync::watch::channel(std::sync::Arc::new(first));
+        let mut wanted = address;
+        tokio::spawn(async move {
+            while wanted.changed().await.is_ok() {
+                if let Some(next) = *wanted.get() {
+                    let _ = tx.send(std::sync::Arc::new(next));
+                }
+            }
+        });
+        fcp_settings::client::serve_following(
+            "http",
+            listener,
+            fcp_settings::client::Settings::from_receiver(rx),
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let app = app.clone();
+                async move {
+                    if let Err(e) = axum::serve(listener, app)
+                        .with_graceful_shutdown(stop)
+                        .await
+                    {
+                        error!(error = %e, "The http listener failed");
+                    }
+                }
+            },
+        )
+        .await;
     });
     let mut first = true;
     loop {

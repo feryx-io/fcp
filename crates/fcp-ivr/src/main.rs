@@ -721,7 +721,7 @@ async fn run() -> Result<()> {
         api_token: settings.section(|c: &IvrConfig| c.http.api_token.clone()),
         drain: Arc::clone(&drain),
     });
-    let http_bind = config.http.bind_address;
+    let http_bind = settings.section(|c: &IvrConfig| c.http.bind_address);
     tokio::spawn(async move {
         if let Err(e) = health::run_http_server(http_bind, ivr_state).await {
             tracing::error!(%e, "HTTP API server exited");

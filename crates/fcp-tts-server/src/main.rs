@@ -234,9 +234,29 @@ async fn run() -> Result<()> {
     );
 
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    // The address followed (`docs/LIVE_SETTINGS.md` L5); one that does not
+    // parse is refused when saved, and kept out here.
+    let address = settings
+        .section(move |c: &TtsServerConfig| c.http.bind_address.parse().unwrap_or(bind_addr));
+    let shutdown = fcp_settings::client::Shutdown::on(shutdown_signal());
+    fcp_settings::client::serve_following(
+        "http",
+        listener,
+        address,
+        fcp_settings::client::REBIND_GRACE,
+        move |listener, stop| {
+            let (app, shutdown) = (app.clone(), shutdown.clone());
+            async move {
+                if let Err(e) = axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown.or(stop))
+                    .await
+                {
+                    tracing::error!(%e, "The HTTP listener failed");
+                }
+            }
+        },
+    )
+    .await;
     #[cfg(feature = "storage-redis")]
     beacon.shutdown().await;
 

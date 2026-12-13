@@ -124,10 +124,27 @@ async fn run() -> Result<()> {
         .await
         .with_context(|| format!("binding {}", config.health.bind_address))?;
     info!(bind = %config.health.bind_address, "Health check listening");
+    // The address followed (`docs/LIVE_SETTINGS.md` L5).
+    let health_address = settings.section(|c: &LinkFileConfig| c.health.bind_address);
     let health_task = tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            error!(error = %e, "The health listener stopped");
-        }
+        fcp_settings::client::serve_following(
+            "health",
+            listener,
+            health_address,
+            fcp_settings::client::REBIND_GRACE,
+            move |listener, stop| {
+                let app = app.clone();
+                async move {
+                    if let Err(e) = axum::serve(listener, app)
+                        .with_graceful_shutdown(stop)
+                        .await
+                    {
+                        error!(error = %e, "The health listener failed");
+                    }
+                }
+            },
+        )
+        .await;
     });
 
     // Say this process is there, to the site's Redis (`docs/SERVICES.md`):
@@ -138,6 +155,11 @@ async fn run() -> Result<()> {
             fcp_cluster::ServiceIdentity::new(&config.service.node_id, "link")
                 .http(config.health.bind_address),
         )
+        // The address as it is now (`docs/LIVE_SETTINGS.md` L5).
+        .identity_now({
+            let http = settings.section(|c: &LinkFileConfig| c.health.bind_address);
+            move |i| i.http_address = Some(http.get().to_string())
+        })
         // What it writes, measured for its disks (docs/STORAGE_MONITORING.md T1).
         .disks([
             ("link.state_dir", config.link.state_dir.clone()),

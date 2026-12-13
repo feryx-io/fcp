@@ -637,7 +637,7 @@ impl Default for StorageSection {
 pub struct HttpSection {
     /// Where the node's HTTP API listens: health, status, calls, drain.
     /// Loopback by default; a non-loopback bind needs `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 

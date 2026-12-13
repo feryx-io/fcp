@@ -312,7 +312,7 @@ pub struct HttpSection {
     /// Where the HTTP API (health, status, mailboxes, greetings, drain)
     /// listens. Loopback by default (`127.0.0.1:8087`); a non-loopback bind
     /// needs `api_token`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_http_bind")]
     pub bind_address: SocketAddr,
 

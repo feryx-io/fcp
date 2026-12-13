@@ -638,7 +638,7 @@ impl Default for ServiceConfig {
 pub struct WebSocketConfig {
     /// Where the HTTP API and WebSockets listen. Loopback by default
     /// (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_bind_address")]
     pub bind_address: SocketAddr,
 

@@ -99,7 +99,7 @@ impl Default for ServiceConfig {
 #[serde(deny_unknown_fields)]
 pub struct GatewaySettings {
     /// Where the gateway listens: its public address.
-    #[setting(node, restart = "the socket is bound at startup", because = not_yet_live, format = "address")]
+    #[setting(node, live = "connections", format = "address")]
     #[serde(default = "default_bind_address")]
     pub bind_address: SocketAddr,
 

@@ -1165,25 +1165,40 @@ async fn run() -> Result<()> {
     });
 
     // BFCP floor control for SIP room systems (design §15.6, 7e): one
-    // address, UDP and TCP, serving every room's floor.
-    if let Some(bind) = config.conference.bfcp_bind {
+    // address, UDP and TCP, serving every room's floor. Followed
+    // (`docs/LIVE_SETTINGS.md` L5): a new address is bound and answered in
+    // new calls' SDP; an old one keeps serving the calls answered with it
+    // until the node restarts. At startup a bind that fails stops the node,
+    // as before; later, it is said on the beacon.
+    {
         let floors = conference_handler.bfcp();
-        let udp = tokio::net::UdpSocket::bind(bind)
-            .await
-            .with_context(|| format!("Failed to bind the BFCP UDP socket on {bind}"))?;
-        let tcp = tokio::net::TcpListener::bind(bind)
-            .await
-            .with_context(|| format!("Failed to bind the BFCP TCP listener on {bind}"))?;
         tokio::spawn(supervise_task(
-            "bfcp-udp",
-            Arc::clone(&floors).serve_udp(Arc::new(udp)),
+            "bfcp-timers",
+            Arc::clone(&floors).serve_ticks(),
         ));
-        tokio::spawn(supervise_task(
-            "bfcp-tcp",
-            Arc::clone(&floors).serve_tcp(tcp),
-        ));
-        tokio::spawn(supervise_task("bfcp-timers", floors.serve_ticks()));
-        info!(%bind, "BFCP floor control listening (UDP and TCP)");
+        let mut served = bfcp::Served::new(floors);
+        if let Some(bind) = config.conference.bfcp_bind {
+            served
+                .serve(bind)
+                .await
+                .with_context(|| format!("Failed to bind BFCP on {bind}"))?;
+        }
+        let mut wanted = settings.section(|c: &ConferenceServerConfig| c.conference.bfcp_bind);
+        tokio::spawn(async move {
+            while wanted.changed().await.is_ok() {
+                let Some(bind) = *wanted.get() else {
+                    info!("BFCP no longer offered to new calls");
+                    continue;
+                };
+                match served.serve(bind).await {
+                    Ok(()) => fcp_core::live::report_rebuild("bfcp", None),
+                    Err(e) => {
+                        tracing::error!(%bind, error = %e, "BFCP could not move");
+                        fcp_core::live::report_rebuild("bfcp", Some(format!("{bind}: {e}")));
+                    }
+                }
+            }
+        });
     }
 
     // Re-price the video budget from the rooms every few seconds, so
@@ -1799,7 +1814,7 @@ async fn run() -> Result<()> {
         #[cfg(feature = "storage-redis")]
         cluster: _cluster_manager.as_ref().map(|(cm, _)| Arc::clone(cm)),
     });
-    let http_bind = config.http.bind_address;
+    let http_bind = settings.section(|c: &ConferenceServerConfig| c.http.bind_address);
     tokio::spawn(supervise_task("http-server", async move {
         if let Err(e) = health::run_http_server(http_bind, conf_state).await {
             tracing::error!(%e, "HTTP API server exited");

@@ -321,19 +321,24 @@ async fn jobs_runs_on_settings_the_admin_delivers() {
     })
     .await;
 
-    // A restart key: pending on the beacon, not applied.
+    // The listener moves live (`docs/LIVE_SETTINGS.md` L5); a restart key
+    // saved with it is pending on the beacon, not applied.
     let moved = free_port();
     save(
         rig.admin_http,
-        json!([{"layer": "node", "service": KIND, "target": NODE, "key": "health.bind_address", "value": format!("127.0.0.1:{moved}")}]),
+        json!([
+            {"layer": "node", "service": KIND, "target": NODE, "key": "health.bind_address", "value": format!("127.0.0.1:{moved}")},
+            {"layer": "node", "service": KIND, "target": NODE, "key": "cdr.max_connections", "value": json!(7)},
+        ]),
     )
     .await;
     let b = until_beacon(&rig.redis, "the restart key pending", |s| {
-        lists(s, "pending_restart").contains(&"health.bind_address".to_string())
+        lists(s, "pending_restart").contains(&"cdr.max_connections".to_string())
+            && !lists(s, "pending_restart").contains(&"health.bind_address".to_string())
     })
     .await;
     let version = b["settings"]["version"].as_i64().unwrap();
-    assert!(!bound(moved), "a restart key is not applied live");
+    eventually("the listener moved", async || bound(moved)).await;
     node.stop().await;
 
     // The admin goes: the node restarts on its last-known-good file, with
