@@ -722,7 +722,7 @@ pub(crate) async fn check_change_in(
                 touched.insert(service.kind.to_string());
             }
         }
-        if let Err(e) = store::validate_change(catalog, &touched, &before, &after) {
+        if let Err(e) = store::validate_change_on(catalog, &touched, &before, &after, &known) {
             problems.push(e);
         }
     }

@@ -687,7 +687,7 @@ pub struct ClusterSection {
     /// drain see this node and its peers. Off by default.
     #[setting(
         service,
-        restart = "where rooms are placed are kept is chosen at startup: the cluster's Redis, or this node alone", because = store
+        restart = "where rooms are placed is chosen at startup: the cluster's Redis, or this node alone", because = store
     )]
     #[serde(default)]
     pub enabled: bool,
