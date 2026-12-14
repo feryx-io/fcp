@@ -68,6 +68,15 @@ pub const EXPECTED_GROWTH: &[(&str, &str)] = &[
         "table/login_sessions",
         "a row per sign-in, deleted by fcp-admin's sweep 30 days after it ends",
     ),
+    (
+        "redis/family/logs/",
+        "a stream of log lines per service, trimmed at FCP_LOG_SHIP_LINES lines or \
+         FCP_LOG_SHIP_HOURS hours (100,000 and 24 by default: past a soak's end)",
+    ),
+    (
+        "redis/used_memory",
+        "the log streams' lines; judged without them as redis/memory_less_logs",
+    ),
 ];
 
 /// How much a series may move before it counts.
@@ -91,7 +100,10 @@ pub fn tolerance_for(series: &str) -> Tolerance {
     if series.ends_with("/rss_bytes") {
         // An allocator holds on to what a burst asked for.
         t(0.10, 16.0 * 1024.0 * 1024.0)
-    } else if series == "redis/used_memory" {
+    } else if series == "redis/used_memory"
+        || series == "redis/memory_less_logs"
+        || series.starts_with("redis/family/")
+    {
         t(0.10, 4.0 * 1024.0 * 1024.0)
     } else if series.ends_with("/fds") || series.ends_with("/udp_sockets") {
         t(0.05, 10.0)
@@ -271,6 +283,32 @@ mod tests {
         assert!(v[0].grows);
         assert!(v[0].expected.is_some());
         assert!(!v[0].fails());
+    }
+
+    #[test]
+    fn redis_is_judged_without_its_log_streams() {
+        // The streams fill at 1 MiB a sample, the rest stands still.
+        let v = judge(
+            &samples(
+                400,
+                &[
+                    ("redis/used_memory", |i| {
+                        40.0 * 1048576.0 + i as f64 * 1048576.0
+                    }),
+                    ("redis/family/logs/bytes", |i| i as f64 * 1048576.0),
+                    ("redis/memory_less_logs", |_| 40.0 * 1048576.0),
+                    ("redis/family/session/bytes", |i| {
+                        1048576.0 + i as f64 * 65536.0
+                    }),
+                ],
+            ),
+            0.0,
+        );
+        assert!(!verdict(&v, "redis/used_memory").fails());
+        assert!(!verdict(&v, "redis/family/logs/bytes").fails());
+        assert!(!verdict(&v, "redis/memory_less_logs").grows);
+        // Anything else that climbs to the end still fails.
+        assert!(verdict(&v, "redis/family/session/bytes").fails());
     }
 
     #[test]
