@@ -871,6 +871,22 @@ Changes that need something of a configuration the operator keeps:
   The admin's `[storage] max_connections` is bootstrap: keep it in the
   admin's file, not the store. Its `[cluster] redis_url` may be kept in
   the store as the node's own.
+- **v0.25.810: the SBC's transports, sources tracked and signing
+  certificate are read** (`docs/SETTINGS_AUDIT.md` U4). `[core] transports`
+  decides whether the SBC serves UDP and TCP on `--bind`: the default
+  `["Udp", "Tcp"]` changes nothing, and an edge for TLS or WSS alone lists
+  only those. Without `Udp` the SBC does no UDP at all. Listing `Tls`, `Ws`
+  or `Wss` without its bind is refused at start. `[core.security]
+  max_tracked_sources` (100,000) is how many sources the per-source limits
+  track at once, where 100,000 was fixed in the SIP stack; 0 is refused.
+  `[core.stir_shaken] signing_cert_path`, when set, is checked against
+  `signing_key_path` by whatever signs (the SBC or the call manager): a
+  certificate for another key, an expired one or one not yet valid refuses
+  the signer, and one expiring within 30 days is warned of. A file that
+  set it to a certificate that does not match its key stops signing at
+  the upgrade. `[b2bua.transfer] max_transfer_depth` caps how many times
+  one call may be transferred (`0`, no cap, is the new default where 5 was
+  written and never read); a transfer past it is refused 403.
 
 ### 5.5 Proved
 

@@ -71,8 +71,12 @@ pub struct SecurityConfig {
     #[setting(unused = "the source address is never compared with Via or Contact")]
     pub validate_source_ip: bool,
 
-    /// The most source addresses tracked for limits.
-    #[setting(unused = "range-checked, but nothing is sized by it")]
+    /// The most source addresses the per-source limits track at once: the
+    /// messages-a-second limit on the SIP ports and `[core.rate_limit]`'s.
+    /// A new source past it is refused until idle ones are forgotten, so an
+    /// edge scanned from more addresses than this needs it raised.
+    /// Changing it starts `[core.rate_limit]`'s counts over.
+    #[setting(service, live)]
     pub max_tracked_sources: usize,
 
     /// Messages a second one source address may send the SBC's SIP ports
@@ -148,8 +152,8 @@ impl SecurityConfig {
         if self.max_uri_length == 0 || self.max_uri_length > 65536 {
             return Err("max_uri_length must be between 1 and 65536".into());
         }
-        if self.max_tracked_sources > 10_000_000 {
-            return Err("max_tracked_sources must not exceed 10,000,000".into());
+        if self.max_tracked_sources == 0 || self.max_tracked_sources > 10_000_000 {
+            return Err("max_tracked_sources must be between 1 and 10,000,000".into());
         }
         fcp_sip::emergency::TrustedEdges::parse(&self.trusted_sources)
             .map_err(|e| format!("trusted_sources: {e}"))?;

@@ -4494,6 +4494,15 @@ impl SipMessageHandler {
         // Refer-To this B2BUA relayed (see handle_refer).
         call.correlation_id = sip_parse::header(request.headers(), TRANSFERRED_FROM_HEADER)
             .and_then(|v| v.as_str().trim().parse::<fcp_core::CallId>().ok());
+        // One transfer further along than the call it left, when that call
+        // is this node's; else the first known.
+        if let Some(from) = call.correlation_id {
+            let from = fcp_b2bua_core::CallId::from_uuid(*from.as_uuid());
+            call.transfer_depth = self
+                .call_manager
+                .get_call(&from)
+                .map_or(1, |left| left.transfer_depth.saturating_add(1));
+        }
         // A leg this node placed to itself for a forward names the call it
         // forwards for (believed only then, `claims`): its `Diversion`.
         call.forwarded_for = sip_parse::header(request.headers(), FORWARDED_FOR_HEADER)
@@ -12822,6 +12831,10 @@ impl SipMessageHandler {
                         warn!(call_id = %call.id, "REFER denied by the transfer policy");
                         return Ok(self.create_simple_response(request, 403, "Refer Not Allowed"));
                     }
+                    if let Some(why) = self.transfer_depth_refusal(&call) {
+                        info!(call_id = %call.id, "Transfer refused: {why}");
+                        return Ok(self.refer_refused(request, &why));
+                    }
                     if self.check_rate_limit(
                         "REFER",
                         src_dialog_id.as_ref().unwrap_or(target_dialog.id()),
@@ -12852,6 +12865,10 @@ impl SipMessageHandler {
                 {
                     warn!(call_id = %call.id, "REFER denied by B2BUA transfer policy");
                     return Ok(self.create_simple_response(request, 403, "Refer Not Allowed"));
+                }
+                if let Some(why) = self.transfer_depth_refusal(&call) {
+                    info!(call_id = %call.id, "Transfer refused: {why}");
+                    return Ok(self.refer_refused(request, &why));
                 }
                 // Legacy settings check (secondary gate for backward compatibility)
                 if !self.settings.allow_refer {
@@ -15257,12 +15274,7 @@ impl SipMessageHandler {
         if target.replaces.is_none() {
             if let Some(why) = self.transfer_refusal(call, referrer, &to).await {
                 info!(call_id = %call.id, target = %to, "Transfer refused: {why}");
-                let mut response = self.create_simple_response(request, 403, "Forbidden");
-                let reason = format!("SIP;cause=403;text=\"{why}\"");
-                let _ = response
-                    .headers_mut()
-                    .push(SmolStr::new("Reason"), SmolStr::new(reason));
-                return response;
+                return self.refer_refused(request, &why);
             }
         }
         if self.conference_migrations.insert(call.id, ()).is_some() {
@@ -15342,8 +15354,33 @@ impl SipMessageHandler {
         destination: &str,
     ) -> Option<String> {
         let call = self.call_manager.get_call(call_id)?;
+        if let Some(why) = self.transfer_depth_refusal(&call) {
+            return Some(why);
+        }
         self.transfer_refusal(&call, keep.other(), destination)
             .await
+    }
+
+    /// Why `call` may not be transferred again: it already was
+    /// `[b2bua.transfer] max_transfer_depth` times (`0`, no limit).
+    pub fn transfer_depth_refusal(&self, call: &fcp_b2bua_core::Call) -> Option<String> {
+        let most = self.b2bua().transfer.max_transfer_depth;
+        (most > 0 && call.transfer_depth >= most).then(|| {
+            format!(
+                "the call was transferred {} times, the most a call may be",
+                call.transfer_depth
+            )
+        })
+    }
+
+    /// A 403 for a REFER refused, saying why in a Reason.
+    fn refer_refused(&self, request: &sip_core::Request, why: &str) -> sip_core::Response {
+        let mut response = self.create_simple_response(request, 403, "Forbidden");
+        let reason = format!("SIP;cause=403;text=\"{why}\"");
+        let _ = response
+            .headers_mut()
+            .push(SmolStr::new("Reason"), SmolStr::new(reason));
+        response
     }
 
     /// The user a party of the call is: the call's own record of its caller

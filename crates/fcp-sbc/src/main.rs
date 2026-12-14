@@ -253,20 +253,30 @@ async fn run() -> Result<()> {
         socket2::Domain::IPV6
     };
 
-    let socket = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))
-        .context("Failed to create UDP socket")?;
-    socket.set_reuse_address(true)?;
-    socket.set_nonblocking(true)?;
+    // Without `Udp` in `[core] transports` this SBC does no UDP at all: no
+    // socket, so the port is closed and nothing is sent over UDP.
+    let serves_udp = sbc_config
+        .transports
+        .contains(&fcp_core::TransportType::Udp);
+    let udp_socket = if serves_udp {
+        let socket =
+            socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))
+                .context("Failed to create UDP socket")?;
+        socket.set_reuse_address(true)?;
+        socket.set_nonblocking(true)?;
 
-    // For IPv6: dual-stack when binding to [::], v6-only for specific addresses
-    if bind_addr.is_ipv6() {
-        let v6_only = !bind_addr.ip().is_unspecified();
-        socket.set_only_v6(v6_only)?;
-    }
+        // For IPv6: dual-stack when binding to [::], v6-only for specific addresses
+        if bind_addr.is_ipv6() {
+            let v6_only = !bind_addr.ip().is_unspecified();
+            socket.set_only_v6(v6_only)?;
+        }
 
-    socket.bind(&bind_addr.into())?;
-    let std_socket: std::net::UdpSocket = socket.into();
-    let udp_socket = tokio::net::UdpSocket::from_std(std_socket)?;
+        socket.bind(&bind_addr.into())?;
+        let std_socket: std::net::UdpSocket = socket.into();
+        Some(Arc::new(tokio::net::UdpSocket::from_std(std_socket)?))
+    } else {
+        None
+    };
 
     // 6. Create TCP ConnectionPool
     let tcp_pool = Arc::new(ConnectionPool::new());
@@ -275,7 +285,7 @@ async fn run() -> Result<()> {
 
     // 7. Create RealTransportDispatcher
     let dispatcher = Arc::new(fcp_sip::transport::RealTransportDispatcher::new_with_pool(
-        Some(Arc::new(udp_socket)),
+        udp_socket,
         Arc::clone(&tcp_pool),
     ));
 
@@ -605,9 +615,15 @@ async fn run() -> Result<()> {
 
     let trunk_router_for_live = Arc::clone(&trunk_router);
 
-    // 14. Create RateLimiterSet from sip-ratelimit config
+    // 14. Create RateLimiterSet from sip-ratelimit config, and size the
+    // per-source ingress limits the same way.
+    sip_transport::set_ingress_tracked_sources(sbc_config.security.max_tracked_sources);
     let rate_limiter = Arc::new(
-        live::rate_limiter_set(&sbc_config.rate_limit).map_err(|e| anyhow::anyhow!("{e}"))?,
+        live::rate_limiter_set(
+            &sbc_config.rate_limit,
+            sbc_config.security.max_tracked_sources,
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?,
     );
 
     // 15. Create SipMessageHandler (with B2buaConfig from SbcConfig)
@@ -703,10 +719,12 @@ async fn run() -> Result<()> {
         None => None,
     };
 
-    // Create TransportListener (wired to SbcEnforcementHandler)
+    // Create TransportListener (wired to SbcEnforcementHandler). UDP and
+    // TCP on `--bind` only when `[core] transports` lists them.
+    let serves = |t: fcp_core::TransportType| sbc_config.transports.contains(&t);
     let listener_config = ListenerConfig {
-        udp_bind: Some(bind_addr),
-        tcp_bind: Some(bind_addr),
+        udp_bind: serves(fcp_core::TransportType::Udp).then_some(bind_addr),
+        tcp_bind: serves(fcp_core::TransportType::Tcp).then_some(bind_addr),
         #[cfg(feature = "tls")]
         tls_bind: tls_bind_addr,
         #[cfg(feature = "tls")]
@@ -1104,9 +1122,16 @@ async fn run() -> Result<()> {
         },
     );
 
+    let on_bind = |t: fcp_core::TransportType| {
+        if sbc_config.transports.contains(&t) {
+            cli.bind.clone()
+        } else {
+            "off".to_string()
+        }
+    };
     info!(
-        udp = %cli.bind,
-        tcp = %cli.bind,
+        udp = %on_bind(fcp_core::TransportType::Udp),
+        tcp = %on_bind(fcp_core::TransportType::Tcp),
         tls = ?tls_bind_str,
         ws = ?ws_bind_str,
         wss = ?wss_bind_str,

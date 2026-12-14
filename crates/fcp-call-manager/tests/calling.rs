@@ -3181,6 +3181,40 @@ async fn the_transfer_check_can_be_turned_off() {
     stack.finish().await;
 }
 
+/// `[b2bua.transfer] max_transfer_depth` (`docs/SETTINGS_AUDIT.md` D1): a
+/// call transferred once may not be transferred again with a limit of one,
+/// and is refused 403 with a Reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_is_transferred_no_more_than_its_limit() {
+    let Some(stack) = Stack::start_with("[b2bua.transfer]\nmax_transfer_depth = 1\n").await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
+
+    // Bob transfers Alice to Carol: the first transfer, allowed.
+    let to_carol = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&to_carol).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack
+            .fail("Carol's phone did not ring for the transfer", &bob_phone)
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+
+    // Carol transfers Alice back to Bob: one too many.
+    let to_bob = format!("sip:{}@{}", bob.extension, stack.sip);
+    assert_eq!(carol_call.refer(&to_bob).await.unwrap(), 403);
+    assert!(
+        bob_phone.incoming(QUIET).await.is_none(),
+        "Bob rang for a transfer past the limit"
+    );
+    let _ = alice_call.hangup().await;
+    stack.finish().await;
+}
+
 /// Max-Forwards across the B2BUA (`docs/SETTINGS_AUDIT.md` §2.2): an INVITE
 /// with no hops left is answered 483, and a leg the node starts carries one
 /// fewer than its call arrived with, so a loop between nodes ends.
