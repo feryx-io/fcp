@@ -227,6 +227,7 @@ mod tests {
 
     fn member(id: &str, region: Option<&str>, calls: u64, draining: bool) -> ClusterMember {
         ClusterMember {
+            heartbeat: None,
             node_id: id.into(),
             node_type: CONFERENCE_NODE_TYPE.into(),
             http_address: "127.0.0.1:8080".parse().unwrap(),

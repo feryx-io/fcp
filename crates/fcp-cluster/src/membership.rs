@@ -98,6 +98,18 @@ pub struct ClusterMember {
     /// all; its own `/status` is where that is said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<crate::view::ClusterView>,
+    /// How often this node writes its heartbeat and how long the key
+    /// lives, so a reader judges it by its own beat rather than a default
+    /// (`ClusterReader`). Absent on records written by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heartbeat: Option<HeartbeatTiming>,
+}
+
+/// A node's heartbeat timing, as it advertises it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeartbeatTiming {
+    pub interval_secs: u64,
+    pub ttl_secs: u64,
 }
 
 /// What a node will carry, from its `[admission]` section, and what it
@@ -999,6 +1011,10 @@ fn advertised(base: &ClusterMember, live: &Membership) -> ClusterMember {
     info.region = live.region.clone();
     info.http_address = live.http_address;
     info.public_url = live.public_url.clone();
+    info.heartbeat = Some(HeartbeatTiming {
+        interval_secs: live.heartbeat_interval_secs,
+        ttl_secs: live.heartbeat_ttl_secs,
+    });
     info
 }
 
@@ -1337,8 +1353,36 @@ pub fn choose_handover_node(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_advertised_record_says_the_nodes_heartbeat_timing() {
+        let live = Membership {
+            joined: true,
+            heartbeat_interval_secs: 10,
+            heartbeat_ttl_secs: 60,
+            region: None,
+            http_address: "127.0.0.1:8084".parse().unwrap(),
+            public_url: None,
+        };
+        let info = advertised(&member("cm-1", None), &live);
+        assert_eq!(
+            info.heartbeat,
+            Some(HeartbeatTiming {
+                interval_secs: 10,
+                ttl_secs: 60
+            })
+        );
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["heartbeat"]["interval_secs"], 10);
+        // An older node's record, without it, still reads.
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("heartbeat");
+        let read: ClusterMember = serde_json::from_value(old).unwrap();
+        assert!(read.heartbeat.is_none());
+    }
+
     fn member(id: &str, region: Option<&str>) -> ClusterMember {
         ClusterMember {
+            heartbeat: None,
             node_id: id.to_string(),
             node_type: "call_manager".to_string(),
             http_address: "127.0.0.1:8080".parse().unwrap(),
@@ -1618,6 +1662,7 @@ mod trunk_owner_tests {
 
     fn advertiser(node_id: &str, trunks: &[&str], draining: bool) -> ClusterMember {
         ClusterMember {
+            heartbeat: None,
             node_id: node_id.to_string(),
             node_type: "call_manager".to_string(),
             http_address: "127.0.0.1:8080".parse().unwrap(),

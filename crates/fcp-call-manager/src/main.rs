@@ -451,6 +451,7 @@ async fn run() -> Result<()> {
     let _cluster_manager = if config.cluster.enabled {
         if let Some(ref redis) = redis_storage {
             let member = fcp_cluster::ClusterMember {
+                heartbeat: None,
                 node_id: config.service.node_id.clone(),
                 node_type: config.service.service_type.clone(),
                 http_address: fcp_cluster::advertised_address(

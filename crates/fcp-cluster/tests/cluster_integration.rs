@@ -30,6 +30,7 @@ fn test_key_prefix() -> String {
 /// Create a ClusterMember with a unique node ID.
 fn test_member(name: &str, http_port: u16) -> ClusterMember {
     ClusterMember {
+        heartbeat: None,
         node_id: format!("{}-{}", name, uuid::Uuid::new_v4()),
         node_type: "call_manager".to_string(),
         http_address: SocketAddr::from(([127, 0, 0, 1], http_port)),
