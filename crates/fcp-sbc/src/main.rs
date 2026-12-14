@@ -221,9 +221,6 @@ async fn run() -> Result<()> {
     }
 
     // 4c. Warn about unsupported media feature flags
-    if sbc_config.nat.enable_srtp {
-        info!("SRTP support enabled (SDES-SRTP, RFC 4568)");
-    }
     if sbc_config.nat.enable_transcoding {
         info!("Codec transcoding enabled (forge-media pipeline)");
     }

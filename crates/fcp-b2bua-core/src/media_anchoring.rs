@@ -32,7 +32,7 @@ pub enum MediaAnchoringMode {
 
 /// Policy-level configuration for media anchoring.
 ///
-/// The `anchor_for_*` flags are only consulted when `mode` is `Conditional`.
+/// `Conditional` leaves the decision to each call (`fcp_media::decision`).
 /// When `Always`, media is always anchored regardless of flags.
 /// When `Never`, media is never anchored regardless of flags.
 #[fcp_settings_macros::section]
@@ -44,37 +44,12 @@ pub struct MediaAnchoringConfig {
     /// `Conditional` (the plain default) decides per call.
     #[setting(service, live = "calls")]
     pub mode: MediaAnchoringMode,
-
-    /// Anchor when NAT is detected, in `Conditional` mode.
-    #[setting(unused = "the per-call decision does not read these flags")]
-    pub anchor_for_nat: bool,
-
-    /// Anchor when the call is recorded, in `Conditional` mode.
-    #[setting(unused = "the per-call decision does not read these flags")]
-    pub anchor_for_recording: bool,
-
-    /// Anchor when DTMF must be heard, in `Conditional` mode.
-    #[setting(unused = "the per-call decision does not read these flags")]
-    pub anchor_for_dtmf: bool,
-
-    /// Anchor when the legs share no codec, in `Conditional` mode.
-    #[setting(unused = "the per-call decision does not read these flags")]
-    pub anchor_for_transcoding: bool,
-
-    /// Rewrite SDP's c= line to the relay.
-    #[setting(unused = "an anchored call's SDP is always rewritten")]
-    pub rewrite_sdp_connection: bool,
 }
 
 impl Default for MediaAnchoringConfig {
     fn default() -> Self {
         Self {
             mode: MediaAnchoringMode::Conditional,
-            anchor_for_nat: true,
-            anchor_for_recording: true,
-            anchor_for_dtmf: true,
-            anchor_for_transcoding: true,
-            rewrite_sdp_connection: true,
         }
     }
 }
@@ -84,11 +59,6 @@ impl MediaAnchoringConfig {
     pub fn sbc_defaults() -> Self {
         Self {
             mode: MediaAnchoringMode::Always,
-            anchor_for_nat: true,
-            anchor_for_recording: true,
-            anchor_for_dtmf: true,
-            anchor_for_transcoding: true,
-            rewrite_sdp_connection: true,
         }
     }
 
@@ -101,11 +71,6 @@ impl MediaAnchoringConfig {
     pub fn session_manager_defaults() -> Self {
         Self {
             mode: MediaAnchoringMode::Never,
-            anchor_for_nat: false,
-            anchor_for_recording: false,
-            anchor_for_dtmf: false,
-            anchor_for_transcoding: false,
-            rewrite_sdp_connection: false,
         }
     }
 
@@ -128,11 +93,6 @@ mod tests {
     fn test_default() {
         let cfg = MediaAnchoringConfig::default();
         assert_eq!(cfg.mode, MediaAnchoringMode::Conditional);
-        assert!(cfg.anchor_for_nat);
-        assert!(cfg.anchor_for_recording);
-        assert!(cfg.anchor_for_dtmf);
-        assert!(cfg.anchor_for_transcoding);
-        assert!(cfg.rewrite_sdp_connection);
         assert!(!cfg.force_anchor());
         assert!(!cfg.force_passthrough());
     }
@@ -159,30 +119,22 @@ mod tests {
         assert_eq!(cfg.mode, MediaAnchoringMode::Never);
         assert!(!cfg.force_anchor());
         assert!(cfg.force_passthrough());
-        assert!(!cfg.anchor_for_nat);
-        assert!(!cfg.anchor_for_recording);
-        assert!(!cfg.anchor_for_dtmf);
-        assert!(!cfg.anchor_for_transcoding);
-        assert!(!cfg.rewrite_sdp_connection);
     }
 
     #[test]
     fn test_force_anchor_only_for_always() {
         assert!(MediaAnchoringConfig {
             mode: MediaAnchoringMode::Always,
-            ..Default::default()
         }
         .force_anchor());
 
         assert!(!MediaAnchoringConfig {
             mode: MediaAnchoringMode::Conditional,
-            ..Default::default()
         }
         .force_anchor());
 
         assert!(!MediaAnchoringConfig {
             mode: MediaAnchoringMode::Never,
-            ..Default::default()
         }
         .force_anchor());
     }
@@ -191,19 +143,16 @@ mod tests {
     fn test_force_passthrough_only_for_never() {
         assert!(MediaAnchoringConfig {
             mode: MediaAnchoringMode::Never,
-            ..Default::default()
         }
         .force_passthrough());
 
         assert!(!MediaAnchoringConfig {
             mode: MediaAnchoringMode::Conditional,
-            ..Default::default()
         }
         .force_passthrough());
 
         assert!(!MediaAnchoringConfig {
             mode: MediaAnchoringMode::Always,
-            ..Default::default()
         }
         .force_passthrough());
     }

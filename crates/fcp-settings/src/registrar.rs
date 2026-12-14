@@ -69,11 +69,6 @@ pub struct RegistrarConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceSection {
-    /// The kind of service, always `registrar`.
-    #[setting(unused = "the binary is always a registrar")]
-    #[serde(default = "default_service_type")]
-    pub service_type: String,
-
     /// This node's id: its row on the Services page and its layer in the store.
     #[setting(bootstrap, default = "registrar-<random UUID>")]
     #[serde(default = "default_node_id")]
@@ -95,10 +90,6 @@ pub struct ServiceSection {
     pub drain_wait_secs: u64,
 }
 
-fn default_service_type() -> String {
-    "registrar".to_string()
-}
-
 fn default_node_id() -> String {
     format!("registrar-{}", uuid::Uuid::new_v4())
 }
@@ -110,7 +101,6 @@ fn default_tenant_id() -> fcp_core::TenantId {
 impl Default for ServiceSection {
     fn default() -> Self {
         Self {
-            service_type: default_service_type(),
             node_id: default_node_id(),
             default_tenant_id: default_tenant_id(),
             drain_wait_secs: 0,
@@ -599,7 +589,6 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = RegistrarConfig::default();
-        assert_eq!(config.service.service_type, "registrar");
         assert_eq!(config.service.default_tenant_id, fcp_core::TenantId::nil());
         assert_eq!(config.sip.udp_bind, "0.0.0.0:5060");
         assert_eq!(config.sip.tcp_bind, "0.0.0.0:5060");
@@ -617,7 +606,6 @@ mod tests {
     fn test_parse_config() {
         let toml_str = r#"
 [service]
-service_type = "registrar"
 node_id = "reg-test-01"
 default_tenant_id = "00000000-0000-0000-0000-000000000123"
 

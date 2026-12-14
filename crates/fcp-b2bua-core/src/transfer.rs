@@ -91,10 +91,6 @@ pub struct TransferConfig {
     #[setting(service, live = "calls")]
     pub validate_refer_to: bool,
 
-    /// Detect transfer loops.
-    #[setting(unused = "nothing in the code reads it")]
-    pub loop_detection: bool,
-
     /// How many times one call may be transferred, counted along the chain
     /// of calls each transfer makes (a transferred call names the call it
     /// came from); a transfer past it is refused 403. `0` is no limit, at
@@ -102,14 +98,6 @@ pub struct TransferConfig {
     /// call bounced from person to person for ever.
     #[setting(service, live = "calls")]
     pub max_transfer_depth: u8,
-
-    /// Send NOTIFY with the transfer's progress.
-    #[setting(unused = "nothing in the code reads it")]
-    pub send_notify_progress: bool,
-
-    /// Clean up the original dialog when a transfer fails.
-    #[setting(unused = "nothing in the code reads it")]
-    pub cleanup_on_failure: bool,
 
     /// The node carries out a phone's REFER itself (dials the target, moves the
     /// transferred party onto the new leg, parks it for a park code) instead of
@@ -125,10 +113,7 @@ impl Default for TransferConfig {
             policy: TransferPolicy::Allow,
             rate_limit_per_dialog: 3,
             validate_refer_to: true,
-            loop_detection: true,
             max_transfer_depth: 0,
-            send_notify_progress: true,
-            cleanup_on_failure: true,
             execute: true,
         }
     }
@@ -141,10 +126,7 @@ impl TransferConfig {
             policy: TransferPolicy::Allow,
             rate_limit_per_dialog: 5,
             validate_refer_to: true,
-            loop_detection: true,
             max_transfer_depth: 0,
-            send_notify_progress: true,
-            cleanup_on_failure: true,
             execute: true,
         }
     }
@@ -160,10 +142,7 @@ impl TransferConfig {
             policy: TransferPolicy::Deny,
             rate_limit_per_dialog: 0,
             validate_refer_to: false,
-            loop_detection: false,
             max_transfer_depth: 0,
-            send_notify_progress: false,
-            cleanup_on_failure: false,
             execute: true,
         }
     }
@@ -213,10 +192,7 @@ mod tests {
         assert_eq!(cfg.policy, TransferPolicy::Allow);
         assert_eq!(cfg.rate_limit_per_dialog, 3);
         assert!(cfg.validate_refer_to);
-        assert!(cfg.loop_detection);
         assert_eq!(cfg.max_transfer_depth, 0);
-        assert!(cfg.send_notify_progress);
-        assert!(cfg.cleanup_on_failure);
     }
 
     #[test]

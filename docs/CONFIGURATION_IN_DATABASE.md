@@ -365,6 +365,11 @@ become pins and keep their names.
   (`ImportSource::NodeFile`), lenient (what a service would refuse is left
   out and named), recorded under the `once` name `node-file:<kind>:<node>`,
   so a node's file is imported once ever; by `node <id>` in the history.
+  A key that becomes a store key later (it was bootstrap or never read
+  when the node imported) is listed in `fcp_settings::promoted` with the
+  release that made it one: the node keeps its file's value until the
+  release is recorded under `node-promoted:<kind>:<node>:<release>`, asks
+  for the import again, and only those keys are imported (v0.25.813).
 - **The node** (`fcp_settings::client::SettingsClient<T>`). At start: the
   file read as the binary reads it (`${NAME}` expanded, references
   fetched), the import unless its cache says it was done, the fetch, then

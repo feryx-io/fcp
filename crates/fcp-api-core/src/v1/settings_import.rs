@@ -146,7 +146,7 @@ pub struct SettingsImportView {
     pub unchanged: Vec<String>,
     /// Disagreements left for an administrator to settle.
     pub conflicts: Vec<SettingsConflictView>,
-    /// Keys left out, and why: bootstrap, never read, content, a node's
+    /// Keys left out, and why: bootstrap, content, a node's
     /// own setting in a shared row, an environment variable, a lifeline
     /// not confirmed.
     pub skipped: Vec<SkippedView>,
@@ -175,6 +175,44 @@ pub enum ImportSource<'a> {
         kind: &'a str,
         node: &'a str,
     },
+    /// The keys `since` promoted to the store ([`fcp_settings::promoted`])
+    /// from a node's own file, for a node that imported it before: once
+    /// per node and release.
+    Promoted {
+        text: &'a str,
+        kind: &'a str,
+        node: &'a str,
+        since: &'a str,
+    },
+}
+
+/// `text` with only the keys `kind` promoted in `since`.
+fn promoted_document(text: &str, kind: &str, since: &str) -> Result<String, ApiError> {
+    let doc: toml::Table = toml::from_str(text).map_err(|e| bad(e.to_string()))?;
+    let mut out = toml::Table::new();
+    for p in fcp_settings::promoted::promoted_for(kind).filter(|p| p.since == since) {
+        let path: Vec<&str> = p.key.split('.').collect();
+        let mut at = &doc;
+        let mut value = None;
+        for (i, part) in path.iter().enumerate() {
+            match at.get(*part) {
+                Some(toml::Value::Table(t)) if i + 1 < path.len() => at = t,
+                Some(v) if i + 1 == path.len() => value = Some(v.clone()),
+                _ => break,
+            }
+        }
+        let Some(value) = value else { continue };
+        let mut into = &mut out;
+        for part in &path[..path.len() - 1] {
+            into = into
+                .entry(part.to_string())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .expect("a table made here");
+        }
+        into.insert(path[path.len() - 1].to_string(), value);
+    }
+    toml::to_string(&out).map_err(|e| bad(e.to_string()))
 }
 
 /// The `once` name a node's own file is imported under.
@@ -214,6 +252,7 @@ pub async fn run_import(
     options: &ImportOptions,
 ) -> Result<ImportOutcome, ApiError> {
     let catalog = catalog()?;
+    let promoted_text: String;
     let (source, node_once) = match source {
         ImportSource::NodeFile { text, kind, node } => {
             let once = node_file_once(kind, node);
@@ -232,6 +271,29 @@ pub async fn run_import(
                 Some(once),
             )
         }
+        ImportSource::Promoted {
+            text,
+            kind,
+            node,
+            since,
+        } => {
+            let once = fcp_settings::promoted::once(kind, node, since);
+            if store.settings_import_done(&once).await.map_err(internal)? {
+                return Ok(ImportOutcome {
+                    view: empty_view(options.dry_run, "file", true),
+                    change: None,
+                });
+            }
+            promoted_text = promoted_document(text, kind, since)?;
+            (
+                ImportSource::Document {
+                    text: &promoted_text,
+                    kind: Some(kind),
+                    node: Some(node),
+                },
+                Some(once),
+            )
+        }
         other => (other, None),
     };
     let existing = store.list_settings(true).await.map_err(internal)?;
@@ -243,7 +305,9 @@ pub async fn run_import(
                     if catalog.service(kind).is_none() {
                         return Err(bad(format!("{kind} is not a service")));
                     }
-                    if rules::is_layered(&doc) {
+                    // A node's own file is never an export, though one
+                    // that sets only `[service]` looks like one.
+                    if node_once.is_none() && rules::is_layered(&doc) {
                         return Err(bad(format!(
                             "this is an export, not {kind}'s file: import it without a kind"
                         )));
@@ -286,7 +350,9 @@ pub async fn run_import(
                 }
             }
         }
-        ImportSource::NodeFile { .. } => unreachable!("made a document above"),
+        ImportSource::NodeFile { .. } | ImportSource::Promoted { .. } => {
+            unreachable!("made a document above")
+        }
     };
     let ImportPlan {
         writes,

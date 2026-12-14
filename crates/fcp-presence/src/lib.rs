@@ -20,7 +20,6 @@ pub mod analytics;
 pub mod config;
 pub mod dialog_info;
 pub mod events;
-pub mod federation;
 pub mod manager;
 pub mod multipart;
 pub mod pidf;

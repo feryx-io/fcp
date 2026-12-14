@@ -49,7 +49,7 @@ pub use hmr::{
     HmrRule,
 };
 pub use metrics::{PerSourceIpSnapshot, SbcMetricsConfig, SbcMetricsSnapshot, TrunkHealthStatus};
-pub use nat::{NatConfig, StunServerConfig, TurnServerConfig};
+pub use nat::NatConfig;
 pub use rate_limit::{MethodRateLimits, RateLimitEntry, RateLimitPolicyConfig};
 pub use security::{AclAction, IpAcl, IpAclEntry, MalformedSipPolicy, SecurityConfig};
 pub use siprec::{RecordingPolicy, RecordingServer, SelectiveRecordingRule, SiprecConfig};

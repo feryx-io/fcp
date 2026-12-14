@@ -11,22 +11,6 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// How the B2BUA distributes outbound INVITE attempts.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
-)]
-pub enum ForkingMode {
-    /// Send INVITE to a single destination only.
-    #[default]
-    Single,
-
-    /// Send INVITEs to all destinations simultaneously.
-    Parallel,
-
-    /// Try destinations one at a time, moving to the next on failure/timeout.
-    Sequential,
-}
-
 /// How early media (183 Session Progress) from forked legs is handled.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default, schemars::JsonSchema,
@@ -45,10 +29,6 @@ pub enum EarlyMediaPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct ForkingConfig {
-    /// Forking mode: `Single`, `Parallel` or `Sequential`.
-    #[setting(unused = "ring groups and hunt groups choose their own forking")]
-    pub mode: ForkingMode,
-
     /// Seconds to wait for any leg to answer before giving up, unless the call
     /// sets its own. Default: 30.
     #[setting(service, live = "calls")]
@@ -69,21 +49,15 @@ pub struct ForkingConfig {
     /// legs, not one per leg. On by default.
     #[setting(service, live = "calls")]
     pub deduplicate_provisionals: bool,
-
-    /// CANCEL the other legs when one answers.
-    #[setting(unused = "the other legs are always cancelled")]
-    pub propagate_cancel: bool,
 }
 
 impl Default for ForkingConfig {
     fn default() -> Self {
         Self {
-            mode: ForkingMode::Single,
             timeout: Duration::from_secs(30),
             max_parallel_legs: 10,
             early_media_policy: EarlyMediaPolicy::FirstOnly,
             deduplicate_provisionals: true,
-            propagate_cancel: true,
         }
     }
 }
@@ -92,24 +66,20 @@ impl ForkingConfig {
     /// PBX defaults for parallel forking (ring groups).
     pub fn pbx_parallel() -> Self {
         Self {
-            mode: ForkingMode::Parallel,
             timeout: Duration::from_secs(30),
             max_parallel_legs: 10,
             early_media_policy: EarlyMediaPolicy::FirstOnly,
             deduplicate_provisionals: true,
-            propagate_cancel: true,
         }
     }
 
     /// PBX defaults for sequential forking (hunt groups).
     pub fn pbx_sequential() -> Self {
         Self {
-            mode: ForkingMode::Sequential,
             timeout: Duration::from_secs(20),
             max_parallel_legs: 1,
             early_media_policy: EarlyMediaPolicy::FirstOnly,
             deduplicate_provisionals: true,
-            propagate_cancel: true,
         }
     }
 
@@ -121,12 +91,10 @@ impl ForkingConfig {
     /// Session Manager defaults: sequential failover between nodes.
     pub fn session_manager_defaults() -> Self {
         Self {
-            mode: ForkingMode::Sequential,
             timeout: Duration::from_secs(5),
             max_parallel_legs: 1,
             early_media_policy: EarlyMediaPolicy::None,
             deduplicate_provisionals: true,
-            propagate_cancel: true,
         }
     }
 
@@ -183,18 +151,15 @@ mod tests {
     #[test]
     fn test_default() {
         let cfg = ForkingConfig::default();
-        assert_eq!(cfg.mode, ForkingMode::Single);
         assert_eq!(cfg.timeout, Duration::from_secs(30));
         assert_eq!(cfg.max_parallel_legs, 10);
         assert_eq!(cfg.early_media_policy, EarlyMediaPolicy::FirstOnly);
         assert!(cfg.deduplicate_provisionals);
-        assert!(cfg.propagate_cancel);
     }
 
     #[test]
     fn test_pbx_parallel() {
         let cfg = ForkingConfig::pbx_parallel();
-        assert_eq!(cfg.mode, ForkingMode::Parallel);
         assert_eq!(cfg.timeout, Duration::from_secs(30));
         assert_eq!(cfg.max_parallel_legs, 10);
     }
@@ -202,21 +167,18 @@ mod tests {
     #[test]
     fn test_pbx_sequential() {
         let cfg = ForkingConfig::pbx_sequential();
-        assert_eq!(cfg.mode, ForkingMode::Sequential);
         assert_eq!(cfg.timeout, Duration::from_secs(20));
         assert_eq!(cfg.max_parallel_legs, 1);
     }
 
     #[test]
     fn test_sbc_defaults() {
-        let cfg = ForkingConfig::sbc_defaults();
-        assert_eq!(cfg.mode, ForkingMode::Single);
+        assert_eq!(ForkingConfig::sbc_defaults(), ForkingConfig::default());
     }
 
     #[test]
     fn test_session_manager_defaults() {
         let cfg = ForkingConfig::session_manager_defaults();
-        assert_eq!(cfg.mode, ForkingMode::Sequential);
         assert_eq!(cfg.timeout, Duration::from_secs(5));
         assert_eq!(cfg.early_media_policy, EarlyMediaPolicy::None);
     }
@@ -315,7 +277,7 @@ mod tests {
     #[test]
     fn test_duration_serde_from_integer() {
         // Ensure we can deserialize from a bare integer
-        let json = r#"{"mode":"Single","timeout":15,"max_parallel_legs":5,"early_media_policy":"FirstOnly","deduplicate_provisionals":false,"propagate_cancel":true}"#;
+        let json = r#"{"timeout":15,"max_parallel_legs":5,"early_media_policy":"FirstOnly","deduplicate_provisionals":false}"#;
         let cfg: ForkingConfig = serde_json::from_str(json).unwrap();
         assert_eq!(cfg.timeout, Duration::from_secs(15));
         assert_eq!(cfg.max_parallel_legs, 5);

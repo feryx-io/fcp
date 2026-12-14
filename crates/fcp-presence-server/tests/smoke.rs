@@ -28,7 +28,6 @@ async fn starts_serves_health_and_stops() {
     let config = format!(
         r#"[service]
 node_id = "smoke-presence"
-shutdown_timeout_secs = 5
 
 [sip]
 udp_bind = "127.0.0.1:{sip}"
@@ -75,7 +74,6 @@ async fn a_draining_presence_server_says_so_and_serves_again() {
     let config = format!(
         r#"[service]
 node_id = "drain-presence"
-shutdown_timeout_secs = 5
 drain_wait_secs = 30
 
 [sip]
@@ -155,7 +153,6 @@ async fn a_wrong_api_token_is_refused() {
     let config = format!(
         r#"[service]
 node_id = "token-presence"
-shutdown_timeout_secs = 5
 
 [sip]
 udp_bind = "127.0.0.1:{sip}"

@@ -264,17 +264,10 @@ impl Default for SbcConfig {
                 },
                 media_anchoring: MediaAnchoringConfig {
                     mode: MediaAnchoringMode::Always,
-                    anchor_for_nat: true,
-                    anchor_for_recording: true,
-                    anchor_for_dtmf: true,
-                    anchor_for_transcoding: true,
-                    rewrite_sdp_connection: true,
                 },
                 forking: ForkingConfig::sbc_defaults(),
                 transfer: TransferConfig::sbc_defaults(),
                 max_forwards: 70,
-                relay_provisional_responses: true,
-                insert_record_route: true,
                 session_timer: SessionTimerConfig {
                     enabled: true,
                     session_expires_secs: 1800,
@@ -437,8 +430,6 @@ mod tests {
         assert!(cfg.b2bua.topology_hiding.hide_via);
         assert_eq!(cfg.b2bua.media_anchoring.mode, MediaAnchoringMode::Always);
         assert_eq!(cfg.b2bua.max_forwards, 70);
-        assert!(cfg.b2bua.relay_provisional_responses);
-        assert!(cfg.b2bua.insert_record_route);
 
         // Session timer: SBC default has it enabled
         assert!(cfg.b2bua.session_timer.enabled);
