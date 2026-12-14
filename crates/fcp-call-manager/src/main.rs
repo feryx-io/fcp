@@ -1877,6 +1877,11 @@ async fn run() -> Result<()> {
         }));
     }
 
+    // The longest a call may last (`[calls] max_call_duration_secs`, live).
+    handler.set_max_call_duration(std::time::Duration::from_secs(
+        config.calls.max_call_duration_secs,
+    ));
+
     // Set up SIP trace channel for raw message capture to PostgreSQL
     let sip_trace_store: Option<Arc<dyn fcp_core::SipTraceStore>> =
         if let Some(store) = dyn_storage.sip_trace_store() {
@@ -3225,6 +3230,8 @@ async fn create_media_manager(config: &CallManagerConfig) -> Result<Arc<fcp_medi
     let manager = fcp_media::MediaManager::new(media_config)
         .await
         .context("Failed to create media manager")?;
+    // The node's codecs (`[media] codecs`, live).
+    manager.set_allowed_codecs(config.media.codecs.clone());
 
     info!(
         backend = manager.backend_name(),

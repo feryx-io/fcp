@@ -18,7 +18,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [backup](#backup) | `fcp-backup` | 30 | the store |
 | [link](#link) | `fcp-link` | 34 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 155 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 239 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 240 | the store |
 | [conference](#conference) | `fcp-conference-server` | 193 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 94 | the store |
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
@@ -496,7 +496,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (store): where calls, registrations and trunk claims are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): the membership's connection to the cluster's Redis is made at startup only when it is on (turned off, the node leaves at its next beat) | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
 | `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
 | `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
@@ -656,8 +656,8 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.metrics.enabled` | boolean | `true` |  | never read: metrics are always collected | Whether metrics are collected. |
-| `core.metrics.max_source_ip_entries` | integer | `10000` |  | never read: the runtime metrics are built without per-address tracking | The most source addresses counted. |
-| `core.metrics.per_source_ip_metrics` | boolean | `false` |  | never read: the runtime metrics are built without per-address tracking | Count calls and rejections per source address. |
+| `core.metrics.max_source_ip_entries` | integer | `10000` | service | live | The most source addresses counted (100 to 1,000,000), the least recently seen let go first. Default: 10000. |
+| `core.metrics.per_source_ip_metrics` | boolean | `false` | service | live | Count calls and rejections per source address, shown at the admin API's `/metrics/per-ip`. Off by default; turned off, the counts are let go. |
 | `core.metrics.per_trunk_metrics` | boolean | `true` | service | live | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
 | `core.metrics.snapshot_interval_secs` | integer | `60` | service | live | Seconds between snapshots of the SBC's counters (calls a second, calls, registrations) on its admin API (5 to 3600). Default: 60. |
 
@@ -669,7 +669,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.nat.enable_srtp` | boolean | `false` |  | never read: only logged: SRTP is used when an offer carries `a=crypto` | Encrypt relayed media with SRTP. |
 | `core.nat.enable_transcoding` | boolean | `false` | service | live, for new calls | Convert between codecs when the two legs share none, in the relay. Off by default. |
 | `core.nat.enabled` | boolean | `true` | service | live, for new calls | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
-| `core.nat.external_ip` | string or none |  | node | restart (socket): the media relay's sockets are made at startup and every leg's SDP names it | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
+| `core.nat.external_ip` | string or none |  | node | live, for new calls | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. Taken by new calls, and by NAT turned on while the node runs. |
 | `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
 | `core.nat.rewrite_sdp` | boolean | `true` | service | live, for new calls | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
 | `core.nat.rtp_port_end` | integer | `20000` | node | live, for new calls | Last UDP port of the media relay's range, inclusive. Default: 20000. |
@@ -746,7 +746,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.siprec.include_metadata` | boolean | `true` |  | never read: the SIPREC metadata is always sent | Include call metadata in SIPREC sessions. |
 | `core.siprec.local_capture_enabled` | boolean | `false` | service | live, for new calls | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
 | `core.siprec.policy` | one of None, All, Selective | `None` | service | live, for new calls | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
-| `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart (directory): a recording's file is under it; what is written stays where it was | Where local recordings are written. Default: `./recordings`. |
+| `core.siprec.recording_dir` | string (path) | `./recordings` | node | live, for new calls | Where local recordings are written, read as each recording starts (what is written stays where it was). Default: `./recordings`. |
 | `core.siprec.recording_format` | string | `wav` | service | live, for new calls | Format of local recordings: `wav` (the default) or `opus`. |
 | `core.siprec.rules` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
 | `core.siprec.servers` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | The SIPREC recording servers calls are sent to, by priority. |
@@ -924,6 +924,7 @@ One platform setting each, stored under its first name and read by each service 
 | `calls.call_timeout_seconds` | integer | `60` |  | never read: no call is timed by it | Seconds a call was to ring before a 408; never read. |
 | `calls.enable_refer` | boolean | `true` |  | never read: REFER is handled as `[b2bua.transfer]` says | Whether REFER was to be accepted; never read. |
 | `calls.enable_sdp` | boolean | `true` | service | live, for new calls | Let the node build an audio SDP of its own for the answers it makes when the media engine has none to give. Off, it falls back to a bare SDP or none. |
+| `calls.max_call_duration_secs` | integer | `0` | service | live, for new calls | The longest a call may last once answered, in seconds: past it both legs are hung up and the record says why (`max_duration`). Taken by calls from now; an emergency call is never ended by it. With billing, the shorter of this and what the balance affords. 0 is no limit, the default. |
 | `calls.max_concurrent_calls` | integer or none |  | service | live | Maximum concurrent calls. Until v0.25.207 this was parsed and never enforced; a node that sets it now means it, and the limit is read as `[admission] max_concurrent_calls`. Unset is no limit. |
 
 ### `[cdr]`
@@ -996,7 +997,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs the node was to offer; never read. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.enable_recording` | boolean | `false` | service | live, for new calls | Record every call this node anchors, through the tenant's consent step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1). |
 | `media.hold_music` | boolean | `true` | service | live, for new calls | Holds answered by the node, with music played into the held leg — the holder's choice, the tenant's hold-music prompt, or the built-in default written to `prompts_dir` at startup. On, every call is anchored; off, holds are passed to the far phone (`docs/ENTERPRISE_CALLING.md` §3.3). |
 | `media.prompts_dir` | string (path) | `/tmp/fcp/audio/prompts` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where prompts' audio is played from: each tenant's under a directory of its own, written by the admin into its `prompts_dir`, so the two are one directory. The built-in hold music is written here at startup. |
@@ -1743,7 +1744,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
@@ -1931,7 +1932,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
@@ -2591,7 +2592,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.key_prefix` | string | `fcp:` | platform | restart (store): the Redis connection is made with it at startup | The nodes' Redis key prefix. Default: `fcp:`; the other nodes' must be the same. |
-| `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: membership for the Cluster page, the service beacon and the Services and Logs pages, rate limits counted across admins, and sign-in security sent to every node. Unset, all of those are off here. |
+| `cluster.redis_url` | string or none (url) | secret | node | restart (store): the membership, beacon and limits connect to it at startup | The cluster's Redis: membership for the Cluster page, the service beacon and the Services and Logs pages, rate limits counted across admins, and sign-in security sent to every node. Unset, all of those are off here. Read once the admin has its settings, so it may be kept in the store as this node's own. |
 
 ### `[compliance]`
 
@@ -2737,7 +2738,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL; `FCP_ADMIN_DATABASE_URL` wins. |
-| `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
+| `storage.max_connections` | integer | `50` |  | bootstrap | Connections to PostgreSQL the admin may hold. Read from its file or environment: the pool is made before the admin can read its own settings (`docs/SETTINGS_AUDIT.md` §2.6). Default: 50. |
 | `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.min_connections` | integer | `5` |  | never read: the pool keeps no minimum; only `max_connections` is passed to it | Minimum database connections. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |

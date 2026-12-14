@@ -69,11 +69,9 @@ pub struct NatConfig {
     pub enabled: bool,
 
     /// The public address written into SDP when `enabled`. Unset or empty, the
-    /// address the node finds for itself.
-    #[setting(
-        node,
-        restart = "the media relay's sockets are made at startup and every leg's SDP names it", because = socket
-    )]
+    /// address the node finds for itself. Taken by new calls, and by NAT
+    /// turned on while the node runs.
+    #[setting(node, live = "calls")]
     pub external_ip: Option<String>,
 
     /// First UDP port of the media relay's range. Default: 10000.

@@ -736,6 +736,15 @@ pub struct CallsSection {
     #[serde(default = "default_call_timeout")]
     pub call_timeout_seconds: u32,
 
+    /// The longest a call may last once answered, in seconds: past it both
+    /// legs are hung up and the record says why (`max_duration`). Taken by
+    /// calls from now; an emergency call is never ended by it. With
+    /// billing, the shorter of this and what the balance affords. 0 is no
+    /// limit, the default.
+    #[setting(service, live = "calls")]
+    #[serde(default)]
+    pub max_call_duration_secs: u64,
+
     /// Let the node build an audio SDP of its own for the answers it makes
     /// when the media engine has none to give. Off, it falls back to a bare
     /// SDP or none.
@@ -762,6 +771,7 @@ impl Default for CallsSection {
         Self {
             max_concurrent_calls: None,
             call_timeout_seconds: default_call_timeout(),
+            max_call_duration_secs: 0,
             enable_sdp: true,
             enable_refer: true,
         }
@@ -783,8 +793,13 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Codecs the node was to offer; never read.
-    #[setting(unused = "the codecs offered are the media engine's, answered from each leg's SDP")]
+    /// The audio codecs this node allows, in its order of preference, e.g.
+    /// `["opus", "PCMU", "PCMA"]`: the answers the node makes name only
+    /// these, and a call's onward offer is kept to them after the trunk's
+    /// own list (with the media anchored, the node transcodes to one when
+    /// the caller has none of them). Empty, the default, allows every codec
+    /// the media engine has. Taken by calls from now.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_codecs")]
     pub codecs: Vec<String>,
 
@@ -907,7 +922,7 @@ fn default_rtp_port_end() -> u16 {
 }
 
 fn default_codecs() -> Vec<String> {
-    vec!["PCMU".to_string(), "PCMA".to_string()]
+    Vec::new()
 }
 
 fn default_tts_cache_dir() -> String {
@@ -1265,6 +1280,7 @@ pub fn validate_config(config: &CallManagerConfig) -> Result<()> {
 /// compose stack's seed (a public `[http] bind_address`) was refused as a
 /// whole. A change made at the admin is still held to the whole rule.
 pub fn validate_node_file(config: &CallManagerConfig) -> Result<()> {
+    fcp_media::codec::validate_codec_list(&config.media.codecs).map_err(anyhow::Error::msg)?;
     config
         .b2bua
         .validate_max_forwards()

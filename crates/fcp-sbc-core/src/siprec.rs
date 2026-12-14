@@ -61,12 +61,9 @@ pub struct SiprecConfig {
     #[serde(default)]
     pub local_capture_enabled: bool,
 
-    /// Where local recordings are written. Default: `./recordings`.
-    #[setting(
-        node,
-        restart = "a recording's file is under it; what is written stays where it was", because = directory,
-        format = "path"
-    )]
+    /// Where local recordings are written, read as each recording starts
+    /// (what is written stays where it was). Default: `./recordings`.
+    #[setting(node, live = "calls", format = "path")]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 

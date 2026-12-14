@@ -344,6 +344,21 @@ async fn apply_components(parts: &Parts, was: &CallManagerConfig, now: &CallMana
             "Media switches changed, for calls from now"
         );
     }
+    if was.media.codecs != now.media.codecs {
+        parts.media.set_allowed_codecs(now.media.codecs.clone());
+        info!(codecs = ?now.media.codecs, "The node's codecs changed, for calls from now");
+    }
+    if was.calls.max_call_duration_secs != now.calls.max_call_duration_secs {
+        parts
+            .handler
+            .set_max_call_duration(std::time::Duration::from_secs(
+                now.calls.max_call_duration_secs,
+            ));
+        info!(
+            limit_secs = now.calls.max_call_duration_secs,
+            "The longest a call may last changed, for calls from now"
+        );
+    }
     if was.calls.enable_sdp != now.calls.enable_sdp {
         parts.handler.set_media_profile(crate::media_profile(now));
     }

@@ -61,10 +61,16 @@ pub struct Parts {
     pub local_capture: Option<Arc<crate::local_capture::LocalCaptureManager>>,
     /// The read replica, whose lag limit is `[core.storage]`'s.
     pub replica: fcp_storage_postgres::ReplicaHealth,
-    /// The address the media relay advertises (`[core.nat] external_ip` as
-    /// the SBC started), and whether there is a relay to turn on.
-    pub media_ip: String,
+    /// The SBC's own address: the media is offered there, or at
+    /// `[core.nat] external_ip` while NAT is on, followed live
+    /// (`docs/SETTINGS_AUDIT.md` §2.5). The media manager, if there is a
+    /// relay to turn on.
+    pub local_ip: String,
+    pub media_manager: Option<Arc<fcp_media::MediaManager>>,
     pub has_media_manager: bool,
+    /// The runtime counters, whose per-address counting is
+    /// `[core.metrics]`'s.
+    pub metrics: Arc<crate::metrics::SbcRuntimeMetrics>,
 }
 
 /// The header rules' engine while `[core.header_manipulation]` is on, each
@@ -273,6 +279,37 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
         info!(domain = %now.external_domain, "The SBC's domain changed");
     }
 
+    // [core.metrics]: counting per source address, and how many.
+    if (
+        was.metrics.per_source_ip_metrics,
+        was.metrics.max_source_ip_entries,
+    ) != (
+        now.metrics.per_source_ip_metrics,
+        now.metrics.max_source_ip_entries,
+    ) {
+        parts.metrics.configure_per_ip(
+            now.metrics.per_source_ip_metrics,
+            now.metrics.max_source_ip_entries,
+        );
+        info!(
+            per_source_ip = now.metrics.per_source_ip_metrics,
+            max = now.metrics.max_source_ip_entries,
+            "Per-address metrics changed"
+        );
+    }
+
+    // [core.nat]: the address media is offered at — `external_ip` while NAT
+    // is on — for new calls. Before, it was fixed at start, so NAT turned
+    // on later offered the local address (`docs/SETTINGS_AUDIT.md` §2.5).
+    let media_ip = crate::nat::effective_media_ip(&now.nat, &parts.local_ip);
+    if crate::nat::effective_media_ip(&was.nat, &parts.local_ip) != media_ip {
+        parts.handler.set_local_addr(media_ip.clone());
+        if let Some(media) = &parts.media_manager {
+            media.set_advertise_ip(media_ip.clone());
+        }
+        info!(media_ip = %media_ip, "The media address offered changed, for new calls");
+    }
+
     // [core.nat]: whether calls are anchored, and transcoding and DTMF in
     // the relay, for new calls.
     if (
@@ -280,11 +317,13 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
         was.nat.rewrite_sdp,
         was.nat.enable_transcoding,
         was.nat.enable_dtmf,
+        &was.nat.external_ip,
     ) != (
         now.nat.enabled,
         now.nat.rewrite_sdp,
         now.nat.enable_transcoding,
         now.nat.enable_dtmf,
+        &now.nat.external_ip,
     ) {
         let on = now.nat.enabled && now.nat.rewrite_sdp;
         if on && !parts.has_media_manager {
@@ -292,7 +331,7 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
         }
         parts.handler.set_media_relay(
             (on && parts.has_media_manager)
-                .then(|| crate::nat::build_fcp_core_media_config(&now.nat, &parts.media_ip)),
+                .then(|| crate::nat::build_fcp_core_media_config(&now.nat, &media_ip)),
         );
         info!(
             relay = on,
