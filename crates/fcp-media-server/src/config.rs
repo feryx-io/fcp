@@ -30,9 +30,6 @@ pub fn to_api_server_config(config: &MediaServerConfig) -> ApiServerConfig {
         siprec_enabled: false,
         siprec_output_dir: PathBuf::from("/var/lib/fcp/media/siprec"),
         siprec_format: forge_core::AudioFormat::pcm_mono(),
-        xdp_enabled: config.media.xdp_enabled,
-        xdp_interface: config.media.xdp_interface.clone(),
-        xdp_mode: config.media.xdp_mode.clone(),
         ai_allowed_endpoints: config.ai.allowed_endpoints.clone(),
         mixer_max_buffer_frames: config.media.mixer_max_buffer_frames,
         ..Default::default()

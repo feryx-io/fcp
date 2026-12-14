@@ -89,16 +89,6 @@ pub struct MethodRateLimits {
     #[setting(section)]
     #[serde(default = "default_options", deserialize_with = "options_over_default")]
     pub options: RateLimitEntry,
-
-    /// Failed authentication retries from one source address.
-    #[setting(
-        unused = "failed authentication is limited by `security.max_auth_failures_per_source`"
-    )]
-    #[serde(
-        default = "default_auth_attempts",
-        deserialize_with = "auth_attempts_over_default"
-    )]
-    pub auth_attempts: RateLimitEntry,
 }
 
 /// A method's entry as written: each key it leaves out is that method's
@@ -160,14 +150,6 @@ fn default_options() -> RateLimitEntry {
         burst_capacity: Some(20),
     }
 }
-fn default_auth_attempts() -> RateLimitEntry {
-    RateLimitEntry {
-        enabled: true,
-        max_requests: 10,
-        window_secs: 300,
-        burst_capacity: Some(3),
-    }
-}
 fn invite_over_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RateLimitEntry, D::Error> {
     over_default(d, default_invite())
 }
@@ -181,11 +163,6 @@ fn options_over_default<'de, D: serde::Deserializer<'de>>(
 ) -> Result<RateLimitEntry, D::Error> {
     over_default(d, default_options())
 }
-fn auth_attempts_over_default<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<RateLimitEntry, D::Error> {
-    over_default(d, default_auth_attempts())
-}
 
 impl Default for MethodRateLimits {
     fn default() -> Self {
@@ -193,7 +170,6 @@ impl Default for MethodRateLimits {
             invite: default_invite(),
             register: default_register(),
             options: default_options(),
-            auth_attempts: default_auth_attempts(),
         }
     }
 }
@@ -204,8 +180,6 @@ impl MethodRateLimits {
         self.invite.validate(&format!("{prefix}.invite"))?;
         self.register.validate(&format!("{prefix}.register"))?;
         self.options.validate(&format!("{prefix}.options"))?;
-        self.auth_attempts
-            .validate(&format!("{prefix}.auth_attempts"))?;
         Ok(())
     }
 }
@@ -225,12 +199,6 @@ pub struct RateLimitPolicyConfig {
     #[setting(section)]
     pub per_ip: MethodRateLimits,
 
-    /// An aggregate limit across all sources.
-    #[setting(
-        unused = "no aggregate limiter is built; `admission.max_cps` caps calls across sources"
-    )]
-    pub global: RateLimitEntry,
-
     /// Seconds after which an address that has sent nothing is forgotten by the
     /// limiters.
     #[setting(service, live)]
@@ -242,12 +210,6 @@ impl Default for RateLimitPolicyConfig {
         Self {
             enabled: true,
             per_ip: MethodRateLimits::default(),
-            global: RateLimitEntry {
-                enabled: true,
-                max_requests: 10_000,
-                window_secs: 60,
-                burst_capacity: None,
-            },
             idle_cleanup_secs: 300,
         }
     }
@@ -262,7 +224,6 @@ impl RateLimitPolicyConfig {
             return Ok(());
         }
         self.per_ip.validate("per_ip")?;
-        self.global.validate("global")?;
         Ok(())
     }
 }
@@ -282,11 +243,6 @@ mod tests {
         assert_eq!(cfg.per_ip.register.window_secs, 3600);
         assert_eq!(cfg.per_ip.options.max_requests, 60);
         assert_eq!(cfg.per_ip.options.window_secs, 60);
-        assert_eq!(cfg.per_ip.auth_attempts.max_requests, 10);
-        assert_eq!(cfg.per_ip.auth_attempts.window_secs, 300);
-        assert_eq!(cfg.per_ip.auth_attempts.burst_capacity, Some(3));
-        assert_eq!(cfg.global.max_requests, 10_000);
-        assert_eq!(cfg.global.window_secs, 60);
         assert_eq!(cfg.idle_cleanup_secs, 300);
     }
 
@@ -316,7 +272,7 @@ mod tests {
     #[test]
     fn test_validate_excessive_max_requests() {
         let mut cfg = RateLimitPolicyConfig::default();
-        cfg.global.max_requests = 1_000_001;
+        cfg.per_ip.invite.max_requests = 1_000_001;
         let err = cfg.validate().unwrap_err();
         assert!(err.contains("max_requests"));
     }
@@ -340,7 +296,7 @@ mod tests {
     #[test]
     fn test_validate_excessive_burst() {
         let mut cfg = RateLimitPolicyConfig::default();
-        cfg.per_ip.auth_attempts.burst_capacity = Some(10_001);
+        cfg.per_ip.register.burst_capacity = Some(10_001);
         let err = cfg.validate().unwrap_err();
         assert!(err.contains("burst_capacity"));
     }
@@ -357,10 +313,10 @@ mod tests {
     fn test_validate_boundary_values() {
         let mut cfg = RateLimitPolicyConfig::default();
 
-        cfg.global.max_requests = 1_000_000;
+        cfg.per_ip.invite.max_requests = 1_000_000;
         assert!(cfg.validate().is_ok());
 
-        cfg.global.window_secs = 86_400;
+        cfg.per_ip.invite.window_secs = 86_400;
         assert!(cfg.validate().is_ok());
 
         cfg.per_ip.invite.burst_capacity = Some(10_000);

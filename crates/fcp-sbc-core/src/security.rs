@@ -40,11 +40,6 @@ pub struct SecurityConfig {
     )]
     pub signaling_acl: IpAcl,
 
-    /// A separate address list for media.
-    #[setting(unused = "checked, but no media is filtered by address")]
-    #[schemars(with = "Option<serde_json::Value>")]
-    pub media_acl: Option<IpAcl>,
-
     /// What a message that is not well-formed SIP gets: `Drop`, `Reject` (400
     /// Bad Request) or `LogAndDrop` (the default).
     #[setting(service, live)]
@@ -55,24 +50,12 @@ pub struct SecurityConfig {
     #[setting(service, live)]
     pub max_message_size: usize,
 
-    /// The most headers one message may carry.
-    #[setting(unused = "range-checked, but no header count is ever compared with it")]
-    pub max_headers: usize,
-
-    /// The longest URI accepted, in bytes.
-    #[setting(unused = "range-checked, but no URI length is ever compared with it")]
-    pub max_uri_length: usize,
-
-    /// Block requests whose URIs look like path traversal and the like.
-    #[setting(unused = "no URI is inspected for suspicious patterns")]
-    pub block_suspicious_uris: bool,
-
-    /// Check that a message's source address matches its Via and Contact.
-    #[setting(unused = "the source address is never compared with Via or Contact")]
-    pub validate_source_ip: bool,
-
-    /// The most source addresses tracked for limits.
-    #[setting(unused = "range-checked, but nothing is sized by it")]
+    /// The most source addresses the per-source limits track at once: the
+    /// messages-a-second limit on the SIP ports and `[core.rate_limit]`'s.
+    /// A new source past it is refused until idle ones are forgotten, so an
+    /// edge scanned from more addresses than this needs it raised.
+    /// Changing it starts `[core.rate_limit]`'s counts over.
+    #[setting(service, live)]
     pub max_tracked_sources: usize,
 
     /// Messages a second one source address may send the SBC's SIP ports
@@ -107,13 +90,8 @@ impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
             signaling_acl: IpAcl::default(),
-            media_acl: None,
             malformed_sip_policy: MalformedSipPolicy::LogAndDrop,
             max_message_size: 65536,
-            max_headers: 100,
-            max_uri_length: 2048,
-            block_suspicious_uris: true,
-            validate_source_ip: true,
             max_tracked_sources: 100_000,
             max_messages_per_source: fcp_sip::ingress::DEFAULT_MESSAGES_PER_SOURCE,
             trusted_sources: Vec::new(),
@@ -130,26 +108,15 @@ impl SecurityConfig {
     /// - Any ACL rule has an invalid CIDR
     /// - Any ACL description contains CR/LF
     /// - `max_message_size` is zero or exceeds 1MB
-    /// - `max_headers` is zero or exceeds 1000
-    /// - `max_uri_length` is zero or exceeds 65536
     /// - `max_tracked_sources` exceeds 10,000,000
     pub fn validate(&self) -> Result<(), String> {
         self.signaling_acl.validate("signaling_acl")?;
         fcp_sip::auth_block::validate(self.max_auth_failures_per_source, self.auth_block_secs)?;
-        if let Some(ref media) = self.media_acl {
-            media.validate("media_acl")?;
-        }
         if self.max_message_size == 0 || self.max_message_size > 1_048_576 {
             return Err("max_message_size must be between 1 and 1,048,576".into());
         }
-        if self.max_headers == 0 || self.max_headers > 1000 {
-            return Err("max_headers must be between 1 and 1000".into());
-        }
-        if self.max_uri_length == 0 || self.max_uri_length > 65536 {
-            return Err("max_uri_length must be between 1 and 65536".into());
-        }
-        if self.max_tracked_sources > 10_000_000 {
-            return Err("max_tracked_sources must not exceed 10,000,000".into());
+        if self.max_tracked_sources == 0 || self.max_tracked_sources > 10_000_000 {
+            return Err("max_tracked_sources must be between 1 and 10,000,000".into());
         }
         fcp_sip::emergency::TrustedEdges::parse(&self.trusted_sources)
             .map_err(|e| format!("trusted_sources: {e}"))?;
@@ -167,13 +134,8 @@ mod tests {
         let cfg = SecurityConfig::default();
         assert!(cfg.signaling_acl.rules.is_empty());
         assert_eq!(cfg.signaling_acl.default_action, AclAction::Allow);
-        assert!(cfg.media_acl.is_none());
         assert_eq!(cfg.malformed_sip_policy, MalformedSipPolicy::LogAndDrop);
         assert_eq!(cfg.max_message_size, 65536);
-        assert_eq!(cfg.max_headers, 100);
-        assert_eq!(cfg.max_uri_length, 2048);
-        assert!(cfg.block_suspicious_uris);
-        assert!(cfg.validate_source_ip);
         assert_eq!(cfg.max_tracked_sources, 100_000);
     }
 
@@ -260,46 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_zero_max_headers() {
-        let cfg = SecurityConfig {
-            max_headers: 0,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_headers"));
-    }
-
-    #[test]
-    fn test_validate_excessive_max_headers() {
-        let cfg = SecurityConfig {
-            max_headers: 1001,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_headers"));
-    }
-
-    #[test]
-    fn test_validate_zero_uri_length() {
-        let cfg = SecurityConfig {
-            max_uri_length: 0,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_uri_length"));
-    }
-
-    #[test]
-    fn test_validate_excessive_uri_length() {
-        let cfg = SecurityConfig {
-            max_uri_length: 65537,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_uri_length"));
-    }
-
-    #[test]
     fn test_validate_excessive_tracked_sources() {
         let cfg = SecurityConfig {
             max_tracked_sources: 10_000_001,
@@ -317,16 +239,6 @@ mod tests {
         };
         assert!(cfg.validate().is_ok());
         cfg.max_message_size = 1_048_576;
-        assert!(cfg.validate().is_ok());
-
-        cfg.max_headers = 1;
-        assert!(cfg.validate().is_ok());
-        cfg.max_headers = 1000;
-        assert!(cfg.validate().is_ok());
-
-        cfg.max_uri_length = 1;
-        assert!(cfg.validate().is_ok());
-        cfg.max_uri_length = 65536;
         assert!(cfg.validate().is_ok());
 
         cfg.max_tracked_sources = 10_000_000;

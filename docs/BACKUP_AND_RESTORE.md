@@ -813,6 +813,139 @@ Changes that need something of a configuration the operator keeps:
   it (the nightly's upgrade found it, and D8 was held at v0.25.781), and a
   database that had would be refused by the edited checksum. Upgrade from
   v0.25.781 to v0.25.787 or later, never to v0.25.783–786.
+- **v0.25.805: a transfer is held to the class of service of whoever asks
+  for it, and calls count their hops** (`docs/SETTINGS_AUDIT.md` §2.1–2.3).
+  A blind transfer the node carries out, or the API asks for, is checked
+  as a call the referrer places. That means the referrer's class, or the
+  transferred party's when the referrer is no user. When neither is a
+  user, only a transfer to somewhere internal goes ahead. A refusal is
+  answered 403 with a Reason. Before, a user barred from international
+  calls could transfer an inbound caller to an international number. A
+  transfer the class forbids now fails: check the classes of users who
+  transfer callers out, or set `[b2bua.transfer] validate_refer_to =
+  false` to keep the old behaviour. Every leg a node starts now carries
+  one Max-Forwards fewer than its call arrived with, never more than
+  `[b2bua] max_forwards` (70, at least 1), and an INVITE that arrives with
+  none left is answered 483 Too Many Hops, so a routing loop between nodes
+  ends. The transfer policy now tells an attended transfer (a Refer-To
+  naming a call to replace) from a blind one: `attended_only` refused
+  every attended transfer and `blind_only` let them through.
+- **v0.25.806: limits that were written and never read now hold**
+  (`docs/SETTINGS_AUDIT.md` U2). A REGISTER asking for less than
+  `[registrar] min_expires` (60 unless set) is answered 423 Interval Too
+  Brief with `Min-Expires`, where it was raised to the minimum; one asking
+  for more than `max_expires` (86400) gets that, and one naming none
+  `default_expires` (3600). The presence per-presentity rates
+  (`subscribe_rate_limit_per_aor` 50, `publish_rate_limit_per_aor` 60 a
+  minute) are their own, where a presentity was held to the per-address
+  rate; the presence server's `max_subscriptions` default is now 0 (no
+  limit) and, when set, a SUBSCRIBE past it is answered 503 with
+  Retry-After. The events server closes a WebSocket that sends a message
+  over `websocket.max_message_size` (1 MiB) and drops a client that lets
+  4,096 events pile up unread. The media server and the WebRTC gateway cut
+  connections still open `service.shutdown_timeout_secs` (30) after a stop,
+  where they waited however long. The API gateway's cache shares one Redis
+  connection, and it and the job queue connect within
+  `redis.connection_timeout` (5 s). A setting left at its default changes
+  nothing a phone or client following the RFCs would notice.
+- **v0.25.807–808: a call recording plays at its own speed, and a
+  wideband call keeps its band.** A recording with a G.722 leg was 16 kHz
+  audio under an 8 kHz header and played at half speed, an octave down
+  (forge-media v2026.12.13.1 resamples each leg to the file's rate).
+  Recordings, voicemail messages, recorded greetings and names made before
+  the upgrade on such calls stay that way; delete them and make them again.
+  From v0.25.808 a recording is 16 kHz when either leg is G.722 or Opus, so
+  those files are twice the size of an 8 kHz one.
+- **v0.25.809: codecs, the longest call, and the SBC's addresses**
+  (`docs/SETTINGS_AUDIT.md` U3). `[media] codecs` on the call manager, IVR
+  and voicemail server is read at last. Empty, the new default, changes
+  nothing. A file that set it, as many did with a list once written and
+  never read, now keeps what the node offers and answers to those codecs,
+  in that order: check the list or remove it. A call whose codecs the
+  list leaves out entirely is still answered, transcoded where the media
+  is anchored. `[calls] max_call_duration_secs` (0, no limit) ends an
+  answered call at that length on both legs, with the record's reason
+  saying so. Emergency calls are never cut. On the SBC, `[core.nat]
+  external_ip` and the SIPREC recording directory apply to new calls
+  without a restart, and `[core.metrics]` per-address counting is live.
+  The admin's `[storage] max_connections` is bootstrap: keep it in the
+  admin's file, not the store. Its `[cluster] redis_url` may be kept in
+  the store as the node's own.
+- **v0.25.810: the SBC's transports, sources tracked and signing
+  certificate are read** (`docs/SETTINGS_AUDIT.md` U4). `[core] transports`
+  decides whether the SBC serves UDP and TCP on `--bind`: the default
+  `["Udp", "Tcp"]` changes nothing, and an edge for TLS or WSS alone lists
+  only those. Without `Udp` the SBC does no UDP at all. Listing `Tls`, `Ws`
+  or `Wss` without its bind is refused at start. `[core.security]
+  max_tracked_sources` (100,000) is how many sources the per-source limits
+  track at once, where 100,000 was fixed in the SIP stack; 0 is refused.
+  `[core.stir_shaken] signing_cert_path`, when set, is checked against
+  `signing_key_path` by whatever signs (the SBC or the call manager): a
+  certificate for another key, an expired one or one not yet valid refuses
+  the signer, and one expiring within 30 days is warned of. A file that
+  set it to a certificate that does not match its key stops signing at
+  the upgrade. `[b2bua.transfer] max_transfer_depth` caps how many times
+  one call may be transferred (`0`, no cap, is the new default where 5 was
+  written and never read); a transfer past it is refused 403.
+- **v0.25.811: the settings no binary read are gone, and a file that sets
+  one is refused at start** (`docs/SETTINGS_AUDIT.md` U5). Since
+  v0.25.746–750 each was accepted with a warning naming it; now it is an
+  unknown key, like a typo, and `--check-config` says which. Remove them
+  before upgrading:
+  - every B2BUA (call manager, SBC `[core.b2bua]`):
+    `relay_provisional_responses`, `insert_record_route`,
+    `forking.mode`, `forking.propagate_cancel`, the four
+    `media_anchoring.anchor_for_*`, `media_anchoring.rewrite_sdp_connection`,
+    and `transfer.loop_detection`, `send_notify_progress` and
+    `cleanup_on_failure`;
+  - the SBC: `[core.security]` `media_acl`, `max_headers`,
+    `max_uri_length`, `block_suspicious_uris` and `validate_source_ip`;
+    `[core.nat]` `stun_servers`, `turn_servers`, `force_rport`,
+    `enable_srtp` and the three `xdp_*`; `[core.rate_limit]` `global` and
+    `per_ip.auth_attempts`; `[core.admission] include_retry_after`;
+    `[core.metrics] enabled`; `[core.siprec] include_metadata`;
+  - the call manager: `[calls]` `call_timeout_seconds` (the longest call
+    is `max_call_duration_secs`) and `enable_refer` (`[b2bua.transfer]
+    policy = "deny"`); `[events]` `redis_channel` and `redis_stream_key`;
+    `[queue] default_tenant_id`; `[presence.federation]`, with the
+    unfinished federation code;
+  - `[service] service_type` on the registrar, API gateway, jobs and
+    admin; `[redis] pool_size` on the API gateway and jobs; the gateway's
+    `[cors] allow_credentials`; the admin's `[api]
+    provisioning_auth_token` and `[storage] min_connections`;
+  - the events server's `[event_bus] buffer_size` and the whole
+    `[upstream]` section; the presence server's `[service]
+    shutdown_timeout_secs`; the IVR's `[flows]` `tts_api_key` and
+    `audio_path`; the voicemail server's `[voicemail] beep_audio_path`;
+    the conference server's `[media] codecs` (its codecs are
+    `[conference] allowed_codecs`), `[service]
+    config_reload_interval_secs`, and `[conference]` `enable_vad` and
+    `default_max_participants`;
+  - the media server's `[media]` `public_ip` (with `--public-ip` and
+    `FCP_MEDIA_PUBLIC_IP`, which the compose file set) and `xdp_enabled`,
+    `xdp_interface` and `xdp_mode`, and `[storage]` `read_replica_url`
+    and `max_replica_lag_secs`. Migration 199 deletes any stored rows of
+    these four store keys.
+
+  Nothing a node did changes: every one of these was parsed and ignored.
+  The call manager's `[stir_shaken] signing_cert_path` stays: it is
+  read since v0.25.810.
+- **v0.25.813: a key the store takes after a node's import is taken from
+  its file once.** A node imports its file into the store once; a key that
+  was bootstrap or never read then was left out of that import. When
+  v0.25.810 made 40 such keys store keys, a node upgraded from an earlier
+  release dropped its file's value for them, and none was in the store: an
+  admin upgraded to v0.25.810–812 ran without `[cluster] redis_url` (no
+  Cluster, Services or Logs page, no shared rate limits or sign-in blocks),
+  and every other node fell back to the default for the keys its file set
+  (`registrar.*_expires`, `media.codecs`, the B2BUAs' transfer limits and
+  the rest of `fcp_settings::promoted::PROMOTED`). From v0.25.813 a node
+  keeps its file's value for a promoted key until its import of that
+  release is recorded, asks for it at its next start, and the admin writes
+  what the file sets by §2.7's rules (a value already in the store stands,
+  a different one is a conflict on System › Configuration). Upgrade from
+  v0.25.809 or earlier straight to v0.25.813; a deployment already on
+  v0.25.810–812 gets its values back at the upgrade.
 
 ### 5.5 Proved
 

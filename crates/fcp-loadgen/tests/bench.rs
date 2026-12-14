@@ -81,6 +81,8 @@ local_ip = "127.0.0.1"
 [registrar]
 auth_enabled = true
 realm = "{REALM}"
+# Storms re-register sooner than a real node's minimum of 60.
+min_expires = 1
 
 [storage]
 database_url = "{db}"
@@ -93,7 +95,6 @@ spool_dir = "{dir}/cdr-spool"
 bind_address = "127.0.0.1:{http}"
 
 [calls]
-call_timeout_seconds = 60
 
 [b2bua.forking]
 timeout = 10

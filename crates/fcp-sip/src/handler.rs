@@ -538,8 +538,9 @@ pub struct SipMessageHandler {
     /// (`docs/LIVE_SETTINGS.md` L2).
     media_profile: fcp_core::live::Slot<Option<sip_sdp::profiles::MediaProfileBuilder>>,
 
-    /// Local IP address for SDP
-    local_addr: String,
+    /// Local IP address for SDP; the SBC changes it with
+    /// `[core.nat] external_ip` (`set_local_addr`).
+    local_addr_slot: fcp_core::live::Slot<String>,
 
     /// RTP port for audio
     rtp_port: u16,
@@ -558,6 +559,11 @@ pub struct SipMessageHandler {
     /// Billing engine for balance admission (402) and mid-call cut-off.
     /// Defaults to the call manager's engine; `None` disables enforcement.
     billing: Option<Arc<fcp_billing::BillingEngine>>,
+
+    /// The longest a call may last once answered, in seconds; 0 is no
+    /// limit (`[calls] max_call_duration_secs`, live: taken by calls from
+    /// now). Never an emergency call's.
+    max_call_duration_secs: Arc<std::sync::atomic::AtomicU64>,
 
     /// User Agent Client for making outbound calls (B-leg)
     uac: Option<Arc<SipUserAgentClient>>,
@@ -1089,10 +1095,11 @@ impl SipMessageHandler {
             uas: Arc::new(uas),
             media_profile: fcp_core::live::Slot::new(media_profile),
             routing_service: RoutingSlot::new(routing_service),
-            local_addr,
+            local_addr_slot: fcp_core::live::Slot::new(local_addr),
             rtp_port,
             registrar,
             billing: call_manager.billing().cloned(),
+            max_call_duration_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             call_manager,
             uac,
             storage,
@@ -1794,17 +1801,37 @@ impl SipMessageHandler {
         self
     }
 
-    /// Hang the call up once its affordable duration is exhausted.
+    /// The longest a call answered from now may last (`[calls]
+    /// max_call_duration_secs`); zero is no limit.
+    pub fn set_max_call_duration(&self, limit: Duration) {
+        self.max_call_duration_secs
+            .store(limit.as_secs(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn max_call_duration(&self) -> Option<Duration> {
+        match self
+            .max_call_duration_secs
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => None,
+            secs => Some(Duration::from_secs(secs)),
+        }
+    }
+
+    /// Hang the call up once its time is up: the duration its tenant's
+    /// balance affords, or the node's `[calls] max_call_duration_secs`,
+    /// whichever is shorter (`docs/SETTINGS_AUDIT.md` §3).
     ///
     /// Waits for the call to be answered (giving up if it fails or is torn
     /// down first), sleeps until `established_at + max_duration`, then sends
-    /// BYE on both legs if the call is still up. Only calls admitted with a
-    /// finite cap get a watchdog.
-    fn spawn_balance_watchdog(
+    /// BYE on both legs if the call is still up. Only calls with a finite
+    /// cap get a watchdog.
+    fn spawn_duration_watchdog(
         &self,
         call_id: fcp_b2bua_core::CallId,
         tenant_id: fcp_core::TenantId,
         max_duration: Duration,
+        balance: bool,
     ) {
         use fcp_b2bua_core::CallState;
         const POLL: Duration = Duration::from_secs(1);
@@ -1848,14 +1875,30 @@ impl SipMessageHandler {
             if !still_up {
                 return;
             }
-            if let Err(e) = handler.hangup_call_by_id_with(
-                &call_id,
+            let reason = if balance {
                 fcp_cdr::TerminationReason::system(
                     fcp_cdr::SystemCause::BalanceExhausted,
                     "Balance exhausted: affordable duration reached",
-                ),
-            ) {
-                warn!(call_id = %call_id, error = %e, "Balance cut-off hangup failed");
+                )
+            } else {
+                info!(
+                    call_id = %call_id,
+                    limit_secs = max_duration.as_secs(),
+                    "Ending a call at the longest a call may last"
+                );
+                fcp_cdr::TerminationReason::system(
+                    fcp_cdr::SystemCause::MaxDuration,
+                    format!(
+                        "The longest a call may last ({} s) reached",
+                        max_duration.as_secs()
+                    ),
+                )
+            };
+            if let Err(e) = handler.hangup_call_by_id_with(&call_id, reason) {
+                warn!(call_id = %call_id, error = %e, "Cut-off hangup failed");
+                return;
+            }
+            if !balance {
                 return;
             }
             if let Some(billing) = &handler.billing {
@@ -1917,6 +1960,20 @@ impl SipMessageHandler {
     /// calls are anchored at all, and its transcoding and DTMF
     /// (`docs/LIVE_SETTINGS.md` L4: the SBC's `[nat]`). Without a media
     /// manager nothing is anchored whatever this says.
+    /// The address the node offers media at, as it is now.
+    fn local_addr(&self) -> Arc<String> {
+        self.local_addr_slot.load()
+    }
+
+    /// Offer media at `addr` in the SDP of calls from now on: the SBC's
+    /// `[core.nat] external_ip`, followed live (`docs/SETTINGS_AUDIT.md`
+    /// §2.5). The media manager is told separately.
+    pub fn set_local_addr(&self, addr: String) {
+        if *self.local_addr() != addr {
+            self.local_addr_slot.set(addr);
+        }
+    }
+
     pub fn set_media_relay(&self, config: Option<fcp_core::config::MediaConfig>) {
         if let (Some(media), Some(config)) = (&self.media_manager, &config) {
             media.set_relay_switches(config.enable_transcoding, config.enable_dtmf);
@@ -3762,6 +3819,15 @@ impl SipMessageHandler {
             }
         }
 
+        // No hops left: a loop between nodes, or a sender that counts
+        // too low, ends here (RFC 3261 §16.3 step 3).
+        if crate::hops::exhausted(request) {
+            info!(source = %peer, "Refusing an INVITE with no hops left");
+            let response = self.create_simple_response(request, 483, "Too Many Hops");
+            handle.send_final(response).await;
+            return Ok(());
+        }
+
         // A retrieve another node sent here for a held appearance of a call
         // this node holds (`docs/ENTERPRISE_CALLING.md` §3.9). The handoff
         // token is the appearance's own, which only a node that read the
@@ -4201,7 +4267,7 @@ impl SipMessageHandler {
             crate::registrar::InviteAuth::NotRequired => {
                 if self.storage.is_some() {
                     let local_ip: std::net::IpAddr = self
-                        .local_addr
+                        .local_addr()
                         .parse()
                         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
                     let is_local = peer_ip == local_ip || peer_ip.is_loopback();
@@ -4428,6 +4494,15 @@ impl SipMessageHandler {
         // Refer-To this B2BUA relayed (see handle_refer).
         call.correlation_id = sip_parse::header(request.headers(), TRANSFERRED_FROM_HEADER)
             .and_then(|v| v.as_str().trim().parse::<fcp_core::CallId>().ok());
+        // One transfer further along than the call it left, when that call
+        // is this node's; else the first known.
+        if let Some(from) = call.correlation_id {
+            let from = fcp_b2bua_core::CallId::from_uuid(*from.as_uuid());
+            call.transfer_depth = self
+                .call_manager
+                .get_call(&from)
+                .map_or(1, |left| left.transfer_depth.saturating_add(1));
+        }
         // A leg this node placed to itself for a forward names the call it
         // forwards for (believed only then, `claims`): its `Diversion`.
         call.forwarded_for = sip_parse::header(request.headers(), FORWARDED_FOR_HEADER)
@@ -4571,8 +4646,21 @@ impl SipMessageHandler {
                 return Ok(());
             }
         }
-        if let Some(max_duration) = billing_max_duration {
-            self.spawn_balance_watchdog(call_id, tenant_id, max_duration);
+        // The call's time: what the balance affords, or the node's longest
+        // call, whichever is shorter. Never an emergency call's, nor a
+        // relayed leg's (its call's node times it).
+        let node_limit = if emergency.is_none() && flow_relay.is_none() {
+            self.max_call_duration()
+        } else {
+            None
+        };
+        match (billing_max_duration, node_limit) {
+            (Some(balance), Some(limit)) if limit < balance => {
+                self.spawn_duration_watchdog(call_id, tenant_id, limit, false)
+            }
+            (Some(balance), _) => self.spawn_duration_watchdog(call_id, tenant_id, balance, true),
+            (None, Some(limit)) => self.spawn_duration_watchdog(call_id, tenant_id, limit, false),
+            (None, None) => {}
         }
         if let Some(em) = &emergency {
             self.record_emergency_call(call_id, tenant_id, request, em, edge_caller.as_ref())
@@ -5918,17 +6006,10 @@ impl SipMessageHandler {
         let (a_port, _) = session.ports_for(fcp_media::backend::Leg::A);
         let (b_port, _) = session.ports_for(fcp_media::backend::Leg::B);
         let picker_answer = picker_offer
-            .map(|offer| {
-                fcp_media::construct_answer_for_a_leg(
-                    offer,
-                    &self.local_addr,
-                    b_port,
-                    picker_srtp.as_ref(),
-                )
-            })
-            .or_else(|| Some(generate_basic_sdp(&self.local_addr, b_port)));
+            .map(|offer| self.node_answer(offer, &self.local_addr(), b_port, picker_srtp.as_ref()))
+            .or_else(|| Some(generate_basic_sdp(&self.local_addr(), b_port)));
         let original_answer =
-            original_answer.or_else(|| Some(generate_basic_sdp(&self.local_addr, a_port)));
+            original_answer.or_else(|| Some(generate_basic_sdp(&self.local_addr(), a_port)));
 
         info!(
             call_id = %ringing_call_id,
@@ -6114,7 +6195,11 @@ impl SipMessageHandler {
             return;
         }
 
-        let external_domain = config.local_domain.as_deref().unwrap_or(&self.local_addr);
+        let local_addr = self.local_addr();
+        let external_domain = config
+            .local_domain
+            .as_deref()
+            .unwrap_or(local_addr.as_str());
 
         debug!(
             mode = ?config.mode,
@@ -8170,7 +8255,7 @@ impl SipMessageHandler {
                                 &media_session_id,
                                 fcp_media::backend::Leg::B,
                                 original_sdp,
-                                &self.local_addr,
+                                &self.local_addr(),
                                 srtp_offer.as_ref().map(|o| &o.sdp),
                                 srtp_offer.is_some(),
                             )
@@ -8181,7 +8266,7 @@ impl SipMessageHandler {
                                 warn!(call_id = %call_id, error = %e, "Video could not be relayed; offering audio alone");
                                 fcp_media::rewrite_sdp_for_anchoring(
                                     original_sdp,
-                                    &self.local_addr,
+                                    &self.local_addr(),
                                     rtp_port,
                                     srtp_offer.as_ref().map(|o| &o.sdp),
                                 )
@@ -8191,7 +8276,7 @@ impl SipMessageHandler {
                         info!(
                             call_id = %call_id,
                             original_port = ?original_sdp.lines().find(|l| l.starts_with("m=audio")),
-                            server_ip = %self.local_addr,
+                            server_ip = %self.local_addr(),
                             rtp_port = rtp_port,
                             "Rewrote SDP for media anchoring"
                         );
@@ -8293,6 +8378,43 @@ impl SipMessageHandler {
                 Vec::new()
             };
 
+            // The node's own codecs, when `[media] codecs` names some: what
+            // is offered is kept to them and put in their order
+            // (`docs/SETTINGS_AUDIT.md` §3). With the media anchored, a
+            // codec of the node's the caller lacks is transcoded to when
+            // nothing above is the node's; with it direct, the node's list
+            // only narrows what is offered and never empties it.
+            let node_codecs = self
+                .media_manager
+                .as_ref()
+                .map(|m| m.allowed_codecs())
+                .unwrap_or_default();
+            let allowed_owned = if node_codecs.is_empty() {
+                allowed_owned
+            } else {
+                let kept = fcp_media::sdp::keep_allowed_names(&allowed_owned, &node_codecs);
+                if !kept.is_empty() {
+                    kept
+                } else if anchored {
+                    let transcodable: Vec<String> = node_codecs
+                        .iter()
+                        .map(|c| fcp_media::codec::canonical_codec_name(c))
+                        .filter(|c| {
+                            ["PCMU", "PCMA", "opus", "L16"]
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case(c))
+                        })
+                        .collect();
+                    if transcodable.is_empty() {
+                        allowed_owned
+                    } else {
+                        transcodable
+                    }
+                } else {
+                    allowed_owned
+                }
+            };
+
             if !allowed_owned.is_empty() {
                 let allowed_refs: Vec<&str> = allowed_owned.iter().map(|s| s.as_str()).collect();
                 // A codec chosen above that the caller did not offer (a
@@ -8304,6 +8426,11 @@ impl SipMessageHandler {
                     sdp.clone()
                 };
                 let filtered = fcp_media::sdp::filter_sdp_codecs(&offered, &allowed_refs);
+                let filtered = if node_codecs.is_empty() {
+                    filtered
+                } else {
+                    fcp_media::sdp::order_audio_codecs(&filtered, &node_codecs)
+                };
                 a_leg_sdp = Some(filtered);
             }
         }
@@ -8353,7 +8480,7 @@ impl SipMessageHandler {
         let (caller_from_uri, emergency_headers) = match &emergency_ctx {
             Some(em) => {
                 let (from, headers) =
-                    crate::emergency::outbound_identity(em, caller_from_uri, &self.local_addr);
+                    crate::emergency::outbound_identity(em, caller_from_uri, &self.local_addr());
                 (from, Some(headers))
             }
             None => (caller_from_uri, None),
@@ -8931,13 +9058,26 @@ impl SipMessageHandler {
             }
             (_, sdp) => sdp,
         };
+        // One hop fewer than the call arrived with (§2.2 of
+        // `docs/SETTINGS_AUDIT.md`).
+        let hops = crate::hops::onward(
+            self.call_manager.get_call(&call_id_clone).and_then(|c| {
+                c.original_invite
+                    .as_ref()
+                    .and_then(crate::hops::arrived_with)
+            }),
+            self.b2bua().max_forwards,
+        );
         let invite_options = |sdp: Option<&str>| sip_uac::InviteOptions {
             body: sdp.map(sip_uac::InviteBody::sdp),
             extra_headers: extra_headers.clone(),
             from: egress.from_uri(),
             // The trunk's own header rules, run on the finished
             // INVITE (`docs/TENANT_TRUNKS.md` §6).
-            filter: egress.request_filter(header_rules.as_ref()),
+            filter: Some(crate::hops::filter(
+                hops,
+                egress.request_filter(header_rules.as_ref()),
+            )),
             destination: destination.clone(),
             // The trunk's own account answers its challenge.
             credentials: egress
@@ -9324,9 +9464,9 @@ impl SipMessageHandler {
                                         fcp_media::sdp::parse_sdp_codecs(&a_leg_offer);
                                     if let Some(preferred) = a_leg_codecs.first() {
                                         // Construct answer using A-leg's preferred codec
-                                        let constructed_sdp = fcp_media::construct_answer_for_a_leg(
+                                        let constructed_sdp = self.node_answer(
                                             &a_leg_offer,
-                                            &self.local_addr,
+                                            &self.local_addr(),
                                             rtp_port,
                                             a_leg_srtp.as_ref(),
                                         );
@@ -9340,7 +9480,7 @@ impl SipMessageHandler {
                                                 &a_leg_offer,
                                                 constructed_sdp.clone(),
                                                 original_sdp,
-                                                &self.local_addr,
+                                                &self.local_addr(),
                                             )
                                             .await
                                         {
@@ -9361,7 +9501,7 @@ impl SipMessageHandler {
                                         // Fallback: just rewrite the SDP
                                         fcp_media::rewrite_sdp_for_anchoring(
                                             original_sdp,
-                                            &self.local_addr,
+                                            &self.local_addr(),
                                             rtp_port,
                                             a_leg_srtp.as_ref(),
                                         )
@@ -9370,7 +9510,7 @@ impl SipMessageHandler {
                                     // Fallback: just rewrite the SDP
                                     fcp_media::rewrite_sdp_for_anchoring(
                                         original_sdp,
-                                        &self.local_addr,
+                                        &self.local_addr(),
                                         rtp_port,
                                         a_leg_srtp.as_ref(),
                                     )
@@ -9379,7 +9519,7 @@ impl SipMessageHandler {
                                 // Fallback: just rewrite the SDP
                                 fcp_media::rewrite_sdp_for_anchoring(
                                     original_sdp,
-                                    &self.local_addr,
+                                    &self.local_addr(),
                                     rtp_port,
                                     a_leg_srtp.as_ref(),
                                 )
@@ -9387,7 +9527,7 @@ impl SipMessageHandler {
 
                             info!(
                                 call_id = %call_id,
-                                server_ip = %self.local_addr,
+                                server_ip = %self.local_addr(),
                                 rtp_port = rtp_port,
                                 "Rewrote B-leg SDP for media anchoring"
                             );
@@ -10240,9 +10380,9 @@ impl SipMessageHandler {
                                         fcp_media::sdp::parse_sdp_codecs(&a_leg_offer);
                                     if let Some(preferred) = a_leg_codecs.first() {
                                         // Construct answer using A-leg's preferred codec
-                                        let constructed_sdp = fcp_media::construct_answer_for_a_leg(
+                                        let constructed_sdp = self.node_answer(
                                             &a_leg_offer,
-                                            &self.local_addr,
+                                            &self.local_addr(),
                                             rtp_port,
                                             a_leg_srtp.as_ref(),
                                         );
@@ -10256,7 +10396,7 @@ impl SipMessageHandler {
                                                 &a_leg_offer,
                                                 constructed_sdp.clone(),
                                                 original_sdp,
-                                                &self.local_addr,
+                                                &self.local_addr(),
                                             )
                                             .await
                                         {
@@ -10277,7 +10417,7 @@ impl SipMessageHandler {
                                         // Fallback: just rewrite the SDP
                                         fcp_media::rewrite_sdp_for_anchoring(
                                             original_sdp,
-                                            &self.local_addr,
+                                            &self.local_addr(),
                                             rtp_port,
                                             a_leg_srtp.as_ref(),
                                         )
@@ -10286,7 +10426,7 @@ impl SipMessageHandler {
                                     // Fallback: just rewrite the SDP
                                     fcp_media::rewrite_sdp_for_anchoring(
                                         original_sdp,
-                                        &self.local_addr,
+                                        &self.local_addr(),
                                         rtp_port,
                                         a_leg_srtp.as_ref(),
                                     )
@@ -10295,7 +10435,7 @@ impl SipMessageHandler {
                                 // Fallback: just rewrite the SDP
                                 fcp_media::rewrite_sdp_for_anchoring(
                                     original_sdp,
-                                    &self.local_addr,
+                                    &self.local_addr(),
                                     rtp_port,
                                     a_leg_srtp.as_ref(),
                                 )
@@ -10303,7 +10443,7 @@ impl SipMessageHandler {
 
                             info!(
                                 call_id = %call_id,
-                                server_ip = %self.local_addr,
+                                server_ip = %self.local_addr(),
                                 rtp_port = rtp_port,
                                 "Rewrote winning B-leg SDP for media anchoring on A-leg"
                             );
@@ -10734,7 +10874,7 @@ impl SipMessageHandler {
                 sdp.as_deref(),
                 from,
                 headers.as_ref(),
-                &self.local_addr,
+                &self.local_addr(),
             );
             info!(
                 call_id = %call_id,
@@ -10962,7 +11102,7 @@ impl SipMessageHandler {
         let username = user_opt.unwrap_or("fcp");
         let session_desc = profile.build(
             username,
-            &self.local_addr,
+            &self.local_addr(),
             self.rtp_port,
             None, // No video port for now
         );
@@ -11381,7 +11521,7 @@ impl SipMessageHandler {
                                     media_session_id,
                                     media_leg(far),
                                     body_str,
-                                    &self.local_addr,
+                                    &self.local_addr(),
                                     None,
                                     video_secure,
                                 )
@@ -11392,7 +11532,7 @@ impl SipMessageHandler {
                                     warn!(call_id = %call.id, error = %e, "Video could not be relayed; re-offering audio alone");
                                     fcp_media::rewrite_sdp_for_anchoring(
                                         body_str,
-                                        &self.local_addr,
+                                        &self.local_addr(),
                                         rtp_port,
                                         None,
                                     )
@@ -11409,7 +11549,7 @@ impl SipMessageHandler {
                             info!(
                                 call_id = %call.id,
                                 leg = if is_a_leg { "A" } else { "B" },
-                                server_ip = %self.local_addr,
+                                server_ip = %self.local_addr(),
                                 rtp_port = rtp_port,
                                 "Rewrote re-INVITE SDP for media anchoring"
                             );
@@ -11571,9 +11711,9 @@ impl SipMessageHandler {
                                     Some(offer)
                                         if !fcp_media::sdp::parse_sdp_codecs(offer).is_empty() =>
                                     {
-                                        let own = fcp_media::construct_answer_for_a_leg(
+                                        let own = self.node_answer(
                                             offer,
-                                            &self.local_addr,
+                                            &self.local_addr(),
                                             rtp_port,
                                             a_leg_srtp.as_ref(),
                                         );
@@ -11598,7 +11738,7 @@ impl SipMessageHandler {
                                                 offer,
                                                 own.clone(),
                                                 &response_sdp,
-                                                &self.local_addr,
+                                                &self.local_addr(),
                                             )
                                             .await
                                         {
@@ -11611,7 +11751,7 @@ impl SipMessageHandler {
                                     }
                                     _ => fcp_media::rewrite_sdp_for_anchoring(
                                         &response_sdp,
-                                        &self.local_addr,
+                                        &self.local_addr(),
                                         rtp_port,
                                         a_leg_srtp.as_ref(),
                                     ),
@@ -11620,7 +11760,7 @@ impl SipMessageHandler {
                                 info!(
                                     call_id = %call.id,
                                     leg = if is_a_leg { "B" } else { "A" },
-                                    server_ip = %self.local_addr,
+                                    server_ip = %self.local_addr(),
                                     rtp_port = rtp_port,
                                     "Rewrote peer re-INVITE response SDP for media anchoring"
                                 );
@@ -11814,8 +11954,7 @@ impl SipMessageHandler {
         } else {
             self.leg_srtp(&call.id, sender, &session).await
         };
-        let answer =
-            fcp_media::construct_answer_for_a_leg(offer, &self.local_addr, port, srtp.as_ref());
+        let answer = self.node_answer(offer, &self.local_addr(), port, srtp.as_ref());
         // The holder's video stays on the relay, answered `inactive` while
         // it holds — the hold hook pauses the relay — and as the far phone
         // answered it when it resumes (`docs/SOFTPHONE_VIDEO.md` §2.2).
@@ -11831,7 +11970,7 @@ impl SipMessageHandler {
                     offer,
                     answer.clone(),
                     &far_sdp,
-                    &self.local_addr,
+                    &self.local_addr(),
                 )
                 .await
             {
@@ -12686,11 +12825,15 @@ impl SipMessageHandler {
                     if !self
                         .b2bua()
                         .transfer
-                        .is_allowed(fcp_b2bua_core::TransferType::Blind)
+                        .is_allowed(crate::transfer::kind_of(refer_to_raw.as_str()))
                         || !self.settings.allow_refer
                     {
                         warn!(call_id = %call.id, "REFER denied by the transfer policy");
                         return Ok(self.create_simple_response(request, 403, "Refer Not Allowed"));
+                    }
+                    if let Some(why) = self.transfer_depth_refusal(&call) {
+                        info!(call_id = %call.id, "Transfer refused: {why}");
+                        return Ok(self.refer_refused(request, &why));
                     }
                     if self.check_rate_limit(
                         "REFER",
@@ -12718,10 +12861,14 @@ impl SipMessageHandler {
                 if !self
                     .b2bua()
                     .transfer
-                    .is_allowed(fcp_b2bua_core::TransferType::Blind)
+                    .is_allowed(crate::transfer::kind_of(refer_to_raw.as_str()))
                 {
                     warn!(call_id = %call.id, "REFER denied by B2BUA transfer policy");
                     return Ok(self.create_simple_response(request, 403, "Refer Not Allowed"));
+                }
+                if let Some(why) = self.transfer_depth_refusal(&call) {
+                    info!(call_id = %call.id, "Transfer refused: {why}");
+                    return Ok(self.refer_refused(request, &why));
                 }
                 // Legacy settings check (secondary gate for backward compatibility)
                 if !self.settings.allow_refer {
@@ -13070,7 +13217,7 @@ impl SipMessageHandler {
                     .clone()
                     .or_else(|| edge.site_id.map(|s| s.to_string()))
                     .unwrap_or_default(),
-                self.local_addr
+                self.local_addr()
             ),
             None => extract_from_uri(request)
                 .map(|u| format!("sip:{}@{}", u.user().unwrap_or_default(), u.host()))
@@ -13093,6 +13240,43 @@ impl SipMessageHandler {
             ),
             None => crate::emergency::announce(&self.call_manager, call_id, record).await,
         }
+    }
+
+    /// The node's answer to an offer on its anchored media
+    /// ([`fcp_media::construct_answer_for_a_leg`]), in the node's own codecs
+    /// when `[media] codecs` names some the offer has
+    /// (`docs/SETTINGS_AUDIT.md` §3); else as offered, the media transcoding.
+    fn node_answer(
+        &self,
+        offer: &str,
+        server_ip: &str,
+        rtp_port: u16,
+        srtp: Option<&fcp_media::SrtpSdpContext>,
+    ) -> String {
+        let node_codecs = self
+            .media_manager
+            .as_ref()
+            .map(|m| m.allowed_codecs())
+            .unwrap_or_default();
+        let restricted;
+        let offer = if node_codecs.is_empty() {
+            offer
+        } else {
+            let offered: Vec<String> = fcp_media::sdp::parse_sdp_codecs(offer)
+                .into_iter()
+                .map(|c| c.encoding_name)
+                .filter(|n| !n.eq_ignore_ascii_case("telephone-event"))
+                .collect();
+            let kept = fcp_media::sdp::keep_allowed_names(&offered, &node_codecs);
+            if kept.is_empty() {
+                offer
+            } else {
+                let refs: Vec<&str> = kept.iter().map(String::as_str).collect();
+                restricted = fcp_media::sdp::filter_sdp_codecs(offer, &refs);
+                &restricted
+            }
+        };
+        fcp_media::construct_answer_for_a_leg(offer, server_ip, rtp_port, srtp)
     }
 
     fn create_simple_response(
@@ -14226,7 +14410,7 @@ impl SipMessageHandler {
             sip_call_id_map: Arc::clone(&self.sip_call_id_map),
             in_flight: Arc::clone(&self.conference_migrations),
             b2bua_config: (*self.b2bua()).clone(),
-            local_addr: self.local_addr.clone(),
+            local_addr: self.local_addr().to_string(),
             call_id: call.id,
             old_b_dialog,
             target: migration.target,
@@ -14860,16 +15044,12 @@ impl SipMessageHandler {
 
             let original_answer = original_offer
                 .as_deref()
-                .map(|offer| {
-                    fcp_media::construct_answer_for_a_leg(offer, &self.local_addr, a_port, None)
-                })
-                .unwrap_or_else(|| generate_basic_sdp(&self.local_addr, a_port));
+                .map(|offer| self.node_answer(offer, &self.local_addr(), a_port, None))
+                .unwrap_or_else(|| generate_basic_sdp(&self.local_addr(), a_port));
             let picker_answer = picker_offer
                 .as_deref()
-                .map(|offer| {
-                    fcp_media::construct_answer_for_a_leg(offer, &self.local_addr, b_port, None)
-                })
-                .unwrap_or_else(|| generate_basic_sdp(&self.local_addr, b_port));
+                .map(|offer| self.node_answer(offer, &self.local_addr(), b_port, None))
+                .unwrap_or_else(|| generate_basic_sdp(&self.local_addr(), b_port));
 
             (Some(original_answer), Some(picker_answer))
         } else {
@@ -15087,6 +15267,16 @@ impl SipMessageHandler {
             }
         }
 
+        let to = self.transfer_target(call, referrer, &target.user).await;
+        // A blind transfer dials somewhere new, so it is checked as a call
+        // the referrer places. An attended one joins a call the referrer
+        // already placed, and was checked then.
+        if target.replaces.is_none() {
+            if let Some(why) = self.transfer_refusal(call, referrer, &to).await {
+                info!(call_id = %call.id, target = %to, "Transfer refused: {why}");
+                return self.refer_refused(request, &why);
+            }
+        }
         if self.conference_migrations.insert(call.id, ()).is_some() {
             return self.create_simple_response(request, 491, "Request Pending");
         }
@@ -15097,7 +15287,6 @@ impl SipMessageHandler {
             attended = target.replaces.is_some(),
             "Carrying out a transfer"
         );
-        let to = self.transfer_target(call, referrer, &target.user).await;
         let run = self.transfer_run(
             uac,
             call,
@@ -15109,6 +15298,117 @@ impl SipMessageHandler {
         );
         crate::spawn_here(run.run());
         self.create_simple_response(request, 202, "Accepted")
+    }
+
+    /// Why a transfer by `referrer` to `destination` is refused, if it is
+    /// (`docs/SETTINGS_AUDIT.md` §2.1): a transfer is a call the referrer
+    /// places for the other party, so it is held to the referrer's class of
+    /// service, as a forward is held to its user's. A referrer that is no
+    /// user (a trunk's caller, a phone without an owner) is held to the
+    /// transferred party's class; when neither is a user, only a transfer
+    /// to somewhere internal is carried out. Off with
+    /// `[b2bua.transfer] validate_refer_to = false`.
+    pub async fn transfer_refusal(
+        &self,
+        call: &fcp_b2bua_core::Call,
+        referrer: fcp_b2bua_core::LegSide,
+        destination: &str,
+    ) -> Option<String> {
+        if !self.b2bua().transfer.validate_refer_to {
+            return None;
+        }
+        let storage = self.storage.as_ref()?;
+        let dialed = crate::class_of_service::uri_user(destination);
+        let max_digits = self.b2bua().max_extension_digits as usize;
+        let user = match self.party_user(call, referrer).await {
+            Some(user) => Some(user),
+            None => self.party_user(call, referrer.other()).await,
+        };
+        let Some(user) = user else {
+            let classified = crate::class_of_service::classify_for_tenant(
+                storage,
+                &call.tenant_id,
+                dialed,
+                max_digits,
+            )
+            .await;
+            return (classified.class != fcp_core::DestinationClass::Internal).then(|| {
+                format!(
+                    "neither party is a user, and {} calls are not transferred for them",
+                    classified.class
+                )
+            });
+        };
+        crate::class_of_service::check_dial(storage, &call.tenant_id, &user, dialed, max_digits)
+            .await
+            .err()
+            .map(|refusal| refusal.detail())
+    }
+
+    /// [`Self::transfer_refusal`] for a transfer the API asks for, keeping
+    /// `keep`: the party dropped is the one who asked.
+    pub async fn transfer_refusal_for(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        keep: fcp_b2bua_core::LegSide,
+        destination: &str,
+    ) -> Option<String> {
+        let call = self.call_manager.get_call(call_id)?;
+        if let Some(why) = self.transfer_depth_refusal(&call) {
+            return Some(why);
+        }
+        self.transfer_refusal(&call, keep.other(), destination)
+            .await
+    }
+
+    /// Why `call` may not be transferred again: it already was
+    /// `[b2bua.transfer] max_transfer_depth` times (`0`, no limit).
+    pub fn transfer_depth_refusal(&self, call: &fcp_b2bua_core::Call) -> Option<String> {
+        let most = self.b2bua().transfer.max_transfer_depth;
+        (most > 0 && call.transfer_depth >= most).then(|| {
+            format!(
+                "the call was transferred {} times, the most a call may be",
+                call.transfer_depth
+            )
+        })
+    }
+
+    /// A 403 for a REFER refused, saying why in a Reason.
+    fn refer_refused(&self, request: &sip_core::Request, why: &str) -> sip_core::Response {
+        let mut response = self.create_simple_response(request, 403, "Forbidden");
+        let reason = format!("SIP;cause=403;text=\"{why}\"");
+        let _ = response
+            .headers_mut()
+            .push(SmolStr::new("Reason"), SmolStr::new(reason));
+        response
+    }
+
+    /// The user a party of the call is: the call's own record of its caller
+    /// or callee, else who its URI names (an extension, a username, or a
+    /// device's guest or owner).
+    async fn party_user(
+        &self,
+        call: &fcp_b2bua_core::Call,
+        side: fcp_b2bua_core::LegSide,
+    ) -> Option<fcp_core::UserId> {
+        let storage = self.storage.as_ref()?;
+        let (known, uri) = match side {
+            fcp_b2bua_core::LegSide::A => (
+                call.caller_user_id,
+                call.original_invite
+                    .as_ref()
+                    .and_then(|invite| extract_from_uri(invite).ok())
+                    .and_then(|u| u.user().map(str::to_string)),
+            ),
+            fcp_b2bua_core::LegSide::B => (
+                call.callee_user_id,
+                call.b_leg.as_ref().and_then(|b| user_of_uri(&b.remote_uri)),
+            ),
+        };
+        if known.is_some() {
+            return known;
+        }
+        crate::hoteling::caller_user(storage, &call.tenant_id, &uri?).await
     }
 
     /// What a transfer the API asks for, keeping `keep`, dials for
@@ -15222,7 +15522,7 @@ impl SipMessageHandler {
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
             b2bua_config: (*self.b2bua()).clone(),
-            local_addr: self.local_addr.clone(),
+            local_addr: self.local_addr().to_string(),
             call_id: call.id,
             referrer,
             referrer_dialog,
@@ -16292,7 +16592,7 @@ impl SipMessageHandler {
                             &session_id,
                             media_leg(party),
                             &party_sdp,
-                            &self.local_addr,
+                            &self.local_addr(),
                             party_srtp.as_ref(),
                             party_srtp.is_some(),
                         )
@@ -16303,7 +16603,7 @@ impl SipMessageHandler {
                             warn!(call_id = %call.id, error = %e, "The party's video was not re-offered");
                             fcp_media::rewrite_sdp_for_anchoring(
                                 &party_sdp,
-                                &self.local_addr,
+                                &self.local_addr(),
                                 party_port,
                                 party_srtp.as_ref(),
                             )
@@ -16327,12 +16627,7 @@ impl SipMessageHandler {
                         }
                     }
                 }
-                let own = fcp_media::construct_answer_for_a_leg(
-                    &offer,
-                    &self.local_addr,
-                    port,
-                    taker_srtp.as_ref(),
-                );
+                let own = self.node_answer(&offer, &self.local_addr(), port, taker_srtp.as_ref());
                 // The taker sees the party's video on the relay.
                 let answer = match media_manager
                     .anchored_answer(
@@ -16341,7 +16636,7 @@ impl SipMessageHandler {
                         &offer,
                         own.clone(),
                         &party_sdp,
-                        &self.local_addr,
+                        &self.local_addr(),
                     )
                     .await
                 {
@@ -16863,7 +17158,7 @@ impl SipMessageHandler {
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
             b2bua_config: (*self.b2bua()).clone(),
-            local_addr: self.local_addr.clone(),
+            local_addr: self.local_addr().to_string(),
             call_id: parked_call_id,
             referrer: fcp_b2bua_core::LegSide::B,
             referrer_dialog: None,
@@ -17530,7 +17825,7 @@ impl SipMessageHandler {
         let answer_dialog_manager = Arc::clone(&self.dialog_manager);
         let answer_ack_waits = Arc::clone(&self.ack_waits);
         let answer_media_manager = self.media_manager.clone();
-        let answer_local_addr = self.local_addr.clone();
+        let answer_local_addr = self.local_addr().clone();
         let answer_rtp_port = self.rtp_port;
         let answer_media_profile = self.media_profile.get();
         let answer_local_uri = self.uas.local_uri.clone();
@@ -17787,7 +18082,7 @@ impl SipMessageHandler {
                         debug!(call_id = %call_id, member = %member, "Hunt group member in do not disturb, skipping");
                         continue;
                     }
-                    let member_aor = format!("sip:{}@{}", member, self.local_addr);
+                    let member_aor = format!("sip:{}@{}", member, self.local_addr());
                     // A member registers under its tenant's domain, not
                     // this node's address: found by name or extension in
                     // the call's tenant when the node's address has none
@@ -18479,7 +18774,7 @@ impl SipMessageHandler {
                             &session_id,
                             fcp_media::backend::Leg::B,
                             sdp,
-                            &self.local_addr,
+                            &self.local_addr(),
                             None,
                             false,
                         )
@@ -18489,7 +18784,7 @@ impl SipMessageHandler {
                         Err(_) => match media.get_session(&session_id).await {
                             Ok(session) => Some(fcp_media::rewrite_sdp_for_anchoring(
                                 sdp,
-                                &self.local_addr,
+                                &self.local_addr(),
                                 session.ports_for(fcp_media::backend::Leg::B).0,
                                 None,
                             )),
@@ -19469,7 +19764,7 @@ impl SipMessageHandler {
             in_flight: Arc::clone(&self.conference_migrations),
             b_leg_keys: Arc::clone(&self.b_leg_keys),
             b2bua_config: (*self.b2bua()).clone(),
-            local_addr: self.local_addr.clone(),
+            local_addr: self.local_addr().to_string(),
             call_id: call.id,
             referrer: side,
             referrer_dialog: Some(referrer_dialog),
@@ -19868,7 +20163,7 @@ impl SipMessageHandler {
                                     &media_session_id,
                                     fcp_media::backend::Leg::B,
                                     &original_sdp,
-                                    &self.local_addr,
+                                    &self.local_addr(),
                                     None,
                                     false,
                                 )
@@ -19876,14 +20171,14 @@ impl SipMessageHandler {
                                 .unwrap_or_else(|_| {
                                     fcp_media::rewrite_sdp_for_anchoring(
                                         &original_sdp,
-                                        &self.local_addr,
+                                        &self.local_addr(),
                                         rtp_port,
                                         None,
                                     )
                                 });
                             info!(
                                 call_id = %call_id,
-                                server_ip = %self.local_addr,
+                                server_ip = %self.local_addr(),
                                 rtp_port = rtp_port,
                                 "CFNA: rewrote SDP for media anchoring"
                             );
@@ -20035,7 +20330,7 @@ impl SipMessageHandler {
         peer: std::net::SocketAddr,
     ) -> Option<fcp_core::TenantId> {
         let own_port = self.uas.local_uri.port().unwrap_or(5060);
-        let own_ip = self.local_addr.parse::<std::net::IpAddr>().ok();
+        let own_ip = self.local_addr().parse::<std::net::IpAddr>().ok();
         let from_here = peer.port() == own_port
             && (Some(peer.ip()) == own_ip
                 || peer.ip().is_loopback()
@@ -20076,7 +20371,7 @@ impl SipMessageHandler {
         if Self::is_oneway_intercom_request(request) {
             a_leg_sdp = Some(generate_hold_sdp(
                 a_leg_sdp.as_deref(),
-                &self.local_addr,
+                &self.local_addr(),
                 self.rtp_port,
             ));
         }
@@ -20174,7 +20469,7 @@ impl SipMessageHandler {
         let session = media_manager.get_session(&session_id).await?;
         // The callee sits in slot A (`update_session` below).
         let (rtp_port, _rtcp_port) = session.ports_for(fcp_media::backend::Leg::A);
-        let offer = generate_basic_sdp(&self.local_addr, rtp_port);
+        let offer = generate_basic_sdp(&self.local_addr(), rtp_port);
 
         let outcome = self
             .run_announcement(
@@ -20688,7 +20983,7 @@ impl SipMessageHandler {
                 sip_call_id_map: Arc::clone(&self.sip_call_id_map),
                 in_flight: Arc::clone(&self.conference_migrations),
                 b2bua_config: (*self.b2bua()).clone(),
-                local_addr: self.local_addr.clone(),
+                local_addr: self.local_addr().to_string(),
                 call_id: call.id,
                 old_b_dialog,
                 target,

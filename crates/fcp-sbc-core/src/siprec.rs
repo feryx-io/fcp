@@ -43,10 +43,6 @@ pub struct SiprecConfig {
     )]
     pub servers: Vec<RecordingServer>,
 
-    /// Include call metadata in SIPREC sessions.
-    #[setting(unused = "the SIPREC metadata is always sent")]
-    pub include_metadata: bool,
-
     /// Which calls are recorded when `policy` is `Selective`: by caller,
     /// callee, trunk and direction.
     #[setting(
@@ -61,12 +57,9 @@ pub struct SiprecConfig {
     #[serde(default)]
     pub local_capture_enabled: bool,
 
-    /// Where local recordings are written. Default: `./recordings`.
-    #[setting(
-        node,
-        restart = "a recording's file is under it; what is written stays where it was", because = directory,
-        format = "path"
-    )]
+    /// Where local recordings are written, read as each recording starts
+    /// (what is written stays where it was). Default: `./recordings`.
+    #[setting(node, live = "calls", format = "path")]
     #[serde(default = "default_recording_dir")]
     pub recording_dir: String,
 
@@ -89,7 +82,6 @@ impl Default for SiprecConfig {
         Self {
             policy: RecordingPolicy::None,
             servers: Vec::new(),
-            include_metadata: true,
             rules: Vec::new(),
             local_capture_enabled: false,
             recording_dir: default_recording_dir(),
@@ -197,7 +189,6 @@ mod tests {
         let cfg = SiprecConfig::default();
         assert_eq!(cfg.policy, RecordingPolicy::None);
         assert!(cfg.servers.is_empty());
-        assert!(cfg.include_metadata);
         assert!(cfg.rules.is_empty());
         assert!(!cfg.local_capture_enabled);
         assert_eq!(cfg.recording_dir, "./recordings");
@@ -214,7 +205,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -231,7 +221,6 @@ mod tests {
                 enabled: true,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -248,7 +237,6 @@ mod tests {
                 enabled: false,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -261,7 +249,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: Vec::new(),
-            include_metadata: true,
             rules: vec![one_rule()],
             ..Default::default()
         };
@@ -279,7 +266,6 @@ mod tests {
                 enabled: true,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -297,7 +283,6 @@ mod tests {
                 enabled: true,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -315,7 +300,6 @@ mod tests {
                 enabled: true,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -328,7 +312,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::None,
             servers: Vec::new(),
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -340,7 +323,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: one_server(),
-            include_metadata: false,
             rules: vec![],
             ..Default::default()
         };
@@ -356,7 +338,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![], // no rules
             ..Default::default()
         };
@@ -369,7 +350,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![one_rule()],
             ..Default::default()
         };
@@ -383,7 +363,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![rule],
             ..Default::default()
         };
@@ -398,7 +377,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![rule],
             ..Default::default()
         };
@@ -412,7 +390,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::Selective,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![SelectiveRecordingRule {
                 name: "record-sales".into(),
                 enabled: true,
@@ -444,7 +421,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: vec![],
-            include_metadata: true,
             rules: vec![],
             local_capture_enabled: true,
             ..Default::default()
@@ -457,7 +433,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![],
             local_capture_enabled: true,
             ..Default::default()
@@ -471,7 +446,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: vec![],
-            include_metadata: true,
             rules: vec![],
             local_capture_enabled: false,
             ..Default::default()
@@ -522,7 +496,6 @@ mod tests {
         let cfg = SiprecConfig {
             policy: RecordingPolicy::All,
             servers: one_server(),
-            include_metadata: true,
             rules: vec![],
             local_capture_enabled: true,
             recording_dir: "/var/recordings".into(),
@@ -536,7 +509,7 @@ mod tests {
     #[test]
     fn test_serde_local_capture_defaults_when_absent() {
         // Deserialize JSON without local_capture fields — should get defaults
-        let json = r#"{"policy":"All","servers":[],"include_metadata":true,"rules":[]}"#;
+        let json = r#"{"policy":"All","servers":[],"rules":[]}"#;
         let cfg: SiprecConfig = serde_json::from_str(json).unwrap();
         assert!(!cfg.local_capture_enabled);
         assert_eq!(cfg.recording_dir, "./recordings");

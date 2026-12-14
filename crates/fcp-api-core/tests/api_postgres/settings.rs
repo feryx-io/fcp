@@ -106,8 +106,9 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     assert!(lifelines.contains(&"api.auth_token"), "{lifelines:?}");
     assert!(lifelines.contains(&"api.bind_address"), "{lifelines:?}");
 
-    // Refused, each with why: bootstrap, never read, content, an unknown
-    // key, a platform key per kind, a value of the wrong type.
+    // Refused, each with why: bootstrap, a key deleted as never read
+    // (`docs/SETTINGS_AUDIT.md` §5), content, an unknown key, a platform key
+    // per kind, a value of the wrong type.
     for (change, why) in [
         (
             json!({"layer": "service", "service": "sbc", "key": "redis_url", "value": "redis://x"}),
@@ -115,7 +116,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
         ),
         (
             json!({"layer": "service", "service": "call-manager", "key": "events.redis_channel", "value": "x"}),
-            "never read",
+            "not a setting",
         ),
         (
             json!({"layer": "service", "service": "call-manager", "key": "events.webhooks", "value": []}),
@@ -552,7 +553,6 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
         max_connections = 7
         [events]
         server_url = "http://events-a:8090/ingest"
-        redis_channel = "old"
         [http]
         bind_address = "127.0.0.1:8091"
         [b2bua.session_timer]
@@ -612,10 +612,6 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     let skipped = first.json["skipped"].to_string();
     assert!(
         skipped.contains("storage.database_url") && skipped.contains("bootstrap"),
-        "{skipped}"
-    );
-    assert!(
-        skipped.contains("events.redis_channel") && skipped.contains("never read"),
         "{skipped}"
     );
     assert_eq!(first.json["restart"][0]["node"], "cm-1", "{}", first.text);
@@ -3124,5 +3120,144 @@ async fn the_gateways_emergency_numbers_are_the_tenants() {
     .await
     .unwrap();
     assert!(again.is_empty(), "{again:?}");
+    app.finish().await;
+}
+
+#[tokio::test]
+async fn keys_promoted_after_a_nodes_import_are_taken_from_its_file_once() {
+    use fcp_api_core::v1::settings_delivery::{delivery_for, import_node_file, import_promoted};
+    use fcp_settings::delivery::ImportRequest;
+    let app = require_app!();
+    let store: &dyn SettingsStore = app.storage.as_ref();
+    let request = |node: &str, toml: &str| ImportRequest {
+        node: node.into(),
+        service: "registrar".into(),
+        toml: toml.into(),
+        content: Default::default(),
+    };
+    let file = "[registrar]\nmax_expires = 7200\n";
+
+    // A node that imported its file before the key was a store key: its
+    // import was recorded and the key left out.
+    let old = import_node_file(store, &request("reg-1", ""), None)
+        .await
+        .unwrap();
+    assert!(!old.view.already_imported);
+    let d = delivery_for(store, "reg-1", "registrar", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(d.imported);
+    assert!(d.promoted.is_empty(), "{d:?}");
+    assert!(d.config["registrar"].get("max_expires").is_none(), "{d:?}");
+
+    // Its next import takes the promoted keys from its file, once.
+    let taken = import_promoted(store, &request("reg-1", file), None)
+        .await
+        .unwrap();
+    assert_eq!(taken.len(), 1);
+    assert!(
+        taken[0]
+            .view
+            .writes
+            .iter()
+            .any(|w| w.key == "registrar.max_expires"),
+        "{:?}",
+        taken[0].view.writes
+    );
+    let d = delivery_for(store, "reg-1", "registrar", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.promoted, vec!["0.25.810".to_string()]);
+    assert_eq!(d.config["registrar"]["max_expires"], 7200);
+    let again = import_promoted(
+        store,
+        &request("reg-1", "[registrar]\nmax_expires = 60\n"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(again[0].view.already_imported);
+    assert!(again[0].view.writes.is_empty());
+
+    // Another node of the kind with another value: the store's stands, and
+    // the difference is a conflict for an administrator.
+    import_node_file(store, &request("reg-2", ""), None)
+        .await
+        .unwrap();
+    let other = import_promoted(
+        store,
+        &request("reg-2", "[registrar]\nmax_expires = 600\n"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        other[0].view.writes.is_empty(),
+        "{:?}",
+        other[0].view.writes
+    );
+    assert!(
+        other[0]
+            .view
+            .conflicts
+            .iter()
+            .any(|c| c.key == "registrar.max_expires"),
+        "{:?}",
+        other[0].view.conflicts
+    );
+    let d = delivery_for(store, "reg-2", "registrar", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.promoted, vec!["0.25.810".to_string()]);
+    assert_eq!(d.config["registrar"]["max_expires"], 7200);
+
+    // A node importing for the first time takes them with its whole file,
+    // and the release is then recorded with nothing left to write.
+    import_node_file(store, &request("reg-3", file), None)
+        .await
+        .unwrap();
+    let first = import_promoted(store, &request("reg-3", file), None)
+        .await
+        .unwrap();
+    assert!(
+        first[0].view.writes.is_empty(),
+        "{:?}",
+        first[0].view.writes
+    );
+    let d = delivery_for(store, "reg-3", "registrar", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(d.promoted, vec!["0.25.810".to_string()]);
+
+    // A promoted key under `[service]` alone is a node's file, not an export.
+    let media = |node: &str, toml: &str| ImportRequest {
+        node: node.into(),
+        service: "media".into(),
+        toml: toml.into(),
+        content: Default::default(),
+    };
+    import_node_file(store, &media("media-1", ""), None)
+        .await
+        .unwrap();
+    let taken = import_promoted(
+        store,
+        &media("media-1", "[service]\nshutdown_timeout_secs = 12\n"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        taken[0]
+            .view
+            .writes
+            .iter()
+            .any(|w| w.key == "service.shutdown_timeout_secs"),
+        "{:?}",
+        taken[0].view
+    );
     app.finish().await;
 }

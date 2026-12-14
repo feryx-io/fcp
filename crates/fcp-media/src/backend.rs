@@ -69,6 +69,21 @@ pub trait MediaBackend: Send + Sync {
     /// (`docs/LIVE_SETTINGS.md` L4); a session already up keeps its own.
     fn set_relay_switches(&self, _transcoding: bool, _dtmf: bool) {}
 
+    /// The address offered in the SDP of sessions made from now on, as
+    /// `[core.nat] external_ip` says (`docs/SETTINGS_AUDIT.md` §2.5); a
+    /// session already up keeps its own.
+    fn set_advertise_ip(&self, _ip: String) {}
+
+    /// The audio codecs the node allows, in its order of preference; empty
+    /// allows every codec (`[media] codecs`, `docs/SETTINGS_AUDIT.md` §3).
+    /// Taken by the answers made from now on.
+    fn set_allowed_codecs(&self, _codecs: Vec<String>) {}
+
+    /// The codecs set by [`Self::set_allowed_codecs`].
+    fn allowed_codecs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Create a new media session
     async fn create_session(
         &self,
@@ -494,8 +509,13 @@ pub mod embedded {
         /// Active playback handles for waiting on completion
         playback_handles: DashMap<String, PlaybackHandle>,
 
-        /// IP address to advertise in SDP (for RTP media)
-        advertise_ip: String,
+        /// IP address to advertise in SDP (for RTP media); changed by
+        /// `set_advertise_ip`.
+        advertise_ip: parking_lot::RwLock<String>,
+
+        /// The node's codecs in its order (`set_allowed_codecs`); empty is
+        /// every codec.
+        allowed_codecs: parking_lot::RwLock<Vec<String>>,
 
         /// TTS service for text-to-speech synthesis (None if not configured),
         /// shared with the media manager, which may make it again.
@@ -830,7 +850,8 @@ pub mod embedded {
                 playback_manager,
                 sessions: DashMap::new(),
                 playback_handles: DashMap::new(),
-                advertise_ip,
+                advertise_ip: parking_lot::RwLock::new(advertise_ip),
+                allowed_codecs: parking_lot::RwLock::new(Vec::new()),
                 tts_service: tts_slot,
                 event_bus,
                 bridge: Arc::new(forge_engine::MediaBridgeManager::new()),
@@ -922,6 +943,21 @@ pub mod embedded {
             use std::sync::atomic::Ordering::Relaxed;
             self.transcoding.store(transcoding, Relaxed);
             self.dtmf.store(dtmf, Relaxed);
+        }
+
+        fn set_allowed_codecs(&self, codecs: Vec<String>) {
+            *self.allowed_codecs.write() = codecs;
+        }
+
+        fn allowed_codecs(&self) -> Vec<String> {
+            self.allowed_codecs.read().clone()
+        }
+
+        fn set_advertise_ip(&self, ip: String) {
+            if *self.advertise_ip.read() != ip {
+                info!(advertise_ip = %ip, "The media address offered changed, for new sessions");
+                *self.advertise_ip.write() = ip;
+            }
         }
 
         async fn latch_leg(&self, call_id: &CallId, leg: Leg, source: IpAddr) -> Result<()> {
@@ -1177,7 +1213,8 @@ pub mod embedded {
             let result = generate_negotiated_sdp(
                 &session_info,
                 &remote_sdp,
-                &self.advertise_ip,
+                &self.advertise_ip.read().clone(),
+                &self.allowed_codecs.read().clone(),
                 false, // enable_srtp: controlled by caller / trunk config
             )?;
 
@@ -1293,7 +1330,21 @@ pub mod embedded {
                 .get(call_id)
                 .ok_or_else(|| Error::SessionNotFound(call_id.to_string()))?;
 
-            let b_leg_codecs = crate::sdp::parse_sdp_codecs(&remote_sdp);
+            // The callee's first codec the node allows (`[media] codecs`),
+            // for an answer that lists more than it was offered; else its
+            // first.
+            let mut b_leg_codecs = crate::sdp::parse_sdp_codecs(&remote_sdp);
+            let kept = crate::sdp::keep_allowed_codecs(
+                b_leg_codecs
+                    .iter()
+                    .filter(|c| !c.encoding_name.eq_ignore_ascii_case("telephone-event"))
+                    .cloned()
+                    .collect(),
+                &self.allowed_codecs.read().clone(),
+            );
+            if !kept.is_empty() {
+                b_leg_codecs = kept;
+            }
 
             if let Ok(remote_endpoint) = parse_remote_endpoint_from_sdp(&remote_sdp) {
                 let mut pb = session_info.forge_session.participant_b().write().await;
@@ -1716,15 +1767,27 @@ pub mod embedded {
                 .get(call_id)
                 .ok_or_else(|| Error::SessionNotFound(call_id.to_string()))?;
 
-            // Determine format from file extension and codec
-            // For G.711 codecs (PCMU/PCMA), use 8kHz sample rate
-            // For other codecs, use 48kHz
+            // A WAV at 16 kHz when either leg is wideband, so a G.722 or
+            // Opus call keeps its band; else 8 kHz, as G.711 is. forge-engine
+            // resamples each leg to the file's rate, so a call whose legs
+            // differ, or that changes codec later, records at the right speed.
             let format = if path.ends_with(".opus") {
                 forge_core::AudioFormat::opus_mono()
             } else {
-                // Default to WAV (PCM) at 8kHz for G.711 compatibility
-                // Most VoIP codecs operate at 8kHz (G.711, G.729)
-                forge_core::AudioFormat::new(8000, 1, forge_core::AudioCodec::PCM)
+                let forge_session = Arc::clone(&session_info.forge_session);
+                let a = forge_session
+                    .participant_a()
+                    .read()
+                    .await
+                    .codec_config
+                    .codec;
+                let b = forge_session
+                    .participant_b()
+                    .read()
+                    .await
+                    .codec_config
+                    .codec;
+                forge_core::AudioFormat::new(recording_rate(a, b), 1, forge_core::AudioCodec::PCM)
             };
 
             debug!(?call_id, path = %path, format = ?format, "Starting recording");
@@ -1799,7 +1862,7 @@ pub mod embedded {
                 "Supervisor media added"
             );
             Ok(party_sdp(
-                &self.advertise_ip,
+                &self.advertise_ip.read().clone(),
                 ports.rtp_port,
                 &[(0, "PCMU"), (8, "PCMA")],
             ))
@@ -1834,7 +1897,11 @@ pub mod embedded {
                 .party_ports()
                 .map(|p| p.rtp_port)
                 .ok_or_else(|| Error::Backend("the supervisor was removed".into()))?;
-            Ok(party_sdp(&self.advertise_ip, port, &[(payload_type, name)]))
+            Ok(party_sdp(
+                &self.advertise_ip.read().clone(),
+                port,
+                &[(payload_type, name)],
+            ))
         }
 
         async fn set_party_mode(
@@ -2314,6 +2381,7 @@ pub mod embedded {
         session_info: &SessionInfo,
         remote_sdp: &str,
         advertise_ip: &str,
+        allowed: &[String],
         enable_srtp: bool,
     ) -> Result<SdpNegotiationResult> {
         // The answer goes to leg A's peer, told leg A's port.
@@ -2332,18 +2400,29 @@ pub mod embedded {
             }
         }
 
-        // Fallback if no common codecs
+        // The node's own list, when it has one: only its codecs, in its
+        // order (`[media] codecs`).
+        let mut negotiated = crate::sdp::keep_allowed_codecs(negotiated, allowed);
+
+        // Fallback if no common codecs: G.711, the node's own kept to its
+        // list where it names either.
         if negotiated.is_empty() {
-            negotiated.push(crate::sdp::SdpCodecInfo {
-                payload_type: 0,
-                encoding_name: "PCMU".into(),
-                clock_rate: 8000,
-            });
-            negotiated.push(crate::sdp::SdpCodecInfo {
-                payload_type: 8,
-                encoding_name: "PCMA".into(),
-                clock_rate: 8000,
-            });
+            let g711 = vec![
+                crate::sdp::SdpCodecInfo {
+                    payload_type: 0,
+                    encoding_name: "PCMU".into(),
+                    clock_rate: 8000,
+                },
+                crate::sdp::SdpCodecInfo {
+                    payload_type: 8,
+                    encoding_name: "PCMA".into(),
+                    clock_rate: 8000,
+                },
+            ];
+            negotiated = crate::sdp::keep_allowed_codecs(g711.clone(), allowed);
+            if negotiated.is_empty() {
+                negotiated = g711;
+            }
         }
 
         let primary = negotiated[0].clone();
@@ -2543,6 +2622,22 @@ pub mod embedded {
         }
     }
 
+    /// The sample rate a call's WAV recording is written at: 16 kHz when
+    /// either leg's codec is wideband (G.722, Opus), else 8 kHz.
+    fn recording_rate(a: forge_core::AudioCodec, b: forge_core::AudioCodec) -> u32 {
+        let wide = |c: forge_core::AudioCodec| {
+            matches!(
+                c,
+                forge_core::AudioCodec::G722 | forge_core::AudioCodec::Opus
+            )
+        };
+        if wide(a) || wide(b) {
+            16_000
+        } else {
+            8_000
+        }
+    }
+
     fn sdp_codec_to_forge_config(info: &crate::sdp::SdpCodecInfo) -> ParticipantCodecConfig {
         let codec = match info.encoding_name.to_uppercase().as_str() {
             "PCMU" => forge_core::AudioCodec::PCMU,
@@ -2736,6 +2831,15 @@ pub mod embedded {
             assert_eq!(stamps[1].wrapping_sub(stamps[0]), 960, "{stamps:?}");
             assert_eq!(stamps[2].wrapping_sub(stamps[1]), 960, "{stamps:?}");
             session.stop_forwarding().await.unwrap();
+        }
+
+        #[test]
+        fn a_wideband_call_records_at_16_khz() {
+            use forge_core::AudioCodec::*;
+            assert_eq!(recording_rate(PCMU, PCMA), 8_000);
+            assert_eq!(recording_rate(G722, PCMU), 16_000);
+            assert_eq!(recording_rate(PCMA, Opus), 16_000);
+            assert_eq!(recording_rate(G722, G722), 16_000);
         }
 
         #[test]

@@ -194,8 +194,8 @@ mod tests {
         assert!(plan.ring_phases[0].simultaneous);
         assert_eq!(plan.ring_phases[0].members.len(), 3);
         assert_eq!(
-            plan.forking_config.mode,
-            fcp_b2bua_core::forking::ForkingMode::Parallel
+            plan.forking_config,
+            fcp_b2bua_core::forking::ForkingConfig::pbx_parallel()
         );
     }
 

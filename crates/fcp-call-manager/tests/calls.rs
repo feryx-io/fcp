@@ -79,6 +79,11 @@ impl Stack {
         Self::start_storing(local_ip, registrar, media, extra, "", rtp_ports).await
     }
 
+    /// As [`Stack::start`], with `calls` added to the `[calls]` section.
+    async fn start_calls(calls: &str) -> Option<Self> {
+        Self::start_full(r#"local_ip = "127.0.0.1""#, "", "", "", "", calls, 40).await
+    }
+
     /// As [`Stack::start_node`], with `storage` added to `[storage]`.
     async fn start_storing(
         local_ip: &str,
@@ -86,6 +91,18 @@ impl Stack {
         media: &str,
         extra: &str,
         storage: &str,
+        rtp_ports: u16,
+    ) -> Option<Self> {
+        Self::start_full(local_ip, registrar, media, extra, storage, "", rtp_ports).await
+    }
+
+    async fn start_full(
+        local_ip: &str,
+        registrar: &str,
+        media: &str,
+        extra: &str,
+        storage: &str,
+        calls: &str,
         rtp_ports: u16,
     ) -> Option<Self> {
         let db = TestDatabase::create().await?;
@@ -123,7 +140,7 @@ spool_dir = "{dir}/cdr-spool"
 bind_address = "127.0.0.1:{http}"
 
 [calls]
-call_timeout_seconds = 5
+{calls}
 
 [b2bua.forking]
 timeout = 3
@@ -4386,5 +4403,86 @@ async fn each_location_has_its_own_101_reached_across_by_site_code() {
     // Placed nowhere, 101 alone is no one's.
     let call = dave_phone.call("101").await.unwrap();
     assert_eq!(call.failed(SOON).await, Some(404));
+    stack.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_is_ended_at_the_longest_a_call_may_last() {
+    // `[calls] max_call_duration_secs` (`docs/SETTINGS_AUDIT.md` §3): read
+    // at last, both legs hung up and the record saying why.
+    let Some(stack) = Stack::start_calls("max_call_duration_secs = 2").await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (_alice_phone, alice_call, _bob_phone, bob_call) = answered_call(&stack).await;
+    let started = std::time::Instant::now();
+    assert!(
+        alice_call.ended(Duration::from_secs(10)).await,
+        "the caller was not hung up at the longest a call may last"
+    );
+    assert!(bob_call.ended(SOON).await, "the callee was not hung up");
+    assert!(
+        started.elapsed() >= Duration::from_millis(1500),
+        "hung up after {:?}, before the limit",
+        started.elapsed()
+    );
+
+    let cdrs = stack.cdrs(1, SOON).await;
+    let cdr = &cdrs[0];
+    assert_eq!(cdr["disposition"], "Answered", "{cdr}");
+    assert_eq!(cdr["hangup_party"], "System", "{cdr}");
+    assert!(
+        cdr["sip_reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("longest a call may last")),
+        "{cdr}"
+    );
+    stack.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_node_offers_only_its_own_codecs() {
+    // `[media] codecs` (`docs/SETTINGS_AUDIT.md` §3): Alice offers PCMU then
+    // PCMA, the node allows PCMA alone, so Bob is offered PCMA and the call
+    // is still heard.
+    let Some(stack) = Stack::start_configured(r#"codecs = ["PCMA"]"#, "", 40).await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let alice_phone = stack.phone(&alice).await;
+    let bob_phone = stack.phone(&bob).await;
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice_phone).await;
+    };
+    let offer = String::from_utf8_lossy(incoming.body()).to_string();
+    let formats: Vec<String> = offer
+        .lines()
+        .find(|l| l.starts_with("m=audio"))
+        .unwrap_or_default()
+        .split_whitespace()
+        .skip(3)
+        .map(str::to_string)
+        .collect();
+    assert_eq!(formats.first().map(String::as_str), Some("8"), "{offer}");
+    assert!(!formats.iter().any(|f| f == "0"), "PCMU offered:\n{offer}");
+
+    let bob_call = incoming.answer().await.unwrap();
+    alice_call.answered(SOON).await.unwrap();
+    bob_call.media().play_tone(660.0, 3000);
+    if !alice_call.media().heard(660, Duration::from_secs(5)).await {
+        let why = format!(
+            "Alice did not hear Bob ({} packets, {} frames); she was answered:\n{}\nBob offered:\n{offer}",
+            alice_call.media().packets_received(),
+            alice_call.media().tone_frames(660),
+            alice_call.answer_sdp().unwrap_or_default()
+        );
+        stack.fail(&why, &alice_phone).await;
+    }
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
     stack.finish().await;
 }

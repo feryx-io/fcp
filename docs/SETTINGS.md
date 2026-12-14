@@ -5,29 +5,29 @@ Every setting of every service, generated from the catalog in `crates/fcp-settin
 Each setting is:
 
 - **scope**: `platform` (one value for the deployment), `service` (every node of the kind) or `node` (one machine; may be set for the kind as a default);
-- **applied**: `live` (taken without a restart; `live, for new calls` and the like when what is running keeps the value it started with), `restart (why)` (one of a closed list: `socket`, `pool`, `directory`, `device`, `lifeline`, `counting`, `store`, or `not yet live` for what phases L1–L5 of `docs/LIVE_SETTINGS.md` make live; then the reason a running process cannot take it), `bootstrap` (needed before the database is reached, so given by the node's file or environment and never stored), `never read` (accepted with a warning for one release, then refused) or `content` (records that move to a table of their own, §2.9);
+- **applied**: `live` (taken without a restart; `live, for new calls` and the like when what is running keeps the value it started with), `restart (why)` (one of a closed list: `socket`, `pool`, `directory`, `device`, `lifeline`, `counting`, `store`, or `not yet live` for what phases L1–L5 of `docs/LIVE_SETTINGS.md` make live; then the reason a running process cannot take it), `bootstrap` (needed before the database is reached, so given by the node's file or environment and never stored) or `content` (records that move to a table of their own, §2.9). A key no binary reads is not kept: it is deleted, and a file that still sets it is refused at startup;
 - **secret**: stored sealed and never shown.
 
 A key is written as the file writes it. `[]` stands for any entry of an array of tables and `*` for any name of a table of tables.
 
 | service | binary | settings | read from |
 |---|---|---|---|
-| [registrar](#registrar) | `fcp-registrar` | 46 | the store |
-| [api-gateway](#api-gateway) | `fcp-api-gateway` | 36 | the store |
-| [jobs](#jobs) | `fcp-jobs` | 54 | the store |
+| [registrar](#registrar) | `fcp-registrar` | 45 | the store |
+| [api-gateway](#api-gateway) | `fcp-api-gateway` | 33 | the store |
+| [jobs](#jobs) | `fcp-jobs` | 52 | the store |
 | [backup](#backup) | `fcp-backup` | 30 | the store |
 | [link](#link) | `fcp-link` | 34 | the store |
-| [sbc](#sbc) | `fcp-sbc` | 155 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 238 | the store |
-| [conference](#conference) | `fcp-conference-server` | 193 | the store |
-| [ivr](#ivr) | `fcp-ivr` | 94 | the store |
-| [voicemail](#voicemail) | `fcp-voicemail-server` | 97 | the store |
-| [media](#media) | `fcp-media-server` | 40 | the store |
+| [sbc](#sbc) | `fcp-sbc` | 126 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 222 | the store |
+| [conference](#conference) | `fcp-conference-server` | 177 | the store |
+| [ivr](#ivr) | `fcp-ivr` | 80 | the store |
+| [voicemail](#voicemail) | `fcp-voicemail-server` | 84 | the store |
+| [media](#media) | `fcp-media-server` | 34 | the store |
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
 | [tts](#tts) | `fcp-tts-server` | 26 | the store |
-| [presence](#presence) | `fcp-presence-server` | 56 | the store |
-| [admin](#admin) | `fcp-admin` | 119 | the store |
-| [events](#events) | `fcp-events-server` | 71 | the store |
+| [presence](#presence) | `fcp-presence-server` | 55 | the store |
+| [admin](#admin) | `fcp-admin` | 116 | the store |
+| [events](#events) | `fcp-events-server` | 69 | the store |
 
 ## Shared keys
 
@@ -83,10 +83,10 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `registrar.auth_enabled` | boolean | `true` | service | live | Challenge REGISTERs with SIP digest authentication. |
-| `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Default registration expiry in seconds |
+| `registrar.default_expires` | integer | `3600` | service | live | The expiry granted a REGISTER that names none, in seconds: between `min_expires` and `max_expires`. Default 3600. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
-| `registrar.max_expires` | integer | `86400` |  | never read: the expiry is the device's, within siphon-rs's limits | Maximum registration expiry in seconds |
-| `registrar.min_expires` | integer | `60` |  | never read: the expiry is the device's, within siphon-rs's limits | Minimum registration expiry in seconds |
+| `registrar.max_expires` | integer | `86400` | service | live | The longest expiry granted, in seconds: a REGISTER asking for more is given this. At most 86400; default 86400. A push binding keeps `[push] max_expires`. |
+| `registrar.min_expires` | integer | `60` | service | live | The shortest expiry granted, in seconds: a REGISTER asking for less (other than 0, which removes) is answered 423 Interval Too Brief with `Min-Expires` (RFC 3261 §10.3). At least 1; default 60. |
 | `registrar.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in; the platform's, set once (`docs/SINGLE-NODE-SETUP.md`). |
 
 ### `[service]`
@@ -96,7 +96,6 @@ One platform setting each, stored under its first name and read by each service 
 | `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | live | The tenant a registration names none of is taken to be in. |
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for the devices registered here to register somewhere else before the node stops (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining registrar grants short registrations, so they come back within the minute. Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `registrar-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
-| `service.service_type` | string | `registrar` |  | never read: the binary is always a registrar | The kind of service, always `registrar`. |
 
 ### `[settings]`
 
@@ -176,7 +175,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cors.allow_all_origins` | boolean | `true` | platform | live, for new requests | Answer every origin's preflight; `allowed_origins` is then ignored. |
-| `cors.allow_credentials` | boolean | `false` |  | never read: the CORS layer never allows credentials | Allow credentials |
 | `cors.allowed_origins` | list of string | `[]` | platform | live, for new requests | The origins browsers may call from, when `allow_all_origins` is off. |
 | `cors.enabled` | boolean | `true` | platform | live, for new requests | Answer browsers' cross-origin requests (CORS). |
 
@@ -207,8 +205,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis.connection_timeout` | integer | `5` |  | never read: the cache opens one client, with its own timeout | How long connecting to Redis may take, in seconds. |
-| `redis.pool_size` | integer | `100` |  | never read: the cache opens one client | Connections kept to Redis. |
+| `redis.connection_timeout` | integer | `5` | service | restart (pool): the cache's one connection is made with it, at its first use | How long connecting to Redis may take, in seconds: the cache's one connection, made at its first use. Default: 5. |
 | `redis.url` | string (url) | secret |  | bootstrap | The Redis the job queue, beacon and logs use. |
 
 ### `[service]`
@@ -216,7 +213,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `service.node_id` | string | `gateway-<random UUID>` |  | bootstrap | This node's id: its row on the Services page. |
-| `service.service_type` | string | `gateway` |  | never read: the binary is always the gateway | Service type (always "gateway") |
 
 ### `[settings]`
 
@@ -300,8 +296,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis.connection_timeout` | integer | `5` |  | never read: the queue opens one connection, with the client's own timeout | How long connecting to Redis may take, in seconds. |
-| `redis.pool_size` | integer | `20` |  | never read: the queue opens one connection | Connections kept to Redis. |
+| `redis.connection_timeout` | integer | `5` | service | restart (pool): the queue's connection is made with it at start | How long connecting to Redis may take, in seconds: the job queue's connection, at start and at each reconnection. Default: 5. |
 | `redis.queue_prefix` | string | `fcp:jobs` | platform | restart (store): every jobs node and the producers name the queue's keys with it: jobs queued under the old prefix stay there | Prefix of the job queue's Redis keys; every jobs node of a deployment uses the same. |
 | `redis.url` | string (url) | secret |  | bootstrap | The Redis the job queue, beacon and logs use. |
 
@@ -319,7 +314,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `service.node_id` | string | `jobs-<random UUID>` |  | bootstrap | This node's id: its row on the Services page. |
-| `service.service_type` | string | `jobs` |  | never read: the binary is always jobs | Service type (always "jobs") |
 
 ### `[settings]`
 
@@ -496,7 +490,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `cluster.enabled` | boolean | `false` | service | restart (store): where calls, registrations and trunk claims are kept is chosen at startup: the cluster's Redis, or this node alone | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
+| `cluster.enabled` | boolean | `false` | service | restart (store): the membership's connection to the cluster's Redis is made at startup only when it is on (turned off, the node leaves at its next beat) | Join cluster membership through `redis_url`, so placement, drain and the call managers see this node. Off by default; the service beacon is written whenever `redis_url` is set. |
 | `cluster.heartbeat_interval_secs` | integer | `5` | service | live | Seconds between this node's membership heartbeats. Default: 5. |
 | `cluster.heartbeat_ttl_secs` | integer | `15` | service | live | Seconds a heartbeat stays valid: a node silent for longer is taken to be gone. Default: 15; keep it a few heartbeats long. |
 | `cluster.region` | string or none |  | node | live | Deployment region this node advertises in cluster membership, e.g. `us-east`; falls back to the `FCP_REGION` environment variable. Placement prefers nodes in the caller's region. See `docs/MULTI_REGION.md`. |
@@ -506,7 +500,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.admission.drain_register_expiry_secs` | integer | `60` | service | live, for new calls | The longest registration a draining node grants, in seconds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): a device comes back soon and is placed on a node that is serving. Zero keeps the expiry the device asked for. Default: 60. |
-| `core.admission.include_retry_after` | boolean | `true` |  | never read: a refusal always carries `Retry-After: retry_after_secs` | Whether a 503 carries `Retry-After`. |
 | `core.admission.max_concurrent_calls` | integer | `1000` | node | live, for new calls | Calls this node may carry at once. `0` is no limit. Default: 1000. |
 | `core.admission.max_concurrent_registrations` | integer | `5000` | node | live, for new calls | Registrations this node may hold. `0` is no limit. Default: 5000. |
 | `core.admission.max_cps` | integer | `100` | node | live, for new calls | Calls this node may start in one second; over it, a call is refused 503. `0` is no limit. Default: 100. |
@@ -546,34 +539,20 @@ One platform setting each, stored under its first name and read by each service 
 | `core.b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live, for new calls | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
 | `core.b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live, for new calls | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
 | `core.b2bua.forking.max_parallel_legs` | integer | `10` | service | live, for new calls | The most legs one call rings at once. Default: 10. |
-| `core.b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
-| `core.b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
 | `core.b2bua.forking.timeout` | integer | `30` | service | live, for new calls | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
 
 ### `[core.b2bua]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `core.b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `core.b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `core.b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[core.b2bua.media_anchoring]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
-| `core.b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
-| `core.b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
-| `core.b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
 | `core.b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live, for new calls | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
-| `core.b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
-
-### `[core.b2bua]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `core.b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
 
 ### `[core.b2bua.session_timer]`
 
@@ -599,14 +578,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
 | `core.b2bua.transfer.execute` | boolean | `true` | service | live, for new calls | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
-| `core.b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
-| `core.b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `core.b2bua.transfer.max_transfer_depth` | integer | `0` | service | live, for new calls | How many times one call may be transferred, counted along the chain of calls each transfer makes (a transferred call names the call it came from); a transfer past it is refused 403. `0` is no limit, at most 20. Max-Forwards stops loops between machines; this stops a call bounced from person to person for ever. |
 | `core.b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `core.b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
-| `core.b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `core.b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `core.b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[core.b2bua]`
 
@@ -655,9 +631,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.metrics.enabled` | boolean | `true` |  | never read: metrics are always collected | Whether metrics are collected. |
-| `core.metrics.max_source_ip_entries` | integer | `10000` |  | never read: the runtime metrics are built without per-address tracking | The most source addresses counted. |
-| `core.metrics.per_source_ip_metrics` | boolean | `false` |  | never read: the runtime metrics are built without per-address tracking | Count calls and rejections per source address. |
+| `core.metrics.max_source_ip_entries` | integer | `10000` | service | live | The most source addresses counted (100 to 1,000,000), the least recently seen let go first. Default: 10000. |
+| `core.metrics.per_source_ip_metrics` | boolean | `false` | service | live | Count calls and rejections per source address, shown at the admin API's `/metrics/per-ip`. Off by default; turned off, the counts are let go. |
 | `core.metrics.per_trunk_metrics` | boolean | `true` | service | live | Track each trunk's answer rate, call length and post-dial delay, which LCR's `min_asr` and the trunk views use. On by default; LCR turns it on whatever this says. |
 | `core.metrics.snapshot_interval_secs` | integer | `60` | service | live | Seconds between snapshots of the SBC's counters (calls a second, calls, registrations) on its admin API (5 to 3600). Default: 60. |
 
@@ -666,33 +641,19 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.nat.enable_dtmf` | boolean | `false` | service | live, for new calls | Detect and relay DTMF (RFC 2833 and in-band) in the relay. Off by default. |
-| `core.nat.enable_srtp` | boolean | `false` |  | never read: only logged: SRTP is used when an offer carries `a=crypto` | Encrypt relayed media with SRTP. |
 | `core.nat.enable_transcoding` | boolean | `false` | service | live, for new calls | Convert between codecs when the two legs share none, in the relay. Off by default. |
 | `core.nat.enabled` | boolean | `true` | service | live, for new calls | Relay media through this SBC (with `rewrite_sdp`) and write `external_ip` into SDP. On by default. |
-| `core.nat.external_ip` | string or none |  | node | restart (socket): the media relay's sockets are made at startup and every leg's SDP names it | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. |
-| `core.nat.force_rport` | boolean | `true` |  | never read: nothing in the code reads it | Add `rport` to Via (RFC 3581). |
+| `core.nat.external_ip` | string or none |  | node | live, for new calls | The public address written into SDP when `enabled`. Unset or empty, the address the node finds for itself. Taken by new calls, and by NAT turned on while the node runs. |
 | `core.nat.rewrite_sdp` | boolean | `true` | service | live, for new calls | Rewrite SDP to send media through this SBC; needs `enabled`. Off, media flows between the endpoints. On by default. |
 | `core.nat.rtp_port_end` | integer | `20000` | node | live, for new calls | Last UDP port of the media relay's range, inclusive. Default: 20000. |
 | `core.nat.rtp_port_start` | integer | `10000` | node | live, for new calls | First UDP port of the media relay's range. Default: 10000. |
-| `core.nat.stun_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them | STUN servers for finding the public address. |
-| `core.nat.turn_servers` | list of table | `[]` |  | never read: passed to the media layer, which never uses them; the credentials are not passed at all | TURN servers for relayed media, with their credentials. |
-| `core.nat.xdp_enabled` | boolean | `false` |  | never read: the media layer the SBC builds does not use XDP | Forward RTP in the kernel with XDP. |
-| `core.nat.xdp_interface` | string | `eth0` |  | never read: the media layer the SBC builds does not use XDP | The interface XDP attaches to. |
-| `core.nat.xdp_mode` | string | `generic` |  | never read: the media layer the SBC builds does not use XDP | XDP's mode: `native` or `generic`. |
 
 ### `[core.rate_limit]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.rate_limit.enabled` | boolean | `true` | service | live | Apply the per-address limits under `per_ip`. Off, nothing is rate limited here (`security.max_messages_per_source` still applies). |
-| `core.rate_limit.global` | table | (see the description) |  | never read: no aggregate limiter is built; `admission.max_cps` caps calls across sources | An aggregate limit across all sources. |
 | `core.rate_limit.idle_cleanup_secs` | integer | `300` | service | live | Seconds after which an address that has sent nothing is forgotten by the limiters. |
-
-### `[core.rate_limit.per_ip]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `core.rate_limit.per_ip.auth_attempts` | table | (see the description) |  | never read: failed authentication is limited by `security.max_auth_failures_per_source` | Failed authentication retries from one source address. |
 
 ### `[core.rate_limit.per_ip.invite]`
 
@@ -726,27 +687,21 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `core.security.auth_block_secs` | integer | `900` | service | live | How long a source that failed authentication too often is blocked, in seconds (1 to 86,400). |
-| `core.security.block_suspicious_uris` | boolean | `true` |  | never read: no URI is inspected for suspicious patterns | Block requests whose URIs look like path traversal and the like. |
 | `core.security.malformed_sip_policy` | one of Drop, Reject, LogAndDrop | `LogAndDrop` | service | live | What a message that is not well-formed SIP gets: `Drop`, `Reject` (400 Bad Request) or `LogAndDrop` (the default). |
 | `core.security.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
-| `core.security.max_headers` | integer | `100` |  | never read: range-checked, but no header count is ever compared with it | The most headers one message may carry. |
 | `core.security.max_message_size` | integer | `65536` | service | live | The largest SIP message accepted, in bytes (1 to 1,048,576); a larger one is answered 513. Default: 65536. |
 | `core.security.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send the SBC's SIP ports (UDP packets, TCP/TLS/WebSocket frames), dropped unread over it; `0` is no limit. Exempt: `trusted_sources`, `[core.e911] trusted_edges`, every trunk's inbound sources and live cluster members — a carrier or the core behind the SBC passes this rate with ordinary load. Under it, `[core.rate_limit]` counts requests. |
-| `core.security.max_tracked_sources` | integer | `100000` |  | never read: range-checked, but nothing is sized by it | The most source addresses tracked for limits. |
-| `core.security.max_uri_length` | integer | `2048` |  | never read: range-checked, but no URI length is ever compared with it | The longest URI accepted, in bytes. |
-| `core.security.media_acl` | any |  |  | never read: checked, but no media is filtered by address | A separate address list for media. |
+| `core.security.max_tracked_sources` | integer | `100000` | service | live | The most source addresses the per-source limits track at once: the messages-a-second limit on the SIP ports and `[core.rate_limit]`'s. A new source past it is refused until idle ones are forgotten, so an edge scanned from more addresses than this needs it raised. Changing it starts `[core.rate_limit]`'s counts over. |
 | `core.security.signaling_acl` | records | `{"default_action":"Allow","rules":[]}` |  | content: access rules for the SBC in `sip_source_rules`, at System › Sign-in security: moved there at the node's first start (C9d2) | Addresses and ranges allowed or denied at the SIP ports, first match wins, and the action when none matches. |
 | `core.security.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`. |
-| `core.security.validate_source_ip` | boolean | `true` |  | never read: the source address is never compared with Via or Contact | Check that a message's source address matches its Via and Contact. |
 
 ### `[core.siprec]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `core.siprec.include_metadata` | boolean | `true` |  | never read: the SIPREC metadata is always sent | Include call metadata in SIPREC sessions. |
 | `core.siprec.local_capture_enabled` | boolean | `false` | service | live, for new calls | Also record calls the policy selects to files on this node, through the media relay. Off by default. |
 | `core.siprec.policy` | one of None, All, Selective | `None` | service | live, for new calls | Which calls are recorded: `None` (the default), `All`, or `Selective` by `rules`. |
-| `core.siprec.recording_dir` | string (path) | `./recordings` | node | restart (directory): a recording's file is under it; what is written stays where it was | Where local recordings are written. Default: `./recordings`. |
+| `core.siprec.recording_dir` | string (path) | `./recordings` | node | live, for new calls | Where local recordings are written, read as each recording starts (what is written stays where it was). Default: `./recordings`. |
 | `core.siprec.recording_format` | string | `wav` | service | live, for new calls | Format of local recordings: `wav` (the default) or `opus`. |
 | `core.siprec.rules` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | Which calls are recorded when `policy` is `Selective`: by caller, callee, trunk and direction. |
 | `core.siprec.servers` | records | `[]` |  | content: the platform's `siprec` table: moved there at the SBC's first start (C9d3) | The SIPREC recording servers calls are sent to, by priority. |
@@ -759,7 +714,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.stir_shaken.cert_cache_ttl_secs` | integer | `3600` | service | live | Seconds a fetched caller's certificate is kept before it is fetched again (1 to 86,400). Default: 3600. |
 | `core.stir_shaken.cert_fetch_timeout_secs` | integer | `5` | service | live | Seconds to wait for a caller's certificate before verification fails (1 to 30). Default: 5. |
 | `core.stir_shaken.enabled` | boolean | `false` | service | live | Verify the Identity header of calls from trunks that ask for it, and sign outbound calls when a signing key is set. Off by default. |
-| `core.stir_shaken.signing_cert_path` | string or none |  |  | never read: the certificate is published at `signing_cert_url`; the file is never read | PEM X.509 certificate for signing. |
+| `core.stir_shaken.signing_cert_path` | string or none (path) |  | node | live | The PEM X.509 certificate published at `signing_cert_url`, checked when the signer is made: its key must be the signing key, and it must be valid now, and one expiring within 30 days is warned of. Unset, nothing is checked. |
 | `core.stir_shaken.signing_cert_url` | string or none (url) |  | service | live | HTTPS URL where the signing certificate is published, put in each PASSporT as `x5u`; set with `signing_key_path`. |
 | `core.stir_shaken.signing_key_path` | string or none (path) |  | node | live | PEM ECDSA P-256 private key outbound calls are signed with; set with `signing_cert_url`. Unset, nothing is signed. |
 
@@ -790,7 +745,7 @@ One platform setting each, stored under its first name and read by each service 
 | `core.tls_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | Address SIP over TLS listens on, e.g. `0.0.0.0:5061`. Unset, no TLS listener. `--tls-bind` wins over it. |
 | `core.tls_cert` | string or none (path) |  | node | live, for new connections | PEM certificate chain the TLS and WSS listeners present. `--tls-cert` wins over it. |
 | `core.tls_key` | string or none (path) |  | node | live, for new connections | PEM private key for `tls_cert`. `--tls-key` wins over it. |
-| `core.transports` | list of one of Udp, Tcp, Tls, Ws, Wss | `["Udp","Tcp"]` |  | never read: UDP and TCP are always served on `--bind`; TLS, WS and WSS by their own binds | Transports the SBC was to enable. Only checked to be non-empty. |
+| `core.transports` | list of one of Udp, Tcp, Tls, Ws, Wss | `["Udp","Tcp"]` | node | restart (socket): the UDP and TCP listeners are bound at startup | The transports this SBC serves. `Udp` and `Tcp` are served on `--bind` only when listed, so an edge for TLS and secure WebSocket alone leaves them out and its plaintext port is closed. `Tls`, `Ws` and `Wss` are served on `tls_bind`, `ws_bind` and `wss_bind`, and listing one whose bind is unset is refused. Without `Udp` the SBC does no UDP at all, toward trunks either; without `Tcp` it still opens TCP connections toward trunks, and only listens for none. |
 | `core.trunks` | records | `[]` |  | content: the `trunks` table, as platform trunks for this kind of node: moved there at the node's first start (C9a) | The carriers' trunks this SBC routes to and takes calls from. |
 | `core.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | Address SIP over WebSocket listens on, e.g. `0.0.0.0:5080`. Unset, no WS listener. `--ws-bind` wins over it. |
 | `core.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | Address SIP over secure WebSocket listens on, e.g. `0.0.0.0:5081`; needs `tls_cert` and `tls_key`. Unset, no WSS listener. `--wss-bind` wins over it. |
@@ -849,34 +804,20 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live, for new calls | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
 | `b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live, for new calls | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
 | `b2bua.forking.max_parallel_legs` | integer | `10` | service | live, for new calls | The most legs one call rings at once. Default: 10. |
-| `b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
-| `b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
 | `b2bua.forking.timeout` | integer | `30` | service | live, for new calls | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
 
 ### `[b2bua]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
 | `b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live, for new calls | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
-| `b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
-
-### `[b2bua]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
 
 ### `[b2bua.session_timer]`
 
@@ -902,14 +843,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
 | `b2bua.transfer.execute` | boolean | `true` | service | live, for new calls | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
-| `b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
-| `b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `b2bua.transfer.max_transfer_depth` | integer | `0` | service | live, for new calls | How many times one call may be transferred, counted along the chain of calls each transfer makes (a transferred call names the call it came from); a transfer past it is refused 403. `0` is no limit, at most 20. Max-Forwards stops loops between machines; this stops a call bounced from person to person for ever. |
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
-| `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -921,9 +859,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `calls.call_timeout_seconds` | integer | `60` |  | never read: no call is timed by it | Seconds a call was to ring before a 408; never read. |
-| `calls.enable_refer` | boolean | `true` |  | never read: REFER is handled as `[b2bua.transfer]` says | Whether REFER was to be accepted; never read. |
 | `calls.enable_sdp` | boolean | `true` | service | live, for new calls | Let the node build an audio SDP of its own for the answers it makes when the media engine has none to give. Off, it falls back to a bare SDP or none. |
+| `calls.max_call_duration_secs` | integer | `0` | service | live, for new calls | The longest a call may last once answered, in seconds: past it both legs are hung up and the record says why (`max_duration`). Taken by calls from now; an emergency call is never ended by it. With billing, the shorter of this and what the balance affords. 0 is no limit, the default. |
 | `calls.max_concurrent_calls` | integer or none |  | service | live | Maximum concurrent calls. Until v0.25.207 this was parsed and never enforced; a node that sets it now means it, and the limit is read as `[admission] max_concurrent_calls`. Unset is no limit. |
 
 ### `[cdr]`
@@ -965,8 +902,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `events.auth_token` | string or none | secret | platform | live | Bearer token for `server_url`. |
-| `events.redis_channel` | string or none |  |  | never read: refused at startup: the call manager publishes to `fcp:events` | Not a setting. The call manager publishes to `fcp:events` and `fcp:event_stream`, and the events server and `fcp-jobs` read those names from their own `fcp:` prefix; this key was parsed and never read, so a value here is refused at startup (`docs/DEPLOYMENT_GAPS.md` §1.5). |
-| `events.redis_stream_key` | string or none |  |  | never read: refused at startup: the call manager publishes to `fcp:event_stream` | Not a setting; see `redis_channel`. |
 | `events.server_url` | string or none (url) |  | platform | live | The events server's ingest endpoint, e.g. `http://fcp-events-server:8081/ingest`: the node posts its events there when `use_redis` is off. |
 | `events.use_redis` | boolean | `false` | service | restart (store): the event bus is built at startup | Publish events on the cluster's Redis (`fcp:events` and `fcp:event_stream`) for the events server and `fcp-jobs` to read. Needs `[storage] redis_url`. |
 | `events.webhooks` | records | secret |  | content: platform webhooks, the `webhook_endpoints` table (§2.9, C9) | Platform webhooks: URLs the node posts its events to, each with a filter and an optional signing secret. |
@@ -996,7 +931,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs the node was to offer; never read. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.enable_recording` | boolean | `false` | service | live, for new calls | Record every call this node anchors, through the tenant's consent step: the `platform` source (`docs/COMPLIANCE_FOLLOWUPS.md` §8.1). |
 | `media.hold_music` | boolean | `true` | service | live, for new calls | Holds answered by the node, with music played into the held leg — the holder's choice, the tenant's hold-music prompt, or the built-in default written to `prompts_dir` at startup. On, every call is anchored; off, holds are passed to the far phone (`docs/ENTERPRISE_CALLING.md` §3.3). |
 | `media.prompts_dir` | string (path) | `/tmp/fcp/audio/prompts` | node | restart (directory): the media manager, its recorder, prompts and TTS are made at startup | Where prompts' audio is played from: each tenant's under a directory of its own, written by the admin into its `prompts_dir`, so the two are one directory. The built-in hold music is written here at startup. |
@@ -1087,11 +1022,11 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.composition_enabled` | boolean | `false` | service | live | Compose one presence from all of a person's devices' publications. Default: off. |
 | `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
 | `presence.enabled` | boolean | `false` | service | live, for new requests | Run the presence service on this node: SUBSCRIBE and PUBLISH are answered and watchers notified. Off by default. |
-| `presence.federation` | table | (see the description) |  | never read: nothing subscribes to a remote domain: the federation manager is built and never given a subscription | Presence across domains; never read. |
 | `presence.max_notify_retries` | integer | `3` | service | live | Times a NOTIFY that failed is sent again. Default: 3. |
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000. |
 | `presence.max_publish_expiry_secs` | integer | `3600` | service | live | The longest a PUBLISH lasts, in seconds; a device asking for more gets this. Default: 3600. |
 | `presence.max_subscription_expiry_secs` | integer | `86400` | service | live | The longest subscription granted, in seconds; a SUBSCRIBE asking for more gets this. Default: 86400. |
+| `presence.max_subscriptions` | integer | `0` | service | live | Subscriptions the node holds at most, every presentity's together: past it a new one is answered 503 with Retry-After. Zero is no limit. Default: 0. |
 | `presence.max_watchers_per_presentity` | integer | `100` | service | live | Watchers one presentity may have; zero is no limit. Default: 100. |
 | `presence.min_publish_expiry_secs` | integer | `60` | service | live | The shortest a PUBLISH lasts, in seconds; a device asking for less gets this. Default: 60. |
 | `presence.min_subscription_expiry_secs` | integer | `60` | service | live | The shortest subscription granted, in seconds; a SUBSCRIBE asking for less gets this. Default: 60. |
@@ -1099,9 +1034,9 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.notify_retry_base_delay_ms` | integer | `1000` | service | live | Milliseconds before a failed NOTIFY's first retry, doubled each time. Default: 1000. |
 | `presence.notify_retry_max_delay_ms` | integer | `30000` | service | live | The longest wait between NOTIFY retries, in milliseconds. Default: 30000. |
 | `presence.publish_expiry_warn_threshold_pct` | integer | `80` | service | live | Percent of a publication's lifetime after which an expiry warning event is raised. Default: 80. |
-| `presence.publish_rate_limit_per_aor` | integer | `60` |  | never read: only the per-address limits are enforced | PUBLISHes a minute for one presentity; never read. |
+| `presence.publish_rate_limit_per_aor` | integer | `60` | service | live | PUBLISHes a minute for one presentity, from every source together. Default: 60. |
 | `presence.publish_rate_limit_per_ip` | integer | `30` | service | live | PUBLISHes a minute one source address may send. Default: 30. |
-| `presence.subscribe_rate_limit_per_aor` | integer | `50` |  | never read: only the per-address limits are enforced | SUBSCRIBEs a minute for one presentity; never read. |
+| `presence.subscribe_rate_limit_per_aor` | integer | `50` | service | live | SUBSCRIBEs a minute for one presentity, from every watcher together. Default: 50. |
 | `presence.subscribe_rate_limit_per_ip` | integer | `20` | service | live | SUBSCRIBEs a minute one source address may send. Default: 20. |
 | `presence.winfo_enabled` | boolean | `false` | service | live | Answer subscriptions to the watcher-info event package (`presence.winfo`, RFC 3857). Default: off. |
 
@@ -1121,7 +1056,6 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `queue.auto_pause_resume_secs` | integer | `0` | service | live | Seconds a paused agent stays paused before being resumed. Zero — the default — resumes only by hand. |
 | `queue.default_max_concurrent_calls` | integer | `1` | service | live | Calls an agent takes at once, unless their own setting says otherwise. Default: 1. |
-| `queue.default_tenant_id` | string or none |  |  | never read: a queue's calls are in the call manager's `[service] default_tenant_id` | The tenant of the queues' own calls and events; never read. |
 | `queue.enabled` | boolean | `false` | service | live, for new calls | Run the queue system on this node. Off by default. |
 | `queue.max_no_answer` | integer | `3` | service | live | Calls in a row an agent may leave unanswered before being set away. Zero never sets them away. |
 | `queue.max_ring_time_secs` | integer | `20` | service | live | Seconds an agent's phone rings before the next agent is tried. |
@@ -1143,12 +1077,12 @@ One platform setting each, stored under its first name and read by each service 
 | `registrar.auth_enabled` | boolean | `true` | service | live | Challenge REGISTERs with SIP digest authentication. Required when a SIP listener is on a non-loopback address. |
 | `registrar.auth_invites` | boolean | `true` | service | live | Require a digest on INVITE as well as on REGISTER (`docs/EDGE_SECURITY.md` §2.1). On by default since v0.25.397 (off for v0.25.224–396, with a warning at startup; `docs/DEEP_TESTING.md` D2 found the promised flip never made). Off, a call is authorised by the address it came from, so anything that can source packets from a registered device's address — the same NAT, the same office LAN, a compromised handset beside it — places calls as that user, at that tenant's cost; a warning says so at startup. Without `auth_enabled` there are no credentials to check, and nothing is challenged either way. When it is on, a carrier arriving on an enabled trunk and a peer in `[e911] trusted_edges` are still admitted by source; everything else, loopback included, is challenged. An embedded component that INVITEs this node over loopback therefore needs a place in `trusted_edges` or credentials of its own. |
 | `registrar.cache_ttl_secs` | integer | `30` | service | live | Seconds a registration lookup is kept before the store is read again (`docs/MULTI_REGION_FOLLOWUPS.md` §2.1, phase 2). Zero reads the store on every lookup, as this node did before the cache. A REGISTER or deregistration this node handles is seen by its next lookup whatever the TTL. One another node handles is seen when its registration event arrives — which needs `[events] use_redis`, and in another region the events server's bridge — and within the TTL at the latest when no event does: a standalone `fcp-registrar` publishes none, so behind one this is how long a phone that has just registered can go unfound here. |
-| `registrar.default_expires` | integer | `3600` |  | never read: the expiry is the device's, within siphon-rs's limits | Registration expiry in seconds when a REGISTER names none; never read. |
+| `registrar.default_expires` | integer | `3600` | service | live | The expiry granted a REGISTER that names none, in seconds: between `min_expires` and `max_expires`. Default 3600. |
 | `registrar.digest_uri_check` | boolean | `true` | service | live | Whether a digest must be signed for the Request-URI it arrives on (RFC 3261 §22.4). On, one signed for another URI is answered `400`; off, it is logged and accepted — for a client or a proxy on the way that signs another form of the address (SIPp signs `sip:<host>:<port>` unless given `-auth_uri`). |
 | `registrar.domain_aliases` | list of string | `[]` | platform | live | Domains that name the same place, e.g. `["fcp.local", "192.168.1.225", "pbx.example.com"]`: a lookup of `alice@192.168.1.225` also finds `alice@fcp.local` and `alice@pbx.example.com`. Empty, each domain stands alone. |
 | `registrar.enabled` | boolean | `true` | node | live, for new requests | Run the SIP registrar on this node. Off, it takes no REGISTERs and, with `[[trunks]]`, runs as a session manager. |
-| `registrar.max_expires` | integer | `86400` |  | never read: the expiry is the device's, within siphon-rs's limits | The longest registration granted, in seconds; never read. |
-| `registrar.min_expires` | integer | `60` |  | never read: the expiry is the device's, within siphon-rs's limits | The shortest registration granted, in seconds; never read. |
+| `registrar.max_expires` | integer | `86400` | service | live | The longest expiry granted, in seconds: a REGISTER asking for more is given this. At most 86400; default 86400. A push binding keeps `[push] max_expires`. |
+| `registrar.min_expires` | integer | `60` | service | live | The shortest expiry granted, in seconds: a REGISTER asking for less (other than 0, which removes) is answered 423 Interval Too Brief with `Min-Expires` (RFC 3261 §10.3). At least 1; default 60. |
 | `registrar.provisioning_url` | string or none (url) |  | platform | live | Where the admin is, e.g. `https://pbx.example.com`: told to every phone a REGISTER succeeds for in `X-FCP-Provisioning-Url`, so the softphone finds its settings and branding (`docs/SOFTPHONE.md` §2.5). Unset, the header is not sent. |
 | `registrar.realm` | string | `fcp.local` | platform | live | The SIP realm digests are made in; the platform's, set once (`docs/SINGLE-NODE-SETUP.md`). |
 
@@ -1213,7 +1147,7 @@ One platform setting each, stored under its first name and read by each service 
 | `stir_shaken.cert_cache_ttl_secs` | integer | `3600` | service | live | Seconds a fetched caller's certificate is kept before it is fetched again (1 to 86,400). Default: 3600. |
 | `stir_shaken.cert_fetch_timeout_secs` | integer | `5` | service | live | Seconds to wait for a caller's certificate before verification fails (1 to 30). Default: 5. |
 | `stir_shaken.enabled` | boolean | `false` | service | live | Verify the Identity header of calls from trunks that ask for it, and sign outbound calls when a signing key is set. Off by default. |
-| `stir_shaken.signing_cert_path` | string or none |  |  | never read: the certificate is published at `signing_cert_url`; the file is never read | PEM X.509 certificate for signing. |
+| `stir_shaken.signing_cert_path` | string or none (path) |  | node | live | The PEM X.509 certificate published at `signing_cert_url`, checked when the signer is made: its key must be the signing key, and it must be valid now, and one expiring within 30 days is warned of. Unset, nothing is checked. |
 | `stir_shaken.signing_cert_url` | string or none (url) |  | service | live | HTTPS URL where the signing certificate is published, put in each PASSporT as `x5u`; set with `signing_key_path`. |
 | `stir_shaken.signing_key_path` | string or none (path) |  | node | live | PEM ECDSA P-256 private key outbound calls are signed with; set with `signing_cert_url`. Unset, nothing is signed. |
 
@@ -1291,34 +1225,20 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live, for new calls | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
 | `b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live, for new calls | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
 | `b2bua.forking.max_parallel_legs` | integer | `10` | service | live, for new calls | The most legs one call rings at once. Default: 10. |
-| `b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
-| `b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
 | `b2bua.forking.timeout` | integer | `30` | service | live, for new calls | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
 
 ### `[b2bua]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
 | `b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live, for new calls | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
-| `b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
-
-### `[b2bua]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
 
 ### `[b2bua.session_timer]`
 
@@ -1344,14 +1264,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
 | `b2bua.transfer.execute` | boolean | `true` | service | live, for new calls | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
-| `b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
-| `b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `b2bua.transfer.max_transfer_depth` | integer | `0` | service | live, for new calls | How many times one call may be transferred, counted along the chain of calls each transfer makes (a transferred call names the call it came from); a transfer past it is refused 403. `0` is no limit, at most 20. Max-Forwards stops loops between machines; this stops a call bounced from person to person for ever. |
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
-| `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1396,11 +1313,9 @@ One platform setting each, stored under its first name and read by each service 
 | `conference.bfcp_bind` | string or none (address) |  | node | live, for new calls | Where BFCP (RFC 8855) floor control for SIP room systems listens, UDP and TCP on the same address (design §15.6, 7e): a caller whose offer carries `m=application … UDP/BFCP` or `TCP/BFCP` beside an `a=content:slides` section is answered as its floor control server here. Unset, such sections are rejected and the floor is implicit. |
 | `conference.cache_ttl_secs` | integer | `5` | service | live | Seconds a meeting looked up is kept in memory; 0 looks it up each time. Default: 5. |
 | `conference.content_idle_secs` | integer | `30` | service | live | Seconds a presenter may send nothing before the shared screen's floor is given up (design §15.6). Judged on packets, not frames: a slide that has not changed is still being shared. Default: 30. |
-| `conference.default_max_participants` | integer | `0` |  | never read: a room's limit is its meeting's `max_participants` | Default participant limit for new rooms. |
 | `conference.dial_out_timeout_secs` | integer | `30` | service | live | Seconds a dial-out from a room may ring before it is given up. Default: 30. |
 | `conference.dtmf_enabled` | boolean | `true` | service | live | Let participants control the room by keypad (`*6` mute, `*7` louder and the rest). On by default. |
 | `conference.enable_srtp` | boolean | `false` | service | live | Answer SDES-SRTP (`a=crypto`) for callers that offer it. Off by default. |
-| `conference.enable_vad` | boolean | `true` |  | never read: nothing reads it | Voice activity detection. |
 | `conference.exit_sound` | string or none |  | service | live | The WAV file played when someone leaves, when a meeting names none of its own. Unset, a built-in tone. |
 | `conference.frame_size` | integer | `160` | service | live, for new rooms | Samples in a mixer frame: 20 ms at `sample_rate` (160 at 8 kHz). Another value is warned of. |
 
@@ -1518,7 +1433,6 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
 | `media.public_ip` | string or none |  | node | restart (socket): the conference handler and the media addresses are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
@@ -1527,7 +1441,6 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `service.config_reload_interval_secs` | integer | `10` |  | never read: the node takes every change from the settings store as the admin makes it (C7); there is no file watcher | Seconds between looks at the file and the stored sections for a change, which reloaded `[conference]` and `[ai]` live before C7. |
 | `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where tenantless state is filed: the rooms and recordings already under it stay there | The tenant a room and its meeting are in when nothing names one: the nil tenant unless set. |
 | `service.drain_wait_secs` | integer | `0` | service | live | On shutdown, how long (seconds) to keep serving the callers already here — refusing new ones and, in a cluster, advertised as draining so placement sends new participants elsewhere — before hanging up whoever is still connected. Default: 0 (hang up at once, as before). |
 | `service.node_id` | string | `conference-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
@@ -1626,34 +1539,20 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live, for new calls | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
 | `b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live, for new calls | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
 | `b2bua.forking.max_parallel_legs` | integer | `10` | service | live, for new calls | The most legs one call rings at once. Default: 10. |
-| `b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
-| `b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
 | `b2bua.forking.timeout` | integer | `30` | service | live, for new calls | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
 
 ### `[b2bua]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
 | `b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live, for new calls | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
-| `b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
-
-### `[b2bua]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
 
 ### `[b2bua.session_timer]`
 
@@ -1679,14 +1578,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
 | `b2bua.transfer.execute` | boolean | `true` | service | live, for new calls | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
-| `b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
-| `b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `b2bua.transfer.max_transfer_depth` | integer | `0` | service | live, for new calls | How many times one call may be transferred, counted along the chain of calls each transfer makes (a transferred call names the call it came from); a transfer past it is refused 403. `0` is no limit, at most 20. Max-Forwards stops loops between machines; this stops a call bounced from person to person for ever. |
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
-| `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1714,10 +1610,8 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `flows.audio_path` | string or none |  |  | never read: the media manager is never given it | Search path for a Play node's audio files. |
 | `flows.default_flow_id` | string or none |  | service | live | The flow a call runs when no route matches its number. Unset, the first enabled flow in the database of `service.default_tenant_id`. |
 | `flows.routes` | records | `[]` |  | content: numbers' destinations, which phone numbers already have (§2.9, C9) | Numbers and the flow each runs: `[[flows.routes]]` with `did` and `flow_id`. |
-| `flows.tts_api_key` | string or none |  |  | never read: the IVR speaks through `remote` or a local engine; neither takes a key here | A cloud speech provider's API key. |
 | `flows.tts_language` | string | `en-US` | service | live, for new calls | The language (BCP 47) flows speak in when a node names none. Default: `en-US`. |
 | `flows.tts_provider` | string | `none` | service | live, for new calls | How flows speak text: `remote` (the shared `fcp-tts-server` at `tts_remote_url`), `local` or `kokoro` (a Kokoro process on this node), or `none` (the default: Say and Gather prompts are silent). |
 | `flows.tts_remote_token` | string or none | secret | platform | live, for new calls | Bearer token for the shared `fcp-tts-server` (one of its `[auth] tokens`). |
@@ -1742,7 +1636,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
@@ -1828,34 +1722,20 @@ One platform setting each, stored under its first name and read by each service 
 | `b2bua.forking.deduplicate_provisionals` | boolean | `true` | service | live, for new calls | Relay one of each provisional response (such as 180 Ringing) from forked legs, not one per leg. On by default. |
 | `b2bua.forking.early_media_policy` | one of FirstOnly, None | `FirstOnly` | service | live, for new calls | Early media from forked legs: `FirstOnly` (the default) relays the first leg's; `None` relays none. |
 | `b2bua.forking.max_parallel_legs` | integer | `10` | service | live, for new calls | The most legs one call rings at once. Default: 10. |
-| `b2bua.forking.mode` | one of Single, Parallel, Sequential | `Single` |  | never read: ring groups and hunt groups choose their own forking | Forking mode: `Single`, `Parallel` or `Sequential`. |
-| `b2bua.forking.propagate_cancel` | boolean | `true` |  | never read: the other legs are always cancelled | CANCEL the other legs when one answers. |
 | `b2bua.forking.timeout` | integer | `30` | service | live, for new calls | Seconds to wait for any leg to answer before giving up, unless the call sets its own. Default: 30. |
 
 ### `[b2bua]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.insert_record_route` | boolean | `true` |  | never read: Record-Route is added to a response whenever it lacks one | Whether to insert Record-Route headers. |
 | `b2bua.max_extension_digits` | integer | `6` | service | live, for new calls | The longest dialed string, in digits, taken as an extension; a longer all-digit string is normalized to E.164 as a phone number. Default: 6. |
-| `b2bua.max_forwards` | integer | `70` |  | never read: requests always carry Max-Forwards: 70 | Max-Forwards for outbound requests (RFC 3261 §8.1.1.6). |
+| `b2bua.max_forwards` | integer | `70` | service | live, for new calls | The most Max-Forwards a leg this node starts carries (RFC 3261 §8.1.1.6). A leg carries one fewer than its call arrived with, never more than this, and an INVITE that arrives with none left is answered 483 Too Many Hops, so a loop between nodes ends. At least 1; default 70. |
 
 ### `[b2bua.media_anchoring]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.media_anchoring.anchor_for_dtmf` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when DTMF must be heard, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_nat` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when NAT is detected, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_recording` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the call is recorded, in `Conditional` mode. |
-| `b2bua.media_anchoring.anchor_for_transcoding` | boolean | `true` |  | never read: the per-call decision does not read these flags | Anchor when the legs share no codec, in `Conditional` mode. |
 | `b2bua.media_anchoring.mode` | one of Never, Always, Conditional | `Conditional` | service | live, for new calls | `Always` relays every call's media through this node (the SBC's default); `Never` never does, so its calls cannot be recorded here; `Conditional` (the plain default) decides per call. |
-| `b2bua.media_anchoring.rewrite_sdp_connection` | boolean | `true` |  | never read: an anchored call's SDP is always rewritten | Rewrite SDP's c= line to the relay. |
-
-### `[b2bua]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `b2bua.relay_provisional_responses` | boolean | `true` |  | never read: provisional responses are always relayed | Whether to relay provisional (1xx) responses to the caller. |
 
 ### `[b2bua.session_timer]`
 
@@ -1881,14 +1761,11 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `b2bua.transfer.cleanup_on_failure` | boolean | `true` |  | never read: nothing in the code reads it | Clean up the original dialog when a transfer fails. |
 | `b2bua.transfer.execute` | boolean | `true` | service | live, for new calls | The node carries out a phone's REFER itself (dials the target, moves the transferred party onto the new leg, parks it for a park code) instead of relaying it to the far phone (`docs/ENTERPRISE_CALLING.md` §3.2). On by default. |
-| `b2bua.transfer.loop_detection` | boolean | `true` |  | never read: nothing in the code reads it | Detect transfer loops. |
-| `b2bua.transfer.max_transfer_depth` | integer | `5` |  | never read: range-checked, but chained transfers are never counted | The deepest chain of transfers. |
+| `b2bua.transfer.max_transfer_depth` | integer | `0` | service | live, for new calls | How many times one call may be transferred, counted along the chain of calls each transfer makes (a transferred call names the call it came from); a transfer past it is refused 403. `0` is no limit, at most 20. Max-Forwards stops loops between machines; this stops a call bounced from person to person for ever. |
 | `b2bua.transfer.policy` | one of Allow, Deny, BlindOnly, AttendedOnly | `Allow` | service | live, for new calls | Which transfers are allowed: `Allow` (the default), `Deny`, `BlindOnly` or `AttendedOnly`. A REFER refused here is answered 403. |
 | `b2bua.transfer.rate_limit_per_dialog` | integer | `3` | service | live, for new calls | REFERs one dialog may send within the node's rate window (one second unless set) before it is answered 429. Must be above zero unless `policy` is `Deny`. Default: 3 (5 at the SBC). |
-| `b2bua.transfer.send_notify_progress` | boolean | `true` |  | never read: nothing in the code reads it | Send NOTIFY with the transfer's progress. |
-| `b2bua.transfer.validate_refer_to` | boolean | `true` |  | never read: nothing in the code reads it | Check the Refer-To URI before forwarding. |
+| `b2bua.transfer.validate_refer_to` | boolean | `true` | service | live, for new calls | Hold a blind transfer the node carries out, or the API asks for, to the class of service of the party who asked: of the referrer, else of the transferred party; when neither is a user, only a transfer to somewhere internal is carried out. A refusal is answered 403. On by default (`docs/SETTINGS_AUDIT.md` §2.1). |
 
 ### `[b2bua]`
 
@@ -1930,7 +1807,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `media.codecs` | list of string | `["PCMU","PCMA"]` |  | never read: the codecs offered are the media engine's, answered from each leg's SDP | Codecs to offer. |
+| `media.codecs` | list of string | `[]` | service | live, for new calls | The audio codecs this node allows, in its order of preference, e.g. `["opus", "PCMU", "PCMA"]`: the answers the node makes name only these, and a call's onward offer is kept to them after the trunk's own list (with the media anchored, the node transcodes to one when the caller has none of them). Empty, the default, allows every codec the media engine has. Taken by calls from now. |
 | `media.public_ip` | string or none |  | node | restart (socket): the SIP handler, the flow handler and the media manager are made with it at startup | The address put in SDP for this node's RTP, needed behind NAT or in a container. Unset, `sip.local_ip` or the detected address. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
@@ -1996,7 +1873,6 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `voicemail.access_extension` | string or none |  | service | live | The number that reaches the voicemail access menu (e.g. `*98` or `8500`), where a caller hears their messages. Unset, the menu is not reachable here. |
-| `voicemail.beep_audio_path` | string or none |  |  | never read: the beep is a generated 1 kHz tone; only a check never run reads it | Path to a beep audio file. |
 | `voicemail.default_greeting_path` | string or none (path) |  | node | live, for new calls | The greeting played when a mailbox has none of its own, or its file is not on this node. Unset, or this file missing, a second of silence. |
 | `voicemail.default_mailbox_id` | string or none |  | service | live | The mailbox a call reaches when no route matches its number. Unset, none. |
 | `voicemail.greetings_dir` | string (path) | `/var/fcp/voicemail/greetings` | node | restart (directory): the voicemail service is made with it at startup | Where greetings are kept: the one directory the admin, call manager and voicemail server share (`docs/VOICEMAIL.md`). Made at startup if missing. |
@@ -2053,12 +1929,8 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `media.mixer_max_buffer_frames` | integer | `50` | service | live, for new rooms | Frames the mixer may buffer per input (1 to 4096). Default: forge-core's, 50. |
-| `media.public_ip` | string or none |  |  | never read: forge-api is never given it: its SDP addresses are its own | Public IP for RTP. |
 | `media.rtp_port_end` | integer | `20000` | node | live, for new calls | The last UDP port of this node's RTP range. |
 | `media.rtp_port_start` | integer | `10000` | node | live, for new calls | The first UDP port of this node's RTP range. |
-| `media.xdp_enabled` | boolean | `false` | node | restart (device): the XDP socket is set up at startup | Carry RTP over AF_XDP on `xdp_interface`, for packet rates the kernel's sockets cannot. Off by default. |
-| `media.xdp_interface` | string | `lo` | node | restart (device): the XDP socket is set up at startup | The network interface XDP attaches to. Default: `lo`. |
-| `media.xdp_mode` | string | `generic` | node | restart (device): the XDP socket is set up at startup | XDP's mode: `generic` (any driver, the default) or `native` (in the driver, faster, where it is supported). |
 
 ### `[recording]`
 
@@ -2074,7 +1946,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `service.node_id` | string | `media-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `media` |  | bootstrap | The kind of service this node is in cluster membership, `media`: leave it unset. |
-| `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the API's connections however long they take; the value is only logged | Seconds a stop was to wait for the API's connections to finish. |
+| `service.shutdown_timeout_secs` | integer | `30` | service | live | Seconds a stop waits for the API's open connections to finish before it cuts them; 0 waits as long as they take. Read when the stop comes. Default: 30. |
 
 ### `[settings]`
 
@@ -2091,8 +1963,6 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `storage.database_url` | string or none (url) | secret |  | bootstrap | The platform's PostgreSQL, where this node's shared sections are stored. Unset, the node runs on its file alone. |
 | `storage.max_connections` | integer | `10` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 10. |
-| `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
-| `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 | `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis cluster membership heartbeats into, and the node's service beacon (`docs/SERVICES.md`) is written to. Unset, the node is neither a member nor listed. |
 
 ### `[tls]`
@@ -2200,7 +2070,7 @@ One platform setting each, stored under its first name and read by each service 
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain gives the browsers on this node to move to another one before it ends what is left (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A room session is told where to go and moves itself; a call to a SIP phone has nowhere to go and is simply waited for. Zero — the default — is what this binary always did: it stops where it stands. |
 | `service.node_id` | string | `webrtc-gw-<random UUID>` |  | bootstrap | This node's id: its row on the Services page and its layer in the store. |
 | `service.service_type` | string | `webrtc-gateway` |  | bootstrap | The kind of service this node is in cluster membership, `webrtc-gateway`: leave it unset. |
-| `service.shutdown_timeout_secs` | integer | `30` |  | never read: a stop waits for the HTTP connections however long they take; the value is only logged | Seconds a stop was to wait for the HTTP connections to finish. |
+| `service.shutdown_timeout_secs` | integer | `30` | service | live | Seconds a stop waits for the HTTP open connections to finish before it cuts them; 0 waits as long as they take. Read when the stop comes. Default: 30. |
 
 ### `[settings]`
 
@@ -2380,14 +2250,14 @@ One platform setting each, stored under its first name and read by each service 
 | `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. Default: 60. |
 | `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000 (before C6, 0 when the whole `[presence]` table was left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
-| `presence.max_subscriptions` | integer | `10000` |  | never read: nothing limits subscriptions by it; the service's limit is `max_presentities` | Subscriptions the node holds at most. |
+| `presence.max_subscriptions` | integer | `0` | service | live | Subscriptions the node holds at most, every presentity's together: past it a new one is answered 503 with Retry-After. Zero is no limit. Default: 0. |
 
 ### `[redis]`
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis.node_id` | string or none |  |  | bootstrap | This node's identity on the Pub/Sub, so it ignores its own messages. Unset, `service.node_id`. |
-| `redis.url` | string (url) | secret |  | bootstrap | The Redis presence is published to and heard from by the other presence servers. |
+| `redis.node_id` | string or none |  |  | bootstrap | This node's identity on the Pub/Sub, so it ignores its own messages. Unset, `service.node_id`. Read only by a build with the `redis` feature. |
+| `redis.url` | string (url) | secret |  | bootstrap | The Redis presence is published to and heard from by the other presence servers. Read only by a build with the `redis` feature; the shipped images are built without it. |
 
 ### `[service]`
 
@@ -2397,7 +2267,6 @@ One platform setting each, stored under its first name and read by each service 
 | `service.drain_wait_secs` | integer | `0` | service | live | Seconds a drain waits for this node's watchers to subscribe somewhere else before it ends the subscriptions it still holds (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining node grants short subscriptions, so they come back within the minute. Zero — the default — is what this binary always did: it stops where it stands, telling every watcher as it goes. |
 | `service.node_id` | string | `presence-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and its Pub/Sub identity unless `redis.node_id` says another. |
 | `service.service_type` | string | `presence` |  | bootstrap | The kind of service this node is in cluster membership, `presence`: leave it unset. |
-| `service.shutdown_timeout_secs` | integer | `10` |  | never read: the server stops when its drain ends (`drain_wait_secs`); nothing waits on this | Seconds to wait for a clean shutdown. |
 
 ### `[settings]`
 
@@ -2531,7 +2400,6 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `api.provisioning_auth_token` | string or none |  |  | never read: phones fetch from the tenant's provisioning URL since v0.25.323 (`docs/PROVISIONING.md` §9) | The old provisioning route's shared token. |
 | `api.provisioning_require_https` | boolean | `true` | platform | live | Serve provisioning only over HTTPS (as `X-Forwarded-Proto` says): its responses may carry SIP credentials. On by default; `FCP_ADMIN_PROVISIONING_NO_HTTPS` turns it off. |
 
 ### `[api.rate_limit]`
@@ -2590,7 +2458,7 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `cluster.key_prefix` | string | `fcp:` | platform | restart (store): the Redis connection is made with it at startup | The nodes' Redis key prefix. Default: `fcp:`; the other nodes' must be the same. |
-| `cluster.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: membership for the Cluster page, the service beacon and the Services and Logs pages, rate limits counted across admins, and sign-in security sent to every node. Unset, all of those are off here. |
+| `cluster.redis_url` | string or none (url) | secret | node | restart (store): the membership, beacon and limits connect to it at startup | The cluster's Redis: membership for the Cluster page, the service beacon and the Services and Logs pages, rate limits counted across admins, and sign-in security sent to every node. Unset, all of those are off here. Read once the admin has its settings, so it may be kept in the store as this node's own. |
 
 ### `[compliance]`
 
@@ -2709,7 +2577,6 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `service.default_tenant_id` | string | `00000000-0000-0000-0000-000000000000` | platform | restart (store): where an operation naming no tenant is filed: what is already under it stays there | The tenant an operation naming none is taken to be in, and whose trunks the health probe watches: the nil tenant unless set. |
 | `service.node_id` | string | `admin-<random UUID>` |  | bootstrap | This node's id: its row on the Services page, its layer in the store, and the actor its sweeps are recorded as. |
-| `service.service_type` | string | `admin` |  | never read: the binary is always the admin | Service type (always "admin"). |
 
 ### `[services]`
 
@@ -2736,9 +2603,8 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `storage.database_url` | string (url) | secret |  | bootstrap | The platform's PostgreSQL; `FCP_ADMIN_DATABASE_URL` wins. |
-| `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. Default: 50. |
+| `storage.max_connections` | integer | `50` |  | bootstrap | Connections to PostgreSQL the admin may hold. Read from its file or environment: the pool is made before the admin can read its own settings (`docs/SETTINGS_AUDIT.md` §2.6). Default: 50. |
 | `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
-| `storage.min_connections` | integer | `5` |  | never read: the pool keeps no minimum; only `max_connections` is passed to it | Minimum database connections. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
 
 ### `[tts]`
@@ -2791,7 +2657,6 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `event_bus.buffer_size` | integer | `1000` |  | never read: the in-memory bus is made without a size | Buffer size for event streams. |
 | `event_bus.bus_type` | string | `in-memory` | service | live | `in-memory` (the default: only what this server is posted) or `redis`: the cluster's event stream, read under `consumer_group`, with `/ingest` written to it. |
 | `event_bus.claim_idle_secs` | integer | `60` | service | live | Seconds an event handed to a consumer may go unacknowledged before another takes it over, or this server when it starts again: the consumer that had it has gone (`docs/DEEP_TESTING.md` D5b). Default: 60. |
 | `event_bus.consumer_group` | string | `fcp-events-server` | service | live | The consumer group the events servers read the stream in: each event is taken by one server of the group. Default: `fcp-events-server`. |
@@ -2889,12 +2754,6 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
-### `[upstream]`
-
-| key | type | default | scope | applied | description |
-|---|---|---|---|---|---|
-| `upstream.call_manager_url` | string | `http://localhost:8084` |  | never read: nothing here asks a call manager: registrations and calls are kept from the events this server receives | Call manager URL for registration data. |
-
 ### `[voicemail_email]`
 
 | key | type | default | scope | applied | description |
@@ -2928,4 +2787,4 @@ One platform setting each, stored under its first name and read by each service 
 | `websocket.bind_address` | string (address) | `127.0.0.1:8081` | node | live, for new connections | Where the HTTP API and WebSockets listen. Loopback by default (`127.0.0.1:8081`); a non-loopback bind needs `auth.token`. |
 | `websocket.client_timeout` | integer | `60` | service | live | Seconds a WebSocket client may be silent before it is dropped. Default: 60. |
 | `websocket.heartbeat_interval` | integer | `30` | service | live, for new connections | Seconds between pings to each WebSocket client. Default: 30. |
-| `websocket.max_message_size` | integer | `1048576` |  | never read: nothing passes it to the WebSocket; messages are not limited by it | Max message size (bytes). |
+| `websocket.max_message_size` | integer | `1048576` | service | live, for new connections | The largest message, and frame, a WebSocket client may send, in bytes: a larger one closes the connection. Taken by each new connection. At least 1024; default 1048576 (1 MiB). |

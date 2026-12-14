@@ -68,14 +68,6 @@ struct Cli {
     )]
     http_bind: Option<String>,
 
-    /// Public IP address for RTP/SDP media
-    #[arg(
-        long = "public-ip",
-        value_name = "IP",
-        help = "Public IP for RTP (required in Docker or behind NAT)",
-        env = "FCP_MEDIA_PUBLIC_IP"
-    )]
-    public_ip: Option<String>,
     /// Load and validate the configuration, print it with every secret
     /// masked, and exit: 0 when the node would start, 1 when a startup
     /// rule refuses it, 2 when it does not parse.
@@ -199,8 +191,8 @@ async fn run() -> Result<()> {
         if let Some(ref db_url) = config.storage.database_url {
             match fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
                 connection_string: db_url.clone(),
-                read_replica_url: config.storage.read_replica_url.clone(),
-                max_replica_lag: Duration::from_secs(config.storage.max_replica_lag_secs),
+                read_replica_url: None,
+                max_replica_lag: Duration::from_secs(5),
                 max_connections: config.storage.max_connections,
                 connection_timeout: Duration::from_secs(30),
                 encryption: None,
@@ -219,17 +211,6 @@ async fn run() -> Result<()> {
         } else {
             None
         };
-
-    // The replica's lag threshold, taken when it changes
-    // (`docs/LIVE_SETTINGS.md` L3); forge-api's server is built once.
-    if let Some(database) = database.clone() {
-        let mut lag = settings.section(|c: &MediaServerConfig| c.storage.max_replica_lag_secs);
-        tokio::spawn(async move {
-            while lag.changed().await.is_ok() {
-                database.set_max_replica_lag(Duration::from_secs(*lag.get()));
-            }
-        });
-    }
 
     // 6. Convert to ApiServerConfig
     let api_config = config::to_api_server_config(&config);
@@ -457,8 +438,9 @@ async fn run() -> Result<()> {
         "fcp-media ready — listening for API requests"
     );
 
-    // 8. Serve with graceful shutdown on SIGINT/SIGTERM
-    let shutdown_timeout = Duration::from_secs(config.service.shutdown_timeout_secs);
+    // 8. Serve with graceful shutdown on SIGINT/SIGTERM, for at most
+    // `service.shutdown_timeout_secs` (live: read when the stop comes).
+    let shutdown_limit = settings.section(|c: &MediaServerConfig| c.service.shutdown_timeout_secs);
     let shutdown_signal = async move {
         let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("Failed to register SIGTERM handler");
@@ -472,19 +454,21 @@ async fn run() -> Result<()> {
             }
         }
 
-        // Allow in-flight requests to complete within the timeout
-        if !shutdown_timeout.is_zero() {
-            info!(
-                timeout_secs = shutdown_timeout.as_secs(),
-                "Draining connections..."
-            );
-        }
+        info!("Closing the API");
     };
+    let shutdown = fcp_settings::client::Shutdown::on(shutdown_signal);
 
-    server
-        .serve_with_shutdown(shutdown_signal)
-        .await
-        .context("API server error")?;
+    let mut served = Ok(());
+    let stopping = shutdown.clone();
+    fcp_settings::client::within_shutdown_limit(
+        async {
+            served = server.serve_with_shutdown(stopping.wait()).await;
+        },
+        shutdown,
+        || Duration::from_secs(*shutdown_limit.get()),
+    )
+    .await;
+    served.context("API server error")?;
 
     // Shutdown cluster manager
     #[cfg(feature = "storage-redis")]
@@ -516,7 +500,6 @@ fn pins(cli: &Cli) -> Result<fcp_settings::delivery::Pins> {
     let given = |v: &Option<String>| v.clone().filter(|v| !v.trim().is_empty());
     pins.set("logging.level", given(&cli.log_level))
         .set("logging.format", given(&cli.log_format))
-        .set("media.public_ip", given(&cli.public_ip))
         .set("storage.database_url", given(&cli.database_url))
         .set(
             "auth.tokens",

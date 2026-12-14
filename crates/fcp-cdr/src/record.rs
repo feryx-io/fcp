@@ -35,6 +35,9 @@ pub enum SystemCause {
     /// was up, and wrote the record at its next start from what it last
     /// knew (`docs/DEEP_TESTING.md` D5). The end is when it last looked.
     NodeFailed,
+    /// The call reached the longest a call may last (`[calls]
+    /// max_call_duration_secs`).
+    MaxDuration,
     /// Anything else the platform decided.
     Other,
 }

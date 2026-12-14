@@ -100,9 +100,13 @@ async fn run() -> Result<()> {
     );
 
     // Connect to Redis and create job queue
-    let queue = JobQueue::new(&config.redis.url, config.redis.queue_prefix.clone())
-        .await
-        .context("Failed to create job queue")?;
+    let queue = JobQueue::new(
+        &config.redis.url,
+        config.redis.queue_prefix.clone(),
+        config.redis.connection_timeout,
+    )
+    .await
+    .context("Failed to create job queue")?;
 
     // Create worker pool
     let worker_pool = WorkerPool::new(

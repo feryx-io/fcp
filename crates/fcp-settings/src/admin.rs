@@ -723,11 +723,6 @@ impl Default for SecurityConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
-    /// Service type (always "admin").
-    #[setting(unused = "the binary is always the admin")]
-    #[serde(default = "default_service_type")]
-    pub service_type: String,
-
     /// This node's id: its row on the Services page, its layer in the store,
     /// and the actor its sweeps are recorded as.
     #[setting(bootstrap, default = "admin-<random UUID>")]
@@ -744,10 +739,6 @@ pub struct ServiceConfig {
     pub default_tenant_id: fcp_core::TenantId,
 }
 
-fn default_service_type() -> String {
-    "admin".to_string()
-}
-
 fn default_node_id() -> String {
     format!("admin-{}", uuid::Uuid::new_v4())
 }
@@ -759,7 +750,6 @@ fn default_tenant_id() -> fcp_core::TenantId {
 impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
-            service_type: default_service_type(),
             node_id: default_node_id(),
             default_tenant_id: default_tenant_id(),
         }
@@ -797,13 +787,6 @@ pub struct ApiConfig {
     )]
     #[serde(default)]
     pub auth_token: Option<String>,
-
-    /// The old provisioning route's shared token.
-    #[setting(
-        unused = "phones fetch from the tenant's provisioning URL since v0.25.323 (`docs/PROVISIONING.md` §9)"
-    )]
-    #[serde(default)]
-    pub provisioning_auth_token: Option<String>,
 
     /// Serve provisioning only over HTTPS (as `X-Forwarded-Proto` says): its
     /// responses may carry SIP credentials. On by default;
@@ -897,7 +880,6 @@ impl Default for ApiConfig {
             bind_address: default_bind_address(),
             auth_enabled: true,
             auth_token: Some(uuid::Uuid::new_v4().to_string()),
-            provisioning_auth_token: None,
             provisioning_require_https: true,
             allow_public_signup: false,
             deployment_mode: fcp_core::permissions::DeploymentMode::default(),
@@ -936,15 +918,12 @@ pub struct StorageConfig {
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
-    /// Connections to PostgreSQL the node may hold. Default: 50.
-    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
+    /// Connections to PostgreSQL the admin may hold. Read from its file or
+    /// environment: the pool is made before the admin can read its own
+    /// settings (`docs/SETTINGS_AUDIT.md` §2.6). Default: 50.
+    #[setting(bootstrap)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
-
-    /// Minimum database connections.
-    #[setting(unused = "the pool keeps no minimum; only `max_connections` is passed to it")]
-    #[serde(default = "default_min_connections")]
-    pub min_connections: u32,
 }
 
 fn default_max_replica_lag_secs() -> u64 {
@@ -959,10 +938,6 @@ fn default_max_connections() -> u32 {
     50
 }
 
-fn default_min_connections() -> u32 {
-    5
-}
-
 impl Default for StorageConfig {
     fn default() -> Self {
         Self {
@@ -970,7 +945,6 @@ impl Default for StorageConfig {
             read_replica_url: None,
             max_replica_lag_secs: default_max_replica_lag_secs(),
             max_connections: default_max_connections(),
-            min_connections: default_min_connections(),
         }
     }
 }
@@ -1042,7 +1016,15 @@ pub struct ClusterConfig {
     /// The cluster's Redis: membership for the Cluster page, the service beacon
     /// and the Services and Logs pages, rate limits counted across admins, and
     /// sign-in security sent to every node. Unset, all of those are off here.
-    #[setting(bootstrap, secret, format = "url")]
+    /// Read once the admin has its settings, so it may be kept in the store
+    /// as this node's own.
+    #[setting(
+        node,
+        restart = "the membership, beacon and limits connect to it at startup",
+        because = store,
+        secret,
+        format = "url"
+    )]
     #[serde(default)]
     pub redis_url: Option<String>,
 
@@ -1314,7 +1296,6 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = AdminConfig::default();
-        assert_eq!(config.service.service_type, "admin");
         assert_eq!(config.service.default_tenant_id, fcp_core::TenantId::nil());
         assert_eq!(config.api.bind_address.port(), 8080);
         assert!(config.api.bind_address.ip().is_loopback());
@@ -1324,7 +1305,6 @@ mod tests {
             .auth_token
             .as_deref()
             .is_some_and(|token| !token.is_empty()));
-        assert!(config.api.provisioning_auth_token.is_none());
         assert!(!config.api.allow_public_signup);
         assert_eq!(config.storage.database_url, "postgresql://localhost/fcp");
         assert_eq!(config.logging.level, "info");

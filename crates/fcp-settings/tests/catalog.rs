@@ -62,10 +62,7 @@ fn the_marks_agree_with_what_the_store_keeps_out() {
     for service in services() {
         for s in service.settings().unwrap_or_default() {
             let name = s.key.rsplit('.').next().unwrap_or(&s.key);
-            let outside = matches!(
-                s.apply,
-                Apply::Bootstrap | Apply::Unused(_) | Apply::Content(_)
-            );
+            let outside = matches!(s.apply, Apply::Bootstrap | Apply::Content(_));
             if fcp_core::config_store::is_node_key(name)
                 && !outside
                 && !misread(service.kind, &s.key)
@@ -114,27 +111,107 @@ fn every_binary_is_in_the_catalog() {
     );
 }
 
+/// A key deleted as never read (`docs/SETTINGS_AUDIT.md` §5) is refused at
+/// startup, like any key that is not a setting.
 #[test]
-fn a_key_never_read_is_found_in_a_file() {
-    let service = fcp_settings::service("registrar").unwrap();
-    let file: toml::Value = toml::from_str(
-        "[registrar]\nrealm = \"example.com\"\nmax_expires = 600\n\n[service]\nservice_type = \"registrar\"\n",
-    )
-    .unwrap();
-    let file = serde_json::to_value(file).unwrap();
-    let mut found: Vec<String> = fcp_settings::catalog::unused_keys_set(&service, &file)
-        .into_iter()
-        .map(|(k, _)| k)
-        .collect();
-    found.sort();
-    assert_eq!(found, vec!["registrar.max_expires", "service.service_type"]);
-    // And the file still loads, with a warning.
-    let parsed: fcp_settings::registrar::RegistrarConfig = fcp_settings::parse_file(
+fn a_key_no_binary_reads_is_refused() {
+    let refused = fcp_settings::parse_file::<fcp_settings::registrar::RegistrarConfig>(
         "registrar",
-        "[registrar]\nrealm = \"example.com\"\nmax_expires = 600\n",
+        "[registrar]\nrealm = \"example.com\"\n\n[service]\nservice_type = \"registrar\"\n",
     )
-    .unwrap();
+    .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("service_type"),
+        "{refused:#}"
+    );
+    let parsed: fcp_settings::registrar::RegistrarConfig =
+        fcp_settings::parse_file("registrar", "[registrar]\nrealm = \"example.com\"\n").unwrap();
     assert_eq!(parsed.registrar.realm, "example.com");
+}
+
+/// The code a service's binary runs, without its tests: its own sources
+/// and the settings crate's, which reads the sections every binary shares
+/// (`[settings]`, the pool).
+fn code_of(binary: &str) -> String {
+    fn walk(dir: &std::path::Path, out: &mut String) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                out.push_str(code);
+                out.push('\n');
+            }
+        }
+    }
+    let mut out = String::new();
+    walk(&repo().join("crates").join(binary).join("src"), &mut out);
+    walk(&repo().join("crates/fcp-settings/src"), &mut out);
+    out
+}
+
+/// Whether `code` reads a field named `field`: `.field` with nothing of an
+/// identifier after it (`config.storage\n    .max_connections` counts).
+fn reads_field(code: &str, field: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(field).any(|(at, _)| {
+        let before = code[..at].trim_end();
+        let after = code[at + field.len()..].chars().next();
+        before.ends_with('.') && !after.is_some_and(ident)
+    })
+}
+
+/// Every restart and bootstrap setting is read by the binary that has it
+/// (`docs/SETTINGS_AUDIT.md` §6): a key nothing reads is deleted, not kept.
+/// Live settings are held to being taken by each binary's
+/// `every_live_key_is_taken` (`docs/LIVE_SETTINGS.md` L0b). This is a
+/// floor, not a proof: a field read and then ignored passes.
+#[test]
+fn every_restart_and_bootstrap_setting_is_read() {
+    let mut unread = Vec::new();
+    for service in services() {
+        let code = code_of(service.binary);
+        for s in service.settings().expect("the catalog") {
+            if !matches!(s.apply, Apply::Restart(_) | Apply::Bootstrap) {
+                continue;
+            }
+            let field = s
+                .key
+                .split('.')
+                .map(|p| p.trim_end_matches("[]"))
+                .rfind(|p| !p.is_empty() && *p != "*")
+                .unwrap_or(&s.key);
+            if !reads_field(&code, field) {
+                unread.push(format!("{}.{}", service.kind, s.key));
+            }
+        }
+    }
+    assert!(
+        unread.is_empty(),
+        "restart or bootstrap settings nothing in their binary reads: {unread:#?}"
+    );
+}
+
+/// The reader finds a field however the call is laid out, and not a longer
+/// name it begins.
+#[test]
+fn reads_field_finds_a_field_access() {
+    assert!(reads_field(
+        "let n = config.storage\n    .max_connections;",
+        "max_connections"
+    ));
+    assert!(reads_field("x.cache_file()", "cache_file"));
+    assert!(!reads_field(
+        "x.max_connections_per_node",
+        "max_connections"
+    ));
+    assert!(!reads_field("pub max_connections: u32,", "max_connections"));
 }
 
 #[test]
@@ -248,13 +325,21 @@ fn restart_is_kept_for_its_reasons() {
         "lifelines and ADMIN_LIFELINES disagree"
     );
     // A SIP address is what phones and peers hold; a socket held for
-    // another reason is not yet live (§3.3).
+    // another reason is not yet live (§3.3). The SBC's `transports` says
+    // which of its SIP listeners are bound at all.
     for (kind, key, because) in &rows {
         if *because == Because::Socket {
             let field = key.rsplit('.').next().unwrap_or(key);
             assert!(
                 field.ends_with("_bind")
-                    || ["local_ip", "local_uri", "public_ip", "external_ip"].contains(&field),
+                    || [
+                        "local_ip",
+                        "local_uri",
+                        "public_ip",
+                        "external_ip",
+                        "transports"
+                    ]
+                    .contains(&field),
                 "{kind}.{key}: `socket` is kept for a SIP or media address (§3.3)"
             );
         }

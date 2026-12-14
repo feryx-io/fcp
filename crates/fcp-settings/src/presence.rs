@@ -111,13 +111,6 @@ pub struct ServiceSection {
     #[serde(default = "default_tenant_id")]
     pub default_tenant_id: fcp_core::TenantId,
 
-    /// Seconds to wait for a clean shutdown.
-    #[setting(
-        unused = "the server stops when its drain ends (`drain_wait_secs`); nothing waits on this"
-    )]
-    #[serde(default = "default_shutdown_timeout_secs")]
-    pub shutdown_timeout_secs: u64,
-
     /// Seconds a drain waits for this node's watchers to subscribe
     /// somewhere else before it ends the subscriptions it still holds
     /// (`docs/CAPACITY_AND_SURVIVABILITY.md` §6). A draining node grants
@@ -141,17 +134,12 @@ fn default_tenant_id() -> fcp_core::TenantId {
     fcp_core::TenantId::nil()
 }
 
-fn default_shutdown_timeout_secs() -> u64 {
-    10
-}
-
 impl Default for ServiceSection {
     fn default() -> Self {
         Self {
             service_type: default_service_type(),
             node_id: default_node_id(),
             default_tenant_id: default_tenant_id(),
-            shutdown_timeout_secs: default_shutdown_timeout_secs(),
             drain_wait_secs: 0,
         }
     }
@@ -367,10 +355,10 @@ impl Default for StorageSection {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresenceSection {
-    /// Subscriptions the node holds at most.
-    #[setting(
-        unused = "nothing limits subscriptions by it; the service's limit is `max_presentities`"
-    )]
+    /// Subscriptions the node holds at most, every presentity's together:
+    /// past it a new one is answered 503 with Retry-After. Zero is no
+    /// limit. Default: 0.
+    #[setting(service, live)]
     #[serde(default = "default_max_subscriptions")]
     pub max_subscriptions: usize,
 
@@ -408,7 +396,7 @@ impl Default for PresenceSection {
 }
 
 fn default_max_subscriptions() -> usize {
-    10000
+    0
 }
 
 fn default_max_presentities() -> usize {
@@ -489,11 +477,13 @@ impl Default for LoggingSection {
 #[serde(deny_unknown_fields)]
 pub struct RedisSection {
     /// The Redis presence is published to and heard from by the other presence
-    /// servers.
+    /// servers. Read only by a build with the `redis` feature; the shipped
+    /// images are built without it.
     #[setting(bootstrap, secret, format = "url")]
     pub url: String,
     /// This node's identity on the Pub/Sub, so it ignores its own messages.
-    /// Unset, `service.node_id`.
+    /// Unset, `service.node_id`. Read only by a build with the `redis`
+    /// feature.
     #[setting(bootstrap)]
     pub node_id: Option<String>,
 }

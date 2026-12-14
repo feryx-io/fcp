@@ -45,10 +45,6 @@ impl std::fmt::Display for TrunkHealthStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SbcMetricsConfig {
-    /// Whether metrics are collected.
-    #[setting(unused = "metrics are always collected")]
-    pub enabled: bool,
-
     /// Seconds between snapshots of the SBC's counters (calls a second, calls,
     /// registrations) on its admin API (5 to 3600). Default: 60.
     #[setting(service, live)]
@@ -60,19 +56,21 @@ pub struct SbcMetricsConfig {
     #[setting(service, live)]
     pub per_trunk_metrics: bool,
 
-    /// Count calls and rejections per source address.
-    #[setting(unused = "the runtime metrics are built without per-address tracking")]
+    /// Count calls and rejections per source address, shown at the admin
+    /// API's `/metrics/per-ip`. Off by default; turned off, the counts are
+    /// let go.
+    #[setting(service, live)]
     pub per_source_ip_metrics: bool,
 
-    /// The most source addresses counted.
-    #[setting(unused = "the runtime metrics are built without per-address tracking")]
+    /// The most source addresses counted (100 to 1,000,000), the least
+    /// recently seen let go first. Default: 10000.
+    #[setting(service, live)]
     pub max_source_ip_entries: usize,
 }
 
 impl Default for SbcMetricsConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             snapshot_interval_secs: 60,
             per_trunk_metrics: true,
             per_source_ip_metrics: false,
@@ -156,7 +154,6 @@ mod tests {
     #[test]
     fn test_default() {
         let cfg = SbcMetricsConfig::default();
-        assert!(cfg.enabled);
         assert_eq!(cfg.snapshot_interval_secs, 60);
         assert!(cfg.per_trunk_metrics);
         assert!(!cfg.per_source_ip_metrics);

@@ -372,8 +372,13 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Codecs to offer.
-    #[setting(unused = "the codecs offered are the media engine's, answered from each leg's SDP")]
+    /// The audio codecs this node allows, in its order of preference, e.g.
+    /// `["opus", "PCMU", "PCMA"]`: the answers the node makes name only
+    /// these, and a call's onward offer is kept to them after the trunk's
+    /// own list (with the media anchored, the node transcodes to one when
+    /// the caller has none of them). Empty, the default, allows every codec
+    /// the media engine has. Taken by calls from now.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_codecs")]
     pub codecs: Vec<String>,
 
@@ -395,7 +400,7 @@ fn default_rtp_port_end() -> u16 {
 }
 
 fn default_codecs() -> Vec<String> {
-    vec!["PCMU".to_string(), "PCMA".to_string()]
+    Vec::new()
 }
 
 impl Default for MediaSection {
@@ -449,12 +454,6 @@ pub struct FlowsSection {
     #[serde(default = "default_tts_provider")]
     pub tts_provider: String,
 
-    /// A cloud speech provider's API key.
-    #[setting(
-        unused = "the IVR speaks through `remote` or a local engine; neither takes a key here"
-    )]
-    pub tts_api_key: Option<String>,
-
     /// The language (BCP 47) flows speak in when a node names none. Default:
     /// `en-US`.
     #[setting(service, live = "calls")]
@@ -477,10 +476,6 @@ pub struct FlowsSection {
     #[setting(platform, live = "calls", secret)]
     #[serde(default)]
     pub tts_remote_token: Option<String>,
-
-    /// Search path for a Play node's audio files.
-    #[setting(unused = "the media manager is never given it")]
-    pub audio_path: Option<String>,
 }
 
 impl Default for FlowsSection {
@@ -489,12 +484,10 @@ impl Default for FlowsSection {
             default_flow_id: None,
             routes: Vec::new(),
             tts_provider: default_tts_provider(),
-            tts_api_key: None,
             tts_language: default_tts_language(),
             tts_voice: None,
             tts_remote_url: None,
             tts_remote_token: None,
-            audio_path: None,
         }
     }
 }
@@ -621,6 +614,11 @@ pub fn validate_config(config: &IvrConfig) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &IvrConfig) -> Result<()> {
+    fcp_media::codec::validate_codec_list(&config.media.codecs).map_err(anyhow::Error::msg)?;
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_sip_config(&config.sip)
 }
 
@@ -686,9 +684,7 @@ mod tests {
         assert!(config.flows.routes.is_empty());
         assert_eq!(config.flows.tts_provider, "none");
         assert_eq!(config.flows.tts_language, "en-US");
-        assert!(config.flows.tts_api_key.is_none());
         assert!(config.flows.tts_voice.is_none());
-        assert!(config.flows.audio_path.is_none());
     }
 
     #[test]
@@ -726,7 +722,6 @@ server_url = "http://fcp-events-server:8081/ingest"
 default_flow_id = "fallback-menu"
 tts_provider = "none"
 tts_language = "en-US"
-audio_path = "/var/lib/fcp/audio"
 
 [[flows.routes]]
 did = "+15551234567"
@@ -757,10 +752,6 @@ flow_id = "support-queue"
         assert_eq!(config.flows.routes[1].did, "+15559876543");
         assert_eq!(config.flows.routes[1].flow_id, "support-queue");
         assert_eq!(config.flows.tts_language, "en-US");
-        assert_eq!(
-            config.flows.audio_path.as_deref(),
-            Some("/var/lib/fcp/audio")
-        );
     }
 
     #[test]

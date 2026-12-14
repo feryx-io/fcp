@@ -1025,7 +1025,6 @@ fn voicemail_config(config: &VoicemailServerConfig) -> VoicemailConfig {
             .default_greeting_path
             .as_ref()
             .map(PathBuf::from),
-        beep_audio_path: config.voicemail.beep_audio_path.as_ref().map(PathBuf::from),
         message_dirs: Vec::new(),
     }
 }
@@ -1080,6 +1079,10 @@ async fn apply_live(
         if !same(&was.b2bua, &now.b2bua) {
             parts.handler.set_b2bua_config(now.b2bua.clone());
             info!("B2BUA settings changed");
+        }
+        if was.media.codecs != now.media.codecs {
+            parts.media.set_allowed_codecs(now.media.codecs.clone());
+            info!(codecs = ?now.media.codecs, "The node's codecs changed, for calls from now");
         }
         if was.voicemail.default_mailbox_id != now.voicemail.default_mailbox_id {
             parts.flow_handler.remove_route("_default").await;
@@ -1476,6 +1479,8 @@ async fn create_media_manager(
     let manager = fcp_media::MediaManager::new(media_config)
         .await
         .context("Failed to create media manager")?;
+    // The node's codecs (`[media] codecs`, live).
+    manager.set_allowed_codecs(config.media.codecs.clone());
 
     info!(
         backend = manager.backend_name(),

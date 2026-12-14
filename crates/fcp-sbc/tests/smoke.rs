@@ -54,6 +54,56 @@ database_url = "{db}"
     db.drop_db().await;
 }
 
+/// `[core] transports` without `Udp` (`docs/SETTINGS_AUDIT.md` D6): the SBC
+/// serves TCP on `--bind` and leaves its UDP port closed.
+#[tokio::test]
+async fn an_sbc_serves_only_the_transports_it_lists() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping fcp-sbc smoke test");
+        return;
+    };
+    let sip = free_port();
+    let http = free_port();
+    let config = format!(
+        r#"[core]
+external_domain = "smoke.example.com"
+transports = ["Tcp"]
+
+[core.storage]
+enabled = true
+database_url = "{db}"
+"#,
+        db = db.url(),
+    );
+
+    let report = Smoke::new(BIN)
+        .config_toml(config)
+        .arg("--bind")
+        .arg(format!("127.0.0.1:{sip}"))
+        .arg("--health-bind")
+        .arg(format!("127.0.0.1:{http}"))
+        .health_url(smoke::loopback(http, "/health"))
+        .while_up(move || async move {
+            // TCP is served; the UDP port is free to bind, so nothing holds it.
+            assert!(
+                tokio::net::TcpStream::connect(("127.0.0.1", sip))
+                    .await
+                    .is_ok(),
+                "nothing listens for TCP on --bind"
+            );
+            assert!(
+                std::net::UdpSocket::bind(("127.0.0.1", sip)).is_ok(),
+                "something holds UDP on --bind"
+            );
+        })
+        .run()
+        .await;
+    report.assert_clean();
+    report.assert_logged(r#""udp":"off""#);
+
+    db.drop_db().await;
+}
+
 /// Leaving service (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): the SBC
 /// answers `/drain` the way the call manager does, `/ready` turns `503`
 /// while it drains so a load balancer stops choosing it, and `/health`

@@ -27,6 +27,7 @@ sip-dns = { package = "siphon-dns", path = "../../external/siphon-rs/crates/sip-
 # STIR/SHAKEN (PASSporT signing/verification)
 p256 = { version = "0.14", features = ["ecdsa", "pem"] }
 base64 = "0.22"
+x509-parser = "0.16"
 uuid = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
@@ -50,5 +51,7 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 bytes = { workspace = true }
+rcgen = "0.13"
+tempfile = "3"
 toml = "0.8"
 tokio = { workspace = true, features = ["test-util"] }

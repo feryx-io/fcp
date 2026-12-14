@@ -90,7 +90,7 @@ pub struct ClusterSection {
     /// is written whenever `redis_url` is set.
     #[setting(
         service,
-        restart = "where calls, registrations and trunk claims are kept is chosen at startup: the cluster's Redis, or this node alone", because = store
+        restart = "the membership's connection to the cluster's Redis is made at startup only when it is on (turned off, the node leaves at its next beat)", because = store
     )]
     #[serde(default)]
     pub enabled: bool,

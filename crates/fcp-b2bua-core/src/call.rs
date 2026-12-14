@@ -469,6 +469,10 @@ pub struct Call {
     /// (`docs/CDR_PIPELINE.md` §5).
     pub correlation_id: Option<fcp_core::CallId>,
 
+    /// How many transfers led to this call: the call it was transferred
+    /// from's, plus one (`[b2bua.transfer] max_transfer_depth`).
+    pub transfer_depth: u8,
+
     /// Where the call's recording is being written, when it is recorded.
     pub recording_path: Option<String>,
 
@@ -715,6 +719,7 @@ impl Call {
             termination: None,
             rtp_stats: None,
             correlation_id: None,
+            transfer_depth: 0,
             recording_path: None,
             recording_consent: None,
             auto_recording: None,
@@ -839,6 +844,7 @@ impl Call {
             termination: None,
             rtp_stats: None,
             correlation_id: None,
+            transfer_depth: 0,
             recording_path: None,
             recording_consent: None,
             auto_recording: None,

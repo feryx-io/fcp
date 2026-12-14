@@ -259,14 +259,6 @@ pub struct ServiceSection {
     #[setting(service, live)]
     #[serde(default)]
     pub drain_wait_secs: u64,
-
-    /// Seconds between looks at the file and the stored sections for a change,
-    /// which reloaded `[conference]` and `[ai]` live before C7.
-    #[setting(
-        unused = "the node takes every change from the settings store as the admin makes it (C7); there is no file watcher"
-    )]
-    #[serde(default = "default_config_reload_interval_secs")]
-    pub config_reload_interval_secs: u64,
 }
 
 fn default_service_type() -> String {
@@ -275,10 +267,6 @@ fn default_service_type() -> String {
 
 fn default_shutdown_timeout_secs() -> u64 {
     30
-}
-
-fn default_config_reload_interval_secs() -> u64 {
-    10
 }
 
 fn default_node_id() -> String {
@@ -297,7 +285,6 @@ impl Default for ServiceSection {
             default_tenant_id: default_tenant_id(),
             shutdown_timeout_secs: default_shutdown_timeout_secs(),
             drain_wait_secs: 0,
-            config_reload_interval_secs: default_config_reload_interval_secs(),
         }
     }
 }
@@ -657,11 +644,6 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Codecs to offer.
-    #[setting(unused = "the codecs offered are the media engine's, answered from each leg's SDP")]
-    #[serde(default = "default_codecs")]
-    pub codecs: Vec<String>,
-
     /// The address put in SDP for this node's RTP, needed behind NAT or in a
     /// container. Unset, `sip.local_ip` or the detected address.
     #[setting(
@@ -679,16 +661,11 @@ fn default_rtp_port_end() -> u16 {
     20000
 }
 
-fn default_codecs() -> Vec<String> {
-    vec!["PCMU".to_string(), "PCMA".to_string()]
-}
-
 impl Default for MediaSection {
     fn default() -> Self {
         Self {
             rtp_port_start: default_rtp_port_start(),
             rtp_port_end: default_rtp_port_end(),
-            codecs: default_codecs(),
             public_ip: None,
         }
     }
@@ -839,16 +816,6 @@ pub struct ConferenceSection {
     #[setting(service, live = "rooms")]
     #[serde(default = "default_frame_size")]
     pub frame_size: usize,
-
-    /// Voice activity detection.
-    #[setting(unused = "nothing reads it")]
-    #[serde(default = "default_true")]
-    pub enable_vad: bool,
-
-    /// Default participant limit for new rooms.
-    #[setting(unused = "a room's limit is its meeting's `max_participants`")]
-    #[serde(default)]
-    pub default_max_participants: usize,
 
     /// End a room when its last participant leaves, unless its meeting is
     /// permanent. On by default.
@@ -1396,8 +1363,6 @@ impl Default for ConferenceSection {
         Self {
             sample_rate: default_sample_rate(),
             frame_size: default_frame_size(),
-            enable_vad: true,
-            default_max_participants: 0,
             auto_destroy_empty_rooms: true,
             recordings_dir: default_recordings_dir(),
             pin_timeout_secs: default_pin_timeout_secs(),
@@ -1674,6 +1639,10 @@ fn validate_recording_and_device(c: &ConferenceSection) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &ConferenceServerConfig) -> Result<()> {
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_recording_and_device(&config.conference)?;
     // RTP port range
     if config.media.rtp_port_start >= config.media.rtp_port_end {
@@ -1933,7 +1902,6 @@ region = "eu-west"
         assert_eq!(config.http.bind_address, "127.0.0.1:8090".parse().unwrap());
         assert_eq!(config.conference.sample_rate, 8000);
         assert_eq!(config.conference.frame_size, 160);
-        assert!(config.conference.enable_vad);
         assert!(config.conference.auto_destroy_empty_rooms);
         assert_eq!(config.conference.max_pin_attempts, 3);
     }
@@ -1960,13 +1928,10 @@ bind_address = "0.0.0.0:8090"
 [media]
 rtp_port_start = 20000
 rtp_port_end = 30000
-codecs = ["PCMU", "PCMA"]
 
 [conference]
 sample_rate = 8000
 frame_size = 160
-enable_vad = true
-default_max_participants = 100
 auto_destroy_empty_rooms = true
 recordings_dir = "/data/recordings"
 pin_timeout_secs = 15
@@ -1978,7 +1943,6 @@ max_pin_attempts = 5
             config.service.default_tenant_id,
             "00000000-0000-0000-0000-000000000123".parse().unwrap()
         );
-        assert_eq!(config.conference.default_max_participants, 100);
         assert_eq!(config.conference.pin_timeout_secs, 15);
         assert_eq!(config.conference.max_pin_attempts, 5);
     }

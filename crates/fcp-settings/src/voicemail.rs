@@ -380,8 +380,13 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Codecs to offer.
-    #[setting(unused = "the codecs offered are the media engine's, answered from each leg's SDP")]
+    /// The audio codecs this node allows, in its order of preference, e.g.
+    /// `["opus", "PCMU", "PCMA"]`: the answers the node makes name only
+    /// these, and a call's onward offer is kept to them after the trunk's
+    /// own list (with the media anchored, the node transcodes to one when
+    /// the caller has none of them). Empty, the default, allows every codec
+    /// the media engine has. Taken by calls from now.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_codecs")]
     pub codecs: Vec<String>,
 
@@ -403,7 +408,7 @@ fn default_rtp_port_end() -> u16 {
 }
 
 fn default_codecs() -> Vec<String> {
-    vec!["PCMU".to_string(), "PCMA".to_string()]
+    Vec::new()
 }
 
 impl Default for MediaSection {
@@ -485,10 +490,6 @@ pub struct VoicemailSection {
     #[setting(node, live = "calls", format = "path")]
     pub default_greeting_path: Option<String>,
 
-    /// Path to a beep audio file.
-    #[setting(unused = "the beep is a generated 1 kHz tone; only a check never run reads it")]
-    pub beep_audio_path: Option<String>,
-
     /// Numbers and the mailbox each reaches: `[[voicemail.routes]]` with `did`
     /// and `mailbox_id`.
     #[setting(content = "numbers' destinations, which phone numbers already have (§2.9, C9)")]
@@ -536,7 +537,6 @@ impl Default for VoicemailSection {
             max_messages_per_mailbox: default_max_messages_per_mailbox(),
             play_beep: default_play_beep(),
             default_greeting_path: None,
-            beep_audio_path: None,
             routes: Vec::new(),
             default_mailbox_id: None,
             access_extension: None,
@@ -658,6 +658,11 @@ pub fn validate_config(config: &VoicemailServerConfig) -> Result<()> {
 /// at every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &VoicemailServerConfig) -> Result<()> {
+    fcp_media::codec::validate_codec_list(&config.media.codecs).map_err(anyhow::Error::msg)?;
+    config
+        .b2bua
+        .validate_max_forwards()
+        .map_err(anyhow::Error::msg)?;
     validate_sip_config(&config.sip)
 }
 
@@ -774,7 +779,6 @@ max_message_duration = 120
 max_messages_per_mailbox = 50
 play_beep = true
 default_greeting_path = "/var/fcp/audio/default-greeting.wav"
-beep_audio_path = "/var/fcp/audio/beep.wav"
 default_mailbox_id = "general"
 
 [[voicemail.routes]]

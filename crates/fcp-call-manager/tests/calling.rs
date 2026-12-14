@@ -81,7 +81,6 @@ spool_dir = "{dir}/cdr-spool"
 bind_address = "127.0.0.1:{http}"
 
 [calls]
-call_timeout_seconds = 5
 
 [b2bua]
 voicemail_server_uri = "sip:voicemail@127.0.0.1:{voicemail_port}"
@@ -3112,6 +3111,149 @@ async fn a_number_screens_anonymous_and_unlisted_callers() {
     let unlisted = alice.call("+15125550901").await.unwrap();
     assert_eq!(unlisted.failed(SOON).await, Some(603));
     assert!(bob_phone.incoming(QUIET).await.is_none());
+    stack.finish().await;
+}
+
+/// A transfer is a call the referrer places for the other party, so it is
+/// held to the referrer's class of service (`docs/SETTINGS_AUDIT.md` §2.1):
+/// before, a user barred from international calls could send an inbound
+/// caller to one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transfer_is_held_to_the_referrers_class() {
+    let stack = stack_or_skip!();
+    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let mut internal = fcp_core::ClassOfService::new(stack.seed.tenant_id, "Internal");
+    internal.allowed = vec![fcp_core::DestinationClass::Internal];
+    give_class(&stack, &bob, &internal).await;
+    let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
+    let call_id = only_call_id(&stack).await;
+
+    // Bob may not call London, so he may not send Alice there: not by
+    // REFER, and not by the API dropping him.
+    let london = format!("sip:+442079460000@{}", stack.sip);
+    assert_eq!(bob_call.refer(&london).await.unwrap(), 403);
+    let (status, text) = control(
+        &stack,
+        &call_id,
+        "transfer",
+        r#"{"party":"caller","target":"+442079460000"}"#,
+    )
+    .await;
+    assert_eq!(status, 403, "{text}");
+    assert!(text.contains("international"), "{text}");
+
+    // An extension is internal: the same class transfers there.
+    let to_carol = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&to_carol).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack
+            .fail("the internal transfer did not ring Carol", &bob_phone)
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    alice_call.hangup().await.unwrap();
+    assert!(
+        carol_call.ended(SOON).await,
+        "Carol's leg outlived the call"
+    );
+    stack.finish().await;
+}
+
+/// `[b2bua.transfer] validate_refer_to = false` turns the check off: the
+/// transfer is taken as it was before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_transfer_check_can_be_turned_off() {
+    let Some(stack) = Stack::start_with("[b2bua.transfer]\nvalidate_refer_to = false\n").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(_, alice), (bob, bob_phone), _] = three_phones(&stack).await;
+    let mut internal = fcp_core::ClassOfService::new(stack.seed.tenant_id, "Internal");
+    internal.allowed = vec![fcp_core::DestinationClass::Internal];
+    give_class(&stack, &bob, &internal).await;
+    let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
+    let london = format!("sip:+442079460000@{}", stack.sip);
+    assert_eq!(bob_call.refer(&london).await.unwrap(), 202);
+    let _ = alice_call.hangup().await;
+    stack.finish().await;
+}
+
+/// `[b2bua.transfer] max_transfer_depth` (`docs/SETTINGS_AUDIT.md` D1): a
+/// call transferred once may not be transferred again with a limit of one,
+/// and is refused 403 with a Reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_is_transferred_no_more_than_its_limit() {
+    let Some(stack) = Stack::start_with("[b2bua.transfer]\nmax_transfer_depth = 1\n").await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
+
+    // Bob transfers Alice to Carol: the first transfer, allowed.
+    let to_carol = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&to_carol).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack
+            .fail("Carol's phone did not ring for the transfer", &bob_phone)
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+
+    // Carol transfers Alice back to Bob: one too many.
+    let to_bob = format!("sip:{}@{}", bob.extension, stack.sip);
+    assert_eq!(carol_call.refer(&to_bob).await.unwrap(), 403);
+    assert!(
+        bob_phone.incoming(QUIET).await.is_none(),
+        "Bob rang for a transfer past the limit"
+    );
+    let _ = alice_call.hangup().await;
+    stack.finish().await;
+}
+
+/// Max-Forwards across the B2BUA (`docs/SETTINGS_AUDIT.md` §2.2): an INVITE
+/// with no hops left is answered 483, and a leg the node starts carries one
+/// fewer than its call arrived with, so a loop between nodes ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_counts_its_hops() {
+    let stack = stack_or_skip!();
+    let [(_, alice), (bob, bob_phone), _] = three_phones(&stack).await;
+
+    let none_left = alice
+        .call_with_headers(&bob.extension, &[("Max-Forwards", "0")])
+        .await
+        .unwrap();
+    assert_eq!(none_left.failed(SOON).await, Some(483));
+    assert!(
+        bob_phone.incoming(QUIET).await.is_none(),
+        "Bob rang for an INVITE with no hops left"
+    );
+
+    let call = alice
+        .call_with_headers(&bob.extension, &[("Max-Forwards", "5")])
+        .await
+        .unwrap();
+    let Some(at_bob) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice).await;
+    };
+    assert_eq!(at_bob.header("Max-Forwards").as_deref(), Some("4"));
+    at_bob.reject(486, "Busy Here").await.unwrap();
+    let _ = call.failed(SOON).await;
+
+    // One that arrived with plenty leaves with no more than the node's 70.
+    let call = alice
+        .call_with_headers(&bob.extension, &[("Max-Forwards", "200")])
+        .await
+        .unwrap();
+    let Some(at_bob) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice).await;
+    };
+    assert_eq!(at_bob.header("Max-Forwards").as_deref(), Some("70"));
+    at_bob.reject(486, "Busy Here").await.unwrap();
+    let _ = call.failed(SOON).await;
     stack.finish().await;
 }
 

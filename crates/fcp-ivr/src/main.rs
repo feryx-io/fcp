@@ -1036,6 +1036,8 @@ async fn create_media_manager(config: &IvrConfig) -> Result<Arc<fcp_media::Media
     let manager = fcp_media::MediaManager::new(media_config)
         .await
         .context("Failed to create media manager")?;
+    // The node's codecs (`[media] codecs`, live).
+    manager.set_allowed_codecs(config.media.codecs.clone());
 
     info!(
         backend = manager.backend_name(),
@@ -1097,6 +1099,10 @@ async fn apply_live(mut settings: tokio::sync::watch::Receiver<Arc<IvrConfig>>, 
         if !same(&was.b2bua, &now.b2bua) {
             parts.handler.set_b2bua_config(now.b2bua.clone());
             info!("B2BUA settings changed");
+        }
+        if was.media.codecs != now.media.codecs {
+            parts.media.set_allowed_codecs(now.media.codecs.clone());
+            info!(codecs = ?now.media.codecs, "The node's codecs changed, for calls from now");
         }
         if was.flows.default_flow_id != now.flows.default_flow_id {
             parts.flow_handler.remove_route("_default").await;

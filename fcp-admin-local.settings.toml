@@ -11,9 +11,6 @@ auth_enabled = true
 auth_token = "fcp-local-dev-token-2026"
 provisioning_require_https = false
 
-[storage]
-max_connections = 10
-
 [events]
 server_url = "http://localhost:8081/ingest"
 auth_token = "events-local-secret"

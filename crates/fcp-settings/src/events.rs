@@ -40,11 +40,6 @@ pub struct EventsConfig {
     #[serde(default)]
     pub logging: LoggingConfig,
 
-    /// Other services this server would ask.
-    #[setting(section)]
-    #[serde(default)]
-    pub upstream: UpstreamConfig,
-
     /// Tenants' webhooks delivered from here (`docs/WEBHOOKS.md`), and the
     /// database this server opens for them, emergency notification and
     /// voicemail by email.
@@ -386,31 +381,6 @@ fn default_call_repeat() -> u32 {
     2
 }
 
-/// Upstream services configuration
-#[crate::section]
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpstreamConfig {
-    /// Call manager URL for registration data.
-    #[setting(
-        unused = "nothing here asks a call manager: registrations and calls are kept from the events this server receives"
-    )]
-    #[serde(default = "default_call_manager_url")]
-    pub call_manager_url: String,
-}
-
-fn default_call_manager_url() -> String {
-    "http://localhost:8084".to_string()
-}
-
-impl Default for UpstreamConfig {
-    fn default() -> Self {
-        Self {
-            call_manager_url: default_call_manager_url(),
-        }
-    }
-}
-
 /// Webhook dispatcher configuration
 #[crate::section]
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
@@ -655,8 +625,10 @@ pub struct WebSocketConfig {
     #[serde(default = "default_client_timeout_secs", with = "serde_duration")]
     pub client_timeout: Duration,
 
-    /// Max message size (bytes).
-    #[setting(unused = "nothing passes it to the WebSocket; messages are not limited by it")]
+    /// The largest message, and frame, a WebSocket client may send, in
+    /// bytes: a larger one closes the connection. Taken by each new
+    /// connection. At least 1024; default 1048576 (1 MiB).
+    #[setting(service, live = "connections")]
     #[serde(default = "default_max_message_size")]
     pub max_message_size: usize,
 
@@ -720,11 +692,6 @@ pub struct EventBusConfig {
     #[setting(service, live)]
     #[serde(default = "default_event_bus_type")]
     pub bus_type: String,
-
-    /// Buffer size for event streams.
-    #[setting(unused = "the in-memory bus is made without a size")]
-    #[serde(default = "default_buffer_size")]
-    pub buffer_size: usize,
 
     /// The cluster's Redis, the event stream's; needed with `bus_type =
     /// "redis"`.
@@ -801,10 +768,6 @@ fn default_event_bus_type() -> String {
     "in-memory".to_string()
 }
 
-fn default_buffer_size() -> usize {
-    1000
-}
-
 fn default_redis_key_prefix() -> String {
     "fcp:".to_string()
 }
@@ -821,7 +784,6 @@ impl Default for EventBusConfig {
     fn default() -> Self {
         Self {
             bus_type: default_event_bus_type(),
-            buffer_size: default_buffer_size(),
             redis_url: None,
             redis_key_prefix: default_redis_key_prefix(),
             consumer_group: default_consumer_group(),
@@ -967,7 +929,13 @@ pub fn validate_config(config: &EventsConfig) -> Result<()> {
 /// may not have yet. The node holds itself to the whole rule with its pins
 /// at every start and in `--check-config`; a change made at the admin is
 /// still held to it.
-pub fn validate_node_file(_config: &EventsConfig) -> Result<()> {
+pub fn validate_node_file(config: &EventsConfig) -> Result<()> {
+    if config.websocket.max_message_size < 1024 {
+        anyhow::bail!(
+            "websocket.max_message_size ({}) must be at least 1024 bytes",
+            config.websocket.max_message_size
+        );
+    }
     Ok(())
 }
 

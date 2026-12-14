@@ -1,6 +1,6 @@
 # Settings audit: unread keys and restart keys
 
-**Status:** agreed 2026-12-13 on every recommendation (D1–D11, Q1–Q3). U1 is in progress.
+**Status:** agreed 2026-12-13 on every recommendation (D1–D11, Q1–Q3). Complete 2026-12-14: U1–U5 merged (v0.25.805–811), then the upgrade defect U4 caused fixed and guarded (v0.25.813–817, §8). Released as v0.25.814.
 
 **Context:** v0.25.803 finished configuration in the database (`docs/CONFIGURATION_IN_DATABASE.md`) and live settings (`docs/LIVE_SETTINGS.md`). The catalog classes 141 rows as *never read*. Its rule was "accepted with a warning for one release, then refused", and that release has shipped.
 
@@ -166,15 +166,31 @@ A test should hold every restart and bootstrap row to being read, as L0b's test 
 
 ## 7. Phases
 
-| Phase | What | Notes |
-|---|---|---|
-| U1 | §2.1–2.3: transfer class check, Max-Forwards and 483, the REFER policy bug | a failing test first for each; release note for the transfer check |
-| U2 | registrar expiries and 423; presence per-AOR limits and `max_subscriptions`; the WebSocket size and bounded channel; shutdown timeouts; Redis timeouts and one gateway connection | small, one PR |
-| U3 | `media.codecs`, the maximum call duration, the SBC's per-IP metrics, §6's fixes (admin pool, NAT address, SIPREC directory, reclasses) | |
-| U4 | what §4 decides to implement (D1, D2 with a siphon-rs release, D5, D6) | |
-| U5 | delete §5 and the settled D rows: refused at start, with the upgrade note; a catalog test holding restart and bootstrap rows to being read | the refusal follows a release that warned, which v0.25.746–750 did |
+| Phase | What | Notes | Done |
+|---|---|---|---|
+| U1 | §2.1–2.3: transfer class check, Max-Forwards and 483, the REFER policy bug | a failing test first for each; release note for the transfer check | #594, v0.25.805 |
+| U2 | registrar expiries and 423; presence per-AOR limits and `max_subscriptions`; the WebSocket size and bounded channel; shutdown timeouts; Redis timeouts and one gateway connection | small, one PR | #595, v0.25.806 |
+| U3 | `media.codecs`, the maximum call duration, the SBC's per-IP metrics, §6's fixes (admin pool, NAT address, SIPREC directory, reclasses) | | #598, v0.25.809 |
+| U4 | what §4 decides to implement (D1, D2 with a siphon-rs release, D5, D6) | siphon-rs v2026.12.13.2 | #599, v0.25.810 |
+| U5 | delete §5 and the settled D rows: refused at start, with the upgrade note; a catalog test holding restart and bootstrap rows to being read | the refusal follows a release that warned, which v0.25.746–750 did | #600, v0.25.811 |
+
+Beside the phases, a wideband call's recording was found playing at half speed while U2 was under test: forge-media v2026.12.13.1 resamples each leg to the file's rate, and a call with a G.722 or Opus leg is recorded at 16 kHz (#596–#597, v0.25.807–808).
+
+As built, U5 also removed the *never read* mark from the catalog: a key no binary reads is deleted, not kept. `every_restart_and_bootstrap_setting_is_read` scans each binary's code for a field access, so a restart or bootstrap row nothing reads fails CI.
 
 **Questions for the owner:**
 - **Q1:** the D1–D11 recommendations.
 - **Q2:** should the transfer class check (§2.1) default on? The recommendation is yes, with a release note.
 - **Q3:** the 423 for too-short registrations replaces today's silent raise. Some old phones re-register with the minimum after a 423, as RFC 3261 says, so this should be safe. Keep the raise as an option?
+
+## 8. What the upgrade found
+
+The nightly's stack job starts the shipped stack on the last release, then upgrades it. The upgrade from v0.25.803 to U5 found an admin with no Redis.
+
+**Cause.** A node imports its file into the store once (`docs/CONFIGURATION_IN_DATABASE.md` C3a). From then on, a store key its file still sets is drift: reported, but not applied. A key that was bootstrap, or marked never read, when the node imported was left out of that import. U4 made the admin's `cluster.redis_url` a store key, where it had been bootstrap, and U2–U4 began to read 38 keys that imports had skipped as never read. A node upgraded from an earlier release therefore dropped its file's value for those 39 keys, and the store held none. The admin lost its Cluster, Services and Logs pages and its shared rate limits. Other nodes fell back to the default for any of these keys their files set. Releases v0.25.810–812 have this defect.
+
+**Fix (#602, v0.25.813).** `fcp_settings::promoted::PROMOTED` lists each key that became a store key, with its release. A delivery names the releases a node's import has taken. Until a release is taken, the node keeps its file's value for that release's keys and asks for an import. The admin then imports only those keys, by §2.7's rules: a value already in the store stands, and a different one becomes a conflict. Each release is recorded once per node (`node-promoted:<kind>:<node>:<release>`). The same fix stopped a node file that sets only `[service]` from being mistaken for an export. Upgrades go straight from v0.25.809 or earlier to v0.25.814.
+
+**Guard (#604, v0.25.817).** `crates/fcp-settings/file_keys.txt` keeps every key ever read from a node's file. Lines are only ever added, so regenerating the file cannot hide a move. The catalog test `a_key_the_store_takes_from_a_nodes_file_is_promoted` fails on a store key found in that file unless `PROMOTED` lists it.
+
+**The rule from here.** Moving a key from a node's file into the store is a data migration for every node already running, not a mark in the catalog. Give it a `PROMOTED` entry with the release that moves it, and prove it with an upgrade from the previous release.

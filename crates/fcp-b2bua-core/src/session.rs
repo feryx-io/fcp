@@ -100,6 +100,17 @@ fn default_max_forwards() -> u8 {
     70
 }
 
+impl B2buaConfig {
+    /// `max_forwards` leaves room for at least one hop: at 0 every leg the
+    /// node starts would be refused 483 by the next.
+    pub fn validate_max_forwards(&self) -> Result<(), String> {
+        if self.max_forwards == 0 {
+            return Err("b2bua.max_forwards must be at least 1".into());
+        }
+        Ok(())
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -134,20 +145,14 @@ pub struct B2buaConfig {
     #[serde(default)]
     pub transfer: TransferConfig,
 
-    /// Max-Forwards for outbound requests (RFC 3261 §8.1.1.6).
-    #[setting(unused = "requests always carry Max-Forwards: 70")]
+    /// The most Max-Forwards a leg this node starts carries (RFC 3261
+    /// §8.1.1.6). A leg carries one fewer than its call arrived with, never
+    /// more than this, and an INVITE that arrives with none left is answered
+    /// 483 Too Many Hops, so a loop between nodes ends. At least 1;
+    /// default 70.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_max_forwards")]
     pub max_forwards: u8,
-
-    /// Whether to relay provisional (1xx) responses to the caller.
-    #[setting(unused = "provisional responses are always relayed")]
-    #[serde(default = "default_true")]
-    pub relay_provisional_responses: bool,
-
-    /// Whether to insert Record-Route headers.
-    #[setting(unused = "Record-Route is added to a response whenever it lacks one")]
-    #[serde(default = "default_true")]
-    pub insert_record_route: bool,
 
     /// RFC 4028 session timers.
     #[setting(section)]
@@ -218,8 +223,6 @@ impl Default for B2buaConfig {
             forking: ForkingConfig::default(),
             transfer: TransferConfig::default(),
             max_forwards: 70,
-            relay_provisional_responses: true,
-            insert_record_route: true,
             session_timer: SessionTimerConfig::default(),
             max_extension_digits: default_max_extension_digits(),
             voicemail_server_uri: None,
@@ -282,8 +285,6 @@ mod tests {
     fn test_b2bua_config_default() {
         let cfg = B2buaConfig::default();
         assert_eq!(cfg.max_forwards, 70);
-        assert!(cfg.relay_provisional_responses);
-        assert!(cfg.insert_record_route);
         // Sub-configs should also be at their defaults
         assert_eq!(cfg.topology_hiding, TopologyHidingConfig::default());
         assert_eq!(cfg.media_anchoring, MediaAnchoringConfig::default());
@@ -308,8 +309,6 @@ mod tests {
         let call_id = CallId::new();
         let config = B2buaConfig {
             max_forwards: 50,
-            relay_provisional_responses: false,
-            insert_record_route: false,
             topology_hiding: TopologyHidingConfig::sbc_defaults(),
             media_anchoring: MediaAnchoringConfig::sbc_defaults(),
             forking: ForkingConfig::sbc_defaults(),
@@ -355,8 +354,6 @@ mod tests {
     fn test_b2bua_config_custom_serde_roundtrip() {
         let cfg = B2buaConfig {
             max_forwards: 50,
-            relay_provisional_responses: false,
-            insert_record_route: false,
             topology_hiding: TopologyHidingConfig::sbc_defaults(),
             media_anchoring: MediaAnchoringConfig::sbc_defaults(),
             forking: ForkingConfig::pbx_parallel(),

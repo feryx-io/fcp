@@ -359,7 +359,69 @@ async fn sample_redis(
             series.insert(name.into(), v);
         }
     }
+    // What the memory is, by key family: a total that grows says nothing
+    // about which store did.
+    let families = sample_key_families(conn).await?;
+    let logs = families.get(LOG_FAMILY).copied().unwrap_or(0.0);
+    for (family, bytes) in families {
+        series.insert(format!("redis/family/{family}/bytes"), bytes);
+    }
+    if let Some(used) = series.get("redis/used_memory").copied() {
+        series.insert(USED_LESS_LOGS.into(), (used - logs).max(0.0));
+    }
     Ok(())
+}
+
+/// The family the services' log streams are in (`fcp_cluster::logging`).
+pub const LOG_FAMILY: &str = "logs";
+
+/// Redis's memory less the log streams, judged in place of the total.
+pub const USED_LESS_LOGS: &str = "redis/memory_less_logs";
+
+/// At most this many keys are weighed a sample.
+const MAX_KEYS: usize = 50_000;
+
+/// Every key's `MEMORY USAGE`, summed by family.
+async fn sample_key_families(
+    conn: &mut redis::aio::MultiplexedConnection,
+) -> redis::RedisResult<BTreeMap<String, f64>> {
+    let mut keys: Vec<String> = Vec::new();
+    let mut cursor: u64 = 0;
+    loop {
+        let (next, batch): (u64, Vec<String>) = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("COUNT")
+            .arg(1000)
+            .query_async(conn)
+            .await?;
+        keys.extend(batch);
+        cursor = next;
+        if cursor == 0 || keys.len() >= MAX_KEYS {
+            break;
+        }
+    }
+    let mut families: BTreeMap<String, f64> = BTreeMap::new();
+    for chunk in keys.chunks(500) {
+        let mut pipe = redis::pipe();
+        for key in chunk {
+            pipe.cmd("MEMORY").arg("USAGE").arg(key);
+        }
+        let sizes: Vec<Option<u64>> = pipe.query_async(conn).await?;
+        for (key, size) in chunk.iter().zip(sizes) {
+            *families.entry(key_family(key).to_string()).or_default() += size.unwrap_or(0) as f64;
+        }
+    }
+    Ok(families)
+}
+
+/// `fcp:logs:cm-1` → `logs`; `park:t:701` → `park`: the first part of a
+/// key after the services' `fcp:` prefix.
+fn key_family(key: &str) -> &str {
+    let rest = key.strip_prefix("fcp:").unwrap_or(key);
+    rest.split(':')
+        .next()
+        .filter(|f| !f.is_empty())
+        .unwrap_or("other")
 }
 
 fn info_fields(info: &str) -> BTreeMap<String, String> {
@@ -454,6 +516,54 @@ mod tests {
             .map(|p| p.service().to_string())
             .collect();
         assert_eq!(names, ["fcp-admin", "fcp-call-manager"]);
+    }
+
+    #[tokio::test]
+    async fn redis_memory_is_sampled_by_family_and_less_the_log_streams() {
+        let Some(url) = fcp_testkit::cluster::private_redis_url() else {
+            eprintln!("skipped: FCP_TEST_REDIS_URL is not set");
+            return;
+        };
+        let client = redis::Client::open(url.as_str()).unwrap();
+        let mut conn = client.get_multiplexed_async_connection().await.unwrap();
+        let line = "x".repeat(400);
+        for _ in 0..2_000 {
+            let _: String = redis::cmd("XADD")
+                .arg("fcp:logs:soak-test")
+                .arg("*")
+                .arg("r")
+                .arg(&line)
+                .query_async(&mut conn)
+                .await
+                .unwrap();
+        }
+        let _: () = redis::cmd("SET")
+            .arg("fcp:service:soak-test")
+            .arg("{}")
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        let mut series = BTreeMap::new();
+        sample_redis(&mut conn, redis_db(&url), &mut series)
+            .await
+            .unwrap();
+        let logs = series["redis/family/logs/bytes"];
+        assert!(logs > 2_000.0 * 400.0, "{series:?}");
+        assert!(series["redis/family/service/bytes"] > 0.0, "{series:?}");
+        assert_eq!(
+            series[USED_LESS_LOGS],
+            series["redis/used_memory"] - logs,
+            "{series:?}"
+        );
+    }
+
+    #[test]
+    fn a_key_s_family_is_its_first_part_after_the_prefix() {
+        assert_eq!(key_family("fcp:logs:cm-docker-01"), "logs");
+        assert_eq!(key_family("fcp:service:sbc-1"), "service");
+        assert_eq!(key_family("park:tenant-1:701"), "park");
+        assert_eq!(key_family("plain"), "plain");
+        assert_eq!(key_family("fcp::x"), "other");
     }
 
     #[test]

@@ -47,9 +47,6 @@ pub struct VoicemailConfig {
     /// Path to default system greeting audio file
     pub default_greeting_path: Option<PathBuf>,
 
-    /// Path to beep audio file
-    pub beep_audio_path: Option<PathBuf>,
-
     /// Other directories a message may be in, for a node that plays and
     /// deletes messages it did not record: the call manager's `*98` reads
     /// the voicemail server's (`docs/DEEP_TESTING.md` D8).
@@ -65,7 +62,6 @@ impl Default for VoicemailConfig {
             max_messages_per_mailbox: 100,
             play_beep: true,
             default_greeting_path: Some(PathBuf::from("/var/fcp/audio/default-greeting.wav")),
-            beep_audio_path: Some(PathBuf::from("/var/fcp/audio/beep.wav")),
             message_dirs: Vec::new(),
         }
     }
@@ -92,17 +88,6 @@ impl VoicemailConfig {
                     path = ?path,
                     "Default greeting file does not exist — callers will hear an error"
                 );
-            }
-        }
-
-        if self.play_beep {
-            if let Some(ref path) = self.beep_audio_path {
-                if !path.exists() {
-                    warn!(
-                        path = ?path,
-                        "Beep audio file does not exist — beep will be skipped"
-                    );
-                }
             }
         }
 

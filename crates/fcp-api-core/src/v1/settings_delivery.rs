@@ -161,6 +161,16 @@ pub async fn delivery_for(
             moved.push(m.key.to_string());
         }
     }
+    let mut promoted = Vec::new();
+    for since in fcp_settings::promoted::releases_for(service.kind) {
+        if store_
+            .settings_import_done(&fcp_settings::promoted::once(service.kind, node, since))
+            .await
+            .map_err(internal)?
+        {
+            promoted.push(since.to_string());
+        }
+    }
     Ok(Some(Delivery {
         version,
         kind: service.kind.to_string(),
@@ -169,6 +179,7 @@ pub async fn delivery_for(
         sources: resolved.sources,
         imported,
         moved,
+        promoted,
     }))
 }
 
@@ -230,13 +241,62 @@ pub async fn import(
     // table does not hold yet.
     let moved =
         crate::v1::content_import::move_node_content(&state, store_.as_ref(), &input).await?;
-    let outcome = import_node_file(store_.as_ref(), &input, request_id).await?;
+    let outcome = import_node_file(store_.as_ref(), &input, request_id.clone()).await?;
     if let Some(change) = &outcome.change {
         announce(&state, change, &outcome.view.restart, None).await;
     }
     let mut answer = answer(&outcome.view);
     answer.moved = moved;
+    for promoted in import_promoted(store_.as_ref(), &input, request_id).await? {
+        if let Some(change) = &promoted.change {
+            announce(&state, change, &promoted.view.restart, None).await;
+        }
+        add_to(&mut answer, &promoted.view);
+    }
     Ok(Json(answer))
+}
+
+/// The keys promoted to the store since the node's file was imported
+/// ([`fcp_settings::promoted`]), from its file, each release once. A node
+/// importing for the first time takes them with its whole file, and each
+/// release is then recorded as taken with nothing left to write.
+pub async fn import_promoted(
+    store_: &dyn SettingsStore,
+    input: &ImportRequest,
+    request_id: Option<String>,
+) -> Result<Vec<crate::v1::settings_import::ImportOutcome>, ApiError> {
+    let mut out = Vec::new();
+    for since in fcp_settings::promoted::releases_for(&input.service) {
+        out.push(
+            run_import(
+                store_,
+                ImportSource::Promoted {
+                    text: &input.toml,
+                    kind: &input.service,
+                    node: &input.node,
+                    since,
+                },
+                &ImportOptions {
+                    dry_run: false,
+                    confirm_lifelines: true,
+                    strict: false,
+                    actor: format!("node {}", input.node),
+                    request_id: request_id.clone(),
+                },
+            )
+            .await?,
+        );
+    }
+    Ok(out)
+}
+
+/// A promoted keys' import's writes, skips and conflicts, added to the
+/// node's answer.
+fn add_to(answer: &mut ImportAnswer, view: &SettingsImportView) {
+    let more = self::answer(view);
+    answer.written.extend(more.written);
+    answer.skipped.extend(more.skipped);
+    answer.conflicts.extend(more.conflicts);
 }
 
 /// A node's own file imported once by §2.7's rules
@@ -293,7 +353,14 @@ impl Source for StoreSource {
         let outcome = import_node_file(self.store.as_ref(), &request, None)
             .await
             .map_err(source_error)?;
-        Ok(answer(&outcome.view))
+        let mut answer = answer(&outcome.view);
+        for promoted in import_promoted(self.store.as_ref(), &request, None)
+            .await
+            .map_err(source_error)?
+        {
+            add_to(&mut answer, &promoted.view);
+        }
+        Ok(answer)
     }
 
     async fn fetch(

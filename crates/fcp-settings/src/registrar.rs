@@ -69,11 +69,6 @@ pub struct RegistrarConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceSection {
-    /// The kind of service, always `registrar`.
-    #[setting(unused = "the binary is always a registrar")]
-    #[serde(default = "default_service_type")]
-    pub service_type: String,
-
     /// This node's id: its row on the Services page and its layer in the store.
     #[setting(bootstrap, default = "registrar-<random UUID>")]
     #[serde(default = "default_node_id")]
@@ -95,10 +90,6 @@ pub struct ServiceSection {
     pub drain_wait_secs: u64,
 }
 
-fn default_service_type() -> String {
-    "registrar".to_string()
-}
-
 fn default_node_id() -> String {
     format!("registrar-{}", uuid::Uuid::new_v4())
 }
@@ -110,7 +101,6 @@ fn default_tenant_id() -> fcp_core::TenantId {
 impl Default for ServiceSection {
     fn default() -> Self {
         Self {
-            service_type: default_service_type(),
             node_id: default_node_id(),
             default_tenant_id: default_tenant_id(),
             drain_wait_secs: 0,
@@ -241,18 +231,23 @@ pub struct RegistrarSection {
     #[serde(default = "default_true")]
     pub digest_uri_check: bool,
 
-    /// Default registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The expiry granted a REGISTER that names none, in seconds: between
+    /// `min_expires` and `max_expires`. Default 3600.
+    #[setting(service, live)]
     #[serde(default = "default_expires")]
     pub default_expires: u32,
 
-    /// Minimum registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The shortest expiry granted, in seconds: a REGISTER asking for less
+    /// (other than 0, which removes) is answered 423 Interval Too Brief with
+    /// `Min-Expires` (RFC 3261 §10.3). At least 1; default 60.
+    #[setting(service, live)]
     #[serde(default = "default_min_expires")]
     pub min_expires: u32,
 
-    /// Maximum registration expiry in seconds
-    #[setting(unused = "the expiry is the device's, within siphon-rs's limits")]
+    /// The longest expiry granted, in seconds: a REGISTER asking for more is
+    /// given this. At most 86400; default 86400. A push binding keeps
+    /// `[push] max_expires`.
+    #[setting(service, live)]
     #[serde(default = "default_max_expires")]
     pub max_expires: u32,
 }
@@ -492,6 +487,9 @@ pub fn validate_config(config: &RegistrarConfig) -> Result<()> {
 /// every start and in `--check-config`; a change made at the admin is still
 /// held to it.
 pub fn validate_node_file(config: &RegistrarConfig) -> Result<()> {
+    let r = &config.registrar;
+    fcp_sip::registrar::validate_expiry_limits(r.default_expires, r.min_expires, r.max_expires)
+        .map_err(anyhow::Error::msg)?;
     fcp_sip::auth_block::validate(
         config.sip.max_auth_failures_per_source,
         config.sip.auth_block_secs,
@@ -591,7 +589,6 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = RegistrarConfig::default();
-        assert_eq!(config.service.service_type, "registrar");
         assert_eq!(config.service.default_tenant_id, fcp_core::TenantId::nil());
         assert_eq!(config.sip.udp_bind, "0.0.0.0:5060");
         assert_eq!(config.sip.tcp_bind, "0.0.0.0:5060");
@@ -609,7 +606,6 @@ mod tests {
     fn test_parse_config() {
         let toml_str = r#"
 [service]
-service_type = "registrar"
 node_id = "reg-test-01"
 default_tenant_id = "00000000-0000-0000-0000-000000000123"
 

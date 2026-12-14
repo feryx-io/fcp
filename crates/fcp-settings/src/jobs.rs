@@ -65,19 +65,10 @@ pub struct JobsConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
-    /// Service type (always "jobs")
-    #[setting(unused = "the binary is always jobs")]
-    #[serde(default = "default_service_type")]
-    pub service_type: String,
-
     /// This node's id: its row on the Services page.
     #[setting(bootstrap, default = "jobs-<random UUID>")]
     #[serde(default = "default_node_id")]
     pub node_id: String,
-}
-
-fn default_service_type() -> String {
-    "jobs".to_string()
 }
 
 fn default_node_id() -> String {
@@ -87,7 +78,6 @@ fn default_node_id() -> String {
 impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
-            service_type: default_service_type(),
             node_id: default_node_id(),
         }
     }
@@ -103,13 +93,9 @@ pub struct RedisConfig {
     #[serde(default = "default_redis_url")]
     pub url: String,
 
-    /// Connections kept to Redis.
-    #[setting(unused = "the queue opens one connection")]
-    #[serde(default = "default_pool_size")]
-    pub pool_size: usize,
-
-    /// How long connecting to Redis may take, in seconds.
-    #[setting(unused = "the queue opens one connection, with the client's own timeout")]
+    /// How long connecting to Redis may take, in seconds: the job queue's
+    /// connection, at start and at each reconnection. Default: 5.
+    #[setting(service, restart = "the queue's connection is made with it at start", because = pool)]
     #[schemars(with = "u64")]
     #[serde(default = "default_connection_timeout_secs", with = "serde_duration")]
     pub connection_timeout: Duration,
@@ -124,10 +110,6 @@ fn default_redis_url() -> String {
     "redis://127.0.0.1:6379".to_string()
 }
 
-fn default_pool_size() -> usize {
-    20
-}
-
 fn default_connection_timeout_secs() -> Duration {
     Duration::from_secs(5)
 }
@@ -140,7 +122,6 @@ impl Default for RedisConfig {
     fn default() -> Self {
         Self {
             url: default_redis_url(),
-            pool_size: default_pool_size(),
             connection_timeout: default_connection_timeout_secs(),
             queue_prefix: default_queue_prefix(),
         }
@@ -394,7 +375,6 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = JobsConfig::default();
-        assert_eq!(config.service.service_type, "jobs");
         assert_eq!(config.redis.url, "redis://127.0.0.1:6379");
         assert_eq!(config.workers.count, num_cpus::get());
         assert_eq!(config.retry.max_retries, 5);

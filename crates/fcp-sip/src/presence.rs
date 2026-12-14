@@ -182,13 +182,9 @@ pub struct SipPresenceHandler {
     /// Default subscription expiry in seconds; live (`reconfigure`,
     /// `docs/CONFIGURATION_IN_DATABASE.md` C5), shared with the clones.
     default_expires: Arc<std::sync::atomic::AtomicU32>,
-    /// Rate limiter for SUBSCRIBE requests (keyed by source IP and AOR);
-    /// made again when its rate changes.
-    subscribe_limiter: Arc<std::sync::RwLock<Arc<sip_ratelimit::RateLimiter>>>,
-    /// Rate limiter for PUBLISH requests (keyed by source IP and AOR).
-    publish_limiter: Arc<std::sync::RwLock<Arc<sip_ratelimit::RateLimiter>>>,
-    /// The rates the limiters were made with (SUBSCRIBE, PUBLISH).
-    limiter_rates: Arc<std::sync::Mutex<(u32, u32)>>,
+    /// The SUBSCRIBE and PUBLISH limiters, per source address and per
+    /// presentity, each at its own rate; made again when a rate changes.
+    limiters: Arc<std::sync::RwLock<Limiters>>,
     /// Optional digest authenticator for SUBSCRIBE/PUBLISH identity checks;
     /// live (`set_digest_auth`).
     auth: Arc<std::sync::RwLock<Option<PresenceDigestAuth>>>,
@@ -204,6 +200,103 @@ pub struct SipPresenceHandler {
     /// laid on an address before its first watcher is told, and asked by
     /// hunt groups.
     people: Option<Arc<crate::person_presence::PeopleOnPhones>>,
+}
+
+/// The presence handler's rate limiters. A presentity has limits of its
+/// own, apart from a source's: before, a presentity was held to the
+/// per-address rate, so twenty BLF phones watching one person and
+/// rebooting together were refused (`docs/SETTINGS_AUDIT.md` §2.4).
+struct Limiters {
+    rates: LimiterRates,
+    subscribe_per_ip: Arc<sip_ratelimit::RateLimiter>,
+    subscribe_per_aor: Arc<sip_ratelimit::RateLimiter>,
+    publish_per_ip: Arc<sip_ratelimit::RateLimiter>,
+    publish_per_aor: Arc<sip_ratelimit::RateLimiter>,
+}
+
+/// The rates a minute the limiters are made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LimiterRates {
+    subscribe_per_ip: u32,
+    subscribe_per_aor: u32,
+    publish_per_ip: u32,
+    publish_per_aor: u32,
+}
+
+impl LimiterRates {
+    fn of(config: &fcp_presence::PresenceConfig) -> Self {
+        Self {
+            subscribe_per_ip: config.subscribe_rate_limit_per_ip,
+            subscribe_per_aor: config.subscribe_rate_limit_per_aor,
+            publish_per_ip: config.publish_rate_limit_per_ip,
+            publish_per_aor: config.publish_rate_limit_per_aor,
+        }
+    }
+}
+
+impl Limiters {
+    /// Whether a SUBSCRIBE from `source` for `presentity` is within both
+    /// its source's and its presentity's rate.
+    fn subscribe(&self, source: &str, presentity: &str) -> bool {
+        self.subscribe_per_ip.check_rate_limit(source)
+            && self.subscribe_per_aor.check_rate_limit(presentity)
+    }
+
+    /// As [`Self::subscribe`], for a PUBLISH.
+    fn publish(&self, source: &str, presentity: &str) -> bool {
+        self.publish_per_ip.check_rate_limit(source)
+            && self.publish_per_aor.check_rate_limit(presentity)
+    }
+
+    fn new(rates: LimiterRates) -> Self {
+        Self {
+            rates,
+            subscribe_per_ip: rate_limiter(rates.subscribe_per_ip, 20),
+            subscribe_per_aor: rate_limiter(rates.subscribe_per_aor, 50),
+            publish_per_ip: rate_limiter(rates.publish_per_ip, 30),
+            publish_per_aor: rate_limiter(rates.publish_per_aor, 60),
+        }
+    }
+
+    /// The limiters for `rates`, keeping each whose rate is unchanged (and
+    /// its counts).
+    fn changed_to(&self, rates: LimiterRates) -> Self {
+        let keep = |was: u32, now: u32, limiter: &Arc<sip_ratelimit::RateLimiter>, fallback| {
+            if was == now {
+                Arc::clone(limiter)
+            } else {
+                rate_limiter(now, fallback)
+            }
+        };
+        let old = self.rates;
+        Self {
+            rates,
+            subscribe_per_ip: keep(
+                old.subscribe_per_ip,
+                rates.subscribe_per_ip,
+                &self.subscribe_per_ip,
+                20,
+            ),
+            subscribe_per_aor: keep(
+                old.subscribe_per_aor,
+                rates.subscribe_per_aor,
+                &self.subscribe_per_aor,
+                50,
+            ),
+            publish_per_ip: keep(
+                old.publish_per_ip,
+                rates.publish_per_ip,
+                &self.publish_per_ip,
+                30,
+            ),
+            publish_per_aor: keep(
+                old.publish_per_aor,
+                rates.publish_per_aor,
+                &self.publish_per_aor,
+                60,
+            ),
+        }
+    }
 }
 
 /// A per-source limiter of `rate` a minute (`fallback` when `rate` is not
@@ -248,9 +341,7 @@ impl SipPresenceHandler {
         tenant_id: TenantId,
         default_expires: u32,
     ) -> Self {
-        let config = presence.config();
-        let subscribe_limiter = rate_limiter(config.subscribe_rate_limit_per_ip, 20);
-        let publish_limiter = rate_limiter(config.publish_rate_limit_per_ip, 30);
+        let limiters = Limiters::new(LimiterRates::of(&presence.config()));
         Self {
             presence,
             uac,
@@ -259,12 +350,7 @@ impl SipPresenceHandler {
             identity: None,
             digest_uri_check: true,
             default_expires: Arc::new(std::sync::atomic::AtomicU32::new(default_expires)),
-            subscribe_limiter: Arc::new(std::sync::RwLock::new(subscribe_limiter)),
-            publish_limiter: Arc::new(std::sync::RwLock::new(publish_limiter)),
-            limiter_rates: Arc::new(std::sync::Mutex::new((
-                config.subscribe_rate_limit_per_ip,
-                config.publish_rate_limit_per_ip,
-            ))),
+            limiters: Arc::new(std::sync::RwLock::new(limiters)),
             auth: Arc::new(std::sync::RwLock::new(None)),
             admission: None,
             deliveries: Arc::new(dashmap::DashMap::new()),
@@ -410,48 +496,39 @@ impl SipPresenceHandler {
         *self.auth.write().unwrap_or_else(|e| e.into_inner()) = auth;
     }
 
-    /// Change the default subscription expiry and the per-source SUBSCRIBE
-    /// and PUBLISH rates, for the requests that follow. A limiter whose rate
-    /// changed starts its counts again.
-    pub fn reconfigure(&self, default_expires: u32, subscribe_rate: u32, publish_rate: u32) {
+    /// Change the default subscription expiry, and take the SUBSCRIBE and
+    /// PUBLISH rates (per source and per presentity) from the presence
+    /// manager's configuration as it now is, for the requests that follow.
+    /// A limiter whose rate changed starts its counts again.
+    pub fn reconfigure(&self, default_expires: u32) {
         self.default_expires
             .store(default_expires, std::sync::atomic::Ordering::Relaxed);
-        let mut rates = self.limiter_rates.lock().unwrap_or_else(|e| e.into_inner());
-        if rates.0 != subscribe_rate {
-            *self
-                .subscribe_limiter
-                .write()
-                .unwrap_or_else(|e| e.into_inner()) = rate_limiter(subscribe_rate, 20);
+        let rates = LimiterRates::of(&self.presence.config());
+        let mut limiters = self.limiters.write().unwrap_or_else(|e| e.into_inner());
+        if limiters.rates != rates {
+            *limiters = limiters.changed_to(rates);
         }
-        if rates.1 != publish_rate {
-            *self
-                .publish_limiter
-                .write()
-                .unwrap_or_else(|e| e.into_inner()) = rate_limiter(publish_rate, 30);
-        }
-        *rates = (subscribe_rate, publish_rate);
     }
 
     fn auth(&self) -> Option<PresenceDigestAuth> {
         self.auth.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn subscribe_limiter(&self) -> Arc<sip_ratelimit::RateLimiter> {
-        Arc::clone(
-            &self
-                .subscribe_limiter
-                .read()
-                .unwrap_or_else(|e| e.into_inner()),
-        )
+    /// Whether a SUBSCRIBE from `source` for `presentity` is within both
+    /// its source's and its presentity's rate.
+    fn subscribe_allowed(&self, source: &str, presentity: &str) -> bool {
+        self.limiters
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .subscribe(source, presentity)
     }
 
-    fn publish_limiter(&self) -> Arc<sip_ratelimit::RateLimiter> {
-        Arc::clone(
-            &self
-                .publish_limiter
-                .read()
-                .unwrap_or_else(|e| e.into_inner()),
-        )
+    /// As [`Self::subscribe_allowed`], for a PUBLISH.
+    fn publish_allowed(&self, source: &str, presentity: &str) -> bool {
+        self.limiters
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .publish(source, presentity)
     }
 
     fn clone_for_async(&self) -> Self {
@@ -463,9 +540,7 @@ impl SipPresenceHandler {
             identity: self.identity.clone(),
             digest_uri_check: self.digest_uri_check,
             default_expires: Arc::clone(&self.default_expires),
-            subscribe_limiter: Arc::clone(&self.subscribe_limiter),
-            publish_limiter: Arc::clone(&self.publish_limiter),
-            limiter_rates: Arc::clone(&self.limiter_rates),
+            limiters: Arc::clone(&self.limiters),
             auth: Arc::clone(&self.auth),
             admission: self.admission.clone(),
             deliveries: Arc::clone(&self.deliveries),
@@ -1176,8 +1251,24 @@ impl SipPresenceHandler {
         }
 
         if let Err(e) = self.presence.add_watcher(watcher.clone()).await {
-            warn!(error = %e, "Failed to add presence watcher");
-            let response = sip_uas::UserAgentServer::create_response(request, 500, "Server Error");
+            // A node at its most subscriptions asks the watcher to come back
+            // (RFC 6665 §4.2.1), where another error is the node's.
+            let response = if e
+                .downcast_ref::<fcp_presence::SubscriptionsFull>()
+                .is_some()
+            {
+                info!(error = %e, presentity = %ctx.presentity_aor, "SUBSCRIBE refused");
+                let mut response =
+                    sip_uas::UserAgentServer::create_response(request, 503, "Service Unavailable");
+                let _ = response.headers_mut().push(
+                    smol_str::SmolStr::new("Retry-After"),
+                    smol_str::SmolStr::new("60"),
+                );
+                response
+            } else {
+                warn!(error = %e, "Failed to add presence watcher");
+                sip_uas::UserAgentServer::create_response(request, 500, "Server Error")
+            };
             handle.send_final(response).await;
             return Ok(());
         }
@@ -1348,9 +1439,7 @@ impl PresenceHandler for SipPresenceHandler {
 
         // Rate limiting: check both per-IP and per-AOR
         let source_ip = Self::extract_source_ip(request);
-        let aor_key = format!("aor:{}", ctx.presentity_aor);
-        let limiter = self.subscribe_limiter();
-        if !limiter.check_rate_limit(&source_ip) || !limiter.check_rate_limit(&aor_key) {
+        if !self.subscribe_allowed(&source_ip, &ctx.presentity_aor) {
             warn!(
                 source = %source_ip,
                 presentity = %ctx.presentity_aor,
@@ -1435,9 +1524,7 @@ impl PresenceHandler for SipPresenceHandler {
         // Rate limiting: check both per-IP and per-AOR
         let source_ip = Self::extract_source_ip(request);
         let presentity_aor = Self::extract_presentity_aor(request).unwrap_or_default();
-        let aor_key = format!("aor:{presentity_aor}");
-        let limiter = self.publish_limiter();
-        if !limiter.check_rate_limit(&source_ip) || !limiter.check_rate_limit(&aor_key) {
+        if !self.publish_allowed(&source_ip, &presentity_aor) {
             warn!(
                 source = %source_ip,
                 presentity = %presentity_aor,
@@ -1743,6 +1830,37 @@ fn granted_subscribe_expiry(requested: u32, configured: u32, drain_cap: Option<u
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_presentity_has_a_rate_of_its_own() {
+        // `docs/SETTINGS_AUDIT.md` §2.4: before, a presentity was held to
+        // the per-address rate.
+        let rates = super::LimiterRates {
+            subscribe_per_ip: 1,
+            subscribe_per_aor: 3,
+            publish_per_ip: 1,
+            publish_per_aor: 2,
+        };
+        let limiters = super::Limiters::new(rates);
+        for phone in ["10.0.0.1", "10.0.0.2", "10.0.0.3"] {
+            assert!(limiters.subscribe(phone, "alice@example.com"), "{phone}");
+        }
+        assert!(!limiters.subscribe("10.0.0.4", "alice@example.com"));
+        assert!(!limiters.subscribe("10.0.0.1", "bob@example.com"));
+        assert!(limiters.subscribe("10.0.0.5", "bob@example.com"));
+
+        assert!(limiters.publish("10.0.0.1", "alice@example.com"));
+        assert!(limiters.publish("10.0.0.2", "alice@example.com"));
+        assert!(!limiters.publish("10.0.0.3", "alice@example.com"));
+
+        // A changed rate makes its limiter again; the others keep counting.
+        let changed = limiters.changed_to(super::LimiterRates {
+            subscribe_per_aor: 10,
+            ..rates
+        });
+        assert!(changed.subscribe("10.0.0.6", "alice@example.com"));
+        assert!(!changed.publish("10.0.0.7", "alice@example.com"));
+    }
+
     use super::*;
 
     /// What a watcher is granted, serving and draining

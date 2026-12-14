@@ -936,8 +936,9 @@ async fn websocket_handler(
 
     info!(tenant_id = %tenant_id, "WebSocket upgrade request");
 
-    // Create event channel for this connection
-    let (event_tx, event_rx) = mpsc::unbounded_channel();
+    // Create event channel for this connection: bounded, so a client that
+    // stops reading is dropped rather than queued for without end.
+    let (event_tx, event_rx) = mpsc::channel(connection::EVENTS_PER_CONNECTION);
 
     // Register connection
     let conn_id = match state
@@ -951,23 +952,30 @@ async fn websocket_handler(
         }
     };
 
-    // Upgrade to WebSocket, batching as the settings say now (live).
-    let (batch_size, batch_timeout) = {
+    // Upgrade to WebSocket, batching and limiting messages as the settings
+    // say now (live).
+    let (batch_size, batch_timeout, max_message_size) = {
         let config = state.config.get();
-        (config.websocket.batch_size, config.websocket.batch_timeout)
-    };
-    ws.on_upgrade(move |socket| {
-        handle_websocket(
-            socket,
-            conn_id,
-            tenant_id,
-            state.manager,
-            event_rx,
-            batch_size,
-            batch_timeout,
+        (
+            config.websocket.batch_size,
+            config.websocket.batch_timeout,
+            config.websocket.max_message_size,
         )
-    })
-    .into_response()
+    };
+    ws.max_message_size(max_message_size)
+        .max_frame_size(max_message_size)
+        .on_upgrade(move |socket| {
+            handle_websocket(
+                socket,
+                conn_id,
+                tenant_id,
+                state.manager,
+                event_rx,
+                batch_size,
+                batch_timeout,
+            )
+        })
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]

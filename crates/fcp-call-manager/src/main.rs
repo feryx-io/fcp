@@ -1877,6 +1877,11 @@ async fn run() -> Result<()> {
         }));
     }
 
+    // The longest a call may last (`[calls] max_call_duration_secs`, live).
+    handler.set_max_call_duration(std::time::Duration::from_secs(
+        config.calls.max_call_duration_secs,
+    ));
+
     // Set up SIP trace channel for raw message capture to PostgreSQL
     let sip_trace_store: Option<Arc<dyn fcp_core::SipTraceStore>> =
         if let Some(store) = dyn_storage.sip_trace_store() {
@@ -2887,6 +2892,11 @@ fn create_registrar(
     .with_auth_invites(config.registrar.auth_invites)
     // A digest signed for the Request-URI it arrives on (#307).
     .with_digest_uri_check(config.registrar.digest_uri_check)
+    .with_expiry_limits(
+        config.registrar.default_expires,
+        config.registrar.min_expires,
+        config.registrar.max_expires,
+    )
     // Where the admin is, for the softphone (docs/SOFTPHONE.md §2.5).
     .with_provisioning_url(config.registrar.provisioning_url.clone())
     // Bindings name the node holding their flow (docs/PUSH.md §2.4).
@@ -3220,6 +3230,8 @@ async fn create_media_manager(config: &CallManagerConfig) -> Result<Arc<fcp_medi
     let manager = fcp_media::MediaManager::new(media_config)
         .await
         .context("Failed to create media manager")?;
+    // The node's codecs (`[media] codecs`, live).
+    manager.set_allowed_codecs(config.media.codecs.clone());
 
     info!(
         backend = manager.backend_name(),

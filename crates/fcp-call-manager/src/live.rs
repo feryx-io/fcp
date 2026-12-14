@@ -164,6 +164,7 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
         }
         registrar.set_auth_invites(r.auth_invites);
         registrar.set_digest_uri_check(r.digest_uri_check);
+        registrar.set_expiry_limits(r.default_expires, r.min_expires, r.max_expires);
         registrar.set_realm(r.realm.clone());
         if was.registrar.domain_aliases != r.domain_aliases {
             registrar.set_domain_aliases(r.domain_aliases.clone());
@@ -229,11 +230,7 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
             presence.update_config(now.presence.clone());
         }
         if let Some(presence_sip) = &parts.presence_sip {
-            presence_sip.reconfigure(
-                now.presence.default_subscription_expiry_secs,
-                now.presence.subscribe_rate_limit_per_ip,
-                now.presence.publish_rate_limit_per_ip,
-            );
+            presence_sip.reconfigure(now.presence.default_subscription_expiry_secs);
         }
         info!("Presence settings changed");
     }
@@ -345,6 +342,21 @@ async fn apply_components(parts: &Parts, was: &CallManagerConfig, now: &CallMana
             recording = now.media.enable_recording,
             hold_music = now.media.hold_music,
             "Media switches changed, for calls from now"
+        );
+    }
+    if was.media.codecs != now.media.codecs {
+        parts.media.set_allowed_codecs(now.media.codecs.clone());
+        info!(codecs = ?now.media.codecs, "The node's codecs changed, for calls from now");
+    }
+    if was.calls.max_call_duration_secs != now.calls.max_call_duration_secs {
+        parts
+            .handler
+            .set_max_call_duration(std::time::Duration::from_secs(
+                now.calls.max_call_duration_secs,
+            ));
+        info!(
+            limit_secs = now.calls.max_call_duration_secs,
+            "The longest a call may last changed, for calls from now"
         );
     }
     if was.calls.enable_sdp != now.calls.enable_sdp {

@@ -19,6 +19,13 @@ pub struct PresenceConfig {
     #[serde(default = "default_subscription_expiry")]
     pub default_subscription_expiry_secs: u32,
 
+    /// Subscriptions the node holds at most, every presentity's together:
+    /// past it a new one is answered 503 with Retry-After. Zero is no
+    /// limit. Default: 0.
+    #[setting(service, live)]
+    #[serde(default)]
+    pub max_subscriptions: usize,
+
     /// Watchers one presentity may have; zero is no limit. Default: 100.
     #[setting(service, live)]
     #[serde(default = "default_max_watchers")]
@@ -106,8 +113,9 @@ pub struct PresenceConfig {
     #[serde(default = "default_subscribe_rate_limit_per_ip")]
     pub subscribe_rate_limit_per_ip: u32,
 
-    /// SUBSCRIBEs a minute for one presentity; never read.
-    #[setting(unused = "only the per-address limits are enforced")]
+    /// SUBSCRIBEs a minute for one presentity, from every watcher together.
+    /// Default: 50.
+    #[setting(service, live)]
     #[serde(default = "default_subscribe_rate_limit_per_aor")]
     pub subscribe_rate_limit_per_aor: u32,
 
@@ -116,8 +124,9 @@ pub struct PresenceConfig {
     #[serde(default = "default_publish_rate_limit_per_ip")]
     pub publish_rate_limit_per_ip: u32,
 
-    /// PUBLISHes a minute for one presentity; never read.
-    #[setting(unused = "only the per-address limits are enforced")]
+    /// PUBLISHes a minute for one presentity, from every source together.
+    /// Default: 60.
+    #[setting(service, live)]
     #[serde(default = "default_publish_rate_limit_per_aor")]
     pub publish_rate_limit_per_aor: u32,
 
@@ -126,13 +135,6 @@ pub struct PresenceConfig {
     #[setting(service, live)]
     #[serde(default = "default_publish_expiry_warn_threshold_pct")]
     pub publish_expiry_warn_threshold_pct: u8,
-
-    /// Presence across domains; never read.
-    #[setting(
-        unused = "nothing subscribes to a remote domain: the federation manager is built and never given a subscription"
-    )]
-    #[serde(default)]
-    pub federation: crate::federation::FederationConfig,
 }
 
 fn default_subscription_expiry() -> u32 {
@@ -307,6 +309,7 @@ impl Default for PresenceConfig {
         Self {
             enabled: false,
             default_subscription_expiry_secs: default_subscription_expiry(),
+            max_subscriptions: 0,
             max_watchers_per_presentity: default_max_watchers(),
             max_presentities: default_max_presentities(),
             auto_phone_state: default_true(),
@@ -326,7 +329,6 @@ impl Default for PresenceConfig {
             publish_rate_limit_per_ip: default_publish_rate_limit_per_ip(),
             publish_rate_limit_per_aor: default_publish_rate_limit_per_aor(),
             publish_expiry_warn_threshold_pct: default_publish_expiry_warn_threshold_pct(),
-            federation: crate::federation::FederationConfig::default(),
         }
     }
 }

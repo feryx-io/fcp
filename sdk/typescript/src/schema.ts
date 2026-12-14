@@ -13563,9 +13563,8 @@ export interface components {
             key: string;
             description: string;
             /**
-             * @description `bootstrap` (stays in the node's file or environment),
-             *     `never_read` (no binary reads it) or `content` (records, moving to
-             *     tables of their own).
+             * @description `bootstrap` (stays in the node's file or environment) or `content`
+             *     (records, moving to tables of their own).
              */
             mode: string;
             /** @description Why it is not a setting here. */
@@ -19787,7 +19786,7 @@ export interface components {
             /** @description Disagreements left for an administrator to settle. */
             conflicts: components["schemas"]["SettingsConflictView"][];
             /**
-             * @description Keys left out, and why: bootstrap, never read, content, a node's
+             * @description Keys left out, and why: bootstrap, content, a node's
              *     own setting in a shared row, an environment variable, a lifeline
              *     not confirmed.
              */

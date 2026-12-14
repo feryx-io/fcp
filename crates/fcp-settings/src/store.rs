@@ -183,7 +183,6 @@ pub fn refused(service: &Service, key: &str) -> String {
             "{kind}: `{key}` is bootstrap: it is read before the database is reached, \
              so it stays in the node's file or environment"
         ),
-        Some(Apply::Unused(why)) => format!("{kind}: `{key}` is never read ({why})"),
         Some(Apply::Content(to)) => {
             format!("{kind}: `{key}` holds records, which are not settings: they go to {to}")
         }
@@ -201,14 +200,14 @@ pub struct NotStored {
     /// The key, or the list or table of tables holding it.
     pub key: String,
     pub description: String,
-    /// `bootstrap`, `never_read` or `content`.
+    /// `bootstrap` or `content`.
     pub mode: &'static str,
     /// Why, in a sentence.
     pub why: String,
 }
 
 /// Every key of `service` the store does not take, in the catalog's order:
-/// bootstrap, never-read and content keys. A list's entries are named by
+/// bootstrap and content keys. A list's entries are named by
 /// the list, once.
 pub fn not_stored(service: &Service, stored: &[StoreKey]) -> Vec<NotStored> {
     let taken: BTreeSet<&str> = stored.iter().map(|k| k.key.as_str()).collect();
@@ -226,7 +225,6 @@ pub fn not_stored(service: &Service, stored: &[StoreKey]) -> Vec<NotStored> {
                  environment."
                     .to_string(),
             ),
-            Apply::Unused(why) => ("never_read", format!("Never read: {why}.")),
             Apply::Content(to) => (
                 "content",
                 format!("Records, not settings: they go to {to}."),
@@ -763,7 +761,8 @@ mod tests {
             ))
             .unwrap_err();
         assert!(err.contains("platform setting"), "{err}");
-        // Bootstrap, never read, unknown, an entry of a list.
+        // Bootstrap, unknown (a key deleted as never read, `docs/SETTINGS_AUDIT.md`
+        // §5, among them), an entry of a list.
         let err = c
             .resolve_address(&SettingAddress::service("sbc", "redis_url"))
             .unwrap_err();
@@ -771,10 +770,10 @@ mod tests {
         let err = c
             .resolve_address(&SettingAddress::service(
                 "registrar",
-                "registrar.max_expires",
+                "service.service_type",
             ))
             .unwrap_err();
-        assert!(err.contains("never read"), "{err}");
+        assert!(err.contains("not a setting"), "{err}");
         let err = c
             .resolve_address(&SettingAddress::service("registrar", "nope.nothing"))
             .unwrap_err();
@@ -1007,10 +1006,6 @@ mod tests {
         let other = not_stored(service, keys);
         let find = |k: &str| other.iter().find(|n| n.key == k);
         assert_eq!(find("events.webhooks").map(|n| n.mode), Some("content"));
-        assert_eq!(
-            find("events.redis_channel").map(|n| n.mode),
-            Some("never_read")
-        );
         assert!(other.iter().any(|n| n.mode == "bootstrap"));
         assert!(other.iter().all(|n| !keys.iter().any(|k| k.key == n.key)));
         assert!(other.iter().all(|n| !n.key.contains("[]")));

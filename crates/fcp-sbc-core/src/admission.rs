@@ -101,10 +101,6 @@ pub struct AdmissionConfig {
     #[setting(service, live = "calls")]
     pub overload_action: AdmissionAction,
 
-    /// Whether a 503 carries `Retry-After`.
-    #[setting(unused = "a refusal always carries `Retry-After: retry_after_secs`")]
-    pub include_retry_after: bool,
-
     /// Seconds put in `Retry-After` when a call or registration is refused for
     /// load (1 to 3600). Default: 5.
     #[setting(service, live = "calls")]
@@ -132,7 +128,6 @@ impl Default for AdmissionConfig {
             drain_register_expiry_secs: 60,
             per_trunk_cps: Vec::new(),
             overload_action: AdmissionAction::Reject,
-            include_retry_after: true,
             retry_after_secs: 5,
             queue_max_size: 100,
             queue_timeout_secs: 10,
@@ -1063,7 +1058,6 @@ mod tests {
         assert_eq!(cfg.max_concurrent_registrations, 5000);
         assert!(cfg.per_trunk_cps.is_empty());
         assert_eq!(cfg.overload_action, AdmissionAction::Reject);
-        assert!(cfg.include_retry_after);
         assert_eq!(cfg.retry_after_secs, 5);
     }
 

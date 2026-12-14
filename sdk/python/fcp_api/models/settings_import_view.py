@@ -37,7 +37,7 @@ class SettingsImportView:
             writes (list[ImportWriteView]):
             unchanged (list[str]): Keys already set to the value found.
             conflicts (list[SettingsConflictView]): Disagreements left for an administrator to settle.
-            skipped (list[SkippedView]): Keys left out, and why: bootstrap, never read, content, a node's
+            skipped (list[SkippedView]): Keys left out, and why: bootstrap, content, a node's
                 own setting in a shared row, an environment variable, a lifeline
                 not confirmed.
             restart (list[RestartNoticeView]): The known nodes a restart-only key it writes concerns.
