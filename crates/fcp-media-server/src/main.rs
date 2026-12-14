@@ -346,6 +346,7 @@ async fn run() -> Result<()> {
             {
                 Ok(redis) => {
                     let member = fcp_cluster::ClusterMember {
+                        heartbeat: None,
                         node_id: config.service.node_id.clone(),
                         node_type: config.service.service_type.clone(),
                         http_address: config.http.bind_address,
