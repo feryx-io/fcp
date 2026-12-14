@@ -699,6 +699,22 @@ impl MediaManager {
         self.backend.set_relay_switches(transcoding, dtmf);
     }
 
+    /// The audio codecs the node allows, in its order; empty allows every
+    /// codec (`[media] codecs`, live: taken by calls from now).
+    pub fn set_allowed_codecs(&self, codecs: Vec<String>) {
+        self.backend.set_allowed_codecs(codecs);
+    }
+
+    /// The codecs set by [`Self::set_allowed_codecs`]; empty is every codec.
+    pub fn allowed_codecs(&self) -> Vec<String> {
+        self.backend.allowed_codecs()
+    }
+
+    /// The address offered in the SDP of sessions made from now on.
+    pub fn set_advertise_ip(&self, ip: String) {
+        self.backend.set_advertise_ip(ip);
+    }
+
     /// The slot the TTS service is kept in: for a subsystem that keeps
     /// it, and for the binary to make it again (`docs/LIVE_SETTINGS.md`).
     pub fn tts_slot(&self) -> &crate::TtsSlot {

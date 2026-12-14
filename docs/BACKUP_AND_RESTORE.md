@@ -856,6 +856,21 @@ Changes that need something of a configuration the operator keeps:
   the upgrade on such calls stay that way; delete them and make them again.
   From v0.25.808 a recording is 16 kHz when either leg is G.722 or Opus, so
   those files are twice the size of an 8 kHz one.
+- **v0.25.809: codecs, the longest call, and the SBC's addresses**
+  (`docs/SETTINGS_AUDIT.md` U3). `[media] codecs` on the call manager, IVR
+  and voicemail server is read at last. Empty, the new default, changes
+  nothing. A file that set it, as many did with a list once written and
+  never read, now keeps what the node offers and answers to those codecs,
+  in that order: check the list or remove it. A call whose codecs the
+  list leaves out entirely is still answered, transcoded where the media
+  is anchored. `[calls] max_call_duration_secs` (0, no limit) ends an
+  answered call at that length on both legs, with the record's reason
+  saying so. Emergency calls are never cut. On the SBC, `[core.nat]
+  external_ip` and the SIPREC recording directory apply to new calls
+  without a restart, and `[core.metrics]` per-address counting is live.
+  The admin's `[storage] max_connections` is bootstrap: keep it in the
+  admin's file, not the store. Its `[cluster] redis_url` may be kept in
+  the store as the node's own.
 
 ### 5.5 Proved
 

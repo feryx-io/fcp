@@ -936,8 +936,10 @@ pub struct StorageConfig {
     #[serde(default = "default_max_replica_lag_secs")]
     pub max_replica_lag_secs: u64,
 
-    /// Connections to PostgreSQL the node may hold. Default: 50.
-    #[setting(node, restart = "the pool is sized when it is made", because = pool)]
+    /// Connections to PostgreSQL the admin may hold. Read from its file or
+    /// environment: the pool is made before the admin can read its own
+    /// settings (`docs/SETTINGS_AUDIT.md` §2.6). Default: 50.
+    #[setting(bootstrap)]
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
@@ -1042,7 +1044,15 @@ pub struct ClusterConfig {
     /// The cluster's Redis: membership for the Cluster page, the service beacon
     /// and the Services and Logs pages, rate limits counted across admins, and
     /// sign-in security sent to every node. Unset, all of those are off here.
-    #[setting(bootstrap, secret, format = "url")]
+    /// Read once the admin has its settings, so it may be kept in the store
+    /// as this node's own.
+    #[setting(
+        node,
+        restart = "the membership, beacon and limits connect to it at startup",
+        because = store,
+        secret,
+        format = "url"
+    )]
     #[serde(default)]
     pub redis_url: Option<String>,
 

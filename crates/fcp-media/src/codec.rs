@@ -39,6 +39,22 @@ pub fn select_best_codec(available: &[String]) -> Option<String> {
     available.first().cloned()
 }
 
+/// Check a node's `[media] codecs`: names, each once (compared by their
+/// canonical form).
+pub fn validate_codec_list(codecs: &[String]) -> std::result::Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for codec in codecs {
+        let name = codec.trim();
+        if name.is_empty() {
+            return Err("media.codecs names an empty codec".into());
+        }
+        if !seen.insert(canonical_codec_name(name).to_ascii_lowercase()) {
+            return Err(format!("media.codecs names {name} twice"));
+        }
+    }
+    Ok(())
+}
+
 /// Registry of codecs FCP+forge-engine can handle, with standard payload types and clock rates.
 ///
 /// Returns a map from canonical codec name to `(payload_type, clock_rate)`.

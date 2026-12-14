@@ -380,8 +380,13 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Codecs to offer.
-    #[setting(unused = "the codecs offered are the media engine's, answered from each leg's SDP")]
+    /// The audio codecs this node allows, in its order of preference, e.g.
+    /// `["opus", "PCMU", "PCMA"]`: the answers the node makes name only
+    /// these, and a call's onward offer is kept to them after the trunk's
+    /// own list (with the media anchored, the node transcodes to one when
+    /// the caller has none of them). Empty, the default, allows every codec
+    /// the media engine has. Taken by calls from now.
+    #[setting(service, live = "calls")]
     #[serde(default = "default_codecs")]
     pub codecs: Vec<String>,
 
@@ -403,7 +408,7 @@ fn default_rtp_port_end() -> u16 {
 }
 
 fn default_codecs() -> Vec<String> {
-    vec!["PCMU".to_string(), "PCMA".to_string()]
+    Vec::new()
 }
 
 impl Default for MediaSection {
@@ -658,6 +663,7 @@ pub fn validate_config(config: &VoicemailServerConfig) -> Result<()> {
 /// at every start and in `--check-config`; a change made at the admin is
 /// still held to it.
 pub fn validate_node_file(config: &VoicemailServerConfig) -> Result<()> {
+    fcp_media::codec::validate_codec_list(&config.media.codecs).map_err(anyhow::Error::msg)?;
     config
         .b2bua
         .validate_max_forwards()

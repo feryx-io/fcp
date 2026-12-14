@@ -2165,6 +2165,86 @@ pub fn filter_sdp_codecs(original_sdp: &str, allowed_codecs: &[&str]) -> String 
     result
 }
 
+/// `codecs` kept to the node's `allowed` list and put in its order; every
+/// codec, as they were, when `allowed` is empty (`[media] codecs`,
+/// `docs/SETTINGS_AUDIT.md` §3). Names compare without case, and by their
+/// canonical form (`opus`, `G722`).
+pub fn keep_allowed_codecs(mut codecs: Vec<SdpCodecInfo>, allowed: &[String]) -> Vec<SdpCodecInfo> {
+    if allowed.is_empty() {
+        return codecs;
+    }
+    let rank = |name: &str| {
+        let name = crate::codec::canonical_codec_name(name);
+        allowed
+            .iter()
+            .position(|a| crate::codec::canonical_codec_name(a).eq_ignore_ascii_case(&name))
+    };
+    codecs.retain(|c| rank(&c.encoding_name).is_some());
+    codecs.sort_by_key(|c| rank(&c.encoding_name));
+    codecs
+}
+
+/// Names kept to the node's `allowed` list and put in its order, as
+/// [`keep_allowed_codecs`] does for parsed codecs.
+pub fn keep_allowed_names(names: &[String], allowed: &[String]) -> Vec<String> {
+    if allowed.is_empty() {
+        return names.to_vec();
+    }
+    let canonical = |n: &str| crate::codec::canonical_codec_name(n).to_ascii_lowercase();
+    // In the node's order, by the names given (which are what the SDP is
+    // matched against).
+    allowed
+        .iter()
+        .filter_map(|a| names.iter().find(|n| canonical(n) == canonical(a)))
+        .cloned()
+        .collect()
+}
+
+/// The offer with its first audio section's formats in `order` (the names
+/// listed first, in that order; the rest after, as they were). The
+/// `a=rtpmap` lines are left where they are: the m= line is the order.
+pub fn order_audio_codecs(sdp_body: &str, order: &[String]) -> String {
+    if order.is_empty() {
+        return sdp_body.to_string();
+    }
+    let codecs = parse_sdp_codecs(sdp_body);
+    let canonical = |n: &str| crate::codec::canonical_codec_name(n).to_ascii_lowercase();
+    let rank = |pt: u8| {
+        codecs
+            .iter()
+            .find(|c| c.payload_type == pt)
+            .and_then(|c| {
+                order
+                    .iter()
+                    .position(|o| canonical(o) == canonical(&c.encoding_name))
+            })
+            .unwrap_or(usize::MAX)
+    };
+    let mut out = String::with_capacity(sdp_body.len());
+    let mut done = false;
+    for line in sdp_body.lines() {
+        let trimmed = line.trim();
+        if !done && trimmed.starts_with("m=audio ") {
+            done = true;
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() > 3 {
+                let mut formats: Vec<&str> = parts[3..].to_vec();
+                formats.sort_by_key(|f| f.parse::<u8>().map(rank).unwrap_or(usize::MAX));
+                out.push_str(&parts[..3].join(" "));
+                for f in formats {
+                    out.push(' ');
+                    out.push_str(f);
+                }
+                out.push_str("\r\n");
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out
+}
+
 /// The same offer with each of `codecs` in its first audio section: those
 /// it lacks are added after the ones it has, G.711, G.722 and G.729 at
 /// their static payload types and Opus at a free dynamic one. A name not
@@ -4017,6 +4097,53 @@ mod ensure_audio_codecs_tests {
         m=audio 4000 RTP/AVP 96 101\r\na=rtpmap:96 opus/48000/2\r\n\
         a=rtpmap:101 telephone-event/8000\r\na=sendrecv\r\n\
         m=video 4002 RTP/AVP 97\r\na=rtpmap:97 VP8/90000\r\n";
+
+    #[test]
+    fn a_node_s_codecs_keep_and_order_what_is_offered() {
+        // `[media] codecs` (`docs/SETTINGS_AUDIT.md` §3).
+        let offered = parse_sdp_codecs(
+            "v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
+             m=audio 4000 RTP/AVP 0 8 9 101\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:8 PCMA/8000\r\n\
+             a=rtpmap:9 G722/8000\r\na=rtpmap:101 telephone-event/8000\r\n",
+        );
+        let names = |c: Vec<SdpCodecInfo>| -> Vec<String> {
+            c.into_iter().map(|c| c.encoding_name).collect()
+        };
+        let audio: Vec<SdpCodecInfo> = offered
+            .iter()
+            .filter(|c| !c.encoding_name.eq_ignore_ascii_case("telephone-event"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            names(keep_allowed_codecs(audio.clone(), &[])),
+            ["PCMU", "PCMA", "G722"]
+        );
+        assert_eq!(
+            names(keep_allowed_codecs(
+                audio.clone(),
+                &["g722".to_string(), "pcma".to_string()]
+            )),
+            ["G722", "PCMA"]
+        );
+        assert_eq!(
+            keep_allowed_names(
+                &["PCMU".to_string(), "PCMA".to_string()],
+                &["G711A".to_string(), "opus".to_string()]
+            ),
+            ["PCMA"]
+        );
+
+        let sdp = "v=0\r\no=- 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
+                   m=audio 4000 RTP/AVP 0 8 9 101\r\na=rtpmap:0 PCMU/8000\r\n\
+                   a=rtpmap:8 PCMA/8000\r\na=rtpmap:9 G722/8000\r\n\
+                   a=rtpmap:101 telephone-event/8000\r\n";
+        let ordered = order_audio_codecs(sdp, &["G722".to_string(), "PCMA".to_string()]);
+        assert!(
+            ordered.contains("m=audio 4000 RTP/AVP 9 8 0 101\r\n"),
+            "{ordered}"
+        );
+        assert_eq!(order_audio_codecs(sdp, &[]), sdp);
+    }
 
     #[test]
     fn a_codec_the_offer_lacks_is_added_to_its_audio_section() {

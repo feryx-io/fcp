@@ -373,7 +373,9 @@ async fn run() -> Result<()> {
     // 11. Create AdmissionController, TrunkHealthMonitor, SbcRuntimeMetrics FIRST
     let admission = Arc::new(AdmissionController::new(sbc_config.admission.clone()));
     let trunk_health = Arc::new(TrunkHealthMonitor::new(&sbc_config.trunks));
-    let sbc_metrics = Arc::new(SbcRuntimeMetrics::new());
+    // Per-address counting as `[core.metrics]` says, and live after
+    // (`docs/SETTINGS_AUDIT.md` §3).
+    let sbc_metrics = Arc::new(SbcRuntimeMetrics::new_with_config(&sbc_config.metrics));
 
     // 11b. Create TrunkRegistrar and shutdown channel for graceful de-registration
     let trunk_registrar = Arc::new(TrunkRegistrar::new());
@@ -421,7 +423,8 @@ async fn run() -> Result<()> {
             }
         },
     );
-    let effective_ip_for_live = effective_ip.clone();
+    let local_ip_for_live = local_ip.clone();
+    let media_manager_for_live = media_manager.clone();
 
     // 12a. What is recorded and where to (`docs/CONFIGURATION_IN_DATABASE.md`
     // C9d3): the platform's `siprec` rows, read now and kept current, beside
@@ -1094,8 +1097,10 @@ async fn run() -> Result<()> {
             siprec: Arc::clone(&siprec_targets),
             local_capture: local_capture.clone(),
             replica: replica_health.clone(),
-            media_ip: effective_ip_for_live,
+            local_ip: local_ip_for_live,
+            media_manager: media_manager_for_live,
             has_media_manager,
+            metrics: Arc::clone(&sbc_metrics),
         },
     );
 

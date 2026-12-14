@@ -60,12 +60,15 @@ pub struct SbcMetricsConfig {
     #[setting(service, live)]
     pub per_trunk_metrics: bool,
 
-    /// Count calls and rejections per source address.
-    #[setting(unused = "the runtime metrics are built without per-address tracking")]
+    /// Count calls and rejections per source address, shown at the admin
+    /// API's `/metrics/per-ip`. Off by default; turned off, the counts are
+    /// let go.
+    #[setting(service, live)]
     pub per_source_ip_metrics: bool,
 
-    /// The most source addresses counted.
-    #[setting(unused = "the runtime metrics are built without per-address tracking")]
+    /// The most source addresses counted (100 to 1,000,000), the least
+    /// recently seen let go first. Default: 10000.
+    #[setting(service, live)]
     pub max_source_ip_entries: usize,
 }
 

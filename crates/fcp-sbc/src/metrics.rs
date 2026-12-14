@@ -73,7 +73,7 @@ pub struct SbcRuntimeMetrics {
     rate_limit_rejections: AtomicU64,
     admission_rejections: AtomicU64,
     peak_cps: AtomicU64,
-    per_ip_enabled: bool,
+    per_ip_enabled: std::sync::atomic::AtomicBool,
     per_ip: RwLock<PerIpStore>,
 }
 
@@ -88,13 +88,12 @@ impl SbcRuntimeMetrics {
             rate_limit_rejections: AtomicU64::new(0),
             admission_rejections: AtomicU64::new(0),
             peak_cps: AtomicU64::new(0),
-            per_ip_enabled: false,
+            per_ip_enabled: std::sync::atomic::AtomicBool::new(false),
             per_ip: RwLock::new(PerIpStore::new(10_000)),
         }
     }
 
     /// Create metrics with per-IP tracking configured from `SbcMetricsConfig`.
-    #[allow(dead_code)]
     pub fn new_with_config(config: &SbcMetricsConfig) -> Self {
         Self {
             snapshot: RwLock::new(SbcMetricsSnapshot::default()),
@@ -105,7 +104,7 @@ impl SbcRuntimeMetrics {
             rate_limit_rejections: AtomicU64::new(0),
             admission_rejections: AtomicU64::new(0),
             peak_cps: AtomicU64::new(0),
-            per_ip_enabled: config.per_source_ip_metrics,
+            per_ip_enabled: std::sync::atomic::AtomicBool::new(config.per_source_ip_metrics),
             per_ip: RwLock::new(PerIpStore::new(config.max_source_ip_entries)),
         }
     }
@@ -138,7 +137,7 @@ impl SbcRuntimeMetrics {
 
     /// Record a call attempt from the given IP.
     pub fn record_per_ip_call_attempt(&self, ip: IpAddr) {
-        if !self.per_ip_enabled {
+        if !self.per_ip_enabled() {
             return;
         }
         if let Ok(mut store) = self.per_ip.write() {
@@ -154,7 +153,7 @@ impl SbcRuntimeMetrics {
 
     /// Record a call rejection from the given IP.
     pub fn record_per_ip_rejection(&self, ip: IpAddr) {
-        if !self.per_ip_enabled {
+        if !self.per_ip_enabled() {
             return;
         }
         if let Ok(mut store) = self.per_ip.write() {
@@ -170,7 +169,7 @@ impl SbcRuntimeMetrics {
 
     /// Record a rate-limit rejection from the given IP.
     pub fn record_per_ip_rate_limit(&self, ip: IpAddr) {
-        if !self.per_ip_enabled {
+        if !self.per_ip_enabled() {
             return;
         }
         if let Ok(mut store) = self.per_ip.write() {
@@ -186,7 +185,7 @@ impl SbcRuntimeMetrics {
 
     /// Record a security rejection from the given IP.
     pub fn record_per_ip_security(&self, ip: IpAddr) {
-        if !self.per_ip_enabled {
+        if !self.per_ip_enabled() {
             return;
         }
         if let Ok(mut store) = self.per_ip.write() {
@@ -202,7 +201,7 @@ impl SbcRuntimeMetrics {
 
     /// Return snapshots of all tracked per-source-IP metrics.
     pub fn per_ip_snapshots(&self) -> Vec<PerSourceIpSnapshot> {
-        if !self.per_ip_enabled {
+        if !self.per_ip_enabled() {
             return Vec::new();
         }
         let store = match self.per_ip.read() {
@@ -282,7 +281,30 @@ impl SbcRuntimeMetrics {
     /// Whether per-IP tracking is enabled.
     #[allow(dead_code)]
     pub fn per_ip_enabled(&self) -> bool {
-        self.per_ip_enabled
+        self.per_ip_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Count per source address or not, keeping at most `max_entries`
+    /// (`[core.metrics]`, live). Turned off, what was counted is let go.
+    pub fn configure_per_ip(&self, enabled: bool, max_entries: usize) {
+        self.per_ip_enabled.store(enabled, Ordering::Relaxed);
+        if let Ok(mut store) = self.per_ip.write() {
+            if !enabled {
+                store.entries.clear();
+            }
+            store.max_entries = max_entries;
+            while store.entries.len() > max_entries {
+                let Some(oldest) = store
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, e)| e.last_seen)
+                    .map(|(ip, _)| *ip)
+                else {
+                    break;
+                };
+                store.entries.remove(&oldest);
+            }
+        }
     }
 }
 
@@ -420,5 +442,32 @@ mod tests {
         assert_eq!(m.snapshot().peak_cps, 100);
         m.update_snapshot(200, 0, 0);
         assert_eq!(m.snapshot().peak_cps, 200);
+    }
+
+    #[test]
+    fn per_address_counting_follows_its_settings() {
+        // `[core.metrics]` per_source_ip_metrics and max_source_ip_entries,
+        // live (`docs/SETTINGS_AUDIT.md` §3).
+        let m = SbcRuntimeMetrics::new_with_config(&SbcMetricsConfig::default());
+        let ip = |n: u8| IpAddr::from([10, 0, 0, n]);
+        m.record_per_ip_call_attempt(ip(1));
+        assert!(m.per_ip_snapshots().is_empty(), "off by default");
+
+        m.configure_per_ip(true, 2);
+        for n in 1..=3 {
+            m.record_per_ip_call_attempt(ip(n));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(m.per_ip_snapshots().len(), 2, "at most two kept");
+
+        m.configure_per_ip(true, 1);
+        assert_eq!(m.per_ip_snapshots().len(), 1, "trimmed to the new limit");
+
+        m.configure_per_ip(false, 1);
+        m.configure_per_ip(true, 1);
+        assert!(
+            m.per_ip_snapshots().is_empty(),
+            "turned off, the counts went"
+        );
     }
 }
