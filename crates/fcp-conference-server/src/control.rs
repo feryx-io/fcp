@@ -459,6 +459,7 @@ mod tests {
 
     fn member(id: &str, node_type: &str) -> ClusterMember {
         ClusterMember {
+            heartbeat: None,
             node_id: id.to_string(),
             node_type: node_type.to_string(),
             http_address: "10.0.0.1:8090".parse().unwrap(),

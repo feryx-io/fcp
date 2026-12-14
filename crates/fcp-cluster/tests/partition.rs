@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 
 fn member(id: &str, region: &str) -> ClusterMember {
     ClusterMember {
+        heartbeat: None,
         node_id: id.to_string(),
         node_type: "call_manager".to_string(),
         http_address: "127.0.0.1:8080".parse().unwrap(),

@@ -30,6 +30,33 @@ pub enum ClusterNodeStatus {
     Offline,
 }
 
+/// A node's status from the seconds its heartbeat key has left: degraded
+/// once a whole beat is overdue (the key older than two of the node's
+/// intervals), offline when the key is about to go. A record from an older
+/// node, which does not say its timing, is judged by `reader_ttl` with the
+/// default beat of a third of it. Judging a fresh key's age against a third
+/// of its lifetime, as this did, called a node on a 5 s beat and a 15 s key
+/// degraded in the last second before every beat.
+fn status_of(
+    remaining: i64,
+    timing: Option<crate::membership::HeartbeatTiming>,
+    reader_ttl: u64,
+) -> ClusterNodeStatus {
+    if remaining <= 0 {
+        return ClusterNodeStatus::Offline;
+    }
+    let (interval, ttl) = match timing {
+        Some(t) if t.ttl_secs > 0 && t.interval_secs > 0 => (t.interval_secs, t.ttl_secs),
+        _ => ((reader_ttl / 3).max(1), reader_ttl.max(1)),
+    };
+    let age = ttl as i64 - remaining;
+    if age > 2 * interval as i64 {
+        ClusterNodeStatus::Degraded
+    } else {
+        ClusterNodeStatus::Healthy
+    }
+}
+
 /// Epoch seconds written as an RFC 3339 time.
 fn rfc3339_secs<S: serde::Serializer>(secs: &u64, s: S) -> Result<S::Ok, S::Error> {
     let at = chrono::DateTime::from_timestamp(*secs as i64, 0).unwrap_or_default();
@@ -112,10 +139,8 @@ impl ClusterReader {
 
     /// List all cluster nodes by scanning Redis heartbeat keys.
     ///
-    /// Node status is derived from Redis TTL:
-    /// - TTL > 2/3 of heartbeat_ttl → Healthy
-    /// - TTL > 0 → Degraded (heartbeat overdue)
-    /// - TTL expired / key gone → not returned (already cleaned up by Redis)
+    /// Node status is derived from the key's TTL by [`status_of`]: healthy
+    /// while beats arrive, degraded once one is overdue, gone with the key.
     pub async fn list_nodes(&self) -> anyhow::Result<Vec<ClusterNodeInfo>> {
         let mut conn = self.storage.connection();
         let pattern = self.storage.key("cluster:node:*");
@@ -163,15 +188,7 @@ impl ClusterReader {
                     .await
                     .unwrap_or(-1);
 
-                let healthy_threshold = (self.heartbeat_ttl_secs as i64 * 2) / 3;
-                let status = if ttl > healthy_threshold {
-                    ClusterNodeStatus::Healthy
-                } else if ttl > 0 {
-                    ClusterNodeStatus::Degraded
-                } else {
-                    // TTL <= 0 means key is about to expire or has no TTL
-                    ClusterNodeStatus::Offline
-                };
+                let status = status_of(ttl, member.heartbeat, self.heartbeat_ttl_secs);
 
                 let uptime_seconds = now_epoch.saturating_sub(member.started_at);
 
