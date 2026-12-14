@@ -104,8 +104,18 @@ pub fn stir_parts(
     Ok((Some(Arc::new(StirVerifier::new(config))), signer))
 }
 
-/// `[core.rate_limit]` as sip-ratelimit's limiters.
+/// `[core.rate_limit]` as sip-ratelimit's limiters, each tracking at most
+/// `[core.security] max_tracked_sources` sources.
 pub fn rate_limiter_set(
+    config: &fcp_sbc_core::RateLimitPolicyConfig,
+    max_tracked_sources: usize,
+) -> Result<sip_ratelimit::RateLimiterSet, String> {
+    let set = rate_limiters(config)?;
+    set.set_max_tracked_keys(max_tracked_sources);
+    Ok(set)
+}
+
+fn rate_limiters(
     config: &fcp_sbc_core::RateLimitPolicyConfig,
 ) -> Result<sip_ratelimit::RateLimiterSet, String> {
     use sip_ratelimit::{RateLimitConfig, RateLimiterSet};
@@ -214,9 +224,17 @@ fn apply(parts: &Parts, was: &SbcConfig, now: &SbcConfig) {
         }
     }
 
-    // [core.rate_limit]: the limiters made again; their counts start over.
-    if !same(&was.rate_limit, &now.rate_limit) {
-        match rate_limiter_set(&now.rate_limit) {
+    // How many sources the ingress limits track.
+    if was.security.max_tracked_sources != now.security.max_tracked_sources {
+        sip_transport::set_ingress_tracked_sources(now.security.max_tracked_sources);
+    }
+
+    // [core.rate_limit] and the sources tracked: the limiters made again;
+    // their counts start over.
+    if !same(&was.rate_limit, &now.rate_limit)
+        || was.security.max_tracked_sources != now.security.max_tracked_sources
+    {
+        match rate_limiter_set(&now.rate_limit, now.security.max_tracked_sources) {
             Ok(set) => {
                 parts.enforcement.set_rate_limiter(Arc::new(set));
                 info!("Rate limits changed");

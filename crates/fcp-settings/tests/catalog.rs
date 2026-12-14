@@ -249,13 +249,21 @@ fn restart_is_kept_for_its_reasons() {
         "lifelines and ADMIN_LIFELINES disagree"
     );
     // A SIP address is what phones and peers hold; a socket held for
-    // another reason is not yet live (§3.3).
+    // another reason is not yet live (§3.3). The SBC's `transports` says
+    // which of its SIP listeners are bound at all.
     for (kind, key, because) in &rows {
         if *because == Because::Socket {
             let field = key.rsplit('.').next().unwrap_or(key);
             assert!(
                 field.ends_with("_bind")
-                    || ["local_ip", "local_uri", "public_ip", "external_ip"].contains(&field),
+                    || [
+                        "local_ip",
+                        "local_uri",
+                        "public_ip",
+                        "external_ip",
+                        "transports"
+                    ]
+                    .contains(&field),
                 "{kind}.{key}: `socket` is kept for a SIP or media address (§3.3)"
             );
         }

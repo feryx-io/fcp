@@ -5,7 +5,7 @@
 //! for base64url encoding.
 
 use dashmap::DashMap;
-use p256::ecdsa::SigningKey;
+use p256::ecdsa::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -46,10 +46,11 @@ pub struct StirShakenConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_key_path: Option<String>,
 
-    /// PEM X.509 certificate for signing.
-    #[setting(
-        unused = "the certificate is published at `signing_cert_url`; the file is never read"
-    )]
+    /// The PEM X.509 certificate published at `signing_cert_url`, checked
+    /// when the signer is made: its key must be the signing key, and it
+    /// must be valid now, and one expiring within 30 days is warned of.
+    /// Unset, nothing is checked.
+    #[setting(node, live, format = "path")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signing_cert_path: Option<String>,
 
@@ -105,10 +106,17 @@ impl StirShakenConfig {
         }
 
         // Signing needs the key and the URL its certificate is published
-        // at, together; `signing_cert_path` is never read.
+        // at, together; the certificate's file, if given, is checked
+        // against the key when the signer is made.
         if self.signing_key_path.is_some() != self.signing_cert_url.is_some() {
             return Err(
                 "stir_shaken: signing requires both signing_key_path and signing_cert_url".into(),
+            );
+        }
+        if self.signing_cert_path.is_some() && self.signing_key_path.is_none() {
+            return Err(
+                "stir_shaken: signing_cert_path is checked against signing_key_path, which is unset"
+                    .into(),
             );
         }
 
@@ -567,6 +575,46 @@ pub fn extract_header_from_payload(payload: &[u8], header_name: &str) -> Option<
 
 // ── Signing ─────────────────────────────────────────────────────────────
 
+/// A signing certificate expiring within this many days is warned of.
+pub const CERT_EXPIRY_WARNING_DAYS: i64 = 30;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Check the certificate a signer advertises (`signing_cert_path`, PEM or
+/// DER) against its key at `now` (unix seconds): its public key must be
+/// the signing key's and it must be valid now. The whole days left before
+/// it expires.
+pub fn check_signing_certificate(cert: &[u8], key: &SigningKey, now: i64) -> Result<i64, String> {
+    let der = if cert.starts_with(b"-----") {
+        let (_, pem) = x509_parser::pem::parse_x509_pem(cert)
+            .map_err(|e| format!("not a PEM certificate: {e}"))?;
+        pem.contents
+    } else {
+        cert.to_vec()
+    };
+    let (_, parsed) = x509_parser::parse_x509_certificate(&der)
+        .map_err(|e| format!("not an X.509 certificate: {e}"))?;
+    let certified = VerifyingKey::from_sec1_bytes(&parsed.public_key().subject_public_key.data)
+        .map_err(|_| "its key is not a P-256 key".to_string())?;
+    if certified != VerifyingKey::from(key) {
+        return Err("it certifies another key than signing_key_path's".into());
+    }
+    let validity = parsed.validity();
+    if now < validity.not_before.timestamp() {
+        return Err(format!("it is not valid until {}", validity.not_before));
+    }
+    let left = validity.not_after.timestamp() - now;
+    if left < 0 {
+        return Err(format!("it expired on {}", validity.not_after));
+    }
+    Ok(left / 86_400)
+}
+
 /// Signing engine for outbound STIR/SHAKEN Identity headers.
 pub struct StirSigner {
     signing_key: SigningKey,
@@ -594,6 +642,19 @@ impl StirSigner {
             .map_err(|e| StirError::SigningError(format!("reading {key_path}: {e}")))?;
 
         let signing_key = Self::parse_signing_key(&key_pem)?;
+        if let Some(cert_path) = &config.signing_cert_path {
+            let pem = std::fs::read(cert_path)
+                .map_err(|e| StirError::SigningError(format!("reading {cert_path}: {e}")))?;
+            let days = check_signing_certificate(&pem, &signing_key, unix_now())
+                .map_err(|e| StirError::SigningError(format!("{cert_path}: {e}")))?;
+            if days < CERT_EXPIRY_WARNING_DAYS {
+                tracing::warn!(
+                    cert = %cert_path,
+                    days_left = days,
+                    "the STIR/SHAKEN signing certificate expires soon"
+                );
+            }
+        }
 
         Ok(Some(Self {
             signing_key,
@@ -732,6 +793,74 @@ mod tests {
         assert!(cfg.validate().is_ok());
     }
 
+    /// A P-256 key as rcgen makes it, its PEM, and a certificate for it
+    /// valid from `from` to `to` (years).
+    fn signing_pair(from: i32, to: i32) -> (rcgen::KeyPair, String, String) {
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["sti.example".into()]).unwrap();
+        params.not_before = rcgen::date_time_ymd(from, 1, 1);
+        params.not_after = rcgen::date_time_ymd(to, 1, 1);
+        let cert = params.self_signed(&key).unwrap().pem();
+        let pem = key.serialize_pem();
+        (key, pem, cert)
+    }
+
+    #[test]
+    fn the_signing_certificate_is_checked_against_the_key() {
+        // `signing_cert_path` (`docs/SETTINGS_AUDIT.md` D5).
+        let year = |y: i32| -> i64 {
+            // 1 January of `y`, in unix seconds, near enough for a check.
+            (y as i64 - 1970) * 31_556_952
+        };
+        let (_, key_pem, cert) = signing_pair(2020, 2040);
+        let key = StirSigner::parse_signing_key(&key_pem).unwrap();
+        let days = check_signing_certificate(cert.as_bytes(), &key, year(2030)).unwrap();
+        assert!((3600..3700).contains(&days), "{days} days");
+
+        let (_, other_pem, _) = signing_pair(2020, 2040);
+        let other = StirSigner::parse_signing_key(&other_pem).unwrap();
+        let err = check_signing_certificate(cert.as_bytes(), &other, year(2030)).unwrap_err();
+        assert!(err.contains("another key"), "{err}");
+
+        let err = check_signing_certificate(cert.as_bytes(), &key, year(2041)).unwrap_err();
+        assert!(err.contains("expired"), "{err}");
+        let err = check_signing_certificate(cert.as_bytes(), &key, year(2019)).unwrap_err();
+        assert!(err.contains("not valid until"), "{err}");
+        assert!(check_signing_certificate(b"not a certificate", &key, year(2030)).is_err());
+
+        // Made from configuration: a matching certificate signs, another
+        // key's refuses the signer.
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let (_, now_pem, now_cert) = {
+            let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+            let params = rcgen::CertificateParams::new(vec!["sti.example".into()]).unwrap();
+            let cert = params.self_signed(&key).unwrap().pem();
+            let pem = key.serialize_pem();
+            (key, pem, cert)
+        };
+        let config = StirShakenConfig {
+            enabled: true,
+            signing_key_path: Some(write("key.pem", &now_pem)),
+            signing_cert_path: Some(write("cert.pem", &now_cert)),
+            signing_cert_url: Some("https://sti.example/cert.pem".into()),
+            ..Default::default()
+        };
+        assert!(StirSigner::new(&config).unwrap().is_some());
+        let mismatched = StirShakenConfig {
+            signing_cert_path: Some(write("other.pem", &cert)),
+            ..config.clone()
+        };
+        let Err(err) = StirSigner::new(&mismatched) else {
+            panic!("a certificate for another key was taken");
+        };
+        assert!(err.to_string().contains("another key"), "{err}");
+    }
+
     #[test]
     fn test_stir_config_signing_field_consistency() {
         let mut cfg = StirShakenConfig {
@@ -743,6 +872,13 @@ mod tests {
         // Key + cert but no URL — should fail
         cfg.signing_cert_path = Some("/path/to/cert.pem".into());
         assert!(cfg.validate().is_err());
+
+        // A certificate with no key to check it against — should fail
+        let alone = StirShakenConfig {
+            signing_cert_path: Some("/path/to/cert.pem".into()),
+            ..Default::default()
+        };
+        assert!(alone.validate().is_err());
 
         // Key and URL — should pass, the certificate's file or not
         cfg.signing_cert_url = Some("https://example.com/cert.pem".into());

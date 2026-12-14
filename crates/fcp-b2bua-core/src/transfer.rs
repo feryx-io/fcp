@@ -95,8 +95,12 @@ pub struct TransferConfig {
     #[setting(unused = "nothing in the code reads it")]
     pub loop_detection: bool,
 
-    /// The deepest chain of transfers.
-    #[setting(unused = "range-checked, but chained transfers are never counted")]
+    /// How many times one call may be transferred, counted along the chain
+    /// of calls each transfer makes (a transferred call names the call it
+    /// came from); a transfer past it is refused 403. `0` is no limit, at
+    /// most 20. Max-Forwards stops loops between machines; this stops a
+    /// call bounced from person to person for ever.
+    #[setting(service, live = "calls")]
     pub max_transfer_depth: u8,
 
     /// Send NOTIFY with the transfer's progress.
@@ -122,7 +126,7 @@ impl Default for TransferConfig {
             rate_limit_per_dialog: 3,
             validate_refer_to: true,
             loop_detection: true,
-            max_transfer_depth: 5,
+            max_transfer_depth: 0,
             send_notify_progress: true,
             cleanup_on_failure: true,
             execute: true,
@@ -138,7 +142,7 @@ impl TransferConfig {
             rate_limit_per_dialog: 5,
             validate_refer_to: true,
             loop_detection: true,
-            max_transfer_depth: 3,
+            max_transfer_depth: 0,
             send_notify_progress: true,
             cleanup_on_failure: true,
             execute: true,
@@ -181,7 +185,7 @@ impl TransferConfig {
     ///
     /// Returns `Err` if:
     /// - `policy` is not `Deny` and `rate_limit_per_dialog` is zero
-    /// - `policy` is not `Deny` and `max_transfer_depth` is zero or exceeds 20
+    /// - `policy` is not `Deny` and `max_transfer_depth` exceeds 20
     pub fn validate(&self) -> Result<(), String> {
         if self.policy == TransferPolicy::Deny {
             // No further validation needed when transfers are denied
@@ -190,11 +194,6 @@ impl TransferConfig {
         if self.rate_limit_per_dialog == 0 {
             return Err(
                 "rate_limit_per_dialog must be greater than zero when transfers are allowed".into(),
-            );
-        }
-        if self.max_transfer_depth == 0 {
-            return Err(
-                "max_transfer_depth must be greater than zero when transfers are allowed".into(),
             );
         }
         if self.max_transfer_depth > 20 {
@@ -215,7 +214,7 @@ mod tests {
         assert_eq!(cfg.rate_limit_per_dialog, 3);
         assert!(cfg.validate_refer_to);
         assert!(cfg.loop_detection);
-        assert_eq!(cfg.max_transfer_depth, 5);
+        assert_eq!(cfg.max_transfer_depth, 0);
         assert!(cfg.send_notify_progress);
         assert!(cfg.cleanup_on_failure);
     }
@@ -225,7 +224,7 @@ mod tests {
         let cfg = TransferConfig::sbc_defaults();
         assert_eq!(cfg.policy, TransferPolicy::Allow);
         assert_eq!(cfg.rate_limit_per_dialog, 5);
-        assert_eq!(cfg.max_transfer_depth, 3);
+        assert_eq!(cfg.max_transfer_depth, 0);
     }
 
     #[test]
@@ -311,12 +310,12 @@ mod tests {
 
     #[test]
     fn test_validate_zero_max_depth() {
+        // No limit (`docs/SETTINGS_AUDIT.md` D1).
         let cfg = TransferConfig {
             max_transfer_depth: 0,
             ..Default::default()
         };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_transfer_depth"));
+        cfg.validate().unwrap();
     }
 
     #[test]

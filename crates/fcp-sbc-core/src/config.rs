@@ -162,9 +162,17 @@ pub struct SbcConfig {
     #[setting(service, live)]
     pub external_domain: String,
 
-    /// Transports the SBC was to enable. Only checked to be non-empty.
+    /// The transports this SBC serves. `Udp` and `Tcp` are served on
+    /// `--bind` only when listed, so an edge for TLS and secure WebSocket
+    /// alone leaves them out and its plaintext port is closed. `Tls`, `Ws`
+    /// and `Wss` are served on `tls_bind`, `ws_bind` and `wss_bind`, and
+    /// listing one whose bind is unset is refused. Without `Udp` the SBC
+    /// does no UDP at all, toward trunks either; without `Tcp` it still
+    /// opens TCP connections toward trunks, and only listens for none.
     #[setting(
-        unused = "UDP and TCP are always served on `--bind`; TLS, WS and WSS by their own binds"
+        node,
+        restart = "the UDP and TCP listeners are bound at startup",
+        because = socket
     )]
     pub transports: Vec<TransportType>,
 
@@ -359,6 +367,17 @@ impl SbcConfig {
         if self.transports.is_empty() {
             return Err("transports must not be empty".into());
         }
+        for (transport, bind, name) in [
+            (TransportType::Tls, &self.tls_bind, "tls_bind"),
+            (TransportType::Ws, &self.ws_bind, "ws_bind"),
+            (TransportType::Wss, &self.wss_bind, "wss_bind"),
+        ] {
+            if self.transports.contains(&transport) && bind.is_none() {
+                return Err(format!(
+                    "transports lists {transport:?}, but {name} is unset: there is nothing to serve it on"
+                ));
+            }
+        }
 
         // TLS: if any TLS field is set, all three must be provided
         let tls_fields = [
@@ -495,6 +514,21 @@ mod tests {
         cfg.transports.clear();
         let err = cfg.validate().unwrap_err();
         assert!(err.contains("transports"));
+    }
+
+    #[test]
+    fn a_transport_listed_needs_somewhere_to_be_served() {
+        // `transports` (`docs/SETTINGS_AUDIT.md` D6).
+        let mut cfg = valid_config();
+        cfg.transports = vec![TransportType::Tls];
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("tls_bind"), "{err}");
+        cfg.tls_bind = Some("0.0.0.0:5061".into());
+        cfg.tls_cert = Some("/certs/sbc.pem".into());
+        cfg.tls_key = Some("/certs/sbc.key".into());
+        cfg.validate().unwrap();
+        cfg.transports.push(TransportType::Wss);
+        assert!(cfg.validate().unwrap_err().contains("wss_bind"));
     }
 
     #[test]
