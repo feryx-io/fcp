@@ -26,7 +26,6 @@ fn test_minimal_config_defaults() {
     assert_eq!(config.http.bind_address.port(), 8090);
     assert_eq!(config.conference.sample_rate, 8000);
     assert_eq!(config.conference.frame_size, 160);
-    assert!(config.conference.enable_vad);
     assert!(config.conference.auto_destroy_empty_rooms);
     assert_eq!(config.conference.max_pin_attempts, 3);
     assert_eq!(config.conference.pin_timeout_secs, 10);
@@ -74,14 +73,11 @@ auth_token = "secret-token-123"
 [media]
 rtp_port_start = 30000
 rtp_port_end = 40000
-codecs = ["PCMU", "G722"]
 public_ip = "203.0.113.10"
 
 [conference]
 sample_rate = 16000
 frame_size = 320
-enable_vad = false
-default_max_participants = 50
 auto_destroy_empty_rooms = false
 recordings_dir = "/mnt/recordings"
 pin_timeout_secs = 30
@@ -129,8 +125,6 @@ format = "compact"
     assert_eq!(config.media.public_ip.as_deref(), Some("203.0.113.10"));
     assert_eq!(config.conference.sample_rate, 16000);
     assert_eq!(config.conference.frame_size, 320);
-    assert!(!config.conference.enable_vad);
-    assert_eq!(config.conference.default_max_participants, 50);
     assert!(!config.conference.auto_destroy_empty_rooms);
     assert_eq!(config.conference.recordings_dir, "/mnt/recordings");
     assert_eq!(config.conference.pin_timeout_secs, 30);
@@ -177,7 +171,6 @@ max_pin_attempts = 10
     // Remaining defaults preserved
     assert_eq!(config.conference.sample_rate, 8000);
     assert_eq!(config.conference.frame_size, 160);
-    assert!(config.conference.enable_vad);
     assert!(config.conference.dtmf_enabled);
     assert_eq!(config.conference.jitter_buffer_ms, 40);
 }

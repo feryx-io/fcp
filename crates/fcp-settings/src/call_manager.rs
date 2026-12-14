@@ -731,11 +731,6 @@ pub struct CallsSection {
     #[serde(default)]
     pub max_concurrent_calls: Option<u32>,
 
-    /// Seconds a call was to ring before a 408; never read.
-    #[setting(unused = "no call is timed by it")]
-    #[serde(default = "default_call_timeout")]
-    pub call_timeout_seconds: u32,
-
     /// The longest a call may last once answered, in seconds: past it both
     /// legs are hung up and the record says why (`max_duration`). Taken by
     /// calls from now; an emergency call is never ended by it. With
@@ -751,15 +746,6 @@ pub struct CallsSection {
     #[setting(service, live = "calls")]
     #[serde(default = "default_true")]
     pub enable_sdp: bool,
-
-    /// Whether REFER was to be accepted; never read.
-    #[setting(unused = "REFER is handled as `[b2bua.transfer]` says")]
-    #[serde(default = "default_true")]
-    pub enable_refer: bool,
-}
-
-fn default_call_timeout() -> u32 {
-    60
 }
 
 fn default_true() -> bool {
@@ -770,10 +756,8 @@ impl Default for CallsSection {
     fn default() -> Self {
         Self {
             max_concurrent_calls: None,
-            call_timeout_seconds: default_call_timeout(),
             max_call_duration_secs: 0,
             enable_sdp: true,
-            enable_refer: true,
         }
     }
 }
@@ -998,22 +982,6 @@ pub struct EventsSection {
     #[setting(service, restart = "the event bus is built at startup", because = store)]
     #[serde(default)]
     pub use_redis: bool,
-
-    /// Not a setting. The call manager publishes to `fcp:events` and
-    /// `fcp:event_stream`, and the events server and `fcp-jobs` read those
-    /// names from their own `fcp:` prefix; this key was parsed and never
-    /// read, so a value here is refused at startup
-    /// (`docs/DEPLOYMENT_GAPS.md` §1.5).
-    #[setting(unused = "refused at startup: the call manager publishes to `fcp:events`")]
-    #[doc(hidden)]
-    #[serde(default, rename = "redis_channel", skip_serializing)]
-    pub unread_redis_channel: Option<String>,
-
-    /// Not a setting; see `redis_channel`.
-    #[setting(unused = "refused at startup: the call manager publishes to `fcp:event_stream`")]
-    #[doc(hidden)]
-    #[serde(default, rename = "redis_stream_key", skip_serializing)]
-    pub unread_redis_stream_key: Option<String>,
 
     /// Platform webhooks: URLs the node posts its events to, each with a
     /// filter and an optional signing secret.
@@ -1285,7 +1253,6 @@ pub fn validate_node_file(config: &CallManagerConfig) -> Result<()> {
         .b2bua
         .validate_max_forwards()
         .map_err(anyhow::Error::msg)?;
-    validate_events_config(&config.events)?;
     validate_registrar_config(&config.sip, &config.registrar)?;
     fcp_sip::auth_block::validate(
         config.sip.max_auth_failures_per_source,
@@ -1303,24 +1270,6 @@ pub fn validate_node_file(config: &CallManagerConfig) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("[e911] {e}"))?;
     if let Some(push) = &config.push {
         push.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
-    }
-    Ok(())
-}
-
-/// A key that was parsed and never read is refused rather than kept: an
-/// operator who set it expected it to do something.
-fn validate_events_config(events: &EventsSection) -> Result<()> {
-    for (key, value) in [
-        ("redis_channel", &events.unread_redis_channel),
-        ("redis_stream_key", &events.unread_redis_stream_key),
-    ] {
-        if value.is_some() {
-            anyhow::bail!(
-                "events.{key} is not a setting and was never read: the call manager publishes to \
-                 fcp:events and fcp:event_stream, which the events server's [event_bus] \
-                 redis_key_prefix and fcp-jobs' key_prefix (both \"fcp:\") name; remove it"
-            );
-        }
     }
     Ok(())
 }
@@ -1423,26 +1372,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_unread_events_keys_are_refused() {
-        let config: CallManagerConfig = toml::from_str(
-            r#"
-[events]
-redis_stream_key = "custom:stream"
-"#,
-        )
-        .unwrap();
-        let err = validate_events_config(&config.events)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("events.redis_stream_key"), "{err}");
-        assert!(err.contains("fcp:event_stream"), "{err}");
-        assert!(validate_events_config(&EventsSection::default()).is_ok());
-        // Not carried into the database config store either.
-        let json = serde_json::to_value(&config.events).unwrap();
-        assert!(json.get("redis_stream_key").is_none());
-    }
-
-    #[test]
     fn test_default_config() {
         let config = CallManagerConfig::default();
         assert_eq!(config.service.service_type, "call-manager");
@@ -1458,9 +1387,7 @@ redis_stream_key = "custom:stream"
         assert!(config.http.api_token.is_none());
         assert_eq!(config.calls.max_concurrent_calls, None);
         assert_eq!(config.admission().max_concurrent_calls, 0);
-        assert_eq!(config.calls.call_timeout_seconds, 60);
         assert!(config.calls.enable_sdp);
-        assert!(config.calls.enable_refer);
         assert_eq!(config.media.rtp_port_start, 10000);
         assert_eq!(config.media.rtp_port_end, 20000);
         // New sections
@@ -1555,9 +1482,7 @@ bind_address = "0.0.0.0:9090"
 
 [calls]
 max_concurrent_calls = 500
-call_timeout_seconds = 30
 enable_sdp = true
-enable_refer = false
 
 [media]
 rtp_port_start = 20000
@@ -1596,7 +1521,6 @@ url = "https://hooks.example.com/all-events"
         assert_eq!(config.calls.max_concurrent_calls, Some(500));
         // An explicit [calls] limit is what the node now keeps.
         assert_eq!(config.admission().max_concurrent_calls, 500);
-        assert!(!config.calls.enable_refer);
         assert_eq!(config.media.rtp_port_start, 20000);
         assert_eq!(config.media.codecs.len(), 3);
         assert_eq!(config.sip.local_ip.as_deref(), Some("192.168.1.100"));

@@ -25,9 +25,8 @@ class NotStoredKeyView:
         Attributes:
             key (str): The key, or the list or table of tables holding it.
             description (str):
-            mode (str): `bootstrap` (stays in the node's file or environment),
-                `never_read` (no binary reads it) or `content` (records, moving to
-                tables of their own).
+            mode (str): `bootstrap` (stays in the node's file or environment) or `content`
+                (records, moving to tables of their own).
             why (str): Why it is not a setting here.
      """
 

@@ -179,27 +179,6 @@ pub struct MediaSection {
     #[serde(default = "default_rtp_port_end")]
     pub rtp_port_end: u16,
 
-    /// Public IP for RTP.
-    #[setting(unused = "forge-api is never given it: its SDP addresses are its own")]
-    pub public_ip: Option<String>,
-
-    /// Carry RTP over AF_XDP on `xdp_interface`, for packet rates the kernel's
-    /// sockets cannot. Off by default.
-    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
-    #[serde(default)]
-    pub xdp_enabled: bool,
-
-    /// The network interface XDP attaches to. Default: `lo`.
-    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
-    #[serde(default = "default_xdp_interface")]
-    pub xdp_interface: String,
-
-    /// XDP's mode: `generic` (any driver, the default) or `native` (in the
-    /// driver, faster, where it is supported).
-    #[setting(node, restart = "the XDP socket is set up at startup", because = device)]
-    #[serde(default = "default_xdp_mode")]
-    pub xdp_mode: String,
-
     /// Frames the mixer may buffer per input (1 to 4096). Default:
     /// forge-core's, 50.
     #[setting(service, live = "rooms")]
@@ -215,14 +194,6 @@ fn default_rtp_port_end() -> u16 {
     20000
 }
 
-fn default_xdp_interface() -> String {
-    "lo".to_string()
-}
-
-fn default_xdp_mode() -> String {
-    "generic".to_string()
-}
-
 fn default_mixer_max_buffer_frames() -> usize {
     forge_core::config::default_mixer_max_buffer_frames()
 }
@@ -232,10 +203,6 @@ impl Default for MediaSection {
         Self {
             rtp_port_start: default_rtp_port_start(),
             rtp_port_end: default_rtp_port_end(),
-            public_ip: None,
-            xdp_enabled: false,
-            xdp_interface: default_xdp_interface(),
-            xdp_mode: default_xdp_mode(),
             mixer_max_buffer_frames: default_mixer_max_buffer_frames(),
         }
     }
@@ -403,19 +370,6 @@ pub struct StorageConfigSection {
     #[serde(default)]
     pub database_url: Option<String>,
 
-    /// Streaming read replica (hot standby) that configuration reads are
-    /// served from while it is healthy; writes always go to `database_url`.
-    /// See `docs/MULTI_REGION.md`.
-    #[setting(bootstrap, secret, format = "url")]
-    #[serde(default)]
-    pub read_replica_url: Option<String>,
-
-    /// Replication lag (seconds) beyond which reads return to the primary;
-    /// also the read-after-write window. Default: 5.
-    #[setting(service, live)]
-    #[serde(default = "default_max_replica_lag_secs")]
-    pub max_replica_lag_secs: u64,
-
     /// Connections to PostgreSQL the node may hold. Default: 10.
     #[setting(node, restart = "the pool is sized when it is made", because = pool)]
     #[serde(default = "default_storage_max_connections")]
@@ -429,10 +383,6 @@ pub struct StorageConfigSection {
     pub redis_url: Option<String>,
 }
 
-fn default_max_replica_lag_secs() -> u64 {
-    5
-}
-
 fn default_storage_max_connections() -> u32 {
     10
 }
@@ -441,8 +391,6 @@ impl Default for StorageConfigSection {
     fn default() -> Self {
         Self {
             database_url: None,
-            read_replica_url: None,
-            max_replica_lag_secs: default_max_replica_lag_secs(),
             max_connections: default_storage_max_connections(),
             redis_url: None,
         }

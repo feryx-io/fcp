@@ -106,8 +106,9 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
     assert!(lifelines.contains(&"api.auth_token"), "{lifelines:?}");
     assert!(lifelines.contains(&"api.bind_address"), "{lifelines:?}");
 
-    // Refused, each with why: bootstrap, never read, content, an unknown
-    // key, a platform key per kind, a value of the wrong type.
+    // Refused, each with why: bootstrap, a key deleted as never read
+    // (`docs/SETTINGS_AUDIT.md` §5), content, an unknown key, a platform key
+    // per kind, a value of the wrong type.
     for (change, why) in [
         (
             json!({"layer": "service", "service": "sbc", "key": "redis_url", "value": "redis://x"}),
@@ -115,7 +116,7 @@ async fn settings_are_changed_by_key_checked_and_kept_with_their_history() {
         ),
         (
             json!({"layer": "service", "service": "call-manager", "key": "events.redis_channel", "value": "x"}),
-            "never read",
+            "not a setting",
         ),
         (
             json!({"layer": "service", "service": "call-manager", "key": "events.webhooks", "value": []}),
@@ -552,7 +553,6 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
         max_connections = 7
         [events]
         server_url = "http://events-a:8090/ingest"
-        redis_channel = "old"
         [http]
         bind_address = "127.0.0.1:8091"
         [b2bua.session_timer]
@@ -612,10 +612,6 @@ async fn settings_are_imported_exported_and_their_conflicts_settled() {
     let skipped = first.json["skipped"].to_string();
     assert!(
         skipped.contains("storage.database_url") && skipped.contains("bootstrap"),
-        "{skipped}"
-    );
-    assert!(
-        skipped.contains("events.redis_channel") && skipped.contains("never read"),
         "{skipped}"
     );
     assert_eq!(first.json["restart"][0]["node"], "cm-1", "{}", first.text);

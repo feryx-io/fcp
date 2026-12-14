@@ -65,7 +65,7 @@ pub use call::{
     EmergencyCallInfo, EmergencyLeg, LegSide, RouteTrunk,
 };
 pub use call_manager::{CallManager, CallStats};
-pub use forking::{EarlyMediaPolicy, ForkingConfig, ForkingMode};
+pub use forking::{EarlyMediaPolicy, ForkingConfig};
 pub use media_anchoring::{MediaAnchoringConfig, MediaAnchoringMode};
 pub use session::{B2buaConfig, B2buaSession, SessionTimerConfig};
 pub use topology::{TopologyHidingConfig, TopologyHidingMode};

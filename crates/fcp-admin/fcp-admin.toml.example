@@ -2,8 +2,6 @@
 # Copy to fcp-admin.toml and customize for your environment
 
 [service]
-# Service type (always "admin")
-service_type = "admin"
 
 # Unique node identifier (auto-generated if not specified)
 # node_id = "admin-01"
@@ -85,7 +83,6 @@ database_url = "postgresql://fcp_user:password@localhost:5432/fcp"
 
 # Database connections per instance
 max_connections = 50
-min_connections = 5
 
 [logging]
 # Log level: "trace", "debug", "info", "warn", "error"
@@ -128,7 +125,6 @@ format = "json"
 # storage_type = "postgres"
 # postgres_url = "postgres://api_user:secure_password@pgbouncer:6432/fcp"
 # max_connections = 50
-# min_connections = 10
 # [logging]
 # level = "info"
 # format = "json"

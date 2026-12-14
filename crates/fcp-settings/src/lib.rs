@@ -129,28 +129,10 @@ pub fn service(kind: &str) -> Option<Service> {
     services().into_iter().find(|s| s.kind == kind)
 }
 
-/// Read a service's file as [`fcp_core::config::parse_toml`] does, and warn
-/// of each key it sets that is never read: accepted for this release,
-/// refused in the next (Q11).
-pub fn parse_file<T: serde::de::DeserializeOwned>(kind: &str, text: &str) -> anyhow::Result<T> {
-    let parsed = fcp_core::config::parse_toml(text)?;
-    if let (Some(service), Ok(raw)) = (service(kind), toml::from_str::<toml::Value>(text)) {
-        if let Ok(raw) = serde_json::to_value(raw) {
-            for (key, why) in catalog::unused_keys_set(&service, &raw) {
-                let line = format!(
-                    "{kind}: `{key}` is never read ({why}); it is accepted for this \
-                     release and refused in the next: remove it from the file"
-                );
-                // A file is read before the log is set up, by most binaries.
-                if tracing::dispatcher::has_been_set() {
-                    tracing::warn!(key = %key, "{line}");
-                } else {
-                    eprintln!("WARN {line}");
-                }
-            }
-        }
-    }
-    Ok(parsed)
+/// Read a service's file as [`fcp_core::config::parse_toml`] does. A key
+/// that is not a setting of `_kind` is refused by its struct.
+pub fn parse_file<T: serde::de::DeserializeOwned>(_kind: &str, text: &str) -> anyhow::Result<T> {
+    fcp_core::config::parse_toml(text)
 }
 
 /// The file a binary reads, and its text: `config_path` (its `--config`)

@@ -65,19 +65,10 @@ pub struct GatewayConfig {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceConfig {
-    /// Service type (always "gateway")
-    #[setting(unused = "the binary is always the gateway")]
-    #[serde(default = "default_service_type")]
-    pub service_type: String,
-
     /// This node's id: its row on the Services page.
     #[setting(bootstrap, default = "gateway-<random UUID>")]
     #[serde(default = "default_node_id")]
     pub node_id: String,
-}
-
-fn default_service_type() -> String {
-    "gateway".to_string()
 }
 
 fn default_node_id() -> String {
@@ -87,7 +78,6 @@ fn default_node_id() -> String {
 impl Default for ServiceConfig {
     fn default() -> Self {
         Self {
-            service_type: default_service_type(),
             node_id: default_node_id(),
         }
     }
@@ -263,11 +253,6 @@ pub struct RedisConfig {
     #[serde(default = "default_redis_url")]
     pub url: String,
 
-    /// Connections kept to Redis.
-    #[setting(unused = "the cache opens one client")]
-    #[serde(default = "default_redis_pool_size")]
-    pub pool_size: usize,
-
     /// How long connecting to Redis may take, in seconds: the cache's one
     /// connection, made at its first use. Default: 5.
     #[setting(service, restart = "the cache's one connection is made with it, at its first use", because = pool)]
@@ -280,10 +265,6 @@ fn default_redis_url() -> String {
     "redis://127.0.0.1:6379".to_string()
 }
 
-fn default_redis_pool_size() -> usize {
-    100
-}
-
 fn default_redis_timeout_secs() -> Duration {
     Duration::from_secs(5)
 }
@@ -292,7 +273,6 @@ impl Default for RedisConfig {
     fn default() -> Self {
         Self {
             url: default_redis_url(),
-            pool_size: default_redis_pool_size(),
             connection_timeout: default_redis_timeout_secs(),
         }
     }
@@ -392,11 +372,6 @@ pub struct CorsConfig {
     #[setting(platform, live = "requests")]
     #[serde(default)]
     pub allowed_origins: Vec<String>,
-
-    /// Allow credentials
-    #[setting(unused = "the CORS layer never allows credentials")]
-    #[serde(default)]
-    pub allow_credentials: bool,
 }
 
 impl Default for CorsConfig {
@@ -405,7 +380,6 @@ impl Default for CorsConfig {
             enabled: true,
             allow_all_origins: true,
             allowed_origins: Vec::new(),
-            allow_credentials: false,
         }
     }
 }
@@ -526,7 +500,6 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = GatewayConfig::default();
-        assert_eq!(config.service.service_type, "gateway");
         assert_eq!(config.gateway.bind_address.port(), 8000);
         assert_eq!(config.redis.url, "redis://127.0.0.1:6379");
         assert!(config.rate_limit.enabled);

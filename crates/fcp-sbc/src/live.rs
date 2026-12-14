@@ -141,7 +141,9 @@ fn rate_limiters(
         };
 
     Ok(RateLimiterSet::with_configs(
-        make_config("auth_attempts", &config.per_ip.auth_attempts)?,
+        // Failed authentication is limited by `[core.security]
+        // max_auth_failures_per_source`, not by a rate bucket.
+        RateLimitConfig::disabled(),
         make_config("register", &config.per_ip.register)?,
         make_config("invite", &config.per_ip.invite)?,
         // The connections bucket takes the options limit.

@@ -30,8 +30,6 @@
 //! - `default = "..."`: the default as the page and `docs/SETTINGS.md` show
 //!   it, for a default made at run time (a random node id);
 //! - `section`: a nested table whose own fields carry the marks;
-//! - `unused = "why"`: never read; accepted with a warning for one release,
-//!   then refused (Q11);
 //! - `content = "where it goes"`: a platform's or tenant's records kept in a
 //!   file (trunks, queues, push apps), which move to tables of their own
 //!   rather than settings (§2.9). Its schema is any JSON, so its types need
@@ -189,7 +187,6 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
     let mut for_new: Option<String> = None;
     let mut secret = false;
     let mut section = false;
-    let mut unused: Option<String> = None;
     let mut content: Option<String> = None;
     let mut format: Option<String> = None;
     let mut default: Option<String> = None;
@@ -253,14 +250,10 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
             ("secret", Meta::Path(_)) => secret = true,
             ("section", Meta::Path(_)) => section = true,
             ("unused", Meta::NameValue(nv)) => {
-                let why = text(&nv.value, "unused = \"why it is never read\"")?;
-                if why.to_lowercase().starts_with("never read") {
-                    return Err(Error::new(
-                        nv.value.span(),
-                        "say why it is never read; the catalog adds \"never read: \" itself",
-                    ));
-                }
-                unused = Some(why)
+                return Err(Error::new(
+                    nv.value.span(),
+                    "a key no binary reads is deleted, not kept (`docs/SETTINGS_AUDIT.md`)",
+                ))
             }
             ("content", Meta::NameValue(nv)) => {
                 content = Some(text(&nv.value, "content = \"where it goes\"")?)
@@ -275,13 +268,15 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
                 }
                 format = Some(f);
             }
-            ("default", Meta::NameValue(nv)) => default = Some(text(&nv.value, "default = \"...\"")?),
+            ("default", Meta::NameValue(nv)) => {
+                default = Some(text(&nv.value, "default = \"...\"")?)
+            }
             _ => {
                 return Err(Error::new(
                     item.span(),
                     "expected platform, service, node, live, live = \"calls\", \
                      restart = \"why\", because = socket, bootstrap, \
-                     secret, section, unused = \"why\", content = \"where\", format = \"...\" or default = \"...\"",
+                     secret, section, content = \"where\", format = \"...\" or default = \"...\"",
                 ))
             }
         }
@@ -312,7 +307,6 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
         if scope.is_some()
             || (apply.is_some() && !held)
             || secret
-            || unused.is_some()
             || content.is_some()
             || format.is_some()
             || for_new.is_some()
@@ -332,7 +326,7 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
         return Ok((out, false));
     }
     if let Some(to) = content {
-        if scope.is_some() || apply.is_some() || unused.is_some() {
+        if scope.is_some() || apply.is_some() {
             return Err(Error::new(
                 attr.span(),
                 "content is not a setting: #[setting(content = \"...\")] takes no scope or apply",
@@ -343,16 +337,6 @@ fn extensions(attr: &Attribute) -> syn::Result<(Vec<proc_macro2::TokenStream>, b
             out.push(quote!("x-fcp-secret" = true));
         }
         return Ok((out, true));
-    }
-    if let Some(why) = unused {
-        out.push(quote!("x-fcp-unused" = #why));
-        if let Some(scope) = scope {
-            out.push(quote!("x-fcp-scope" = #scope));
-        }
-        if let Some(apply) = apply {
-            out.push(quote!("x-fcp-apply" = #apply));
-        }
-        return Ok((out, false));
     }
     let Some(apply) = apply else {
         return Err(Error::new(

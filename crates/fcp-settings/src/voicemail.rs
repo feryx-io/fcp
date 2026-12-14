@@ -490,10 +490,6 @@ pub struct VoicemailSection {
     #[setting(node, live = "calls", format = "path")]
     pub default_greeting_path: Option<String>,
 
-    /// Path to a beep audio file.
-    #[setting(unused = "the beep is a generated 1 kHz tone; only a check never run reads it")]
-    pub beep_audio_path: Option<String>,
-
     /// Numbers and the mailbox each reaches: `[[voicemail.routes]]` with `did`
     /// and `mailbox_id`.
     #[setting(content = "numbers' destinations, which phone numbers already have (§2.9, C9)")]
@@ -541,7 +537,6 @@ impl Default for VoicemailSection {
             max_messages_per_mailbox: default_max_messages_per_mailbox(),
             play_beep: default_play_beep(),
             default_greeting_path: None,
-            beep_audio_path: None,
             routes: Vec::new(),
             default_mailbox_id: None,
             access_extension: None,
@@ -784,7 +779,6 @@ max_message_duration = 120
 max_messages_per_mailbox = 50
 play_beep = true
 default_greeting_path = "/var/fcp/audio/default-greeting.wav"
-beep_audio_path = "/var/fcp/audio/beep.wav"
 default_mailbox_id = "general"
 
 [[voicemail.routes]]

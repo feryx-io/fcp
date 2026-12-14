@@ -62,7 +62,6 @@ fn presence_config(sip: u16, http: u16, db: &str, redis: &str, admin: u16, cache
     format!(
         r#"[service]
 node_id = "{NODE}"
-shutdown_timeout_secs = 5
 
 [sip]
 udp_bind = "127.0.0.1:{sip}"

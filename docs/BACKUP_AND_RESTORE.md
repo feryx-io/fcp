@@ -887,6 +887,49 @@ Changes that need something of a configuration the operator keeps:
   the upgrade. `[b2bua.transfer] max_transfer_depth` caps how many times
   one call may be transferred (`0`, no cap, is the new default where 5 was
   written and never read); a transfer past it is refused 403.
+- **v0.25.811: the settings no binary read are gone, and a file that sets
+  one is refused at start** (`docs/SETTINGS_AUDIT.md` U5). Since
+  v0.25.746–750 each was accepted with a warning naming it; now it is an
+  unknown key, like a typo, and `--check-config` says which. Remove them
+  before upgrading:
+  - every B2BUA (call manager, SBC `[core.b2bua]`):
+    `relay_provisional_responses`, `insert_record_route`,
+    `forking.mode`, `forking.propagate_cancel`, the four
+    `media_anchoring.anchor_for_*`, `media_anchoring.rewrite_sdp_connection`,
+    and `transfer.loop_detection`, `send_notify_progress` and
+    `cleanup_on_failure`;
+  - the SBC: `[core.security]` `media_acl`, `max_headers`,
+    `max_uri_length`, `block_suspicious_uris` and `validate_source_ip`;
+    `[core.nat]` `stun_servers`, `turn_servers`, `force_rport`,
+    `enable_srtp` and the three `xdp_*`; `[core.rate_limit]` `global` and
+    `per_ip.auth_attempts`; `[core.admission] include_retry_after`;
+    `[core.metrics] enabled`; `[core.siprec] include_metadata`;
+  - the call manager: `[calls]` `call_timeout_seconds` (the longest call
+    is `max_call_duration_secs`) and `enable_refer` (`[b2bua.transfer]
+    policy = "deny"`); `[events]` `redis_channel` and `redis_stream_key`;
+    `[queue] default_tenant_id`; `[presence.federation]`, with the
+    unfinished federation code;
+  - `[service] service_type` on the registrar, API gateway, jobs and
+    admin; `[redis] pool_size` on the API gateway and jobs; the gateway's
+    `[cors] allow_credentials`; the admin's `[api]
+    provisioning_auth_token` and `[storage] min_connections`;
+  - the events server's `[event_bus] buffer_size` and the whole
+    `[upstream]` section; the presence server's `[service]
+    shutdown_timeout_secs`; the IVR's `[flows]` `tts_api_key` and
+    `audio_path`; the voicemail server's `[voicemail] beep_audio_path`;
+    the conference server's `[media] codecs` (its codecs are
+    `[conference] allowed_codecs`), `[service]
+    config_reload_interval_secs`, and `[conference]` `enable_vad` and
+    `default_max_participants`;
+  - the media server's `[media]` `public_ip` (with `--public-ip` and
+    `FCP_MEDIA_PUBLIC_IP`, which the compose file set) and `xdp_enabled`,
+    `xdp_interface` and `xdp_mode`, and `[storage]` `read_replica_url`
+    and `max_replica_lag_secs`. Migration 199 deletes any stored rows of
+    these four store keys.
+
+  Nothing a node did changes: every one of these was parsed and ignored.
+  The call manager's `[stir_shaken] signing_cert_path` stays: it is
+  read since v0.25.810.
 
 ### 5.5 Proved
 

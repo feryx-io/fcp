@@ -576,7 +576,6 @@ mod tests {
                     priority: 20,
                 },
             ],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         }
@@ -620,7 +619,6 @@ mod tests {
                     priority: 10,
                 },
             ],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };
@@ -638,7 +636,6 @@ mod tests {
                 enabled: false,
                 priority: 1,
             }],
-            include_metadata: true,
             rules: vec![],
             ..Default::default()
         };

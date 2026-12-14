@@ -31,9 +31,6 @@ pub enum Apply {
     Restart(Restart),
     /// Needed before the database is reached: never stored.
     Bootstrap,
-    /// Never read, and why: accepted with a warning for one release, then
-    /// refused (Q11).
-    Unused(String),
     /// A platform's or tenant's records, which move to a table of their
     /// own rather than settings (§2.9), and where.
     Content(String),
@@ -468,9 +465,7 @@ impl Walk {
             None => None,
             Some(other) => return Err(format!("{key}: unknown scope {other}")),
         };
-        let apply = if let Some(why) = text(field, "x-fcp-unused") {
-            Apply::Unused(why)
-        } else if let Some(to) = text(field, "x-fcp-content") {
+        let apply = if let Some(to) = text(field, "x-fcp-content") {
             Apply::Content(to)
         } else {
             match text(field, "x-fcp-apply").as_deref() {
@@ -626,48 +621,4 @@ fn text(schema: &Value, key: &str) -> Option<String> {
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-/// The keys a file sets that are never read: each one a warning for this
-/// release, refused in the next (Q11).
-pub fn unused_keys_set(service: &Service, file: &Value) -> Vec<(String, String)> {
-    let Ok(settings) = service.settings() else {
-        return Vec::new();
-    };
-    let mut found = Vec::new();
-    for s in settings {
-        if let Apply::Unused(why) = &s.apply {
-            let parts: Vec<&str> = s.key.split('.').collect();
-            if is_set(file, &parts) {
-                found.push((s.key.clone(), why.clone()));
-            }
-        }
-    }
-    found
-}
-
-fn is_set(value: &Value, path: &[&str]) -> bool {
-    let Some((first, rest)) = path.split_first() else {
-        return true;
-    };
-    let (name, each) = match first.strip_suffix("[]") {
-        Some(name) => (name, true),
-        None => (*first, false),
-    };
-    let next: Vec<&Value> = if name == "*" {
-        value
-            .as_object()
-            .map(|o| o.values().collect())
-            .unwrap_or_default()
-    } else {
-        value.get(name).into_iter().collect()
-    };
-    next.into_iter().any(|v| {
-        if each {
-            v.as_array()
-                .is_some_and(|items| items.iter().any(|i| is_set(i, rest)))
-        } else {
-            is_set(v, rest)
-        }
-    })
 }
