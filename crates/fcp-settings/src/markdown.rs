@@ -24,9 +24,9 @@ pub fn render(services: &[Service]) -> String {
          phases L1–L5 of `docs/LIVE_SETTINGS.md` make live; then the reason a \
          running process cannot take it), `bootstrap` (needed before \
          the database is reached, so given by the node's file or environment \
-         and never stored), `never read` (accepted with a warning for one \
-         release, then refused) or `content` (records that move to a table of \
-         their own, §2.9);\n\
+         and never stored) or `content` (records that move to a table of \
+         their own, §2.9). A key no binary reads is not kept: it is deleted, \
+         and a file that still sets it is refused at startup;\n\
          - **secret**: stored sealed and never shown.\n\n\
          A key is written as the file writes it. `[]` stands for any entry of \
          an array of tables and `*` for any name of a table of tables.\n\n",
@@ -166,7 +166,6 @@ fn applied(apply: &Apply) -> String {
         Apply::Live(Takes::ForNew(new)) => format!("live, for new {new}"),
         Apply::Restart(r) => format!("restart ({}): {}", r.because.words(), r.reason),
         Apply::Bootstrap => "bootstrap".into(),
-        Apply::Unused(why) => format!("never read: {why}"),
         Apply::Content(to) => format!("content: {to}"),
     }
 }

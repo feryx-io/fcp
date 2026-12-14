@@ -64,8 +64,6 @@ pub struct PresenceManager {
     resource_list_store: Option<Arc<dyn fcp_core::storage::ResourceListStore>>,
     /// RLS subscriptions: list_uri → Vec<RlsSubscription>
     rls_subscriptions: Arc<DashMap<String, Vec<crate::rls::RlsSubscription>>>,
-    /// Optional federation manager for inter-domain presence
-    federation: Option<Arc<crate::federation::FederationManager>>,
 }
 
 /// The node holds `[presence] max_subscriptions` subscriptions already: a
@@ -98,13 +96,6 @@ impl PresenceManager {
             warn!(warning = %w, "Presence config validation");
         }
         let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
-        let federation = if config.federation.enabled {
-            Some(Arc::new(crate::federation::FederationManager::new(
-                config.federation.clone(),
-            )))
-        } else {
-            None
-        };
         Self {
             presentities: Arc::new(DashMap::new()),
             watchers: Arc::new(DashMap::new()),
@@ -126,7 +117,6 @@ impl PresenceManager {
             pubsub: None,
             resource_list_store: None,
             rls_subscriptions: Arc::new(DashMap::new()),
-            federation,
         }
     }
 
@@ -138,18 +128,12 @@ impl PresenceManager {
     /// Change the limits, expiries, timers and switches, for what follows
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C5); whether presence is on is
     /// taken too, for new subscriptions and publications
-    /// (`docs/LIVE_SETTINGS.md` L2). Federation stays as the manager was
-    /// made: it is started with it.
+    /// (`docs/LIVE_SETTINGS.md` L2).
     pub fn update_config(&self, mut config: PresenceConfig) {
         for warning in config.validate() {
             warn!(warning = %warning, "Presence config validation");
         }
-        let mut have = self.config.write();
-        let federation = have.federation.clone();
-        *have = PresenceConfig {
-            federation,
-            ..config
-        };
+        *self.config.write() = config;
     }
 
     /// Whether presence is on (`[presence] enabled`).
@@ -377,24 +361,7 @@ impl PresenceManager {
     /// Get current presence info for an AOR scoped to a tenant.
     pub fn get_presence_for_tenant(&self, aor: &str, tenant_id: &TenantId) -> Option<PresenceInfo> {
         let key = Self::scoped_aor_key(tenant_id, aor);
-        if let Some(presence) = self.presentities.get(&key) {
-            return Some(presence.clone());
-        }
-
-        self.federation.as_ref().and_then(|fm| {
-            fm.get_federated_presence(aor).map(|state| PresenceInfo {
-                aor: aor.to_string(),
-                state,
-                note: None,
-                tenant_id: *tenant_id,
-                updated_at: Instant::now(),
-            })
-        })
-    }
-
-    /// Get the federation manager (if enabled).
-    pub fn federation(&self) -> Option<&Arc<crate::federation::FederationManager>> {
-        self.federation.as_ref()
+        self.presentities.get(&key).map(|presence| presence.clone())
     }
 
     /// Get all tracked presentities.

@@ -1025,7 +1025,6 @@ fn voicemail_config(config: &VoicemailServerConfig) -> VoicemailConfig {
             .default_greeting_path
             .as_ref()
             .map(PathBuf::from),
-        beep_audio_path: config.voicemail.beep_audio_path.as_ref().map(PathBuf::from),
         message_dirs: Vec::new(),
     }
 }

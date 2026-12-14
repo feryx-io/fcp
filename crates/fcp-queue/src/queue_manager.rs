@@ -2327,7 +2327,6 @@ mod tests {
             webhook_url: None,
             wrap_up_extension_secs: 30,
             max_wrap_up_extensions: 3,
-            default_tenant_id: None,
         }
     }
 

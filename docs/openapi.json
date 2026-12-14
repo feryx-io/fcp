@@ -43363,7 +43363,7 @@
           },
           "mode": {
             "type": "string",
-            "description": "`bootstrap` (stays in the node's file or environment),\n`never_read` (no binary reads it) or `content` (records, moving to\ntables of their own)."
+            "description": "`bootstrap` (stays in the node's file or environment) or `content`\n(records, moving to tables of their own)."
           },
           "why": {
             "type": "string",
@@ -61479,7 +61479,7 @@
             "items": {
               "$ref": "#/components/schemas/SkippedView"
             },
-            "description": "Keys left out, and why: bootstrap, never read, content, a node's\nown setting in a shared row, an environment variable, a lifeline\nnot confirmed."
+            "description": "Keys left out, and why: bootstrap, content, a node's\nown setting in a shared row, an environment variable, a lifeline\nnot confirmed."
           },
           "restart": {
             "type": "array",

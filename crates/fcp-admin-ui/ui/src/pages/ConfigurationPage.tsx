@@ -6,7 +6,7 @@
  *   description, live or restart mark, the value in effect and where it
  *   comes from, removal back to the layer below, a secret's Replace, and
  *   per-node values where its scope allows; the keys its file keeps
- *   (bootstrap, never read, content) listed with why.
+ *   (bootstrap, content) listed with why.
  * - By node: what a node applied, its pending restarts with Drain and
  *   restart, its drift and pins, and its own values.
  * - Save shows the change as a diff, what refuses it, which nodes take it
@@ -53,7 +53,7 @@ const editAt = (k: SettingKey, kind: string): EditAt =>
 /** The first part of a key: its section. */
 const section = (key: string) => key.split('.')[0]
 
-const MODE: Record<string, string> = { bootstrap: 'bootstrap', never_read: 'never read', content: 'content' }
+const MODE: Record<string, string> = { bootstrap: 'bootstrap', content: 'content' }
 
 function NotStored({ service, filter }: { service: ServiceSchema; filter?: string }) {
   const [open, setOpen] = useState(false)
@@ -69,7 +69,7 @@ function NotStored({ service, filter }: { service: ServiceSchema; filter?: strin
           Kept outside the store ({keys.length})
         </button>
         <CardDescription>
-          Read from the node&apos;s file or environment, never read, or records moving to tables of their own: not set here.
+          Read from the node&apos;s file or environment, or records moving to tables of their own: not set here.
         </CardDescription>
       </CardHeader>
       {shown && (

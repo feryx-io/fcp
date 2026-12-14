@@ -45,10 +45,6 @@ impl std::fmt::Display for TrunkHealthStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SbcMetricsConfig {
-    /// Whether metrics are collected.
-    #[setting(unused = "metrics are always collected")]
-    pub enabled: bool,
-
     /// Seconds between snapshots of the SBC's counters (calls a second, calls,
     /// registrations) on its admin API (5 to 3600). Default: 60.
     #[setting(service, live)]
@@ -75,7 +71,6 @@ pub struct SbcMetricsConfig {
 impl Default for SbcMetricsConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
             snapshot_interval_secs: 60,
             per_trunk_metrics: true,
             per_source_ip_metrics: false,
@@ -159,7 +154,6 @@ mod tests {
     #[test]
     fn test_default() {
         let cfg = SbcMetricsConfig::default();
-        assert!(cfg.enabled);
         assert_eq!(cfg.snapshot_interval_secs, 60);
         assert!(cfg.per_trunk_metrics);
         assert!(!cfg.per_source_ip_metrics);

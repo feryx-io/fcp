@@ -327,9 +327,9 @@ directly without it sends to them). `sent` adds up what the nodes sent.
 `GET /api/v1/provisioning/{mac}`, with the deployment's
 `x-fcp-provisioning-token` and the device's
 `x-fcp-device-provisioning-token`, is removed (v0.25.323): phones fetch
-from the tenant's URL. `[api] provisioning_auth_token` is read by nothing;
-it is still accepted, with a warning at startup, and a later release
-refuses it. The `--provisioning-auth-token` flag and
+from the tenant's URL. `[api] provisioning_auth_token` was read by
+nothing, and since v0.25.811 a file that sets it is refused at startup.
+The `--provisioning-auth-token` flag and
 `FCP_ADMIN_PROVISIONING_AUTH_TOKEN` are gone.
 
 ## 10. Zero-touch

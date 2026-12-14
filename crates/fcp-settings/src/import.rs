@@ -857,7 +857,6 @@ mod tests {
             database_url = "postgres://x"
             [events]
             server_url = "http://events:8090"
-            redis_channel = "x"
             auth_token = "${EVENTS_TOKEN}"
             [http]
             bind_address = "10.0.0.2:8081"
@@ -883,11 +882,7 @@ mod tests {
             "{addresses:?}"
         );
         let skipped: Vec<&str> = p.skipped.iter().map(|s| s.key.as_str()).collect();
-        for key in [
-            "storage.database_url",
-            "events.redis_channel",
-            "events.auth_token",
-        ] {
+        for key in ["storage.database_url", "events.auth_token"] {
             assert!(skipped.contains(&key), "{key}: {skipped:?}");
         }
         assert!(

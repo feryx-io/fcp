@@ -54,10 +54,10 @@ test('a key is found, set for a kind and on a node, and removed', async ({ page,
   await expect(results.getByText(/settings? match/)).toBeVisible()
   await expect(results.locator('[data-setting="sip.auth_block_secs"]').first()).toBeVisible()
   // What the store keeps outside it too, with why.
-  await page.getByRole('textbox', { name: 'Search settings' }).fill('redis_channel')
-  const kept = results.locator('[data-setting="events.redis_channel"]').first()
-  await expect(kept.getByText('never read', { exact: true })).toBeVisible()
-  await expect(kept.getByText(/^Never read/)).toBeVisible()
+  await page.getByRole('textbox', { name: 'Search settings' }).fill('database_url')
+  const kept = results.locator('[data-setting="storage.database_url"]').first()
+  await expect(kept.getByText('bootstrap', { exact: true })).toBeVisible()
+  await expect(kept.getByText(/^Read before the database is reached/)).toBeVisible()
   await page.getByRole('textbox', { name: 'Search settings' }).fill('')
 
   // A live key for every registrar.

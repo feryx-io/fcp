@@ -100,11 +100,6 @@ pub struct QueueSystemConfig {
     #[setting(service, live)]
     #[serde(default = "default_max_wrap_up_extensions")]
     pub max_wrap_up_extensions: u32,
-
-    /// The tenant of the queues' own calls and events; never read.
-    #[setting(unused = "a queue's calls are in the call manager's `[service] default_tenant_id`")]
-    #[serde(default)]
-    pub default_tenant_id: Option<String>,
 }
 
 impl Default for QueueSystemConfig {
@@ -125,7 +120,6 @@ impl Default for QueueSystemConfig {
             webhook_url: None,
             wrap_up_extension_secs: default_wrap_up_extension(),
             max_wrap_up_extensions: default_max_wrap_up_extensions(),
-            default_tenant_id: None,
         }
     }
 }

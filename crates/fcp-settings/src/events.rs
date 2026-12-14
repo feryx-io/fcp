@@ -40,11 +40,6 @@ pub struct EventsConfig {
     #[serde(default)]
     pub logging: LoggingConfig,
 
-    /// Other services this server would ask.
-    #[setting(section)]
-    #[serde(default)]
-    pub upstream: UpstreamConfig,
-
     /// Tenants' webhooks delivered from here (`docs/WEBHOOKS.md`), and the
     /// database this server opens for them, emergency notification and
     /// voicemail by email.
@@ -386,31 +381,6 @@ fn default_call_repeat() -> u32 {
     2
 }
 
-/// Upstream services configuration
-#[crate::section]
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct UpstreamConfig {
-    /// Call manager URL for registration data.
-    #[setting(
-        unused = "nothing here asks a call manager: registrations and calls are kept from the events this server receives"
-    )]
-    #[serde(default = "default_call_manager_url")]
-    pub call_manager_url: String,
-}
-
-fn default_call_manager_url() -> String {
-    "http://localhost:8084".to_string()
-}
-
-impl Default for UpstreamConfig {
-    fn default() -> Self {
-        Self {
-            call_manager_url: default_call_manager_url(),
-        }
-    }
-}
-
 /// Webhook dispatcher configuration
 #[crate::section]
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
@@ -723,11 +693,6 @@ pub struct EventBusConfig {
     #[serde(default = "default_event_bus_type")]
     pub bus_type: String,
 
-    /// Buffer size for event streams.
-    #[setting(unused = "the in-memory bus is made without a size")]
-    #[serde(default = "default_buffer_size")]
-    pub buffer_size: usize,
-
     /// The cluster's Redis, the event stream's; needed with `bus_type =
     /// "redis"`.
     #[setting(bootstrap, secret, format = "url")]
@@ -803,10 +768,6 @@ fn default_event_bus_type() -> String {
     "in-memory".to_string()
 }
 
-fn default_buffer_size() -> usize {
-    1000
-}
-
 fn default_redis_key_prefix() -> String {
     "fcp:".to_string()
 }
@@ -823,7 +784,6 @@ impl Default for EventBusConfig {
     fn default() -> Self {
         Self {
             bus_type: default_event_bus_type(),
-            buffer_size: default_buffer_size(),
             redis_url: None,
             redis_key_prefix: default_redis_key_prefix(),
             consumer_group: default_consumer_group(),

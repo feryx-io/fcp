@@ -2,8 +2,6 @@
 # Copy to fcp-api-gateway.toml and customize for your environment
 
 [service]
-# Service type (always "gateway")
-service_type = "gateway"
 
 # Unique node identifier (auto-generated if not specified)
 # node_id = "gateway-01"
@@ -45,8 +43,6 @@ connection_timeout = 5      # seconds
 # Redis connection URL for caching
 url = "redis://127.0.0.1:6379"
 
-# Connection pool size
-pool_size = 100
 
 # Connection timeout (seconds)
 connection_timeout = 5
@@ -87,9 +83,6 @@ allow_all_origins = true
 #     "https://dashboard.example.com"
 # ]
 
-# Allow credentials (cookies, auth headers)
-allow_credentials = false
-
 [logging]
 # Log level: "trace", "debug", "info", "warn", "error"
 level = "info"
@@ -120,7 +113,6 @@ format = "json"
 # url = "http://admin-service:8080"  # Internal service discovery
 # [redis]
 # url = "redis://redis-cluster:6379"
-# pool_size = 200
 # [rate_limit]
 # default_requests_per_minute = 10000  # Higher limit for production
 # burst_size = 100

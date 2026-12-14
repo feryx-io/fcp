@@ -41,9 +41,6 @@ batch_timeout = 100
 # Future: "redis", "nats", "kafka"
 bus_type = "in-memory"
 
-# Buffer size for event streams
-# Number of events buffered per subscription
-buffer_size = 1000
 
 [limits]
 # Maximum concurrent connections across all tenants
@@ -96,8 +93,6 @@ format = "json"
 # client_timeout = 120  # Longer timeout for flaky networks
 # batch_size = 20       # Larger batches for efficiency
 # batch_timeout = 200   # Balance between latency and throughput
-# [event_bus]
-# buffer_size = 2000    # Larger buffer for high throughput
 # [limits]
 # max_connections = 50000
 # max_connections_per_tenant = 500
@@ -110,8 +105,6 @@ format = "json"
 # batch_size = 1        # Send events immediately
 # batch_timeout = 10    # Very low latency
 # heartbeat_interval = 15  # More frequent heartbeats
-# [event_bus]
-# buffer_size = 5000    # Large buffer to avoid drops
 
 # --- Mobile/Flaky Networks (Connection Stability) ---
 # [websocket]

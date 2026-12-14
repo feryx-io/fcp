@@ -135,13 +135,6 @@ pub struct PresenceConfig {
     #[setting(service, live)]
     #[serde(default = "default_publish_expiry_warn_threshold_pct")]
     pub publish_expiry_warn_threshold_pct: u8,
-
-    /// Presence across domains; never read.
-    #[setting(
-        unused = "nothing subscribes to a remote domain: the federation manager is built and never given a subscription"
-    )]
-    #[serde(default)]
-    pub federation: crate::federation::FederationConfig,
 }
 
 fn default_subscription_expiry() -> u32 {
@@ -336,7 +329,6 @@ impl Default for PresenceConfig {
             publish_rate_limit_per_ip: default_publish_rate_limit_per_ip(),
             publish_rate_limit_per_aor: default_publish_rate_limit_per_aor(),
             publish_expiry_warn_threshold_pct: default_publish_expiry_warn_threshold_pct(),
-            federation: crate::federation::FederationConfig::default(),
         }
     }
 }

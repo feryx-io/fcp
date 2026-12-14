@@ -500,7 +500,6 @@ services:
       <<: [*otlp, *encryption]
       RUST_LOG: info
       FCP_MEDIA_LOG_FORMAT: pretty
-      FCP_MEDIA_PUBLIC_IP: ${HOST_IP}
       FCP_MEDIA_AUTH_TOKENS: ${FCP_MEDIA_AUTH_TOKENS}
       FCP_MEDIA_SETTINGS_TOKEN: ${FCP_SETTINGS_NODE_TOKEN}
     depends_on:

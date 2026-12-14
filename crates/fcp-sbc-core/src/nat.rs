@@ -1,61 +1,8 @@
 //! NAT traversal configuration for the SBC.
 //!
-//! Controls RTP port ranges, SDP rewriting, STUN/TURN server settings,
-//! and rport enforcement.
+//! Controls the media relay's port range and SDP rewriting.
 
 use serde::{Deserialize, Serialize};
-
-/// STUN server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StunServerConfig {
-    /// STUN server hostname or IP.
-    pub host: String,
-
-    /// STUN server port.
-    pub port: u16,
-}
-
-impl Default for StunServerConfig {
-    fn default() -> Self {
-        Self {
-            host: String::new(),
-            port: 3478,
-        }
-    }
-}
-
-/// TURN server configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TurnServerConfig {
-    /// TURN server hostname or IP.
-    pub host: String,
-
-    /// TURN server port.
-    pub port: u16,
-
-    /// TURN authentication username.
-    pub username: String,
-
-    /// TURN authentication password.
-    pub password: String,
-
-    /// Whether to use TLS for the TURN connection.
-    pub use_tls: bool,
-}
-
-impl Default for TurnServerConfig {
-    fn default() -> Self {
-        Self {
-            host: String::new(),
-            port: 3478,
-            username: String::new(),
-            password: String::new(),
-            use_tls: false,
-        }
-    }
-}
 
 /// NAT traversal configuration.
 #[fcp_settings_macros::section]
@@ -87,25 +34,6 @@ pub struct NatConfig {
     #[setting(service, live = "calls")]
     pub rewrite_sdp: bool,
 
-    /// STUN servers for finding the public address.
-    #[setting(unused = "passed to the media layer, which never uses them")]
-    pub stun_servers: Vec<StunServerConfig>,
-
-    /// TURN servers for relayed media, with their credentials.
-    #[setting(
-        unused = "passed to the media layer, which never uses them; the credentials are not passed at all"
-    )]
-    pub turn_servers: Vec<TurnServerConfig>,
-
-    /// Add `rport` to Via (RFC 3581).
-    #[setting(unused = "nothing in the code reads it")]
-    pub force_rport: bool,
-
-    /// Encrypt relayed media with SRTP.
-    #[setting(unused = "only logged: SRTP is used when an offer carries `a=crypto`")]
-    #[serde(default)]
-    pub enable_srtp: bool,
-
     /// Convert between codecs when the two legs share none, in the relay. Off
     /// by default.
     #[setting(service, live = "calls")]
@@ -117,29 +45,6 @@ pub struct NatConfig {
     #[setting(service, live = "calls")]
     #[serde(default)]
     pub enable_dtmf: bool,
-
-    /// Forward RTP in the kernel with XDP.
-    #[setting(unused = "the media layer the SBC builds does not use XDP")]
-    #[serde(default)]
-    pub xdp_enabled: bool,
-
-    /// The interface XDP attaches to.
-    #[setting(unused = "the media layer the SBC builds does not use XDP")]
-    #[serde(default = "default_xdp_interface")]
-    pub xdp_interface: String,
-
-    /// XDP's mode: `native` or `generic`.
-    #[setting(unused = "the media layer the SBC builds does not use XDP")]
-    #[serde(default = "default_xdp_mode")]
-    pub xdp_mode: String,
-}
-
-fn default_xdp_interface() -> String {
-    "eth0".to_string()
-}
-
-fn default_xdp_mode() -> String {
-    "generic".to_string()
 }
 
 impl Default for NatConfig {
@@ -150,15 +55,8 @@ impl Default for NatConfig {
             rtp_port_start: 10000,
             rtp_port_end: 20000,
             rewrite_sdp: true,
-            stun_servers: Vec::new(),
-            turn_servers: Vec::new(),
-            force_rport: true,
-            enable_srtp: false,
             enable_transcoding: false,
             enable_dtmf: false,
-            xdp_enabled: false,
-            xdp_interface: default_xdp_interface(),
-            xdp_mode: default_xdp_mode(),
         }
     }
 }
@@ -171,7 +69,6 @@ impl NatConfig {
     /// - Port range start is below 1024
     /// - Port range contains fewer than 100 ports
     /// - `external_ip` is set but empty or contains CR/LF
-    /// - Any STUN/TURN server host is empty or contains CR/LF
     pub fn validate(&self) -> Result<(), String> {
         if self.rtp_port_end <= self.rtp_port_start {
             return Err("rtp_port_end must be greater than rtp_port_start".into());
@@ -191,26 +88,6 @@ impl NatConfig {
                 return Err("external_ip must not contain CR/LF characters".into());
             }
         }
-        for (i, stun) in self.stun_servers.iter().enumerate() {
-            if stun.host.is_empty() {
-                return Err(format!("stun_servers[{i}]: host must not be empty"));
-            }
-            if stun.host.contains('\r') || stun.host.contains('\n') {
-                return Err(format!(
-                    "stun_servers[{i}]: host must not contain CR/LF characters"
-                ));
-            }
-        }
-        for (i, turn) in self.turn_servers.iter().enumerate() {
-            if turn.host.is_empty() {
-                return Err(format!("turn_servers[{i}]: host must not be empty"));
-            }
-            if turn.host.contains('\r') || turn.host.contains('\n') {
-                return Err(format!(
-                    "turn_servers[{i}]: host must not contain CR/LF characters"
-                ));
-            }
-        }
         Ok(())
     }
 }
@@ -227,10 +104,6 @@ mod tests {
         assert_eq!(cfg.rtp_port_start, 10000);
         assert_eq!(cfg.rtp_port_end, 20000);
         assert!(cfg.rewrite_sdp);
-        assert!(cfg.stun_servers.is_empty());
-        assert!(cfg.turn_servers.is_empty());
-        assert!(cfg.force_rport);
-        assert!(!cfg.enable_srtp);
         assert!(!cfg.enable_transcoding);
         assert!(!cfg.enable_dtmf);
     }
@@ -238,26 +111,6 @@ mod tests {
     #[test]
     fn test_validate_valid() {
         assert!(NatConfig::default().validate().is_ok());
-    }
-
-    #[test]
-    fn test_validate_with_servers() {
-        let cfg = NatConfig {
-            stun_servers: vec![StunServerConfig {
-                host: "stun.example.com".into(),
-                port: 3478,
-            }],
-            turn_servers: vec![TurnServerConfig {
-                host: "turn.example.com".into(),
-                port: 3478,
-                username: "user".into(),
-                password: "pass".into(),
-                use_tls: true,
-            }],
-            external_ip: Some("203.0.113.1".into()),
-            ..Default::default()
-        };
-        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -324,45 +177,6 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_empty_stun_host() {
-        let cfg = NatConfig {
-            stun_servers: vec![StunServerConfig {
-                host: String::new(),
-                port: 3478,
-            }],
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("stun_servers"));
-    }
-
-    #[test]
-    fn test_validate_crlf_stun_host() {
-        let cfg = NatConfig {
-            stun_servers: vec![StunServerConfig {
-                host: "bad\nhost".into(),
-                port: 3478,
-            }],
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("CR/LF"));
-    }
-
-    #[test]
-    fn test_validate_empty_turn_host() {
-        let cfg = NatConfig {
-            turn_servers: vec![TurnServerConfig {
-                host: String::new(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("turn_servers"));
-    }
-
-    #[test]
     fn test_validate_boundary_values() {
         let mut cfg = NatConfig {
             rtp_port_start: 10000,
@@ -381,10 +195,6 @@ mod tests {
     fn test_serde_roundtrip() {
         let cfg = NatConfig {
             external_ip: Some("203.0.113.1".into()),
-            stun_servers: vec![StunServerConfig {
-                host: "stun.example.com".into(),
-                port: 3478,
-            }],
             ..Default::default()
         };
         let json = serde_json::to_string(&cfg).unwrap();
@@ -395,7 +205,6 @@ mod tests {
     #[test]
     fn test_default_media_flags_false() {
         let cfg = NatConfig::default();
-        assert!(!cfg.enable_srtp, "enable_srtp must default to false");
         assert!(
             !cfg.enable_transcoding,
             "enable_transcoding must default to false"
@@ -406,7 +215,6 @@ mod tests {
     #[test]
     fn test_serde_roundtrip_media_flags() {
         let cfg = NatConfig {
-            enable_srtp: true,
             enable_transcoding: true,
             enable_dtmf: true,
             ..Default::default()
@@ -414,7 +222,6 @@ mod tests {
         let json = serde_json::to_string(&cfg).unwrap();
         let deserialized: NatConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(cfg, deserialized);
-        assert!(deserialized.enable_srtp);
         assert!(deserialized.enable_transcoding);
         assert!(deserialized.enable_dtmf);
     }

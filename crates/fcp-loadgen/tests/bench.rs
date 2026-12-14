@@ -95,7 +95,6 @@ spool_dir = "{dir}/cdr-spool"
 bind_address = "127.0.0.1:{http}"
 
 [calls]
-call_timeout_seconds = 60
 
 [b2bua.forking]
 timeout = 10

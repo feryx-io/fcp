@@ -543,7 +543,6 @@ spool_dir = "{dir}/cdr-spool"
 bind_address = "127.0.0.1:{http}"
 
 [calls]
-call_timeout_seconds = 30
 
 [b2bua]
 voicemail_server_uri = "sip:voicemail@127.0.0.1:{voicemail}"

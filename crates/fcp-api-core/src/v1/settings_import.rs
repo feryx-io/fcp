@@ -146,7 +146,7 @@ pub struct SettingsImportView {
     pub unchanged: Vec<String>,
     /// Disagreements left for an administrator to settle.
     pub conflicts: Vec<SettingsConflictView>,
-    /// Keys left out, and why: bootstrap, never read, content, a node's
+    /// Keys left out, and why: bootstrap, content, a node's
     /// own setting in a shared row, an environment variable, a lifeline
     /// not confirmed.
     pub skipped: Vec<SkippedView>,
