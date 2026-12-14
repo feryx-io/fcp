@@ -74,6 +74,11 @@ cannot be uploaded, deleted or switched on and off: it is only made.
 same format whatever its rate, width or channels, and trimmed of the
 quiet around it. An eighth of a second of silence goes either side of it.
 
+Messages, recorded greetings and recorded names are mono 16-bit WAV at
+16 kHz when the caller's phone talks a wideband codec (G.722 or Opus), and
+at 8 kHz otherwise. Playback, transcription and the personalized greeting
+take either rate.
+
 ## 3. From the phone: `*98`
 
 After the PIN, the main menu offers **0 for mailbox options**:

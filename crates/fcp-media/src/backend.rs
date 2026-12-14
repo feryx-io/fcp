@@ -1716,15 +1716,27 @@ pub mod embedded {
                 .get(call_id)
                 .ok_or_else(|| Error::SessionNotFound(call_id.to_string()))?;
 
-            // Determine format from file extension and codec
-            // For G.711 codecs (PCMU/PCMA), use 8kHz sample rate
-            // For other codecs, use 48kHz
+            // A WAV at 16 kHz when either leg is wideband, so a G.722 or
+            // Opus call keeps its band; else 8 kHz, as G.711 is. forge-engine
+            // resamples each leg to the file's rate, so a call whose legs
+            // differ, or that changes codec later, records at the right speed.
             let format = if path.ends_with(".opus") {
                 forge_core::AudioFormat::opus_mono()
             } else {
-                // Default to WAV (PCM) at 8kHz for G.711 compatibility
-                // Most VoIP codecs operate at 8kHz (G.711, G.729)
-                forge_core::AudioFormat::new(8000, 1, forge_core::AudioCodec::PCM)
+                let forge_session = Arc::clone(&session_info.forge_session);
+                let a = forge_session
+                    .participant_a()
+                    .read()
+                    .await
+                    .codec_config
+                    .codec;
+                let b = forge_session
+                    .participant_b()
+                    .read()
+                    .await
+                    .codec_config
+                    .codec;
+                forge_core::AudioFormat::new(recording_rate(a, b), 1, forge_core::AudioCodec::PCM)
             };
 
             debug!(?call_id, path = %path, format = ?format, "Starting recording");
@@ -2543,6 +2555,22 @@ pub mod embedded {
         }
     }
 
+    /// The sample rate a call's WAV recording is written at: 16 kHz when
+    /// either leg's codec is wideband (G.722, Opus), else 8 kHz.
+    fn recording_rate(a: forge_core::AudioCodec, b: forge_core::AudioCodec) -> u32 {
+        let wide = |c: forge_core::AudioCodec| {
+            matches!(
+                c,
+                forge_core::AudioCodec::G722 | forge_core::AudioCodec::Opus
+            )
+        };
+        if wide(a) || wide(b) {
+            16_000
+        } else {
+            8_000
+        }
+    }
+
     fn sdp_codec_to_forge_config(info: &crate::sdp::SdpCodecInfo) -> ParticipantCodecConfig {
         let codec = match info.encoding_name.to_uppercase().as_str() {
             "PCMU" => forge_core::AudioCodec::PCMU,
@@ -2736,6 +2764,15 @@ pub mod embedded {
             assert_eq!(stamps[1].wrapping_sub(stamps[0]), 960, "{stamps:?}");
             assert_eq!(stamps[2].wrapping_sub(stamps[1]), 960, "{stamps:?}");
             session.stop_forwarding().await.unwrap();
+        }
+
+        #[test]
+        fn a_wideband_call_records_at_16_khz() {
+            use forge_core::AudioCodec::*;
+            assert_eq!(recording_rate(PCMU, PCMA), 8_000);
+            assert_eq!(recording_rate(G722, PCMU), 16_000);
+            assert_eq!(recording_rate(PCMA, Opus), 16_000);
+            assert_eq!(recording_rate(G722, G722), 16_000);
         }
 
         #[test]
