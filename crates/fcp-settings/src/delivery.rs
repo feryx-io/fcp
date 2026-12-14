@@ -99,6 +99,10 @@ pub struct Delivery {
     /// their tables ([`crate::content`]): its file's are drift from then.
     #[serde(default)]
     pub moved: Vec<String>,
+    /// The releases whose promoted keys ([`crate::promoted`]) this node's
+    /// import has taken: until then its file's values for them stand.
+    #[serde(default)]
+    pub promoted: Vec<String>,
 }
 
 /// What a node's file import asks of the admin.
@@ -359,6 +363,30 @@ impl NodeFile {
         Ok(out)
     }
 
+    /// The releases with keys of `kind` promoted to the store
+    /// ([`crate::promoted`]) that this file (or its import file) sets and
+    /// `delivered` does not say were taken: the node's import is asked
+    /// again for them.
+    pub fn pending_promotions(&self, kind: &str, delivered: &Delivery) -> Vec<String> {
+        let seed: Option<Value> = self
+            .import_text
+            .as_deref()
+            .and_then(|t| toml::from_str::<toml::Value>(t).ok())
+            .and_then(|v| serde_json::to_value(v).ok());
+        let mut out: Vec<String> = Vec::new();
+        for p in crate::promoted::promoted_for(kind) {
+            let set = get_at(&self.value, p.key).is_some()
+                || seed.as_ref().is_some_and(|s| get_at(s, p.key).is_some());
+            if set
+                && !delivered.promoted.iter().any(|r| r == p.since)
+                && !out.iter().any(|r| r == p.since)
+            {
+                out.push(p.since.to_string());
+            }
+        }
+        out
+    }
+
     /// The content keys this file (or its import file) sets that `kind`
     /// moves and `delivered` does not say were moved: the node's import is
     /// asked again for them.
@@ -501,6 +529,16 @@ pub fn compose(
             // Bootstrap-only or the file alone.
             continue;
         }
+        if in_file
+            && delivered.is_some_and(|d| {
+                crate::promoted::promoted_for(keys.kind)
+                    .any(|p| p.key == k.key && !d.promoted.iter().any(|r| r == p.since))
+            })
+        {
+            // Promoted to the store after this node's import, which has
+            // not taken it yet: the file's value is what it ran on.
+            continue;
+        }
         if in_file {
             drift.push(k.key.clone());
         }
@@ -623,6 +661,10 @@ pub fn file_report(service: &Service, keys: &Keys, file: &NodeFile, pins: &Pins)
             sources: BTreeMap::new(),
             imported: true,
             moved: Vec::new(),
+            promoted: crate::promoted::releases_for(keys.kind)
+                .into_iter()
+                .map(String::from)
+                .collect(),
         }),
         file,
         pins,
@@ -692,6 +734,7 @@ mod tests {
             sources: BTreeMap::new(),
             imported,
             moved: Vec::new(),
+            promoted: Vec::new(),
         }
     }
 
@@ -741,6 +784,45 @@ database_url = "postgresql://db/fcp"
     }
 
     #[test]
+    fn a_promoted_key_is_the_files_until_the_node_takes_it() {
+        // The admin's Redis was bootstrap until v0.25.810: an admin that
+        // imported its file before kept it in the file alone.
+        let keys = Keys::for_kind("admin").unwrap();
+        let file = NodeFile::read(
+            r#"
+[cluster]
+redis_url = "redis://redis:6379"
+"#,
+        )
+        .unwrap();
+        let mut d = Delivery {
+            version: 3,
+            kind: "admin".into(),
+            node: "admin-1".into(),
+            config: json!({}),
+            sources: BTreeMap::new(),
+            imported: true,
+            moved: Vec::new(),
+            promoted: Vec::new(),
+        };
+        let c = compose(&keys, Some(&d), &file, &Pins::new());
+        assert_eq!(c.config["cluster"]["redis_url"], "redis://redis:6379");
+        assert!(c.drift.is_empty());
+        assert_eq!(file.pending_promotions("admin", &d), vec!["0.25.810"]);
+        // Taken: the store's value, and the file's is drift.
+        d.promoted = vec!["0.25.810".into()];
+        d.config = json!({"cluster": {"redis_url": "redis://redis:6379"}});
+        let c = compose(&keys, Some(&d), &file, &Pins::new());
+        assert_eq!(c.config["cluster"]["redis_url"], "redis://redis:6379");
+        assert_eq!(c.drift, vec!["cluster.redis_url"]);
+        assert!(file.pending_promotions("admin", &d).is_empty());
+        // A file that does not set it asks for nothing.
+        d.promoted.clear();
+        let empty = NodeFile::read("").unwrap();
+        assert!(empty.pending_promotions("admin", &d).is_empty());
+    }
+
+    #[test]
     fn moved_records_are_the_files_until_their_move_is_recorded() {
         let keys = Keys::for_kind("call-manager").unwrap();
         let file = NodeFile::read(
@@ -759,6 +841,7 @@ hosts = ["10.0.0.1"]
             sources: BTreeMap::new(),
             imported: true,
             moved: Vec::new(),
+            promoted: Vec::new(),
         };
         // Imported, the trunks not moved yet (an upgrade): still the file's.
         let c = compose(&keys, Some(&d), &file, &Pins::new());

@@ -439,7 +439,7 @@ where
                 // settings were imported (C9): moved now, before the node
                 // builds from the table.
                 let moves_pending = matches!(&fetched, Ok(Some(d))
-                    if d.imported && !options.file.pending_moves(options.kind, d).is_empty());
+                    if d.imported && imports_pending(&options, d));
                 if (trusted_cache && matches!(&fetched, Ok(Some(d)) if !d.imported))
                     || moves_pending
                 {
@@ -527,7 +527,7 @@ where
         let degraded = from_cache || status.error.is_some();
         let moves_pending = delivered
             .as_ref()
-            .is_some_and(|d| !options.file.pending_moves(options.kind, d).is_empty());
+            .is_some_and(|d| imports_pending(&options, d));
         let (tx, _) = watch::channel(Arc::new(config));
         let inner = Arc::new(Inner {
             mode,
@@ -715,6 +715,13 @@ impl<T: Send + Sync> fcp_cluster::SettingsBeacon for Inner<T> {
     fn status(&self) -> Option<SettingsStatus> {
         Inner::status(self)
     }
+}
+
+/// Whether this node's import is asked again: records its file keeps that
+/// moved to a table, or keys promoted to the store, since it was made.
+fn imports_pending(options: &Options, d: &Delivery) -> bool {
+    !options.file.pending_moves(options.kind, d).is_empty()
+        || !options.file.pending_promotions(options.kind, d).is_empty()
 }
 
 fn report_drift(drift: &[String], imported: bool) {
@@ -1025,11 +1032,7 @@ where
     s.status.drift = composed.drift;
     s.status.pins = composed.pins;
     s.status.imported = d.imported;
-    s.moves_pending = !inner
-        .options
-        .file
-        .pending_moves(inner.options.kind, &d)
-        .is_empty();
+    s.moves_pending = imports_pending(&inner.options, &d);
     s.moved = d.moved.clone();
     s.degraded = import_error.is_some();
     s.status.error = import_error;

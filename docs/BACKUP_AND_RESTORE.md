@@ -930,6 +930,22 @@ Changes that need something of a configuration the operator keeps:
   Nothing a node did changes: every one of these was parsed and ignored.
   The call manager's `[stir_shaken] signing_cert_path` stays: it is
   read since v0.25.810.
+- **v0.25.813: a key the store takes after a node's import is taken from
+  its file once.** A node imports its file into the store once; a key that
+  was bootstrap or never read then was left out of that import. When
+  v0.25.810 made 40 such keys store keys, a node upgraded from an earlier
+  release dropped its file's value for them, and none was in the store: an
+  admin upgraded to v0.25.810–812 ran without `[cluster] redis_url` (no
+  Cluster, Services or Logs page, no shared rate limits or sign-in blocks),
+  and every other node fell back to the default for the keys its file set
+  (`registrar.*_expires`, `media.codecs`, the B2BUAs' transfer limits and
+  the rest of `fcp_settings::promoted::PROMOTED`). From v0.25.813 a node
+  keeps its file's value for a promoted key until its import of that
+  release is recorded, asks for it at its next start, and the admin writes
+  what the file sets by §2.7's rules (a value already in the store stands,
+  a different one is a conflict on System › Configuration). Upgrade from
+  v0.25.809 or earlier straight to v0.25.813; a deployment already on
+  v0.25.810–812 gets its values back at the upgrade.
 
 ### 5.5 Proved
 
