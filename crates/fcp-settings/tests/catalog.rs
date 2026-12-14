@@ -345,3 +345,75 @@ fn restart_is_kept_for_its_reasons() {
         }
     }
 }
+
+/// Every key that has ever been read from a node's file (bootstrap or
+/// content), as `<kind> <key>`, kept in `crates/fcp-settings/file_keys.txt`.
+/// Lines are only ever added: a key that later becomes a store key stays
+/// listed, which is how the next test sees that it moved.
+fn file_keys_now() -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for service in services() {
+        for s in service.settings().unwrap_or_default() {
+            if matches!(s.apply, Apply::Bootstrap | Apply::Content(_)) {
+                out.insert(format!("{} {}", service.kind, s.key));
+            }
+        }
+    }
+    out
+}
+
+/// A key the store takes that a node used to read from its file is listed
+/// in `fcp_settings::promoted::PROMOTED`, or a node that imported its file
+/// before would drop the value it runs on (v0.25.810 did this to the
+/// admin's `cluster.redis_url`; `docs/CONFIGURATION_IN_DATABASE.md` C3a).
+#[test]
+fn a_key_the_store_takes_from_a_nodes_file_is_promoted() {
+    let path = repo().join("crates/fcp-settings/file_keys.txt");
+    let written = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut history: std::collections::BTreeSet<String> = written
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect();
+    let now = file_keys_now();
+    let mut problems = Vec::new();
+    for service in services() {
+        let keys = fcp_settings::delivery::Keys::of(&service).unwrap();
+        for k in &keys.keys {
+            let line = format!("{} {}", service.kind, k.key);
+            let promoted =
+                fcp_settings::promoted::promoted_for(service.kind).any(|p| p.key == k.key);
+            if history.contains(&line) && !promoted {
+                problems.push(format!(
+                    "{}: read from a node's file before and a store key now: add it to \
+                     fcp_settings::promoted::PROMOTED with this release, so a node that \
+                     imported its file before takes it from there",
+                    line
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+    let missing: Vec<&String> = now.difference(&history).collect();
+    if std::env::var("FCP_WRITE_SETTINGS").is_ok() {
+        history.extend(now);
+        let mut text = String::from(
+            "# Every key ever read from a node's file (bootstrap or content), as\n\
+             # `<kind> <key>`. Written by `FCP_WRITE_SETTINGS=1 cargo test -p fcp-settings\n\
+             # --test catalog`; lines are only added, never removed (see\n\
+             # `a_key_the_store_takes_from_a_nodes_file_is_promoted`).\n",
+        );
+        for line in &history {
+            text.push_str(line);
+            text.push('\n');
+        }
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    assert!(
+        missing.is_empty(),
+        "file keys not in crates/fcp-settings/file_keys.txt: {missing:?}; run \
+         `FCP_WRITE_SETTINGS=1 cargo test -p fcp-settings --test catalog`"
+    );
+}

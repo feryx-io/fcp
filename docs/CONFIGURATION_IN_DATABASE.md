@@ -370,6 +370,10 @@ become pins and keep their names.
   release that made it one: the node keeps its file's value until the
   release is recorded under `node-promoted:<kind>:<node>:<release>`, asks
   for the import again, and only those keys are imported (v0.25.813).
+  `crates/fcp-settings/file_keys.txt` keeps every key ever read from a
+  node's file, lines only added; the catalog test
+  `a_key_the_store_takes_from_a_nodes_file_is_promoted` fails a store key
+  found there that `PROMOTED` does not list (v0.25.817).
 - **The node** (`fcp_settings::client::SettingsClient<T>`). At start: the
   file read as the binary reads it (`${NAME}` expanded, references
   fetched), the import unless its cache says it was done, the fetch, then

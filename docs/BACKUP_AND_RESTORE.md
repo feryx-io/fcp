@@ -933,7 +933,7 @@ Changes that need something of a configuration the operator keeps:
 - **v0.25.813: a key the store takes after a node's import is taken from
   its file once.** A node imports its file into the store once; a key that
   was bootstrap or never read then was left out of that import. When
-  v0.25.810 made 40 such keys store keys, a node upgraded from an earlier
+  v0.25.810 made 39 such keys store keys, a node upgraded from an earlier
   release dropped its file's value for them, and none was in the store: an
   admin upgraded to v0.25.810–812 ran without `[cluster] redis_url` (no
   Cluster, Services or Logs page, no shared rate limits or sign-in blocks),
