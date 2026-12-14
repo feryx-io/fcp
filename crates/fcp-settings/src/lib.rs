@@ -18,6 +18,7 @@ pub mod content;
 pub mod delivery;
 pub mod import;
 pub mod markdown;
+pub mod promoted;
 pub mod store;
 
 pub mod admin;
