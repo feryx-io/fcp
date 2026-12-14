@@ -848,6 +848,14 @@ Changes that need something of a configuration the operator keeps:
   connection, and it and the job queue connect within
   `redis.connection_timeout` (5 s). A setting left at its default changes
   nothing a phone or client following the RFCs would notice.
+- **v0.25.807–808: a call recording plays at its own speed, and a
+  wideband call keeps its band.** A recording with a G.722 leg was 16 kHz
+  audio under an 8 kHz header and played at half speed, an octave down
+  (forge-media v2026.12.13.1 resamples each leg to the file's rate).
+  Recordings, voicemail messages, recorded greetings and names made before
+  the upgrade on such calls stay that way; delete them and make them again.
+  From v0.25.808 a recording is 16 kHz when either leg is G.722 or Opus, so
+  those files are twice the size of an 8 kHz one.
 
 ### 5.5 Proved
 
