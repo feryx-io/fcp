@@ -236,6 +236,14 @@ jobs:
           baresip -h 2>&1 | head -1
           ls /usr/lib/baresip/modules | tr '\n' ' '
           echo "FCP_BARESIP_MODULES=/usr/lib/baresip/modules" >> "$GITHUB_ENV"
+      # net-snmp, an SNMP implementation that is not ours, for
+      # crates/fcp-testkit/tests/snmp.rs (docs/SNMP.md N0): snmptrapd takes
+      # our traps and informs, snmptrap and snmpinform send to the stand-in
+      # manager; FCP_SNMP_TESTS=required makes its absence a failure.
+      - name: net-snmp
+        run: |
+          sudo apt-get install -y snmptrapd snmp
+          /usr/sbin/snmptrapd --version | head -2
       # restic and an OpenSSH server for crates/fcp-backup/tests/backup.rs
       # (docs/SCHEDULED_BACKUPS.md B1): the test runs its own sshd as a stand-in
       # SFTP server; FCP_BACKUP_TESTS=required makes their absence a failure.
@@ -268,6 +276,7 @@ jobs:
           FCP_SIPP_TESTS: required
           FCP_BARESIP_TESTS: required
           FCP_BACKUP_TESTS: required
+          FCP_SNMP_TESTS: required
           # The full restore's Docker path, against a compose project of two
           # containers (crates/fcp-backup/src/restore_system.rs).
           FCP_DOCKER_TESTS: "1"
