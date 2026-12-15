@@ -410,6 +410,7 @@ async fn run() -> Result<()> {
                     mode,
                     Arc::new(fcp_api_core::v1::settings_delivery::StoreSource {
                         store: Arc::clone(store),
+                        snmp: storage.snmp_store().cloned(),
                     }),
                 ),
                 (fcp_settings::client::Mode::Delivered, None) => {
@@ -1100,19 +1101,22 @@ async fn run() -> Result<()> {
     // every few seconds, so a change made while this admin was away, by
     // another admin or from the command line reaches the nodes too.
     // This admin's SNMP engine (docs/SNMP.md §2.5): its id from the node
-    // id, its boots counted up once per start.
-    let snmp_engine = {
+    // id, its boots counted up once per start — the one its own traps go
+    // from when its settings are from the store (N3).
+    let snmp_engine = settings.snmp_engine().unwrap_or_else(|| {
         let id = fcp_snmp::engine_id_text(&config.service.node_id);
-        match fcp_snmp::LocalEngine::start(id.clone(), &snmp_state_dir) {
-            Ok(engine) => engine,
-            Err(e) => {
-                warn!(error = %e, "SNMP: the engine's boots cannot be kept; counting from 1");
-                fcp_snmp::LocalEngine::ephemeral(id)
-            }
-        }
-    };
+        Arc::new(
+            match fcp_snmp::LocalEngine::start(id.clone(), &snmp_state_dir) {
+                Ok(engine) => engine,
+                Err(e) => {
+                    warn!(error = %e, "SNMP: the engine's boots cannot be kept; counting from 1");
+                    fcp_snmp::LocalEngine::ephemeral(id)
+                }
+            },
+        )
+    });
     let api_state = api_state
-        .with_snmp_engine(Arc::new(snmp_engine))
+        .with_snmp_engine(snmp_engine)
         .with_settings_node_token(config.settings.node_token.clone())
         .with_settings_self_node(
             (settings.mode() == fcp_settings::client::Mode::Delivered)

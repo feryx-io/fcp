@@ -508,13 +508,47 @@ guide says so.
     managers (v3 informs, v2c traps).
   - The test trap through the events server and a chosen node moves to N3,
     where every sender gains its engine and the page its engines.
-- **N3, nodes and the watchdog.**
-  - `NodeTraps` in every binary: started, stopping, its checks, dependency
-    lost and back.
-  - Destinations delivered through settings and kept in the last-known-good
-    file.
+- **N3, nodes and the watchdog.** In two parts. N3a done (v0.25.830): every
+  binary sends its own traps.
+  - `fcp_snmp::NodeTraps`: `fcpNodeStarted` once per process,
+    `fcpNodeStopping` waited for up to 2 s, `fcpCheckFailed`/`Recovered`
+    (major for a required check, warning for another) and
+    `fcpDependencyLost`/`Restored`, the alarm instance
+    `<raise>/<name>@<node>`. Only transitions are sent: a raise when not
+    raised (or raised at another severity), a clear when raised. Each
+    destination's filter is obeyed; no rate limit at a node (it sends a
+    handful), and nothing in the alarm table (a node may have no database:
+    these are the traps sent when it cannot be reached). Every destination
+    at once, so one not answering its informs holds up no other.
+  - Owned by the settings client: a node whose settings are delivered
+    takes the destinations from `GET /internal/v1/snmp/destinations` by its
+    settings token (secrets opened; a digest as the version, `304` while
+    it holds; asked every 30 s, since destinations move no settings
+    version), keeps them in `<node>.snmp.json` beside its last-known-good
+    settings and starts on that when the admin is down. The admin's own
+    client reads its store. One engine per process, its boots in
+    `snmp-engine-boots-<engine id>` beside the settings cache (a file per
+    engine: the single-node layout has every process in one directory);
+    the admin's test traps and the events server's emitter send from it.
+  - Reported by the service beacon (`fcp_cluster::HealthTraps`, asked of
+    the settings client through `SettingsBeacon::traps`), so every binary
+    with a beacon sends without code of its own: its start, each round's
+    checks, Redis as a dependency, and its stop. A check is the node's own
+    or a dependency's (`Check::dependency`: the database probes, the HTTP
+    checks of services it calls, a site's cloud); the settings admin is a
+    dependency when it cannot be reached. The disk check is left to the
+    storage alarms. A binary without Redis has no beacon and sends none.
+  - Proved by `fcp-testkit/tests/snmp_node.rs` (transitions, filters, a
+    silent inform destination, destinations changed) and
+    `fcp-registrar/tests/snmp.rs`: a registrar against a real admin, its
+    Redis cut and restored, stopped, and started again on its
+    last-known-good destinations with the admin gone.
+
+  N3b is the rest:
   - The admin's direct `fcpServiceDown`/`Up`.
   - `system.check_failed`/`_recovered` events.
+  - The test trap through the events server and a chosen node, and
+    `/api/v1/system/snmp/engines`.
 - **N4, new alarm sources.**
   - Process resources on the beacon.
   - The admin's threshold engine over beacons and pipelines (registrations,

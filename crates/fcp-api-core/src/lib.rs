@@ -437,6 +437,12 @@ pub fn create_router_with(
                 "/internal/v1/settings/import",
                 axum::routing::post(v1::settings_delivery::import),
             )
+            // The SNMP destinations nodes send their own traps to
+            // (`docs/SNMP.md` §2.9, N3), by the same token.
+            .route(
+                fcp_settings::delivery::SNMP_PATH,
+                axum::routing::get(v1::settings_delivery::snmp_destinations),
+            )
             // Every tenant's emergency numbers, for the WebRTC gateway
             // (C9f2), by the same token.
             .route(

@@ -90,7 +90,7 @@ fcpServiceKind OBJECT-TYPE
     STATUS current
     DESCRIPTION
         "The kind of service the node runs, as the Services page names
-         it: call-manager, sbc, admin, and so on."
+         it: call_manager, sbc, admin, and so on."
     ::= { fcpTrapObjects 4 }
 
 fcpHost OBJECT-TYPE

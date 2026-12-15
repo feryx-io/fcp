@@ -24,6 +24,8 @@ use crate::delivery::{
 };
 use anyhow::{anyhow, Context};
 use fcp_core::service_health::SettingsStatus;
+use fcp_core::snmp::{DeliveredDestinations, SnmpDestination};
+use fcp_snmp::NodeTraps;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -31,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 /// How long one request to the admin may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,6 +42,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_secs(60);
 /// How often while the admin is not answering.
 const RETRY: Duration = Duration::from_secs(5);
+/// How often a node asks for its SNMP destinations (`docs/SNMP.md` N3):
+/// they change rarely, and say nothing through the settings version.
+const SNMP_POLL: Duration = Duration::from_secs(30);
+/// How long a stopping process waits for its `fcpNodeStopping`.
+const SNMP_STOPPING: Duration = Duration::from_secs(2);
+/// The name the settings admin goes by as a dependency.
+const ADMIN_DEPENDENCY: &str = "settings admin";
 
 /// What a node needs to take its settings.
 #[derive(Debug, Clone)]
@@ -112,6 +121,12 @@ pub fn read_cache(path: &Path) -> Option<Delivery> {
 }
 
 fn write_cache(path: &Path, delivery: &Delivery) -> anyhow::Result<()> {
+    write_json(path, delivery)
+}
+
+/// Written whole beside itself and renamed, readable by the process alone:
+/// it holds secrets.
+fn write_json<V: Serialize>(path: &Path, value: &V) -> anyhow::Result<()> {
     use std::io::Write;
     // Its directory may be a volume not yet written by anything else.
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -129,7 +144,7 @@ fn write_cache(path: &Path, delivery: &Delivery) -> anyhow::Result<()> {
         let mut f = options
             .open(&tmp)
             .with_context(|| format!("{}", tmp.display()))?;
-        f.write_all(serde_json::to_string_pretty(delivery)?.as_bytes())?;
+        f.write_all(serde_json::to_string_pretty(value)?.as_bytes())?;
         f.sync_all()?;
     }
     #[cfg(unix)]
@@ -311,6 +326,19 @@ struct Inner<T> {
     tx: watch::Sender<Arc<T>>,
     wake: Notify,
     validate: fn(&T) -> anyhow::Result<()>,
+    /// The process's own SNMP traps, when its settings are delivered.
+    snmp: Option<Snmp>,
+}
+
+/// A node's own traps and the destinations they go to (`docs/SNMP.md`
+/// §2.2, N3).
+struct Snmp {
+    traps: Arc<NodeTraps>,
+    tx: watch::Sender<Arc<Vec<SnmpDestination>>>,
+    /// The version of the destinations held.
+    version: Mutex<Option<String>>,
+    /// Their last-known-good file, beside the settings'.
+    path: PathBuf,
 }
 
 /// A delivery taken: what it composed to, and the delivery itself.
@@ -365,6 +393,18 @@ pub trait Source: Send + Sync {
     /// What a node with neither this source nor a last-known-good file is
     /// told.
     fn unreachable_hint(&self) -> String;
+    /// The SNMP destinations a node sends its own traps to, or `None` when
+    /// `since` is still their version (`docs/SNMP.md` §2.9, N3).
+    async fn snmp_destinations(
+        &self,
+        node: &str,
+        since: Option<&str>,
+    ) -> Result<Option<DeliveredDestinations>, FetchError> {
+        let _ = (node, since);
+        Err(FetchError::Refused(
+            "this source delivers no SNMP destinations".into(),
+        ))
+    }
 }
 
 impl std::fmt::Display for FetchError {
@@ -529,6 +569,11 @@ where
             .as_ref()
             .is_some_and(|d| imports_pending(&options, d));
         let (tx, _) = watch::channel(Arc::new(config));
+        let snmp = if mode == Mode::Delivered {
+            Some(Snmp::start(&options, &cache, source.as_ref()).await)
+        } else {
+            None
+        };
         let inner = Arc::new(Inner {
             mode,
             keys,
@@ -550,9 +595,11 @@ where
             tx,
             wake: Notify::new(),
             validate,
+            snmp,
         });
         if mode == Mode::Delivered {
             tokio::spawn(run(Arc::clone(&inner)));
+            tokio::spawn(run_snmp(Arc::downgrade(&inner)));
         }
         Ok(Self { inner })
     }
@@ -683,6 +730,27 @@ where
     pub fn wake(&self) {
         self.inner.wake.notify_one();
     }
+
+    /// The process's own SNMP traps (`docs/SNMP.md` N3), when its settings
+    /// are delivered.
+    pub fn node_traps(&self) -> Option<Arc<NodeTraps>> {
+        self.inner.snmp.as_ref().map(|s| Arc::clone(&s.traps))
+    }
+
+    /// The process's SNMP engine: one per process, its boots kept beside
+    /// the settings' last-known-good file.
+    pub fn snmp_engine(&self) -> Option<Arc<fcp_snmp::LocalEngine>> {
+        self.node_traps().map(|t| t.engine())
+    }
+
+    /// The SNMP destinations as now held.
+    pub fn snmp_destinations(&self) -> Arc<Vec<SnmpDestination>> {
+        self.inner
+            .snmp
+            .as_ref()
+            .map(|s| Arc::clone(&s.tx.borrow()))
+            .unwrap_or_default()
+    }
 }
 
 impl<T: Send + Sync> Inner<T> {
@@ -714,6 +782,118 @@ impl<T: Send + Sync> fcp_cluster::SettingsBeacon for Inner<T> {
 
     fn status(&self) -> Option<SettingsStatus> {
         Inner::status(self)
+    }
+
+    fn traps(&self) -> Option<Arc<dyn fcp_cluster::HealthTraps>> {
+        self.snmp.as_ref().map(|s| {
+            Arc::new(BeaconTraps(Arc::clone(&s.traps))) as Arc<dyn fcp_cluster::HealthTraps>
+        })
+    }
+}
+
+/// The beacon's reports, sent as the node's own traps.
+struct BeaconTraps(Arc<NodeTraps>);
+
+impl fcp_cluster::HealthTraps for BeaconTraps {
+    fn started(&self, kind: &str, region: Option<&str>) {
+        self.0.set_origin(kind, region);
+        self.0.started();
+    }
+
+    fn check(&self, name: &str, required: bool, dependency: bool, outcome: &Result<(), String>) {
+        self.0.check(name, required, dependency, outcome);
+    }
+
+    fn stopping(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(self.0.stopping(SNMP_STOPPING))
+    }
+}
+
+impl Snmp {
+    /// The engine (its boots beside the settings' cache), the destinations
+    /// from the admin or else the last-known-good file, and the sender.
+    async fn start(options: &Options, cache: &Path, source: &dyn Source) -> Self {
+        let dir = cache
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let id = fcp_snmp::engine_id_text(&options.node);
+        let engine = match fcp_snmp::LocalEngine::start(id.clone(), dir) {
+            Ok(e) => e,
+            Err(e) => {
+                warn!(error = %e, "SNMP: the engine's boots cannot be kept; this process's are 1");
+                fcp_snmp::LocalEngine::ephemeral(id)
+            }
+        };
+        let path = dir.join(format!("{}.snmp.json", options.node));
+        let kept: Option<DeliveredDestinations> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok());
+        let (held, version) = match source.snmp_destinations(&options.node, None).await {
+            Ok(Some(d)) => {
+                if let Err(e) = write_json(&path, &d) {
+                    warn!(error = %e, "SNMP: the destinations' last-known-good file could not be written");
+                }
+                (d.destinations, Some(d.version))
+            }
+            Ok(None) => (Vec::new(), None),
+            Err(e) => match kept {
+                Some(d) => {
+                    info!(error = %e, count = d.destinations.len(), "SNMP: sending to the last-known-good destinations");
+                    (d.destinations, Some(d.version))
+                }
+                None => {
+                    debug!(error = %e, "SNMP: no destinations yet");
+                    (Vec::new(), None)
+                }
+            },
+        };
+        let (tx, rx) = watch::channel(Arc::new(held));
+        let traps = NodeTraps::new(Arc::new(engine), &options.node, options.kind, rx);
+        Self {
+            traps,
+            tx,
+            version: Mutex::new(version),
+            path,
+        }
+    }
+
+    async fn refresh(&self, source: &dyn Source, node: &str) {
+        let since = self
+            .version
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match source.snmp_destinations(node, since.as_deref()).await {
+            Ok(Some(d)) => {
+                info!(
+                    count = d.destinations.len(),
+                    "SNMP: the destinations changed"
+                );
+                if let Err(e) = write_json(&self.path, &d) {
+                    warn!(error = %e, "SNMP: the destinations' last-known-good file could not be written");
+                }
+                *self.version.lock().unwrap_or_else(|e| e.into_inner()) = Some(d.version);
+                self.tx.send_replace(Arc::new(d.destinations));
+            }
+            Ok(None) => {}
+            Err(e) => debug!(error = %e, "SNMP: the destinations not asked for this round"),
+        }
+    }
+}
+
+/// Ask for the SNMP destinations every [`SNMP_POLL`] while the client
+/// lives.
+async fn run_snmp<T: Send + Sync + 'static>(inner: std::sync::Weak<Inner<T>>) {
+    loop {
+        tokio::time::sleep(SNMP_POLL).await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if let Some(snmp) = &inner.snmp {
+            snmp.refresh(inner.source.as_ref(), &inner.options.node)
+                .await;
+        }
     }
 }
 
@@ -895,6 +1075,37 @@ impl Source for HttpSource {
     fn unreachable_hint(&self) -> String {
         format!("the admin at {}", self.admin_url)
     }
+
+    async fn snmp_destinations(
+        &self,
+        node: &str,
+        since: Option<&str>,
+    ) -> Result<Option<DeliveredDestinations>, FetchError> {
+        let mut query = vec![("node", node.to_string())];
+        if let Some(v) = since {
+            query.push(("since", v.to_string()));
+        }
+        let res = self
+            .http
+            .get(self.url(delivery::SNMP_PATH))
+            .bearer_auth(&self.token)
+            .query(&query)
+            .send()
+            .await
+            .map_err(|e| FetchError::Unreachable(short(&e)))?;
+        let code = res.status();
+        if code == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        if !code.is_success() {
+            let body = res.text().await.unwrap_or_default();
+            return Err(refusal(code.as_u16(), &body));
+        }
+        res.json()
+            .await
+            .map(Some)
+            .map_err(|e| FetchError::Refused(format!("the admin's answer: {e}")))
+    }
 }
 
 fn refusal(code: u16, body: &str) -> FetchError {
@@ -966,7 +1177,15 @@ where
         // A move changes no setting, so the version does not say it
         // happened: the whole delivery is asked for.
         let since = (!moves_pending).then_some(since);
-        match probe.fetch(since).await {
+        let fetched = probe.fetch(since).await;
+        if let Some(snmp) = &inner.snmp {
+            let reached = match &fetched {
+                Err(FetchError::Unreachable(e)) => Err(e.clone()),
+                _ => Ok(()),
+            };
+            snmp.traps.check(ADMIN_DEPENDENCY, false, true, &reached);
+        }
+        match fetched {
             Ok(None) => {
                 let mut s = inner.state.lock().unwrap_or_else(|e| e.into_inner());
                 if s.degraded {

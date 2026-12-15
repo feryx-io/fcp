@@ -22,6 +22,26 @@ pub trait SettingsBeacon: Send + Sync {
     fn version_seen(&self, version: Option<i64>);
     /// What the process runs on, for its beacon record.
     fn status(&self) -> Option<SettingsStatus>;
+    /// The process's own SNMP traps (`docs/SNMP.md` §2.2, N3), when its
+    /// settings client sends them: the beacon reports its start, its
+    /// checks and its stop into them.
+    fn traps(&self) -> Option<std::sync::Arc<dyn HealthTraps>> {
+        None
+    }
+}
+
+/// What a beacon reports to the process's own trap sender
+/// (`fcp_snmp::NodeTraps` behind the settings client): only transitions
+/// are sent, so it is told every round.
+pub trait HealthTraps: Send + Sync {
+    /// The process started, as the beacon names it.
+    fn started(&self, kind: &str, region: Option<&str>);
+    /// A check's outcome this round; `dependency` for something the
+    /// process depends on (Redis, the database, a service it calls) rather
+    /// than its own.
+    fn check(&self, name: &str, required: bool, dependency: bool, outcome: &Result<(), String>);
+    /// The process is stopping: sent, and waited for a moment.
+    fn stopping(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>;
 }
 
 /// Write the store's version for every node to see.

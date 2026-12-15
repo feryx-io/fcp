@@ -44,7 +44,7 @@ pub use services::{
     BeaconHandle, Check, ServiceBeacon, ServiceIdentity, ServiceRecord, SERVICE_INTERVAL_SECS,
     SERVICE_TTL_SECS,
 };
-pub use settings::SettingsBeacon;
+pub use settings::{HealthTraps, SettingsBeacon};
 pub use trunk_registry::TrunkRegistry;
 pub use versions::{ClusterVersions, VersionGroups, VersionTracker};
 pub use view::{ClusterView, ViewState};
