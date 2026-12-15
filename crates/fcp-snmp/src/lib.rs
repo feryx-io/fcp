@@ -7,8 +7,10 @@
 //! so messages are encoded here on `rasn-snmp`'s ASN.1 types and USM is
 //! RustCrypto's HMAC, SHA and AES.
 
+pub mod catalog;
 pub mod engine;
 pub mod message;
+pub mod mib;
 pub mod sender;
 pub mod usm;
 
@@ -29,19 +31,14 @@ pub fn fcp_mib() -> Vec<u32> {
     oid
 }
 
-/// `fcpTestTrap`, `fcpMIB.0.1.999`: what a destination's Send test trap
-/// sends, and what N0's tests send. The catalog (N1) places the rest.
+/// `fcpTestTrap`: what a destination's Send test trap sends.
 pub fn test_trap_oid() -> Vec<u32> {
-    let mut oid = fcp_mib();
-    oid.extend([0, 1, 999]);
-    oid
+    catalog::trap("fcpTestTrap").expect("in the catalog").oid()
 }
 
-/// `fcpText`, `fcpMIB.1.1.9`: one line a person can read.
+/// `fcpText.0`: one line a person can read.
 pub fn text_oid() -> Vec<u32> {
-    let mut oid = fcp_mib();
-    oid.extend([1, 1, 9]);
-    oid
+    catalog::object_oid("fcpText").expect("in the catalog")
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -240,10 +240,26 @@ jobs:
       # crates/fcp-testkit/tests/snmp.rs (docs/SNMP.md N0): snmptrapd takes
       # our traps and informs, snmptrap and snmpinform send to the stand-in
       # manager; FCP_SNMP_TESTS=required makes its absence a failure.
-      - name: net-snmp
+      # libsmi's smilint and the IETF base MIBs (which Ubuntu's packages
+      # leave out; taken from net-snmp's source at its v5.9.4 tag) for
+      # crates/fcp-testkit/tests/snmp_mib.rs (N1): FCP-MIB clean at level 6
+      # and every trap named by snmptrapd as the MIB names it.
+      - name: net-snmp and libsmi
         run: |
-          sudo apt-get install -y snmptrapd snmp
+          sudo apt-get install -y snmptrapd snmp smitools
           /usr/sbin/snmptrapd --version | head -2
+          mkdir -p /tmp/fcp-mibs
+          for m in SNMPv2-SMI SNMPv2-TC SNMPv2-CONF SNMP-FRAMEWORK-MIB; do
+            curl -fsSL -o /tmp/fcp-mibs/$m.txt https://raw.githubusercontent.com/net-snmp/net-snmp/v5.9.4/mibs/$m.txt
+          done
+          (cd /tmp/fcp-mibs && sha256sum -c - <<'SUMS'
+          0b61ecae73be7eb8e7983f16ab8387f19574b671b9d53967e4058fb73ef7bcbb  SNMP-FRAMEWORK-MIB.txt
+          b3e90ba682e10c76f6de90e65a0013143f0ec531b0ed546b2b8aa5ad5c0001eb  SNMPv2-CONF.txt
+          ece2355fc8b6140af702f86d77bd3f7398d80375fc6278c3e30ff3a31b53e0b7  SNMPv2-SMI.txt
+          c1379575e6a0ad25b2d7da68294153c1fd79750827376f2aa6323d072d73f0b8  SNMPv2-TC.txt
+          SUMS
+          )
+          echo "FCP_MIB_DIR=/tmp/fcp-mibs" >> "$GITHUB_ENV"
       # restic and an OpenSSH server for crates/fcp-backup/tests/backup.rs
       # (docs/SCHEDULED_BACKUPS.md B1): the test runs its own sshd as a stand-in
       # SFTP server; FCP_BACKUP_TESTS=required makes their absence a failure.

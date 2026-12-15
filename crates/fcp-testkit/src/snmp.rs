@@ -365,8 +365,15 @@ impl NetSnmp {
     }
 
     /// Start `snmptrapd` on a free UDP port of 127.0.0.1 with `config`
-    /// (an `snmptrapd.conf`'s lines), logging every notification it takes.
+    /// (an `snmptrapd.conf`'s lines), logging every notification it takes
+    /// by number.
     pub async fn trapd(&self, config: &str) -> Trapd {
+        self.trapd_with_mibs(config, &[], &[]).await
+    }
+
+    /// The same, loading `mibs` (module names) from `dirs`, so what it
+    /// logs is named as the MIBs name it.
+    pub async fn trapd_with_mibs(&self, config: &str, mibs: &[&str], dirs: &[PathBuf]) -> Trapd {
         let home = tempfile::tempdir().expect("snmptrapd's directory");
         std::fs::create_dir_all(home.path().join("persist")).expect("persist directory");
         let conf = home.path().join("snmptrapd.conf");
@@ -379,9 +386,17 @@ impl NetSnmp {
             let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("a free port");
             probe.local_addr().expect("its address").port()
         };
-        let mut child = self
-            .command(&self.sbin.join("snmptrapd"), home.path())
-            .args(["-f", "-Lo", "-On", "-n", "-C", "-c"])
+        let mut command = self.command(&self.sbin.join("snmptrapd"), home.path());
+        if mibs.is_empty() {
+            command.arg("-On");
+        } else {
+            let dirs: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+            command
+                .env("MIBDIRS", dirs.join(":"))
+                .env("MIBS", mibs.join(":"));
+        }
+        let mut child = command
+            .args(["-f", "-Lo", "-n", "-C", "-c"])
             .arg(&conf)
             .arg(format!("udp:127.0.0.1:{port}"))
             .stdout(Stdio::piped())
@@ -478,5 +493,86 @@ impl Trapd {
                 return false;
             }
         }
+    }
+}
+
+/// The IETF's base MIB modules (SNMPv2-SMI, SNMPv2-TC, SNMPv2-CONF,
+/// SNMP-FRAMEWORK-MIB), which Debian and Ubuntu leave out of libsmi and
+/// net-snmp: the directory `FCP_MIB_DIR` names (CI downloads them there
+/// from net-snmp's source), or `None` (skip) unless `FCP_SNMP_TESTS=required`.
+pub fn base_mibs() -> Option<PathBuf> {
+    let required = std::env::var("FCP_SNMP_TESTS").is_ok_and(|v| v == "required");
+    let dir = std::env::var_os("FCP_MIB_DIR").map(PathBuf::from);
+    match dir {
+        Some(d) if d.join("SNMPv2-SMI.txt").exists() => Some(d),
+        _ => {
+            assert!(
+                !required,
+                "FCP_SNMP_TESTS=required but FCP_MIB_DIR holds no SNMPv2-SMI.txt"
+            );
+            eprintln!("FCP_MIB_DIR not set; skipping");
+            None
+        }
+    }
+}
+
+/// libsmi's `smilint`, found as `FCP_LIBSMI_DIR` (an unpacked root) or on
+/// the PATH; `None` (skip) unless `FCP_SNMP_TESTS=required`.
+#[derive(Debug, Clone)]
+pub struct Smilint {
+    program: PathBuf,
+    lib: Option<PathBuf>,
+}
+
+impl Smilint {
+    pub fn find() -> Option<Self> {
+        let required = std::env::var("FCP_SNMP_TESTS").is_ok_and(|v| v == "required");
+        let found = if let Some(root) = std::env::var_os("FCP_LIBSMI_DIR") {
+            let root = PathBuf::from(root);
+            let lib = root.join("usr/lib/x86_64-linux-gnu");
+            Some(Self {
+                program: root.join("usr/bin/smilint"),
+                lib: lib.exists().then_some(lib),
+            })
+        } else {
+            std::env::var_os("PATH").and_then(|paths| {
+                std::env::split_paths(&paths)
+                    .map(|d| d.join("smilint"))
+                    .find(|p| p.exists())
+                    .map(|program| Self { program, lib: None })
+            })
+        };
+        match found {
+            Some(s) if s.program.exists() => Some(s),
+            _ => {
+                assert!(
+                    !required,
+                    "FCP_SNMP_TESTS=required but smilint is not installed (smitools)"
+                );
+                eprintln!("smilint not found; skipping");
+                None
+            }
+        }
+    }
+
+    /// What `smilint -l 6` says of `file`, finding imports in `dirs`:
+    /// empty when the module is clean.
+    pub fn lint(&self, file: &Path, dirs: &[PathBuf]) -> String {
+        let mut command = std::process::Command::new(&self.program);
+        if let Some(lib) = &self.lib {
+            command.env("LD_LIBRARY_PATH", lib);
+        }
+        let dirs: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+        let out = command
+            .env("SMIPATH", dirs.join(":"))
+            .args(["-c", "/dev/null", "-l", "6", "-s"])
+            .arg(file)
+            .output()
+            .expect("run smilint");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
     }
 }
