@@ -342,6 +342,14 @@ impl RedisStreamConsumer {
 
     /// Ensure the consumer group exists (idempotent).
     pub async fn ensure_group(&self) -> Result<()> {
+        // Read from the beginning.
+        self.ensure_group_at("0").await
+    }
+
+    /// Create the consumer group, if there is none, at `start`: `0` for
+    /// everything the stream holds, `$` for what is added from now (a new
+    /// group that should not act on the stream's history, such as SNMP's).
+    pub async fn ensure_group_at(&self, start: &str) -> Result<()> {
         let mut conn = self.storage.connection();
 
         // XGROUP CREATE — use MKSTREAM to auto-create the stream if it doesn't exist
@@ -349,7 +357,7 @@ impl RedisStreamConsumer {
             .arg("CREATE")
             .arg(&self.stream_key)
             .arg(&self.group_name)
-            .arg("0") // Read from the beginning
+            .arg(start)
             .arg("MKSTREAM")
             .query_async(&mut conn)
             .await;

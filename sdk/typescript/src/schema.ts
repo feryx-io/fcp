@@ -6189,6 +6189,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/snmp/destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/snmp/destinations — every destination. */
+        get: operations["snmp_list_destinations"];
+        put?: never;
+        /** POST /system/snmp/destinations — a new destination. */
+        post: operations["snmp_create_destination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/destinations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/snmp/destinations/{id} */
+        get: operations["snmp_get_destination"];
+        /**
+         * PUT /system/snmp/destinations/{id} — change a destination; secrets not
+         *     given are kept.
+         */
+        put: operations["snmp_put_destination"];
+        post?: never;
+        /** DELETE /system/snmp/destinations/{id} */
+        delete: operations["snmp_delete_destination"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/destinations/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the
+         *     destination from this admin, as a trap or an inform as it is set.
+         */
+        post: operations["snmp_test_destination"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/destinations/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/snmp/destinations/{id}/deliveries — the last traps sent to
+         *     a destination (up to 1,000), newest first.
+         */
+        get: operations["snmp_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/alarms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/snmp/alarms — the active alarm table, or its history. */
+        get: operations["snmp_alarms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/snmp/catalog — every trap, its OID, kind and source, and
+         *     what every event type becomes.
+         */
+        get: operations["snmp_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/mib": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/snmp/mib — `FCP-MIB` as a file. */
+        get: operations["snmp_mib"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/pstn/accounts": {
         parameters: {
             query?: never;
@@ -16819,6 +16953,95 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SnmpAlarmView: {
+            data: {
+                /** Format: int64 */
+                id: number;
+                /** @description `<raise trap>/<what>`: what a manager pairs a raise and clear by. */
+                alarm_id: string;
+                trap: string;
+                severity: string;
+                text: string;
+                node_id: string;
+                service_kind: string;
+                host: string;
+                region: string;
+                site_id: string;
+                tenant_id?: string | null;
+                raised_at: string;
+                changed_at: string;
+                cleared_at?: string | null;
+                /** @description Raised and cleared too often: held raised until it stays clear. */
+                flapping: boolean;
+                clear_pending_since?: string | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SnmpDeliveryView: {
+            data: {
+                at: string;
+                trap: string;
+                event_type?: string | null;
+                alarm_id?: string | null;
+                /** @description `sent`, `acknowledged`, `failed` or `dropped`. */
+                outcome: string;
+                /** Format: int32 */
+                attempts: number;
+                error?: string | null;
+                /** @description The events server that sent it. */
+                sender: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SnmpDestinationView: {
+            data: {
+                id: string;
+                name: string;
+                host: string;
+                /** Format: int32 */
+                port: number;
+                version: components["schemas"]["SnmpVersion"];
+                /** @description A community is kept (v2c); it is never returned. */
+                has_community: boolean;
+                user?: components["schemas"]["SnmpUserView"] | null;
+                notify: components["schemas"]["SnmpNotify"];
+                /** Format: int32 */
+                timeout_ms: number;
+                /** Format: int32 */
+                retries: number;
+                filter: components["schemas"]["SnmpFilter"];
+                /** Format: int32 */
+                rate_per_sec: number;
+                /** Format: int32 */
+                burst: number;
+                enabled: boolean;
+                created_at: string;
+                updated_by?: string | null;
+                updated_at: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SpeechAccountView: {
             data: {
                 /** @description `speech-<uuid>`. */
@@ -20180,6 +20403,230 @@ export interface components {
             /** @description The volumes the files hold. */
             volumes: string[];
         };
+        /** @description An alarm in the table (`docs/SNMP.md` §2.1). */
+        SnmpAlarmView: {
+            /** Format: int64 */
+            id: number;
+            /** @description `<raise trap>/<what>`: what a manager pairs a raise and clear by. */
+            alarm_id: string;
+            trap: string;
+            severity: string;
+            text: string;
+            node_id: string;
+            service_kind: string;
+            host: string;
+            region: string;
+            site_id: string;
+            tenant_id?: string | null;
+            raised_at: string;
+            changed_at: string;
+            cleared_at?: string | null;
+            /** @description Raised and cleared too often: held raised until it stays clear. */
+            flapping: boolean;
+            clear_pending_since?: string | null;
+        };
+        /**
+         * @description How a v3 user's messages are authenticated. MD5 is not offered
+         *     (`docs/SNMP.md` §6 Q12).
+         * @enum {string}
+         */
+        SnmpAuth: "sha1" | "sha224" | "sha256" | "sha384" | "sha512";
+        /** @description The catalog. */
+        SnmpCatalog: {
+            /**
+             * Format: int32
+             * @description The enterprise number every OID sits under.
+             */
+            enterprise_number: number;
+            /**
+             * @description The enterprise number is RFC 5612's documentation number, until
+             *     Feryx's own is assigned.
+             */
+            enterprise_number_is_placeholder: boolean;
+            generic_oid: string;
+            traps: components["schemas"]["SnmpTrapView"][];
+            events: components["schemas"]["SnmpEventView"][];
+        };
+        /** @description One trap sent, answered, given up on or dropped. */
+        SnmpDeliveryView: {
+            at: string;
+            trap: string;
+            event_type?: string | null;
+            alarm_id?: string | null;
+            /** @description `sent`, `acknowledged`, `failed` or `dropped`. */
+            outcome: string;
+            /** Format: int32 */
+            attempts: number;
+            error?: string | null;
+            /** @description The events server that sent it. */
+            sender: string;
+        };
+        /** @description A destination to keep. Secrets absent or null keep the ones there are. */
+        SnmpDestinationInput: {
+            name: string;
+            host: string;
+            /** Format: int32 */
+            port?: number | null;
+            version?: components["schemas"]["SnmpVersion"];
+            community?: string | null;
+            user?: components["schemas"]["SnmpUserInput"] | null;
+            notify?: components["schemas"]["SnmpNotify"];
+            /** Format: int32 */
+            timeout_ms?: number | null;
+            /** Format: int32 */
+            retries?: number | null;
+            filter?: components["schemas"]["SnmpFilter"];
+            /** Format: int32 */
+            rate_per_sec?: number | null;
+            /** Format: int32 */
+            burst?: number | null;
+            enabled?: boolean | null;
+        };
+        /** @description A destination as the API shows it: everything but its secrets. */
+        SnmpDestinationView: {
+            id: string;
+            name: string;
+            host: string;
+            /** Format: int32 */
+            port: number;
+            version: components["schemas"]["SnmpVersion"];
+            /** @description A community is kept (v2c); it is never returned. */
+            has_community: boolean;
+            user?: components["schemas"]["SnmpUserView"] | null;
+            notify: components["schemas"]["SnmpNotify"];
+            /** Format: int32 */
+            timeout_ms: number;
+            /** Format: int32 */
+            retries: number;
+            filter: components["schemas"]["SnmpFilter"];
+            /** Format: int32 */
+            rate_per_sec: number;
+            /** Format: int32 */
+            burst: number;
+            enabled: boolean;
+            created_at: string;
+            updated_by?: string | null;
+            updated_at: string;
+        };
+        /** @description What an event type becomes. */
+        SnmpEventView: {
+            event_type: string;
+            /** @description `trap`, `raise_or_clear`, `generic` or `not_a_trap`. */
+            becomes: string;
+            traps: string[];
+            /** @description Fields left out of a generic notification's details. */
+            omit: string[];
+            /** @description Why it is never a trap. */
+            reason?: string | null;
+            /** @description The default filter sends it. */
+            sent_by_default: boolean;
+        };
+        /**
+         * @description What a destination is sent (`docs/SNMP.md` §2.6). Empty, the default:
+         *     every alarm and every typed notification, and the generic notification
+         *     for every event outside the quiet families (call, media, registration,
+         *     presence, line, sip, ivr, flow).
+         */
+        SnmpFilter: {
+            /**
+             * @description The least severity sent: `critical`, `major`, `minor`, `warning`
+             *     or `indeterminate`. A clear is sent when its raise was.
+             */
+            min_severity?: string | null;
+            /**
+             * @description Sent though the default leaves them out: event types (`call.ended`),
+             *     families (`call.*`) or trap names (`fcpNodeStarted`).
+             */
+            include?: string[];
+            /** @description Never sent, in the same forms. Exclusion wins. */
+            exclude?: string[];
+            /**
+             * @description Only what concerns these tenants (and the platform's own, which
+             *     concerns none). Empty: every tenant.
+             */
+            tenants?: components["schemas"]["TenantId"][];
+            /**
+             * @description Only what comes from these service kinds (`call-manager`, `sbc`).
+             *     Empty: every kind.
+             */
+            service_kinds?: string[];
+        };
+        /**
+         * @description Whether a destination is sent traps or informs.
+         * @enum {string}
+         */
+        SnmpNotify: "trap" | "inform";
+        /**
+         * @description How a v3 user's messages are encrypted; DES is not offered.
+         * @enum {string}
+         */
+        SnmpPrivacy: "none" | "aes128" | "aes192" | "aes256";
+        /** @description What a test trap came to. */
+        SnmpTestResult: {
+            /**
+             * @description The trap left this admin (a trap), or the manager answered (an
+             *     inform).
+             */
+            sent: boolean;
+            /**
+             * @description An inform's answer came; always false for a trap, which is never
+             *     answered.
+             */
+            acknowledged: boolean;
+            /**
+             * Format: int32
+             * @description How many times an inform was sent.
+             */
+            attempts: number;
+            /** @description Why it was not sent or answered. */
+            error?: string | null;
+            /**
+             * @description The engine ID the trap came from, in hex: a v3 manager configures
+             *     the user for it.
+             */
+            engine_id: string;
+            /** @description The address the destination's host resolved to. */
+            address?: string | null;
+        };
+        /** @description A trap in the catalog. */
+        SnmpTrapView: {
+            name: string;
+            /** @description Dotted, without a leading dot. */
+            oid: string;
+            /** @description `system`, `telephony` or `service`. */
+            family: string;
+            /** @description `notification`, `raise` or `clear`. */
+            kind: string;
+            /** @description What a clear clears. */
+            clears: string[];
+            severity: string;
+            probable_cause: string;
+            /** @description `emitter`, `node` or `watchdog`. */
+            sender: string;
+            objects: string[];
+            /** @description The event types it comes from. */
+            events: string[];
+            description: string;
+        };
+        /** @description A v3 user to keep. A password absent or null keeps the one there is. */
+        SnmpUserInput: {
+            name: string;
+            auth?: components["schemas"]["SnmpAuth"];
+            auth_password?: string | null;
+            privacy?: components["schemas"]["SnmpPrivacy"];
+            privacy_password?: string | null;
+        };
+        /** @description A v3 user as the API shows it: no passwords. */
+        SnmpUserView: {
+            name: string;
+            auth: components["schemas"]["SnmpAuth"];
+            privacy: components["schemas"]["SnmpPrivacy"];
+        };
+        /**
+         * @description The SNMP version a destination is spoken to in.
+         * @enum {string}
+         */
+        SnmpVersion: "v2c" | "v3";
         /** @description The SIP account the app registers with. */
         SoftphoneAccount: {
             /** @description The address of record: the user in the tenant's domain. */
@@ -36913,6 +37360,328 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RelayTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_list_destinations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpDestinationView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_create_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnmpDestinationInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnmpDestinationView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_get_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnmpDestinationView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_put_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnmpDestinationInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnmpDestinationView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_delete_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_test_destination: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnmpTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_deliveries: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpDeliveryView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_alarms: {
+        parameters: {
+            query?: {
+                /** @description The active alarms (the default), or every alarm kept, newest first. */
+                all?: boolean;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpAlarmView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnmpCatalog"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_mib: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description FCP-MIB */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description An error */

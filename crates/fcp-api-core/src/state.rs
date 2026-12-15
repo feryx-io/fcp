@@ -153,6 +153,10 @@ pub struct ApiState {
     /// (`docs/SCHEDULED_BACKUPS.md` B3a).
     pub backup_service: Option<BackupService>,
 
+    /// This admin's SNMP engine, for test traps (`docs/SNMP.md` §2.5):
+    /// made once at startup, its boots kept on disk.
+    pub snmp_engine: Option<Arc<fcp_snmp::LocalEngine>>,
+
     /// Auth config for WebSocket first-message authentication (optional).
     /// When set, WebSocket endpoints require a valid token in the first message.
     pub auth_config: Option<crate::auth::AuthConfig>,
@@ -318,6 +322,7 @@ impl ApiState {
             stt_service: None,
             encryption: None,
             backup_service: None,
+            snmp_engine: None,
             auth_config: None,
             session_keys: None,
             session_ttl: fcp_core::session::DEFAULT_SESSION_TTL,
@@ -495,6 +500,11 @@ impl ApiState {
     }
 
     /// Set where `fcp-backup`'s API is.
+    pub fn with_snmp_engine(mut self, engine: Arc<fcp_snmp::LocalEngine>) -> Self {
+        self.snmp_engine = Some(engine);
+        self
+    }
+
     pub fn with_backup_service(mut self, service: BackupService) -> Self {
         self.backup_service = Some(service);
         self

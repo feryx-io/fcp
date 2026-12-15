@@ -8,9 +8,13 @@
 //! RustCrypto's HMAC, SHA and AES.
 
 pub mod catalog;
+pub mod destination;
 pub mod engine;
+pub mod events;
+pub mod filter;
 pub mod message;
 pub mod mib;
+pub mod notify;
 pub mod sender;
 pub mod usm;
 

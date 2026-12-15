@@ -901,6 +901,9 @@ fn not_cross_tenant(method: &str, path: &str) -> Option<&'static str> {
     if path.starts_with("/system/trunks/") {
         return Some("the platform's trunks (docs/CONFIGURATION_IN_DATABASE.md C9a): no tenant's");
     }
+    if path.starts_with("/system/snmp/") {
+        return Some("the platform's SNMP destinations and alarms (docs/SNMP.md): no tenant's");
+    }
     if path.starts_with("/system/speech/caps/") {
         return Some("a platform provider's default cap, by the provider's name: no tenant's");
     }

@@ -11,6 +11,8 @@ mod cli;
 mod config;
 mod connection;
 mod nodes;
+#[cfg(feature = "redis-events")]
+mod snmp;
 mod state;
 mod storage;
 
@@ -184,6 +186,13 @@ async fn run() -> Result<()> {
         init_logging(&logging.level, &logging.format)?;
     }
 
+    // The SNMP engine's boots are kept beside the last-known-good file
+    // (docs/SNMP.md §2.5).
+    let snmp_state_dir = fcp_settings::client::cache_path(&options)
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
     let settings = fcp_settings::client::SettingsClient::<EventsConfig>::start(
         options,
         config::validate_config,
@@ -365,8 +374,25 @@ async fn run() -> Result<()> {
     // What delivers: the webhooks, the emergency notifier, voicemail by
     // email and the Redis stream with its bridge, made at the start and
     // made again when their settings change (`docs/LIVE_SETTINGS.md` L4).
+    // This server's SNMP engine: its id from the node id, its boots counted
+    // up once per start (docs/SNMP.md §2.5).
+    let snmp_engine = {
+        let id = fcp_snmp::engine_id_text(&config.service.node_id);
+        match fcp_snmp::LocalEngine::start(id.clone(), &snmp_state_dir) {
+            Ok(engine) => Arc::new(engine),
+            Err(e) => {
+                warn!(error = %e, "SNMP: the engine's boots cannot be kept; counting from 1");
+                Arc::new(fcp_snmp::LocalEngine::ephemeral(id))
+            }
+        }
+    };
+    #[cfg(feature = "redis-events")]
+    let snmp_counters = Arc::new(snmp::Counters::default());
     let delivery = Arc::new(Delivery {
         storage: tokio::sync::Mutex::new(storage_result.map(Arc::new)),
+        snmp_engine,
+        #[cfg(feature = "redis-events")]
+        snmp_counters: Arc::clone(&snmp_counters),
         event_bus: event_bus.clone(),
         remote_event_bus: remote_event_bus.clone(),
         call_store: call_store.clone(),
@@ -425,15 +451,21 @@ async fn run() -> Result<()> {
     // What the notifier has done, for Prometheus (§9). Scraped without a
     // token, like /health.
     let notifier = delivery.deliverers.notifier.clone();
+    #[cfg(feature = "redis-events")]
+    let snmp_metrics = Arc::clone(&snmp_counters);
     let app = Router::new()
         .route("/health", get(health_handler))
         .route(
             "/metrics",
             get({
                 let bridge_state = state.clone();
+                #[cfg(feature = "redis-events")]
+                let snmp_metrics = Arc::clone(&snmp_metrics);
                 move || {
                     let metrics = notifier.get().map(|n| n.metrics());
                     let state = bridge_state.clone();
+                    #[cfg(feature = "redis-events")]
+                    let snmp_metrics = Arc::clone(&snmp_metrics);
                     async move {
                         let mut body = match metrics {
                             Some(metrics) => metrics.prometheus(),
@@ -442,6 +474,8 @@ async fn run() -> Result<()> {
                         // What crosses to each peer region
                         // (docs/MULTI_REGION_FOLLOWUPS.md §2.4).
                         body.push_str(&bridge_prometheus(&state));
+                        #[cfg(feature = "redis-events")]
+                        body.push_str(&snmp_metrics.prometheus());
                         body
                     }
                 }
@@ -1762,6 +1796,85 @@ async fn redis_stream_consumer_task(
     }
 }
 
+/// The SNMP emitter's reader (`docs/SNMP.md` §2.2): its own consumer
+/// group on the stream, so a slow manager holds back no webhook. An entry
+/// from another region is that region's emitter's; one the emitter could
+/// not pair in the alarm table is left to be claimed and taken again.
+#[cfg(feature = "redis-events")]
+async fn snmp_consumer_task(
+    consumer: fcp_storage_redis::event_bus::RedisStreamConsumer,
+    emitter: Arc<snmp::Emitter>,
+    claim_idle: Duration,
+) {
+    let consumer = Arc::new(consumer);
+    let in_hand = Arc::new(tokio::sync::Semaphore::new(BATCHES_IN_HAND));
+    let claim_every = (claim_idle / 2).max(Duration::from_secs(1));
+    let mut last_claim = tokio::time::Instant::now() - claim_every;
+    loop {
+        let entries = if last_claim.elapsed() >= claim_every {
+            last_claim = tokio::time::Instant::now();
+            match consumer.claim_stale(claim_idle, 100).await {
+                Ok(claimed) if !claimed.is_empty() => Ok(claimed),
+                Ok(_) => consumer.read_entries(100, 2000).await,
+                Err(e) => Err(e),
+            }
+        } else {
+            consumer.read_entries(100, 2000).await
+        };
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(e) => {
+                error!(error = %e, "SNMP: the stream cannot be read, retrying in 2s");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        let mut ack_now = Vec::new();
+        let mut waiting = Vec::new();
+        for entry in entries {
+            if entry.envelope.relayed {
+                ack_now.push(entry.id);
+                continue;
+            }
+            match emitter.take(&entry.id, &entry.envelope).await {
+                Ok(done) if done.is_empty() => ack_now.push(entry.id),
+                Ok(done) => waiting.push((entry.id, done)),
+                Err(e) => {
+                    warn!(error = %e, entry = %entry.id, "SNMP: an event is left to be taken again")
+                }
+            }
+        }
+        if !ack_now.is_empty() {
+            if let Err(e) = consumer.ack(&ack_now).await {
+                error!(error = %e, "SNMP: events not acknowledged");
+            }
+        }
+        if waiting.is_empty() {
+            continue;
+        }
+        let Ok(permit) = Arc::clone(&in_hand).acquire_owned().await else {
+            return;
+        };
+        let consumer = Arc::clone(&consumer);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let mut ids = Vec::with_capacity(waiting.len());
+            for (id, done) in waiting {
+                for rx in done {
+                    let _ = rx.await;
+                }
+                ids.push(id);
+            }
+            if let Err(e) = consumer.ack(&ids).await {
+                error!(error = %e, "SNMP: events not acknowledged");
+            }
+        });
+    }
+}
+
 /// Give each event to the webhooks, the voicemail mailer and then the
 /// notifier; the ids of those all have. An event whose webhooks could not
 /// be logged, or whose email could not be queued, is left unacknowledged,
@@ -1878,6 +1991,12 @@ struct Delivery {
     bridge: fcp_core::live::Slot<Option<Arc<fcp_storage_redis::event_bus::EventBridge>>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
     remaking: tokio::sync::Mutex<()>,
+    /// This server's SNMP engine, for the emitter's traps and informs.
+    #[cfg_attr(not(feature = "redis-events"), allow(dead_code))]
+    snmp_engine: Arc<fcp_snmp::LocalEngine>,
+    /// What the emitter sent, for `/metrics`; kept across remakes.
+    #[cfg(feature = "redis-events")]
+    snmp_counters: Arc<snmp::Counters>,
 }
 
 impl Delivery {
@@ -1894,6 +2013,7 @@ impl Delivery {
                     &c.auth.token,
                     // The region events are stamped and bridged with (L5).
                     &c.cluster.region,
+                    &c.snmp,
                 ))
                 .ok()
             };
@@ -1903,7 +2023,7 @@ impl Delivery {
                 let next = key(&now);
                 if next != was {
                     was = next;
-                    info!("Delivery settings changed: webhooks, notifier, mailer and stream made again");
+                    info!("Delivery settings changed: webhooks, notifier, mailer, SNMP and stream made again");
                     this.start(&now).await;
                 }
             }
@@ -2120,9 +2240,85 @@ impl Delivery {
         if let Err(e) = self.start_stream(&config, &mut tasks).await {
             failed.push(e);
         }
+        #[cfg(feature = "redis-events")]
+        if let Err(e) = self.start_snmp(&config, storage.as_ref(), &mut tasks).await {
+            failed.push(e);
+        }
 
         *self.tasks.lock().unwrap_or_else(|e| e.into_inner()) = tasks;
         fcp_core::live::report_rebuild("delivery", (!failed.is_empty()).then(|| failed.join("; ")));
+    }
+
+    /// The SNMP emitter, on the Redis bus where this server has its
+    /// database (`docs/SNMP.md` §2.2).
+    #[cfg(feature = "redis-events")]
+    async fn start_snmp(
+        &self,
+        config: &EventsConfig,
+        storage: Option<&Arc<storage::StorageResult>>,
+        tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+    ) -> Result<(), String> {
+        if !config.snmp.enabled || config.event_bus.bus_type != "redis" {
+            return Ok(());
+        }
+        let (Some(storage), Some(redis_url)) = (storage, config.event_bus.redis_url.as_ref())
+        else {
+            info!("SNMP traps are not sent from this server: it has no database ([webhook] database_url, with webhooks or notifications on)");
+            return Ok(());
+        };
+        let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+            url: redis_url.clone(),
+            key_prefix: config.event_bus.redis_key_prefix.clone(),
+        })
+        .await
+        .map_err(|e| format!("snmp: {e}"))?;
+        // Its reader blocks, as the main one does: a connection of its own.
+        let reading = redis.detached().await.unwrap_or(redis);
+        let consumer = fcp_storage_redis::event_bus::RedisStreamConsumer::new(
+            reading,
+            format!("{}event_stream", config.event_bus.redis_key_prefix),
+            config.snmp.consumer_group.clone(),
+            config
+                .event_bus
+                .consumer(&config.service.node_id)
+                .to_string(),
+        );
+        // A new group starts at what comes next: the stream's history is
+        // not news to a manager.
+        consumer
+            .ensure_group_at("$")
+            .await
+            .map_err(|e| format!("snmp consumer group: {e}"))?;
+        let me = fcp_snmp::notify::Origin {
+            node_id: config.service.node_id.clone(),
+            service_kind: "events-server".into(),
+            host: std::fs::read_to_string("/proc/sys/kernel/hostname")
+                .map(|h| h.trim().to_string())
+                .unwrap_or_default(),
+            region: self.local_region.get().unwrap_or_default(),
+            site_id: String::new(),
+        };
+        let emitter = snmp::Emitter::new(
+            storage.pg_storage.clone(),
+            storage.pg_storage.clone(),
+            Arc::clone(&self.snmp_engine),
+            config.snmp.clone(),
+            me,
+            Arc::clone(&self.snmp_counters),
+        )
+        .await
+        .map_err(|e| format!("snmp: {e:#}"))?;
+        tasks.push(tokio::spawn(snmp_consumer_task(
+            consumer,
+            emitter,
+            Duration::from_secs(config.event_bus.claim_idle_secs.max(1)),
+        )));
+        info!(
+            engine_id = %hex::encode(self.snmp_engine.id()),
+            group = %config.snmp.consumer_group,
+            "SNMP emitter started"
+        );
+        Ok(())
     }
 
     /// The Redis stream consumer, the stream `/ingest` writes to and the

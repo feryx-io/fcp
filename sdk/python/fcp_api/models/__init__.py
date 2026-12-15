@@ -512,6 +512,12 @@ from .page_sitting_response import PageSittingResponse
 from .page_sitting_response_data_item import PageSittingResponseDataItem
 from .page_snapshot_point import PageSnapshotPoint
 from .page_snapshot_point_data_item import PageSnapshotPointDataItem
+from .page_snmp_alarm_view import PageSnmpAlarmView
+from .page_snmp_alarm_view_data_item import PageSnmpAlarmViewDataItem
+from .page_snmp_delivery_view import PageSnmpDeliveryView
+from .page_snmp_delivery_view_data_item import PageSnmpDeliveryViewDataItem
+from .page_snmp_destination_view import PageSnmpDestinationView
+from .page_snmp_destination_view_data_item import PageSnmpDestinationViewDataItem
 from .page_speech_account_view import PageSpeechAccountView
 from .page_speech_account_view_data_item import PageSpeechAccountViewDataItem
 from .page_speech_cap_view import PageSpeechCapView
@@ -743,6 +749,21 @@ from .site_with_token_response import SiteWithTokenResponse
 from .sitting_response import SittingResponse
 from .skipped_view import SkippedView
 from .snapshot_point import SnapshotPoint
+from .snmp_alarm_view import SnmpAlarmView
+from .snmp_auth import SnmpAuth
+from .snmp_catalog import SnmpCatalog
+from .snmp_delivery_view import SnmpDeliveryView
+from .snmp_destination_input import SnmpDestinationInput
+from .snmp_destination_view import SnmpDestinationView
+from .snmp_event_view import SnmpEventView
+from .snmp_filter import SnmpFilter
+from .snmp_notify import SnmpNotify
+from .snmp_privacy import SnmpPrivacy
+from .snmp_test_result import SnmpTestResult
+from .snmp_trap_view import SnmpTrapView
+from .snmp_user_input import SnmpUserInput
+from .snmp_user_view import SnmpUserView
+from .snmp_version import SnmpVersion
 from .softphone_account import SoftphoneAccount
 from .softphone_capture import SoftphoneCapture
 from .softphone_config import SoftphoneConfig
@@ -1419,6 +1440,12 @@ __all__ = (
     "PageSittingResponseDataItem",
     "PageSnapshotPoint",
     "PageSnapshotPointDataItem",
+    "PageSnmpAlarmView",
+    "PageSnmpAlarmViewDataItem",
+    "PageSnmpDeliveryView",
+    "PageSnmpDeliveryViewDataItem",
+    "PageSnmpDestinationView",
+    "PageSnmpDestinationViewDataItem",
     "PageSpeechAccountView",
     "PageSpeechAccountViewDataItem",
     "PageSpeechCapView",
@@ -1650,6 +1677,21 @@ __all__ = (
     "SittingResponse",
     "SkippedView",
     "SnapshotPoint",
+    "SnmpAlarmView",
+    "SnmpAuth",
+    "SnmpCatalog",
+    "SnmpDeliveryView",
+    "SnmpDestinationInput",
+    "SnmpDestinationView",
+    "SnmpEventView",
+    "SnmpFilter",
+    "SnmpNotify",
+    "SnmpPrivacy",
+    "SnmpTestResult",
+    "SnmpTrapView",
+    "SnmpUserInput",
+    "SnmpUserView",
+    "SnmpVersion",
     "SoftphoneAccount",
     "SoftphoneCapture",
     "SoftphoneConfig",

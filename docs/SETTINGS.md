@@ -27,7 +27,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [tts](#tts) | `fcp-tts-server` | 26 | the store |
 | [presence](#presence) | `fcp-presence-server` | 55 | the store |
 | [admin](#admin) | `fcp-admin` | 116 | the store |
-| [events](#events) | `fcp-events-server` | 69 | the store |
+| [events](#events) | `fcp-events-server` | 77 | the store |
 
 ## Shared keys
 
@@ -2753,6 +2753,19 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
+### `[snmp]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp.alarm_history_days` | integer | `30` | platform | live | Days a cleared alarm and its history are kept. Default: 30. |
+| `snmp.consumer_group` | string | `snmp` | platform | live | The stream consumer group the emitters share. Default: `snmp`. |
+| `snmp.dropped_report_secs` | integer | `60` | platform | live | While a destination's rate limit drops traps, `fcpTrapsDropped` is sent to it this often, in seconds. Default: 60. |
+| `snmp.enabled` | boolean | `true` | service | live | Send the cluster's events as traps from this server. On by default: nothing is sent until a destination is made. |
+| `snmp.flap_quiet_secs` | integer | `300` | platform | live | Seconds a flapping alarm must stay clear before its one clear is sent. Default: 300. |
+| `snmp.flap_raises` | integer | `4` | platform | live | An alarm raised more than this many times within `flap_window_secs` is held raised as flapping. Default: 4. |
+| `snmp.flap_window_secs` | integer | `600` | platform | live | The window flapping is counted in, in seconds. Default: 600. |
+| `snmp.refresh_secs` | integer | `10` | service | live | Seconds between rereads of the destinations. Default: 10. |
 
 ### `[voicemail_email]`
 

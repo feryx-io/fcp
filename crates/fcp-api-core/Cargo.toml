@@ -24,6 +24,7 @@ fcp-presence = { path = "../fcp-presence", features = ["openapi"] }
 fcp-webhooks = { path = "../fcp-webhooks" }
 fcp-voicemail = { path = "../fcp-voicemail" }
 fcp-notify = { path = "../fcp-notify" }
+fcp-snmp = { path = "../fcp-snmp" }
 
 # REST API framework
 axum = { version = "0.7", features = ["ws", "multipart"] }
@@ -81,6 +82,7 @@ fcp-crypto = { path = "../fcp-crypto" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dashmap = "6"
 uuid = { version = "1", features = ["v4"] }
+hex = "0.4"
 regex = "1"
 async-trait = "0.1"
 

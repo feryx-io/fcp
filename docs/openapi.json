@@ -19640,6 +19640,442 @@
         }
       }
     },
+    "/api/v1/system/snmp/destinations": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/destinations — every destination.",
+        "operationId": "snmp_list_destinations",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "POST /system/snmp/destinations — a new destination.",
+        "operationId": "snmp_create_destination",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnmpDestinationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/destinations/{id}": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/destinations/{id}",
+        "operationId": "snmp_get_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "PUT /system/snmp/destinations/{id} — change a destination; secrets not\ngiven are kept.",
+        "operationId": "snmp_put_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnmpDestinationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "DELETE /system/snmp/destinations/{id}",
+        "operationId": "snmp_delete_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/destinations/{id}/test": {
+      "post": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the\ndestination from this admin, as a trap or an inform as it is set.",
+        "operationId": "snmp_test_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpTestResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/destinations/{id}/deliveries": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/destinations/{id}/deliveries — the last traps sent to\na destination (up to 1,000), newest first.",
+        "operationId": "snmp_deliveries",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SnmpDeliveryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/alarms": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/alarms — the active alarm table, or its history.",
+        "operationId": "snmp_alarms",
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "description": "The active alarms (the default), or every alarm kept, newest first.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SnmpAlarmView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/catalog": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/catalog — every trap, its OID, kind and source, and\nwhat every event type becomes.",
+        "operationId": "snmp_catalog",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/mib": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/mib — `FCP-MIB` as a file.",
+        "operationId": "snmp_mib",
+        "responses": {
+          "200": {
+            "description": "FCP-MIB",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/pstn/accounts": {
       "get": {
         "tags": [
@@ -53428,6 +53864,316 @@
           }
         }
       },
+      "Page_SnmpAlarmView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "An alarm in the table (`docs/SNMP.md` §2.1).",
+              "required": [
+                "id",
+                "alarm_id",
+                "trap",
+                "severity",
+                "text",
+                "node_id",
+                "service_kind",
+                "host",
+                "region",
+                "site_id",
+                "raised_at",
+                "changed_at",
+                "flapping"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "alarm_id": {
+                  "type": "string",
+                  "description": "`<raise trap>/<what>`: what a manager pairs a raise and clear by."
+                },
+                "trap": {
+                  "type": "string"
+                },
+                "severity": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "node_id": {
+                  "type": "string"
+                },
+                "service_kind": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "site_id": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "raised_at": {
+                  "type": "string"
+                },
+                "changed_at": {
+                  "type": "string"
+                },
+                "cleared_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "flapping": {
+                  "type": "boolean",
+                  "description": "Raised and cleared too often: held raised until it stays clear."
+                },
+                "clear_pending_since": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_SnmpDeliveryView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One trap sent, answered, given up on or dropped.",
+              "required": [
+                "at",
+                "trap",
+                "outcome",
+                "attempts",
+                "sender"
+              ],
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "trap": {
+                  "type": "string"
+                },
+                "event_type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "alarm_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outcome": {
+                  "type": "string",
+                  "description": "`sent`, `acknowledged`, `failed` or `dropped`."
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "sender": {
+                  "type": "string",
+                  "description": "The events server that sent it."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
+      "Page_SnmpDestinationView": {
+        "type": "object",
+        "description": "A page of a list.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A destination as the API shows it: everything but its secrets.",
+              "required": [
+                "id",
+                "name",
+                "host",
+                "port",
+                "version",
+                "has_community",
+                "notify",
+                "timeout_ms",
+                "retries",
+                "filter",
+                "rate_per_sec",
+                "burst",
+                "enabled",
+                "created_at",
+                "updated_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "version": {
+                  "$ref": "#/components/schemas/SnmpVersion"
+                },
+                "has_community": {
+                  "type": "boolean",
+                  "description": "A community is kept (v2c); it is never returned."
+                },
+                "user": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SnmpUserView"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "notify": {
+                  "$ref": "#/components/schemas/SnmpNotify"
+                },
+                "timeout_ms": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "retries": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "filter": {
+                  "$ref": "#/components/schemas/SnmpFilter"
+                },
+                "rate_per_sec": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "burst": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor for the next page; null on the last."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many items the whole list holds, where that is known.",
+            "minimum": 0
+          }
+        }
+      },
       "Page_SpeechAccountView": {
         "type": "object",
         "description": "A page of a list.",
@@ -62524,6 +63270,640 @@
             "description": "The volumes the files hold."
           }
         }
+      },
+      "SnmpAlarmView": {
+        "type": "object",
+        "description": "An alarm in the table (`docs/SNMP.md` §2.1).",
+        "required": [
+          "id",
+          "alarm_id",
+          "trap",
+          "severity",
+          "text",
+          "node_id",
+          "service_kind",
+          "host",
+          "region",
+          "site_id",
+          "raised_at",
+          "changed_at",
+          "flapping"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "alarm_id": {
+            "type": "string",
+            "description": "`<raise trap>/<what>`: what a manager pairs a raise and clear by."
+          },
+          "trap": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "service_kind": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "site_id": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "raised_at": {
+            "type": "string"
+          },
+          "changed_at": {
+            "type": "string"
+          },
+          "cleared_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "flapping": {
+            "type": "boolean",
+            "description": "Raised and cleared too often: held raised until it stays clear."
+          },
+          "clear_pending_since": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SnmpAuth": {
+        "type": "string",
+        "description": "How a v3 user's messages are authenticated. MD5 is not offered\n(`docs/SNMP.md` §6 Q12).",
+        "enum": [
+          "sha1",
+          "sha224",
+          "sha256",
+          "sha384",
+          "sha512"
+        ]
+      },
+      "SnmpCatalog": {
+        "type": "object",
+        "description": "The catalog.",
+        "required": [
+          "enterprise_number",
+          "enterprise_number_is_placeholder",
+          "generic_oid",
+          "traps",
+          "events"
+        ],
+        "properties": {
+          "enterprise_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The enterprise number every OID sits under.",
+            "minimum": 0
+          },
+          "enterprise_number_is_placeholder": {
+            "type": "boolean",
+            "description": "The enterprise number is RFC 5612's documentation number, until\nFeryx's own is assigned."
+          },
+          "generic_oid": {
+            "type": "string"
+          },
+          "traps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnmpTrapView"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnmpEventView"
+            }
+          }
+        }
+      },
+      "SnmpDeliveryView": {
+        "type": "object",
+        "description": "One trap sent, answered, given up on or dropped.",
+        "required": [
+          "at",
+          "trap",
+          "outcome",
+          "attempts",
+          "sender"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "trap": {
+            "type": "string"
+          },
+          "event_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "alarm_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`sent`, `acknowledged`, `failed` or `dropped`."
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sender": {
+            "type": "string",
+            "description": "The events server that sent it."
+          }
+        }
+      },
+      "SnmpDestinationInput": {
+        "type": "object",
+        "description": "A destination to keep. Secrets absent or null keep the ones there are.",
+        "required": [
+          "name",
+          "host"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "version": {
+            "$ref": "#/components/schemas/SnmpVersion"
+          },
+          "community": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SnmpUserInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notify": {
+            "$ref": "#/components/schemas/SnmpNotify"
+          },
+          "timeout_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "retries": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "filter": {
+            "$ref": "#/components/schemas/SnmpFilter"
+          },
+          "rate_per_sec": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "burst": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "SnmpDestinationView": {
+        "type": "object",
+        "description": "A destination as the API shows it: everything but its secrets.",
+        "required": [
+          "id",
+          "name",
+          "host",
+          "port",
+          "version",
+          "has_community",
+          "notify",
+          "timeout_ms",
+          "retries",
+          "filter",
+          "rate_per_sec",
+          "burst",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "version": {
+            "$ref": "#/components/schemas/SnmpVersion"
+          },
+          "has_community": {
+            "type": "boolean",
+            "description": "A community is kept (v2c); it is never returned."
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SnmpUserView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notify": {
+            "$ref": "#/components/schemas/SnmpNotify"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "retries": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "filter": {
+            "$ref": "#/components/schemas/SnmpFilter"
+          },
+          "rate_per_sec": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "burst": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SnmpEventView": {
+        "type": "object",
+        "description": "What an event type becomes.",
+        "required": [
+          "event_type",
+          "becomes",
+          "traps",
+          "omit",
+          "sent_by_default"
+        ],
+        "properties": {
+          "event_type": {
+            "type": "string"
+          },
+          "becomes": {
+            "type": "string",
+            "description": "`trap`, `raise_or_clear`, `generic` or `not_a_trap`."
+          },
+          "traps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "omit": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields left out of a generic notification's details."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is never a trap."
+          },
+          "sent_by_default": {
+            "type": "boolean",
+            "description": "The default filter sends it."
+          }
+        }
+      },
+      "SnmpFilter": {
+        "type": "object",
+        "description": "What a destination is sent (`docs/SNMP.md` §2.6). Empty, the default:\nevery alarm and every typed notification, and the generic notification\nfor every event outside the quiet families (call, media, registration,\npresence, line, sip, ivr, flow).",
+        "properties": {
+          "min_severity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The least severity sent: `critical`, `major`, `minor`, `warning`\nor `indeterminate`. A clear is sent when its raise was."
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sent though the default leaves them out: event types (`call.ended`),\nfamilies (`call.*`) or trap names (`fcpNodeStarted`)."
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Never sent, in the same forms. Exclusion wins."
+          },
+          "tenants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantId"
+            },
+            "description": "Only what concerns these tenants (and the platform's own, which\nconcerns none). Empty: every tenant."
+          },
+          "service_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only what comes from these service kinds (`call-manager`, `sbc`).\nEmpty: every kind."
+          }
+        }
+      },
+      "SnmpNotify": {
+        "type": "string",
+        "description": "Whether a destination is sent traps or informs.",
+        "enum": [
+          "trap",
+          "inform"
+        ]
+      },
+      "SnmpPrivacy": {
+        "type": "string",
+        "description": "How a v3 user's messages are encrypted; DES is not offered.",
+        "enum": [
+          "none",
+          "aes128",
+          "aes192",
+          "aes256"
+        ]
+      },
+      "SnmpTestResult": {
+        "type": "object",
+        "description": "What a test trap came to.",
+        "required": [
+          "sent",
+          "acknowledged",
+          "attempts",
+          "engine_id"
+        ],
+        "properties": {
+          "sent": {
+            "type": "boolean",
+            "description": "The trap left this admin (a trap), or the manager answered (an\ninform)."
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "An inform's answer came; always false for a trap, which is never\nanswered."
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times an inform was sent.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was not sent or answered."
+          },
+          "engine_id": {
+            "type": "string",
+            "description": "The engine ID the trap came from, in hex: a v3 manager configures\nthe user for it."
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the destination's host resolved to."
+          }
+        }
+      },
+      "SnmpTrapView": {
+        "type": "object",
+        "description": "A trap in the catalog.",
+        "required": [
+          "name",
+          "oid",
+          "family",
+          "kind",
+          "clears",
+          "severity",
+          "probable_cause",
+          "sender",
+          "objects",
+          "events",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "oid": {
+            "type": "string",
+            "description": "Dotted, without a leading dot."
+          },
+          "family": {
+            "type": "string",
+            "description": "`system`, `telephony` or `service`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`notification`, `raise` or `clear`."
+          },
+          "clears": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a clear clears."
+          },
+          "severity": {
+            "type": "string"
+          },
+          "probable_cause": {
+            "type": "string"
+          },
+          "sender": {
+            "type": "string",
+            "description": "`emitter`, `node` or `watchdog`."
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The event types it comes from."
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "SnmpUserInput": {
+        "type": "object",
+        "description": "A v3 user to keep. A password absent or null keeps the one there is.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/SnmpAuth"
+          },
+          "auth_password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/SnmpPrivacy"
+          },
+          "privacy_password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SnmpUserView": {
+        "type": "object",
+        "description": "A v3 user as the API shows it: no passwords.",
+        "required": [
+          "name",
+          "auth",
+          "privacy"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "auth": {
+            "$ref": "#/components/schemas/SnmpAuth"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/SnmpPrivacy"
+          }
+        }
+      },
+      "SnmpVersion": {
+        "type": "string",
+        "description": "The SNMP version a destination is spoken to in.",
+        "enum": [
+          "v2c",
+          "v3"
+        ]
       },
       "SoftphoneAccount": {
         "type": "object",

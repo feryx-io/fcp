@@ -460,15 +460,54 @@ guide says so.
     `snmptrapd` with the MIB loaded names every trap and object as the MIB
     does. CI installs `smitools` and the IETF base MIBs (from net-snmp's
     source, checksummed) into `FCP_MIB_DIR`.
-- **N2, destinations and the event emitter.**
-  - `snmp_destinations` (migration, sealed secrets) and `[snmp]` in the
-    settings catalog.
-  - The API.
-  - The `snmp` consumer group in the events server: alarms and notifications,
-    filters, rate limits, informs with retries, damping.
-  - `snmp_alarms` and the active alarm table.
-  - Delivery counts, `fcpTrapsDropped`, `fcpDestinationUnreachable`, and the
-    test trap.
+- **N2, destinations and the event emitter.** In two parts. N2a done
+  (v0.25.828): `fcp_core::snmp` (`SnmpDestination`, `SnmpFilter`,
+  `SnmpStore`), `snmp_destinations` (migration 200; the community and both
+  v3 passwords sealed and in the re-encrypt pass), `/api/v1/system/snmp/
+  {destinations, destinations/{id}, destinations/{id}/test, catalog, mib}`
+  for platform administrators under `system_config` (as every System page,
+  not a separate `snmp_manage`), the admin's engine (`engine_id_text(node
+  id)`, boots beside its settings cache) sending `fcpTestTrap` as a trap or
+  an inform, `fcp_snmp::notify` laying out a notification's varbinds and
+  `fcp_snmp::destination` speaking to a kept destination; proved by
+  `fcp-api-core/tests/api_postgres/snmp.rs` against the stand-in manager.
+  N2b done (v0.25.829): the event emitter.
+  - `[snmp]` on the events server (enabled, the consumer group, damping, the
+    dropped report, how often destinations are read again, alarm history),
+    all live.
+  - `fcp_snmp::events::prepare`: an event's JSON made a typed trap (its own
+    objects, text and alarm instance read from the payload, a storage
+    alarm's severity from its level, a trunk's from its status) or the
+    generic notification at `indeterminate`; `fcp_snmp::filter::passes`
+    (exclusions win, `include` adds to the default, the minimum severity
+    applies to everything, a clear judged by its raise's severity).
+  - The `snmp` consumer group in the events server (`src/snmp.rs`), where it
+    has its database and the bus is Redis. A new group starts at `$`: the
+    stream's history is not news (`RedisStreamConsumer::ensure_group_at`).
+    An entry from another region is that region's; one whose alarm could
+    not be written is claimed and taken again; an entry is acknowledged
+    once every destination has sent, been answered, given up or dropped.
+  - `snmp_alarms` (migration 201): a row per raise, the active table those
+    not cleared, pairing a raise on one events server with its clear on
+    another; a raise sent when new or at another severity, a clear when
+    something was raised; flapping (more than `flap_raises` raises in
+    `flap_window_secs`) held raised until clear for `flap_quiet_secs`, then
+    one clear.
+  - Per destination: a token bucket (`rate_per_sec`, `burst`), alarms ahead
+    of notifications, at most `burst` notifications queued and the rest
+    dropped and counted, `fcpTrapsDropped` while dropping, informs 32 at a
+    time, `fcpDestinationUnreachable` raised when an inform runs out of
+    tries and cleared when one is answered, sent to the other destinations.
+  - `snmp_deliveries`: what was sent, written by each events server once a
+    second and kept to the last 1,000 per destination in Postgres (not per
+    server, as §2.6 said, so the page sees every server's);
+    `fcp_snmp_traps_total` on the events server's `/metrics`;
+    `/api/v1/system/snmp/alarms` (`?all=true` for history) and
+    `…/destinations/{id}/deliveries`.
+  - Proved by `fcp-events-server/tests/snmp.rs` against two stand-in
+    managers (v3 informs, v2c traps).
+  - The test trap through the events server and a chosen node moves to N3,
+    where every sender gains its engine and the page its engines.
 - **N3, nodes and the watchdog.**
   - `NodeTraps` in every binary: started, stopping, its checks, dependency
     lost and back.

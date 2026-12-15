@@ -70,11 +70,102 @@ pub struct EventsConfig {
     #[serde(default)]
     pub voicemail_email: VoicemailEmailConfig,
 
+    /// SNMP traps for the cluster's events (`docs/SNMP.md` §2.2): this
+    /// server's `snmp` consumer group, the alarm table and damping.
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp: SnmpEmitterConfig,
+
     /// How this node takes its settings from the admin
     /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.5, C8).
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+}
+
+/// `[snmp]`: the event emitter (`docs/SNMP.md` §2.2, §2.6). Every event in
+/// this region's stream becomes at most one trap per destination, however
+/// many events servers run: they share the consumer group. It runs on the
+/// Redis bus, where this server opens its database (`webhook.database_url`);
+/// the destinations are kept in the database and made on the admin's
+/// System › SNMP.
+#[crate::section]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SnmpEmitterConfig {
+    /// Send the cluster's events as traps from this server. On by default:
+    /// nothing is sent until a destination is made.
+    #[setting(service, live)]
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// The stream consumer group the emitters share. Default: `snmp`.
+    #[setting(platform, live)]
+    #[serde(default = "default_snmp_group")]
+    pub consumer_group: String,
+    /// An alarm raised more than this many times within `flap_window_secs`
+    /// is held raised as flapping. Default: 4.
+    #[setting(platform, live)]
+    #[serde(default = "default_flap_raises")]
+    pub flap_raises: u32,
+    /// The window flapping is counted in, in seconds. Default: 600.
+    #[setting(platform, live)]
+    #[serde(default = "default_flap_window_secs")]
+    pub flap_window_secs: u64,
+    /// Seconds a flapping alarm must stay clear before its one clear is
+    /// sent. Default: 300.
+    #[setting(platform, live)]
+    #[serde(default = "default_flap_quiet_secs")]
+    pub flap_quiet_secs: u64,
+    /// While a destination's rate limit drops traps, `fcpTrapsDropped` is
+    /// sent to it this often, in seconds. Default: 60.
+    #[setting(platform, live)]
+    #[serde(default = "default_dropped_report_secs")]
+    pub dropped_report_secs: u64,
+    /// Seconds between rereads of the destinations. Default: 10.
+    #[setting(service, live)]
+    #[serde(default = "default_snmp_refresh_secs")]
+    pub refresh_secs: u64,
+    /// Days a cleared alarm and its history are kept. Default: 30.
+    #[setting(platform, live)]
+    #[serde(default = "default_alarm_history_days")]
+    pub alarm_history_days: u32,
+}
+
+impl Default for SnmpEmitterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            consumer_group: default_snmp_group(),
+            flap_raises: default_flap_raises(),
+            flap_window_secs: default_flap_window_secs(),
+            flap_quiet_secs: default_flap_quiet_secs(),
+            dropped_report_secs: default_dropped_report_secs(),
+            refresh_secs: default_snmp_refresh_secs(),
+            alarm_history_days: default_alarm_history_days(),
+        }
+    }
+}
+
+fn default_snmp_group() -> String {
+    "snmp".to_string()
+}
+fn default_flap_raises() -> u32 {
+    4
+}
+fn default_flap_window_secs() -> u64 {
+    600
+}
+fn default_flap_quiet_secs() -> u64 {
+    300
+}
+fn default_dropped_report_secs() -> u64 {
+    60
+}
+fn default_snmp_refresh_secs() -> u64 {
+    10
+}
+fn default_alarm_history_days() -> u32 {
+    30
 }
 
 /// `[voicemail_email]`: a message left in a mailbox that asks for email is
