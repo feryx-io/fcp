@@ -156,6 +156,10 @@ pub struct ApiState {
     /// This admin's SNMP engine, for test traps (`docs/SNMP.md` §2.5):
     /// made once at startup, its boots kept on disk.
     pub snmp_engine: Option<Arc<fcp_snmp::LocalEngine>>,
+    /// Told when a destination is made, changed or deleted, so this
+    /// admin's own traps go to it at once rather than at its next ask
+    /// (`docs/SNMP.md` N3).
+    pub snmp_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 
     /// Auth config for WebSocket first-message authentication (optional).
     /// When set, WebSocket endpoints require a valid token in the first message.
@@ -323,6 +327,7 @@ impl ApiState {
             encryption: None,
             backup_service: None,
             snmp_engine: None,
+            snmp_changed: None,
             auth_config: None,
             session_keys: None,
             session_ttl: fcp_core::session::DEFAULT_SESSION_TTL,
@@ -500,6 +505,11 @@ impl ApiState {
     }
 
     /// Set where `fcp-backup`'s API is.
+    pub fn with_snmp_changed(mut self, changed: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.snmp_changed = Some(changed);
+        self
+    }
+
     pub fn with_snmp_engine(mut self, engine: Arc<fcp_snmp::LocalEngine>) -> Self {
         self.snmp_engine = Some(engine);
         self

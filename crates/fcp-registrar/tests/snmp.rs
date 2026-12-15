@@ -6,7 +6,11 @@
 //! - the registrar says it started, once;
 //! - its Redis taken away: `fcpDependencyLost` from the node itself, and
 //!   `fcpDependencyRestored` when it is back;
-//! - stopped: `fcpNodeStopping`;
+//! - its database taken away: `fcpDependencyLost` naming it, and back;
+//! - a test trap sent from it at the admin's request (`?node=`);
+//! - killed: the admin's watchdog says `fcpServiceDown`, and
+//!   `fcpServiceUp` when it is back;
+//! - stopped: `fcpNodeStopping`, and nothing from the watchdog;
 //! - started again with the admin gone: from its last-known-good
 //!   destinations, it says it started and that the settings admin is lost.
 //!
@@ -155,12 +159,9 @@ async fn a_registrar_sends_its_own_traps() {
         .send()
         .await
         .unwrap();
-    assert_eq!(
-        made.status(),
-        201,
-        "{}",
-        made.text().await.unwrap_or_default()
-    );
+    assert_eq!(made.status(), 201);
+    let made: Value = made.json().await.unwrap();
+    let destination_id = made["id"].as_str().unwrap().to_string();
 
     // Delivered to nodes by their token, with the secret opened; 304 while
     // unchanged; refused to another token.
@@ -198,9 +199,17 @@ async fn a_registrar_sends_its_own_traps() {
 
     // The registrar's Redis through a link the test can cut.
     let (link, redis_through) = CutLink::for_url(&redis_url).await;
+    let (db_link, db_through) = CutLink::for_url(db.url()).await;
     let (sip, reg_http) = (free_port(), free_port());
     let cache = dir.path().join("reg.settings.json");
-    let conf = registrar_config(sip, reg_http, db.url(), &redis_through, admin_http, &cache);
+    let conf = registrar_config(
+        sip,
+        reg_http,
+        &db_through,
+        &redis_through,
+        admin_http,
+        &cache,
+    );
     let health = loopback(reg_http, "/health");
     let registrar = Service::start("registrar", BIN, &conf, &health).await;
 
@@ -262,7 +271,104 @@ async fn a_registrar_sends_its_own_traps() {
         "lost said once"
     );
 
-    // Stopped.
+    // Its database taken away, then back: a dependency of its own.
+    db_link.cut();
+    ensure!(
+        until(&manager, Duration::from_secs(20), |t| {
+            from_node(t, "fcpDependencyLost")
+                .iter()
+                .any(|l| l.object("fcpDependencyName") == Some("database"))
+        })
+        .await,
+        "the database not said lost"
+    );
+    db_link.restore().await;
+    ensure!(
+        until(&manager, Duration::from_secs(30), |t| {
+            from_node(t, "fcpDependencyRestored")
+                .iter()
+                .any(|l| l.object("fcpDependencyName") == Some("database"))
+        })
+        .await,
+        "the database not said back"
+    );
+
+    // A test trap from the registrar, at the admin's request.
+    let tested: Value = http
+        .post(loopback(
+            admin_http,
+            &format!("/api/v1/system/snmp/destinations/{destination_id}/test?node={NODE}"),
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tested["sent"], true, "{tested}");
+    assert_eq!(tested["node"], NODE, "{tested}");
+    let node_hex: String = NODE.bytes().map(|b| format!("{b:02x}")).collect();
+    assert!(
+        tested["engine_id"].as_str().unwrap().ends_with(&node_hex),
+        "{tested}"
+    );
+    ensure!(
+        until(&manager, Duration::from_secs(5), |t| from_node(
+            t,
+            "fcpTestTrap"
+        )
+        .len()
+            == 1)
+        .await,
+        "no fcpTestTrap from the registrar"
+    );
+    // A node that is not there is said so.
+    let nobody = http
+        .post(loopback(
+            admin_http,
+            &format!("/api/v1/system/snmp/destinations/{destination_id}/test?node=nobody"),
+        ))
+        .bearer_auth(ADMIN_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nobody.status(), 503);
+
+    // Killed: it says nothing, the admin's watchdog says it is down; back,
+    // that it is up.
+    let watchdog = |t: &[Taken], name: &str| {
+        t.iter()
+            .filter(|t| t.is(name) && t.object("fcpPeerNodeId") == Some(NODE))
+            .count()
+    };
+    registrar.take().unwrap().kill().await;
+    ensure!(
+        until(&manager, Duration::from_secs(40), |t| watchdog(
+            t,
+            "fcpServiceDown"
+        ) == 1)
+        .await,
+        "no fcpServiceDown from the watchdog"
+    );
+    let down = manager
+        .taken()
+        .into_iter()
+        .find(|t| t.is("fcpServiceDown"))
+        .unwrap();
+    assert_eq!(down.object("fcpNodeId"), Some("snmp-node-admin"));
+    assert_eq!(down.number("fcpSeverity"), Some(3), "critical");
+    registrar = Some(Service::start("registrar", BIN, &conf, &health).await);
+    ensure!(
+        until(&manager, Duration::from_secs(30), |t| watchdog(
+            t,
+            "fcpServiceUp"
+        ) == 1)
+        .await,
+        "no fcpServiceUp from the watchdog"
+    );
+
+    // Stopped on purpose: it says so itself, and the watchdog says nothing.
     registrar.take().unwrap().stop().await;
     assert!(
         until(&manager, Duration::from_secs(5), |t| from_node(
@@ -273,6 +379,12 @@ async fn a_registrar_sends_its_own_traps() {
             == 1)
         .await,
         "no fcpNodeStopping"
+    );
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert_eq!(
+        watchdog(&manager.taken(), "fcpServiceDown"),
+        1,
+        "a stop said down"
     );
 
     // The admin gone: the registrar starts on its last-known-good settings
@@ -285,9 +397,9 @@ async fn a_registrar_sends_its_own_traps() {
             "fcpNodeStarted"
         )
         .len()
-            == 2)
+            == 3)
         .await,
-        "no second fcpNodeStarted"
+        "no third fcpNodeStarted"
     );
     ensure!(
         until(&manager, Duration::from_secs(20), |t| {

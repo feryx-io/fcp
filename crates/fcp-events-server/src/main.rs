@@ -1262,6 +1262,8 @@ fn process_event_for_state(
                 | SystemEvent::StorageRecovered { .. }
                 | SystemEvent::KekUnreachable { .. }
                 | SystemEvent::KekRecovered { .. }
+                | SystemEvent::CheckFailed { .. }
+                | SystemEvent::CheckRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }

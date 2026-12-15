@@ -145,6 +145,35 @@ async fn a_node_sends_its_transitions_and_nothing_else() {
     // waits.
     assert!(silent.taken().len() >= 2, "the informs were not sent");
 
+    // The watchdog's alarm about another node: raised, and cleared every
+    // time it is back, whatever this process raised before.
+    traps.peer("cm-2", "call_manager", Some("its beacon stopped"));
+    assert!(until(&noc, |t| count(t, "fcpServiceDown") == 1).await);
+    traps.peer("cm-2", "call_manager", None);
+    traps.peer("cm-2", "call_manager", None);
+    assert!(until(&noc, |t| count(t, "fcpServiceUp") == 2).await);
+    let down = noc
+        .taken()
+        .into_iter()
+        .find(|t| t.is("fcpServiceDown"))
+        .unwrap();
+    assert_eq!(down.object("fcpPeerNodeId"), Some("cm-2"));
+    assert_eq!(down.object("fcpAlarmId"), Some("fcpServiceDown/cm-2"));
+    assert_eq!(down.object("fcpNodeId"), Some("node-1"));
+
+    // A test trap to one destination, whatever its filter; one this
+    // process has not been given is said so.
+    let outcome = traps.test("quiet", "an operator").await;
+    assert!(outcome.sent && !outcome.acknowledged, "{outcome:?}");
+    assert!(until(&quiet, |t| count(t, "fcpTestTrap") == 1).await);
+    let outcome = traps.test("silent", "an operator").await;
+    assert!(!outcome.sent && outcome.attempts == 2, "{outcome:?}");
+    let outcome = traps.test("nowhere", "an operator").await;
+    assert!(outcome
+        .error
+        .unwrap()
+        .contains("does not have destination nowhere"));
+
     // The destinations change: the next trap goes where they are now.
     let late = StandInManager::start(&["node"], Vec::new()).await;
     tx.send_replace(Arc::new(vec![destination("late", &late)]));

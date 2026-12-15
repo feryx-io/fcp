@@ -483,6 +483,8 @@ pub const EVENTS: &[(&str, EventTrap)] = &[
     ("system.backup_overdue", T("fcpBackupOverdue")),
     ("system.storage_low", T("fcpStorageLow")),
     ("system.storage_recovered", T("fcpStorageRecovered")),
+    ("system.check_failed", T("fcpCheckFailed")),
+    ("system.check_recovered", T("fcpCheckRecovered")),
     ("system.kek_unreachable", T("fcpKekUnreachable")),
     ("system.kek_recovered", T("fcpKekRecovered")),
     ("system.sip_source_blocked", T("fcpSipSourceBlocked")),

@@ -327,7 +327,7 @@ struct Inner<T> {
     wake: Notify,
     validate: fn(&T) -> anyhow::Result<()>,
     /// The process's own SNMP traps, when its settings are delivered.
-    snmp: Option<Snmp>,
+    snmp: Option<Arc<Snmp>>,
 }
 
 /// A node's own traps and the destinations they go to (`docs/SNMP.md`
@@ -339,6 +339,8 @@ struct Snmp {
     version: Mutex<Option<String>>,
     /// Their last-known-good file, beside the settings'.
     path: PathBuf,
+    /// Ask now rather than at the next poll.
+    wake: Notify,
 }
 
 /// A delivery taken: what it composed to, and the delivery itself.
@@ -570,7 +572,9 @@ where
             .is_some_and(|d| imports_pending(&options, d));
         let (tx, _) = watch::channel(Arc::new(config));
         let snmp = if mode == Mode::Delivered {
-            Some(Snmp::start(&options, &cache, source.as_ref()).await)
+            Some(Arc::new(
+                Snmp::start(&options, &cache, source.as_ref()).await,
+            ))
         } else {
             None
         };
@@ -599,7 +603,14 @@ where
         });
         if mode == Mode::Delivered {
             tokio::spawn(run(Arc::clone(&inner)));
-            tokio::spawn(run_snmp(Arc::downgrade(&inner)));
+            if let Some(snmp) = &inner.snmp {
+                tokio::spawn(run_snmp(
+                    Arc::downgrade(&inner),
+                    Arc::clone(snmp),
+                    Arc::clone(&inner.source),
+                    inner.options.node.clone(),
+                ));
+            }
         }
         Ok(Self { inner })
     }
@@ -743,6 +754,13 @@ where
         self.node_traps().map(|t| t.engine())
     }
 
+    /// Ask for the SNMP destinations now: they changed.
+    pub fn wake_snmp(&self) {
+        if let Some(s) = &self.inner.snmp {
+            s.wake.notify_one();
+        }
+    }
+
     /// The SNMP destinations as now held.
     pub fn snmp_destinations(&self) -> Arc<Vec<SnmpDestination>> {
         self.inner
@@ -807,6 +825,26 @@ impl fcp_cluster::HealthTraps for BeaconTraps {
     fn stopping(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         Box::pin(self.0.stopping(SNMP_STOPPING))
     }
+
+    fn test<'a>(
+        &'a self,
+        destination: &'a str,
+        by: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = fcp_cluster::settings::SnmpTestAnswer> + Send + 'a>,
+    > {
+        Box::pin(async move {
+            let outcome = self.0.test(destination, by).await;
+            fcp_cluster::settings::SnmpTestAnswer {
+                sent: outcome.sent,
+                acknowledged: outcome.acknowledged,
+                attempts: outcome.attempts,
+                error: outcome.error,
+                engine_id: hex::encode(self.0.engine().id()),
+                address: outcome.address,
+            }
+        })
+    }
 }
 
 impl Snmp {
@@ -855,6 +893,7 @@ impl Snmp {
             tx,
             version: Mutex::new(version),
             path,
+            wake: Notify::new(),
         }
     }
 
@@ -882,18 +921,23 @@ impl Snmp {
     }
 }
 
-/// Ask for the SNMP destinations every [`SNMP_POLL`] while the client
-/// lives.
-async fn run_snmp<T: Send + Sync + 'static>(inner: std::sync::Weak<Inner<T>>) {
+/// Ask for the SNMP destinations every [`SNMP_POLL`], or when woken,
+/// while the client lives.
+async fn run_snmp<T: Send + Sync + 'static>(
+    client: std::sync::Weak<Inner<T>>,
+    snmp: Arc<Snmp>,
+    source: Arc<dyn Source>,
+    node: String,
+) {
     loop {
-        tokio::time::sleep(SNMP_POLL).await;
-        let Some(inner) = inner.upgrade() else {
-            return;
-        };
-        if let Some(snmp) = &inner.snmp {
-            snmp.refresh(inner.source.as_ref(), &inner.options.node)
-                .await;
+        tokio::select! {
+            _ = tokio::time::sleep(SNMP_POLL) => {}
+            _ = snmp.wake.notified() => {}
         }
+        if client.strong_count() == 0 {
+            return;
+        }
+        snmp.refresh(source.as_ref(), &node).await;
     }
 }
 

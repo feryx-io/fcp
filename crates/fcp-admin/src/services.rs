@@ -141,6 +141,59 @@ pub fn kek_change(previous: Option<&serde_json::Value>, now: &ServiceRecord) -> 
     }
 }
 
+/// A change in one of a service's checks (`docs/SNMP.md` §2.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckChange {
+    Failed {
+        check: String,
+        required: bool,
+        error: String,
+    },
+    Recovered {
+        check: String,
+    },
+}
+
+/// Checks said by events of their own, or not at all: the key-encryption
+/// key (`system.kek_*`), Redis (a record that arrives was written to it)
+/// and the disks (`system.storage_*`).
+const CHECKS_SAID_ELSEWHERE: &[&str] = &["kek", "redis", "disk"];
+
+/// The checks that began failing or pass again between a stored record
+/// (`last`) and a new one. A first record that is already failing is a
+/// change; a check that is gone is not.
+pub fn check_changes(
+    previous: Option<&serde_json::Value>,
+    now: &ServiceRecord,
+) -> Vec<CheckChange> {
+    let before = |name: &str| {
+        previous
+            .and_then(|v| v.get("checks"))
+            .and_then(|c| c.as_array())
+            .and_then(|c| {
+                c.iter()
+                    .find(|c| c.get("name").and_then(|n| n.as_str()) == Some(name))
+            })
+            .map(|c| c.get("ok").and_then(|o| o.as_bool()).unwrap_or(true))
+            .unwrap_or(true)
+    };
+    now.checks
+        .iter()
+        .filter(|c| !CHECKS_SAID_ELSEWHERE.contains(&c.name.as_str()))
+        .filter_map(|c| match (before(&c.name), c.ok) {
+            (true, false) => Some(CheckChange::Failed {
+                check: c.name.clone(),
+                required: c.required,
+                error: c.error.clone().unwrap_or_default(),
+            }),
+            (false, true) => Some(CheckChange::Recovered {
+                check: c.name.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A change in what a node waits for a restart to take
 /// (`docs/CONFIGURATION_IN_DATABASE.md` §2.6, C3b).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +279,9 @@ pub struct ServiceRegistry {
     sweep: RwLock<Sweep>,
     /// One look at a time, so two never say the same change.
     looking: tokio::sync::Mutex<()>,
+    /// The watchdog's own traps (`docs/SNMP.md` §2.2): a node whose beacon
+    /// went is said down straight to the managers.
+    traps: Option<Arc<fcp_snmp::NodeTraps>>,
 }
 
 impl ServiceRegistry {
@@ -235,7 +291,14 @@ impl ServiceRegistry {
             events,
             sweep: RwLock::new(Sweep::default()),
             looking: tokio::sync::Mutex::new(()),
+            traps: None,
         }
+    }
+
+    /// Send the watchdog's traps from this admin's own sender.
+    pub fn with_traps(mut self, traps: Option<Arc<fcp_snmp::NodeTraps>>) -> Self {
+        self.traps = traps;
+        self
     }
 
     /// Take in what one scope's beacons say now: the platform's from this
@@ -257,6 +320,16 @@ impl ServiceRegistry {
                 kek_change(before.map(|b| &b.last), record).map(|c| (record.id.clone(), c))
             })
             .collect();
+        let check_changes: Vec<(String, Vec<CheckChange>)> = live
+            .iter()
+            .filter_map(|record| {
+                let before = known
+                    .iter()
+                    .find(|i| i.id == record.id && i.site_id.as_deref() == site_id);
+                let changes = check_changes(before.map(|b| &b.last), record);
+                (!changes.is_empty()).then(|| (record.id.clone(), changes))
+            })
+            .collect();
         let restart_changes: Vec<(String, RestartChange)> = live
             .iter()
             .filter_map(|record| {
@@ -276,6 +349,11 @@ impl ServiceRegistry {
             }
             if let Some((_, restart)) = restart_changes.iter().find(|(id, _)| *id == instance.id) {
                 self.announce_restart(&instance, restart.clone(), now).await;
+            }
+            if let Some((_, checks)) = check_changes.iter().find(|(id, _)| *id == instance.id) {
+                for change in checks {
+                    self.announce_check(&instance, change.clone(), now).await;
+                }
             }
         }
         Ok(())
@@ -310,6 +388,45 @@ impl ServiceRegistry {
         };
         if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
             warn!(error = %e, "Failed to publish a key-encryption key change");
+        }
+    }
+
+    async fn announce_check(&self, i: &ServiceInstance, change: CheckChange, now: SystemTime) {
+        let event = match change {
+            CheckChange::Failed {
+                check,
+                required,
+                error,
+            } => {
+                warn!(
+                    service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, check = %check,
+                    required, error = %error, "A service's check fails"
+                );
+                SystemEvent::CheckFailed {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    check,
+                    required,
+                    error,
+                    timestamp: now,
+                }
+            }
+            CheckChange::Recovered { check } => {
+                info!(service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, check = %check, "A service's check passes again");
+                SystemEvent::CheckRecovered {
+                    service_id: i.id.clone(),
+                    kind: i.kind.clone(),
+                    host: i.host.clone(),
+                    site_id: i.site_id.clone(),
+                    check,
+                    timestamp: now,
+                }
+            }
+        };
+        if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
+            warn!(error = %e, "Failed to publish a check's change");
         }
     }
 
@@ -394,6 +511,20 @@ impl ServiceRegistry {
         };
         if let Err(e) = self.events.publish(PlatformEvent::System(event)).await {
             warn!(error = %e, "Failed to publish a service's change");
+        }
+        // The watchdog's traps, for the platform's own nodes: a node that
+        // stopped on purpose said so itself (`fcpNodeStopping`); one whose
+        // beacon went cannot. A site's nodes are its own (§2.8).
+        if let (Some(traps), None) = (&self.traps, &i.site_id) {
+            match change {
+                Change::Down if !i.stopped => traps.peer(
+                    &i.id,
+                    &i.kind,
+                    Some("its beacon stopped: it is down or cannot reach Redis"),
+                ),
+                Change::Down => {}
+                Change::Up { .. } => traps.peer(&i.id, &i.kind, None),
+            }
         }
     }
 
@@ -554,6 +685,9 @@ pub struct ServiceCheckView {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ServiceView {
     pub id: String,
+    /// The SNMP engine its own traps come from, in hex (`docs/SNMP.md`
+    /// §2.5): a v3 manager configures the user for it.
+    pub snmp_engine_id: String,
     /// The site it runs at; null for the platform's own.
     pub site_id: Option<String>,
     pub site_name: Option<String>,
@@ -769,6 +903,7 @@ fn view(
             .unwrap_or_else(|| "unknown".to_string())
     };
     ServiceView {
+        snmp_engine_id: hex::encode(fcp_snmp::engine_id_text(&i.id)),
         id: i.id,
         site_id: i.site_id,
         site_name,
@@ -1705,6 +1840,121 @@ mod storage_tests {
             settings: None,
             restarting: false,
         }
+    }
+
+    #[tokio::test]
+    async fn a_check_that_fails_is_told_once_and_once_when_it_passes() {
+        let store = Arc::new(Mem::default());
+        let told = Arc::new(Told::default());
+        let registry = ServiceRegistry::new(
+            Arc::clone(&store) as Arc<dyn ServiceInstanceStore>,
+            Arc::clone(&told) as Arc<dyn EventPublisher>,
+        );
+        let events = || {
+            told.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| e.starts_with("system.check"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let check = |name: &str, required: bool, ok: bool| fcp_core::service_health::CheckResult {
+            name: name.into(),
+            required,
+            ok,
+            error: (!ok).then(|| format!("{name} refused")),
+            since: 0,
+        };
+        let with = |checks: Vec<fcp_core::service_health::CheckResult>| {
+            let mut r = beat("cm-1", None);
+            r.checks = checks;
+            r
+        };
+        // Passing: nothing. Redis, the disks and the KEK are said by
+        // events of their own, failing or not.
+        registry
+            .observe(None, &[with(vec![check("database", true, true)])])
+            .await
+            .unwrap();
+        registry
+            .observe(
+                None,
+                &[with(vec![
+                    check("database", true, true),
+                    check("redis", true, false),
+                    check("disk", false, false),
+                ])],
+            )
+            .await
+            .unwrap();
+        assert!(events().is_empty());
+
+        // The database fails, beat after beat: said once.
+        for _ in 0..3 {
+            registry
+                .observe(
+                    None,
+                    &[with(vec![
+                        check("database", true, false),
+                        check("tts", false, true),
+                    ])],
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(events(), vec!["system.check_failed"]);
+        // And passes again, with another failing: one of each.
+        registry
+            .observe(
+                None,
+                &[with(vec![
+                    check("database", true, true),
+                    check("tts", false, false),
+                ])],
+            )
+            .await
+            .unwrap();
+        let mut said = events();
+        said.sort();
+        assert_eq!(
+            said,
+            vec![
+                "system.check_failed",
+                "system.check_failed",
+                "system.check_recovered"
+            ]
+        );
+    }
+
+    #[test]
+    fn check_changes_name_what_failed_and_why() {
+        let mut now = beat("cm-1", None);
+        now.checks = vec![fcp_core::service_health::CheckResult {
+            name: "events".into(),
+            required: false,
+            ok: false,
+            error: Some("connection refused".into()),
+            since: 0,
+        }];
+        // A first record already failing is a change.
+        assert_eq!(
+            check_changes(None, &now),
+            vec![CheckChange::Failed {
+                check: "events".into(),
+                required: false,
+                error: "connection refused".into(),
+            }]
+        );
+        let before = serde_json::to_value(&now).unwrap();
+        assert!(check_changes(Some(&before), &now).is_empty());
+        now.checks[0].ok = true;
+        assert_eq!(
+            check_changes(Some(&before), &now),
+            vec![CheckChange::Recovered {
+                check: "events".into()
+            }]
+        );
     }
 
     #[tokio::test]

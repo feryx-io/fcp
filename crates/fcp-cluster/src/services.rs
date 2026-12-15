@@ -565,6 +565,38 @@ impl ServiceBeacon {
                     Ok(Err(e)) => self.redis_failed(&mut told_unreachable, e),
                     Err(_) => self.redis_failed(&mut told_unreachable, "no answer".into()),
                 }
+                // A test trap asked of this process (`docs/SNMP.md` N3b):
+                // sent apart from the beat, an inform may take a while.
+                if !stopping {
+                    if let Ok(Ok(Some(ask))) = tokio::time::timeout(
+                        CHECK_TIMEOUT,
+                        crate::settings::take_snmp_test(s, &self.identity.id),
+                    )
+                    .await
+                    {
+                        let (traps, storage) = (self.traps.clone(), s.clone());
+                        info!(destination = %ask.destination, by = %ask.by, "SNMP: a test trap asked of this process");
+                        tokio::spawn(async move {
+                            let answer = match &traps {
+                                Some(t) => t.test(&ask.destination, &ask.by).await,
+                                None => crate::settings::SnmpTestAnswer {
+                                    error: Some(
+                                        "this process sends no SNMP: its settings are not \
+                                         delivered by an admin"
+                                            .into(),
+                                    ),
+                                    ..Default::default()
+                                },
+                            };
+                            if let Err(e) =
+                                crate::settings::answer_snmp_test(&storage, &ask.request, &answer)
+                                    .await
+                            {
+                                warn!(error = %e, "SNMP: the test's answer could not be left");
+                            }
+                        });
+                    }
+                }
                 // A level set from the admin's Logs page, for a while
                 // (`docs/LOG_VIEWER.md` §2); none is the configured one.
                 if !stopping {

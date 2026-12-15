@@ -47,6 +47,26 @@ pub trait SettingsHub: Send + Sync {
         let _ = ask;
         Err("this admin cannot ask nodes to restart".into())
     }
+
+    /// Ask a node to send a test trap and wait for what it did
+    /// (`docs/SNMP.md` N3b).
+    async fn snmp_test(
+        &self,
+        ask: &SnmpTestAsk,
+    ) -> Result<crate::v1::snmp::SnmpTestResult, String> {
+        let _ = ask;
+        Err("this admin cannot ask nodes to send a test trap".into())
+    }
+}
+
+/// A test trap asked of one node.
+#[derive(Debug, Clone)]
+pub struct SnmpTestAsk {
+    pub node: String,
+    /// The id its answer is left under.
+    pub request: String,
+    pub destination: String,
+    pub by: String,
 }
 
 /// A request to drain and restart one node (C3b).

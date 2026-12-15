@@ -34,6 +34,7 @@ class SnmpTestResult:
                 the user for it.
             error (None | str | Unset): Why it was not sent or answered.
             address (None | str | Unset): The address the destination's host resolved to.
+            node (None | str | Unset): The node it was sent from, when one was asked; none for this admin.
      """
 
     sent: bool
@@ -42,6 +43,7 @@ class SnmpTestResult:
     engine_id: str
     error: None | str | Unset = UNSET
     address: None | str | Unset = UNSET
+    node: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -69,6 +71,12 @@ class SnmpTestResult:
         else:
             address = self.address
 
+        node: None | str | Unset
+        if isinstance(self.node, Unset):
+            node = UNSET
+        else:
+            node = self.node
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -82,6 +90,8 @@ class SnmpTestResult:
             field_dict["error"] = error
         if address is not UNSET:
             field_dict["address"] = address
+        if node is not UNSET:
+            field_dict["node"] = node
 
         return field_dict
 
@@ -118,6 +128,16 @@ class SnmpTestResult:
         address = _parse_address(d.pop("address", UNSET))
 
 
+        def _parse_node(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        node = _parse_node(d.pop("node", UNSET))
+
+
         snmp_test_result = cls(
             sent=sent,
             acknowledged=acknowledged,
@@ -125,6 +145,7 @@ class SnmpTestResult:
             engine_id=engine_id,
             error=error,
             address=address,
+            node=node,
         )
 
 

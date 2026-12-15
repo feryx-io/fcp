@@ -32,6 +32,8 @@ class ServiceView:
 
         Attributes:
             id (str):
+            snmp_engine_id (str): The SNMP engine its own traps come from, in hex (`docs/SNMP.md`
+                §2.5): a v3 manager configures the user for it.
             kind (str):
             host (str):
             version (str):
@@ -58,6 +60,7 @@ class ServiceView:
      """
 
     id: str
+    snmp_engine_id: str
     kind: str
     host: str
     version: str
@@ -90,6 +93,8 @@ class ServiceView:
         from ..models.service_settings_brief import ServiceSettingsBrief # noqa: PLC0415
         from ..models.service_view_load import ServiceViewLoad # noqa: PLC0415
         id = self.id
+
+        snmp_engine_id = self.snmp_engine_id
 
         kind = self.kind
 
@@ -188,6 +193,7 @@ class ServiceView:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "id": id,
+            "snmp_engine_id": snmp_engine_id,
             "kind": kind,
             "host": host,
             "version": version,
@@ -231,6 +237,8 @@ class ServiceView:
         from ..models.service_view_load import ServiceViewLoad # noqa: PLC0415
         d = dict(src_dict)
         id = d.pop("id")
+
+        snmp_engine_id = d.pop("snmp_engine_id")
 
         kind = d.pop("kind")
 
@@ -401,6 +409,7 @@ class ServiceView:
 
         service_view = cls(
             id=id,
+            snmp_engine_id=snmp_engine_id,
             kind=kind,
             host=host,
             version=version,

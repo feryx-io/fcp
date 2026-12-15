@@ -10,23 +10,33 @@ from ... import errors
 
 from ...models.error_response import ErrorResponse
 from ...models.snmp_test_result import SnmpTestResult
+from ...types import UNSET, Unset
 from typing import cast
 
 
 
 def _get_kwargs(
     id: str,
+    *,
+    node: str | Unset = UNSET,
 
 ) -> dict[str, Any]:
     
 
     
 
-    
+    params: dict[str, Any] = {}
+
+    params["node"] = node
+
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
+
 
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/api/v1/system/snmp/destinations/{id}/test".format(id=quote(str(id), safe=""),),
+        "params": params,
     }
 
 
@@ -63,6 +73,7 @@ def sync_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    node: str | Unset = UNSET,
 
 ) -> Response[ErrorResponse | SnmpTestResult]:
     """ POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the
@@ -70,6 +81,7 @@ def sync_detailed(
 
     Args:
         id (str):
+        node (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -82,6 +94,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+node=node,
 
     )
 
@@ -95,6 +108,7 @@ def sync(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    node: str | Unset = UNSET,
 
 ) -> ErrorResponse | SnmpTestResult | None:
     """ POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the
@@ -102,6 +116,7 @@ def sync(
 
     Args:
         id (str):
+        node (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -115,6 +130,7 @@ def sync(
     return sync_detailed(
         id=id,
 client=client,
+node=node,
 
     ).parsed
 
@@ -122,6 +138,7 @@ async def asyncio_detailed(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    node: str | Unset = UNSET,
 
 ) -> Response[ErrorResponse | SnmpTestResult]:
     """ POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the
@@ -129,6 +146,7 @@ async def asyncio_detailed(
 
     Args:
         id (str):
+        node (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -141,6 +159,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         id=id,
+node=node,
 
     )
 
@@ -154,6 +173,7 @@ async def asyncio(
     id: str,
     *,
     client: AuthenticatedClient | Client,
+    node: str | Unset = UNSET,
 
 ) -> ErrorResponse | SnmpTestResult | None:
     """ POST /system/snmp/destinations/{id}/test — send `fcpTestTrap` to the
@@ -161,6 +181,7 @@ async def asyncio(
 
     Args:
         id (str):
+        node (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -174,5 +195,6 @@ async def asyncio(
     return (await asyncio_detailed(
         id=id,
 client=client,
+node=node,
 
     )).parsed

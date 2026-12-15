@@ -266,6 +266,130 @@ impl NodeTraps {
         tokio::spawn(async move { this.deliver(item).await });
     }
 
+    /// The watchdog's own alarm about another node (`docs/SNMP.md` §2.2,
+    /// the third sender): `fcpServiceDown` when its beacon went, and
+    /// `fcpServiceUp` when it is back. Sent without asking what was raised
+    /// before — the admin holding the sweep may have changed since — so a
+    /// clear is sent every time the node comes back.
+    pub fn peer(self: &Arc<Self>, peer_id: &str, peer_kind: &str, down: Option<&str>) {
+        let alarm_id = format!("fcpServiceDown/{peer_id}");
+        let item = match down {
+            Some(why) => {
+                let trap = catalog::trap("fcpServiceDown").expect("in the catalog");
+                Item {
+                    trap,
+                    event_type: "system.service_down",
+                    transition: Transition::Raise {
+                        alarm_id: alarm_id.clone(),
+                        severity: trap.severity,
+                    },
+                    judged: trap.severity,
+                    alarm: Some(AlarmPart {
+                        severity: trap.severity,
+                        alarm_id,
+                        cause: trap.cause.to_string(),
+                    }),
+                    text: format!("{peer_kind} {peer_id} is down: {why}"),
+                    own: vec![("fcpPeerNodeId", Value::text(peer_id))],
+                    at: SystemTime::now(),
+                }
+            }
+            None => {
+                let trap = catalog::trap("fcpServiceUp").expect("in the catalog");
+                Item {
+                    trap,
+                    event_type: "system.service_up",
+                    transition: Transition::Clear {
+                        alarm_ids: vec![alarm_id.clone()],
+                    },
+                    judged: catalog::trap("fcpServiceDown")
+                        .expect("in the catalog")
+                        .severity,
+                    alarm: Some(AlarmPart {
+                        severity: Severity::Cleared,
+                        alarm_id,
+                        cause: trap.cause.to_string(),
+                    }),
+                    text: format!("{peer_kind} {peer_id} is up"),
+                    own: vec![("fcpPeerNodeId", Value::text(peer_id))],
+                    at: SystemTime::now(),
+                }
+            }
+        };
+        let this = Arc::clone(self);
+        tokio::spawn(async move { this.deliver(item).await });
+    }
+
+    /// `fcpTestTrap` to the destination `destination_id` from this process,
+    /// at `by`'s request, whatever its filter says.
+    pub async fn test(&self, destination_id: &str, by: &str) -> TestOutcome {
+        let destination = self
+            .destinations
+            .borrow()
+            .iter()
+            .find(|d| d.id == destination_id)
+            .cloned();
+        let Some(d) = destination else {
+            return TestOutcome::failed(
+                format!(
+                    "this process does not have destination {destination_id} yet: nodes ask \
+                     for destinations every 30 s"
+                ),
+                None,
+            );
+        };
+        let wire = match self.wire(&d).await {
+            Ok(w) => w,
+            Err(e) => return TestOutcome::failed(e.to_string(), None),
+        };
+        let address = wire.address.to_string();
+        let sender = match self.sender(wire.address).await {
+            Ok(s) => s,
+            Err(e) => return TestOutcome::failed(e.to_string(), Some(address)),
+        };
+        let origin = self
+            .origin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let trap = catalog::trap("fcpTestTrap").expect("in the catalog");
+        let notification = notify::typed(
+            trap,
+            Content {
+                origin: &origin,
+                seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                at: SystemTime::now(),
+                tenant_id: None,
+                text: format!(
+                    "Test trap to {} from {} at {by}'s request",
+                    d.name, origin.node_id
+                ),
+                alarm: None,
+                own: Vec::new(),
+            },
+        );
+        match sender.send(&wire, &notification).await {
+            Ok(Outcome::Sent) => TestOutcome {
+                sent: true,
+                acknowledged: false,
+                attempts: 1,
+                error: None,
+                address: Some(address),
+            },
+            Ok(Outcome::Acknowledged { attempts }) => TestOutcome {
+                sent: true,
+                acknowledged: true,
+                attempts,
+                error: None,
+                address: Some(address),
+            },
+            Err(e) => TestOutcome {
+                attempts: if wire.inform { wire.retries + 1 } else { 0 },
+                ..TestOutcome::failed(e.to_string(), Some(address))
+            },
+        }
+    }
+
     /// What this process has raised and not cleared, by alarm id.
     pub fn raised(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
@@ -388,6 +512,26 @@ impl NodeTraps {
         let s = Arc::new(TrapSender::new(self.engine(), bind.parse().expect("an address")).await?);
         *slot = Some(Arc::clone(&s));
         Ok(s)
+    }
+}
+
+/// What a test trap from a process did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TestOutcome {
+    pub sent: bool,
+    pub acknowledged: bool,
+    pub attempts: u32,
+    pub error: Option<String>,
+    pub address: Option<String>,
+}
+
+impl TestOutcome {
+    fn failed(error: String, address: Option<String>) -> Self {
+        Self {
+            error: Some(error),
+            address,
+            ..Default::default()
+        }
     }
 }
 

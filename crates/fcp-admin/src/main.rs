@@ -1044,10 +1044,14 @@ async fn run() -> Result<()> {
         let events: Arc<dyn fcp_events::EventPublisher> = Arc::new(
             fcp_events::LocalAndCluster::new(Arc::clone(&local_bus), Arc::new(ingest.clone())),
         );
-        let registry = Arc::new(services::ServiceRegistry::new(
-            Arc::clone(&postgres) as Arc<dyn fcp_core::service_registry::ServiceInstanceStore>,
-            events,
-        ));
+        let registry = Arc::new(
+            services::ServiceRegistry::new(
+                Arc::clone(&postgres) as Arc<dyn fcp_core::service_registry::ServiceInstanceStore>,
+                events,
+            )
+            // The watchdog's traps (docs/SNMP.md §2.2), from this admin.
+            .with_traps(settings.node_traps()),
+        );
         Arc::clone(&registry).spawn_sweep(
             fcp_storage_redis::RedisConfig {
                 url: url.clone(),
@@ -1117,6 +1121,10 @@ async fn run() -> Result<()> {
     });
     let api_state = api_state
         .with_snmp_engine(snmp_engine)
+        .with_snmp_changed({
+            let settings = settings.clone();
+            Arc::new(move || settings.wake_snmp())
+        })
         .with_settings_node_token(config.settings.node_token.clone())
         .with_settings_self_node(
             (settings.mode() == fcp_settings::client::Mode::Delivered)
@@ -2243,7 +2251,56 @@ impl fcp_api_core::v1::settings_delivery::SettingsHub for SettingsRedisHub {
         )
         .await
     }
+
+    async fn snmp_test(
+        &self,
+        ask: &fcp_api_core::v1::settings_delivery::SnmpTestAsk,
+    ) -> Result<fcp_api_core::v1::snmp::SnmpTestResult, String> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        fcp_cluster::settings::ask_snmp_test(
+            &self.0,
+            &ask.node,
+            &fcp_cluster::settings::SnmpTestRequest {
+                request: ask.request.clone(),
+                destination: ask.destination.clone(),
+                by: ask.by.clone(),
+                at,
+            },
+        )
+        .await?;
+        // Taken at the node's next beat (every 5 s), then sent: an inform
+        // may be tried several times before it answers.
+        let deadline = std::time::Instant::now() + SNMP_TEST_WAIT;
+        while std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            if let Some(a) =
+                fcp_cluster::settings::read_snmp_test_answer(&self.0, &ask.request).await?
+            {
+                return Ok(fcp_api_core::v1::snmp::SnmpTestResult {
+                    sent: a.sent,
+                    acknowledged: a.acknowledged,
+                    attempts: a.attempts,
+                    error: a.error,
+                    engine_id: a.engine_id,
+                    address: a.address,
+                    node: Some(ask.node.clone()),
+                });
+            }
+        }
+        Err(format!(
+            "{} did not answer the test within {} s: it is down, its beacon cannot reach \
+             Redis, or its informs are still being tried",
+            ask.node,
+            SNMP_TEST_WAIT.as_secs()
+        ))
+    }
 }
+
+/// How long a test trap asked of a node is waited for.
+const SNMP_TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
 
 /// Every five seconds, the store's version to Redis when it is not what
 /// Redis says: a change saved by another admin, by `--import-settings` or

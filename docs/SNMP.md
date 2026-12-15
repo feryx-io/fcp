@@ -544,11 +544,33 @@ guide says so.
     Redis cut and restored, stopped, and started again on its
     last-known-good destinations with the admin gone.
 
-  N3b is the rest:
-  - The admin's direct `fcpServiceDown`/`Up`.
-  - `system.check_failed`/`_recovered` events.
-  - The test trap through the events server and a chosen node, and
-    `/api/v1/system/snmp/engines`.
+  N3b done (v0.25.831): the watchdog, check events, and tests from a node.
+  - The admin holding the sweep lock sends `fcpServiceDown` (critical,
+    `fcpPeerNodeId`, instance `fcpServiceDown/<node>`) straight to the
+    managers when a platform node's beacon goes, and `fcpServiceUp` every
+    time one comes back: not asking what it raised before, since the lock
+    may have moved to it since. A node that stopped on purpose said so
+    itself (`fcpNodeStopping`), so the watchdog says nothing. A site's
+    nodes are its own (§2.8). Sent from the admin's own sender, which needs
+    its settings from the store (`[settings] node_token`), and is woken
+    when a destination is made, changed or deleted.
+  - `system.check_failed` and `system.check_recovered` (service, kind,
+    host, site, check, required, error), said once per transition by the
+    sweep from the beacons' records, a first record already failing
+    included; `kek`, `redis` and `disk` are left to their own events. For
+    webhooks and the event stream: the node sent its own trap, so the
+    catalog maps them to `fcpCheckFailed`/`Recovered` and the emitter sends
+    nothing.
+  - `POST …/destinations/{id}/test?node=<id>`: the test asked of a node
+    through Redis (`snmp:test:<node>`, taken by its beacon within a beat,
+    answered at `snmp:test-answer:<request>`), waited for up to 40 s, the
+    answer naming the node and the engine it sent from; `503` when no node
+    answers. The events server is a node like any other.
+  - Every service's engine id on the Services list (`snmp_engine_id`)
+    rather than a route of its own: the list is every sender.
+  - Proved by `fcp-registrar/tests/snmp.rs`: its database cut and back, a
+    test from it, killed (the watchdog's `fcpServiceDown` from the admin)
+    and back (`fcpServiceUp`), and stopped (nothing from the watchdog).
 - **N4, new alarm sources.**
   - Process resources on the beacon.
   - The admin's threshold engine over beacons and pipelines (registrations,

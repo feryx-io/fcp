@@ -8,6 +8,7 @@ description = "Every service's configuration structs, marked with each setting's
 fcp-settings-macros = { path = "../fcp-settings-macros" }
 fcp-core = { path = "../fcp-core" }
 fcp-snmp = { path = "../fcp-snmp" }
+hex = "0.4"
 fcp-sip = { path = "../fcp-sip" }
 fcp-sbc-core = { path = "../fcp-sbc-core" }
 fcp-cdr = { path = "../fcp-cdr" }

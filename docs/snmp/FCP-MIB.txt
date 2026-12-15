@@ -442,7 +442,7 @@ fcpCheckFailed NOTIFICATION-TYPE
          readiness requires, warning for another. An alarm, raised at
          major unless its source says otherwise, cleared by
          fcpCheckRecovered. Probable cause: softwareError. Sent by the
-         node itself."
+         node itself. From the event system.check_failed."
     ::= { fcpSystemTrapsPrefix 3 }
 
 fcpCheckRecovered NOTIFICATION-TYPE
@@ -464,7 +464,8 @@ fcpCheckRecovered NOTIFICATION-TYPE
     STATUS current
     DESCRIPTION
         "The check passes again. Clears fcpCheckFailed for the same
-         fcpAlarmId. Sent by the node itself."
+         fcpAlarmId. Sent by the node itself. From the event
+         system.check_recovered."
     ::= { fcpSystemTrapsPrefix 4 }
 
 fcpDependencyLost NOTIFICATION-TYPE

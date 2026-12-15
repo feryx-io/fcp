@@ -1068,6 +1068,37 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// One of a service's health checks began failing (`docs/SNMP.md`
+    /// §2.4): said once per failure by the admin that sweeps the beacons.
+    /// The service sends its own `fcpCheckFailed` (or, for something it
+    /// depends on, `fcpDependencyLost`); this is for webhooks and the event
+    /// stream.
+    CheckFailed {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        check: String,
+        /// Whether the service's readiness requires it.
+        required: bool,
+        error: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A service's failing check passes again.
+    CheckRecovered {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        check: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A SIP source was blocked for failing authentication too often
     /// (`docs/SIGN_IN_SECURITY.md`): said once per block, by the admin
     /// that recorded it.
@@ -2622,6 +2653,8 @@ impl PlatformEvent {
         "system.storage_recovered",
         "system.kek_unreachable",
         "system.kek_recovered",
+        "system.check_failed",
+        "system.check_recovered",
         "system.sip_source_blocked",
         "system.sip_source_denied",
         "system.settings_changed",
@@ -2820,6 +2853,8 @@ impl PlatformEvent {
                 SystemEvent::StorageRecovered { .. } => "system.storage_recovered",
                 SystemEvent::KekUnreachable { .. } => "system.kek_unreachable",
                 SystemEvent::KekRecovered { .. } => "system.kek_recovered",
+                SystemEvent::CheckFailed { .. } => "system.check_failed",
+                SystemEvent::CheckRecovered { .. } => "system.check_recovered",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::SettingsChanged { .. } => "system.settings_changed",
@@ -3132,6 +3167,8 @@ impl PlatformEvent {
                 | SystemEvent::StorageRecovered { .. }
                 | SystemEvent::KekUnreachable { .. }
                 | SystemEvent::KekRecovered { .. }
+                | SystemEvent::CheckFailed { .. }
+                | SystemEvent::CheckRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }
@@ -3422,6 +3459,8 @@ impl SystemEvent {
             | SystemEvent::StorageRecovered { timestamp, .. }
             | SystemEvent::KekUnreachable { timestamp, .. }
             | SystemEvent::KekRecovered { timestamp, .. }
+            | SystemEvent::CheckFailed { timestamp, .. }
+            | SystemEvent::CheckRecovered { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::SettingsChanged { timestamp, .. }
