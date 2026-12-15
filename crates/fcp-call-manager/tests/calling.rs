@@ -983,6 +983,60 @@ async fn the_node_carries_out_a_blind_transfer() {
     stack.finish().await;
 }
 
+/// A referrer that says `Refer-Sub: false` (RFC 4488) is told so in the
+/// 202 and sent no NOTIFY; the transfer is carried out all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_blind_transfer_without_a_subscription_sends_no_notify() {
+    let stack = stack_or_skip!();
+    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice, &bob, &bob_phone).await;
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    let accepted = bob_call
+        .refer_with(&refer_to, &[("Refer-Sub", "false")])
+        .await
+        .unwrap();
+    assert_eq!(accepted.start_line().code(), 202);
+    assert_eq!(
+        accepted
+            .headers()
+            .iter()
+            .find(|h| h.name().eq_ignore_ascii_case("Refer-Sub"))
+            .map(|h| h.value().to_string()),
+        Some("false".to_string()),
+        "the 202 does not say the subscription is off"
+    );
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack
+            .fail("Carol's phone did not ring for the transfer", &bob_phone)
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    assert!(
+        bob_phone
+            .expect(Duration::from_millis(1500), |e| matches!(
+                e,
+                PhoneEvent::Notify { event, .. } if event.to_ascii_lowercase().starts_with("refer")
+            ))
+            .await
+            .is_none(),
+        "Bob was sent a NOTIFY after asking for none"
+    );
+
+    carol_call.media().play_tone(660.0, 3000);
+    if !alice_call.media().heard(660, SOON).await {
+        stack.fail("Alice does not hear Carol", &alice).await;
+    }
+    alice_call.hangup().await.unwrap();
+    assert!(
+        carol_call.ended(SOON).await,
+        "Carol's leg outlived the call"
+    );
+    stack.finish().await;
+}
+
 /// The caller transfers the callee: the callee's leg is offered to the
 /// target with the callee's own answer, which the node keeps on its leg.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

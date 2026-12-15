@@ -310,8 +310,12 @@ any call, a user's plan included; on a 2xx the referrer's slot takes the
 new leg, the media session's side is moved (anchored) or the transferred
 party re-INVITEd with the answer (not), a held party is taken off hold,
 the referrer is sent the sipfrag NOTIFY and then a BYE. A failure is
-NOTIFYed and the referrer keeps the call. With `execute = false` the
-REFER is relayed as before. An attended transfer's Refer-To carries
+NOTIFYed and the referrer keeps the call. A REFER with `Refer-Sub:
+false` (RFC 4488) is answered with `Refer-Sub: false` in its 202 and sent
+no NOTIFY, a park by transfer included (v0.25.820). With `execute = false`
+the REFER is relayed as before, without the header, so the relayed 202
+does not say `Refer-Sub: false` and the referrer still expects NOTIFYs,
+as RFC 4488 allows. An attended transfer's Refer-To carries
 `Replaces`, which the node's INVITE carries, and the node's own handling
 of it joins the calls: the result is two anchored hops through a leg the
 node dialed to itself. Because such a leg is one SIP dialog with an end
