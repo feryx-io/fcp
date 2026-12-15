@@ -149,6 +149,27 @@ impl Node {
         None
     }
 
+    /// [`Node::find`], asked again until `within` has passed: a node answers
+    /// a caller's INVITE before its room lists them, so a test that just
+    /// joined someone waits for the listing rather than reading it once.
+    pub async fn wait_for(
+        &self,
+        room: &str,
+        name: &str,
+        within: std::time::Duration,
+    ) -> Option<String> {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            if let Some(pid) = self.find(room, name).await {
+                return Some(pid);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return None;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+
     /// SIGTERM the node: it drains, and the logs come back.
     pub async fn stop(&mut self) -> String {
         match self.service.take() {

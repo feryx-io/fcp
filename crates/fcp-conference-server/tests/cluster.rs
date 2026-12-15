@@ -716,15 +716,19 @@ async fn a_forwarding_room_on_two_nodes_forwards_each_person_across_the_trunk() 
     let (_alice, alice_call) = join_forwarding_at(a, "alice").await;
     let (_carol, carol_call) = join_forwarding_at(a, "carol").await;
     let (bob, bob_call) = join_forwarding_at(b, "bob").await;
+    // Each node answers before its room lists the caller.
     let alice_id = nodes.nodes[0]
-        .find(ROOM, "alice")
+        .wait_for(ROOM, "alice", A_WHILE)
         .await
         .expect("Alice on A");
     let carol_id = nodes.nodes[0]
-        .find(ROOM, "carol")
+        .wait_for(ROOM, "carol", A_WHILE)
         .await
         .expect("Carol on A");
-    let bob_id = nodes.nodes[1].find(ROOM, "bob").await.expect("Bob on B");
+    let bob_id = nodes.nodes[1]
+        .wait_for(ROOM, "bob", A_WHILE)
+        .await
+        .expect("Bob on B");
 
     let senders = [&alice_call, &carol_call, &bob_call];
     let pump = || async {
