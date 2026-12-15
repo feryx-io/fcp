@@ -50,13 +50,13 @@ impl Es256 {
 /// An RS256 token: `key` an RSA key in PKCS#8 PEM (a service account's
 /// `private_key`).
 pub(crate) struct Rs256 {
-    key: rsa::pkcs1v15::SigningKey<sha2::Sha256>,
+    key: rsa::pkcs1v15::SigningKey<rsa::sha2::Sha256>,
 }
 
 impl Rs256 {
     pub(crate) fn from_pem(pem: &str) -> anyhow::Result<Self> {
         use rsa::pkcs8::DecodePrivateKey;
-        let key = rsa::RsaPrivateKey::from_pkcs8_pem(pem.trim())
+        let key = rsa::PrivateKey::from_pkcs8_pem(pem.trim())
             .map_err(|e| anyhow::anyhow!("not an RSA key in PKCS#8 PEM: {e}"))?;
         Ok(Self {
             key: rsa::pkcs1v15::SigningKey::new(key),
