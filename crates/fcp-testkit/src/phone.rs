@@ -1674,6 +1674,20 @@ impl Call {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> Result<u16> {
+        Ok(self
+            .send_in_call_answered(method, headers, body)
+            .await?
+            .start_line()
+            .code())
+    }
+
+    /// [`Call::send_in_call`], with the whole response.
+    pub async fn send_in_call_answered(
+        &self,
+        method: sip_core::Method,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<Response> {
         let mut dialog = self.dialog().await?;
         let id = dialog.id().clone();
         let mut h = sip_core::Headers::new();
@@ -1715,7 +1729,7 @@ impl Call {
         .await
         .with_context(|| format!("{} timed out", method.as_str()))??;
         *self.state.dialog.write().await = Some(dialog);
-        Ok(resp.start_line().code())
+        Ok(resp)
     }
 
     /// This call's dialog as a `Replaces` value (RFC 3891): what another
@@ -1751,6 +1765,16 @@ impl Call {
         .context("REFER timed out")??;
         *self.state.dialog.write().await = Some(dialog);
         Ok(resp.start_line().code())
+    }
+
+    /// REFER the far end to `target` with `headers` beside the Refer-To
+    /// (a `Refer-Sub: false`, say); the whole response.
+    pub async fn refer_with(&self, target: &str, headers: &[(&str, &str)]) -> Result<Response> {
+        let refer_to = format!("<{target}>");
+        let mut all = vec![("Refer-To", refer_to.as_str())];
+        all.extend_from_slice(headers);
+        self.send_in_call_answered(sip_core::Method::Refer, &all, b"")
+            .await
     }
 
     /// A DTMF digit as SIP INFO (`application/dtmf-relay`).
