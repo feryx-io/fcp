@@ -1,9 +1,11 @@
 # SNMP
 
-Designed 2026-12-15. Asked for: SNMP set up so every node, every service in the
-cluster, and the system as a whole send traps for monitoring, with just about
-everything a trap. Nothing is built yet. The questions in §6 settle what the
-phases in §5 build.
+Designed 2026-12-15 and agreed the same day on every recommendation (§6).
+Asked for: SNMP set up so every node, every service in the cluster, and the
+system as a whole send traps for monitoring, with just about everything a
+trap. Feryx holds no IANA Private Enterprise Number yet: one is being applied
+for, and until it is assigned the OIDs use PEN 32473, which RFC 5612 reserves
+for documentation and examples (§6 Q1).
 
 ## 1. What there is
 
@@ -475,6 +477,12 @@ guide says so.
    - **Recommended:** you apply now. N0–N1 use a placeholder constant that
      is swapped before the MIB ships.
    - Or Feryx already holds one.
+   - **Agreed:** Feryx has none and applies. Until it is assigned, the
+     enterprise arc is `1.3.6.1.4.1.32473`, the documentation PEN
+     (RFC 5612). It is one constant in `fcp-snmp` and the generated MIB says
+     it is a placeholder. No release notes call the MIB stable before the
+     real number replaces it. A manager loading the placeholder MIB would
+     need it loaded again after the swap.
 2. **Versions.**
    - **Recommended:** v2c and v3, with v3 the default for a new destination.
      No v1, no TLS/DTLS transport.
