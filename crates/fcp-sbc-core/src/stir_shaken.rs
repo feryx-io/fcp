@@ -588,6 +588,9 @@ fn unix_now() -> i64 {
 /// Check the certificate a signer advertises (`signing_cert_path`, PEM or
 /// DER) against its key at `now` (unix seconds): its public key must be
 /// the signing key's and it must be valid now. The whole days left before
+/// What the signing certificate is called on the service beacon.
+const SIGNING_CERTIFICATE: &str = "stir-shaken";
+
 /// it expires.
 pub fn check_signing_certificate(cert: &[u8], key: &SigningKey, now: i64) -> Result<i64, String> {
     let der = if cert.starts_with(b"-----") {
@@ -629,7 +632,10 @@ impl StirSigner {
     pub fn new(config: &StirShakenConfig) -> Result<Option<Self>, StirError> {
         let (key_path, cert_url) = match (&config.signing_key_path, &config.signing_cert_url) {
             (Some(key_path), Some(cert_url)) => (key_path.clone(), cert_url.clone()),
-            (None, None) => return Ok(None),
+            (None, None) => {
+                fcp_core::tls::note_certificate(SIGNING_CERTIFICATE, None, None);
+                return Ok(None);
+            }
             _ => {
                 return Err(StirError::SigningError(
                     "incomplete signing config: need both signing_key_path and signing_cert_url"
@@ -647,6 +653,8 @@ impl StirSigner {
                 .map_err(|e| StirError::SigningError(format!("reading {cert_path}: {e}")))?;
             let days = check_signing_certificate(&pem, &signing_key, unix_now())
                 .map_err(|e| StirError::SigningError(format!("{cert_path}: {e}")))?;
+            // On the beacon, for its expiry (docs/SNMP.md §2.4).
+            fcp_core::tls::note_certificate(SIGNING_CERTIFICATE, Some(&pem), Some(cert_path));
             if days < CERT_EXPIRY_WARNING_DAYS {
                 tracing::warn!(
                     cert = %cert_path,

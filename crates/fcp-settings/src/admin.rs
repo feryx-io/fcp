@@ -199,6 +199,50 @@ pub struct AdminConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: AdminSettingsSection,
+
+    /// What the admin judges every service's process and certificates
+    /// against (`docs/SNMP.md` §2.4).
+    #[setting(section)]
+    #[serde(default)]
+    pub alarms: AlarmsConfig,
+}
+
+/// `[alarms]`: the thresholds the admin judges beacons against, raising
+/// `system.process_resource_high` and `system.certificate_expiring`
+/// (`docs/SNMP.md` §2.4).
+#[crate::section]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmsConfig {
+    /// Every process's thresholds: CPU, memory and open files in percent of
+    /// what it may use, threads, Tokio's queue, the hysteresis in percent of
+    /// a threshold and how long it must be over, in seconds. 0 is off. By
+    /// default CPU 90, memory 90, open files 80, threads off, the queue
+    /// 1,000, a hysteresis of 10 and 120 seconds.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub process: fcp_core::service_health::ProcessThresholds,
+    /// A service kind's own thresholds in place of `process`'s, by kind
+    /// (`call_manager`, `conference`, …).
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub process_by_kind:
+        std::collections::BTreeMap<String, fcp_core::service_health::ProcessThresholds>,
+    /// When a certificate is said: a warning within `warning_days` of its
+    /// end, major within `major_days`, critical once it has ended.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub certificates: fcp_core::service_health::CertificateThresholds,
+}
+
+impl AlarmsConfig {
+    /// The thresholds a kind is judged against.
+    pub fn process_for(&self, kind: &str) -> fcp_core::service_health::ProcessThresholds {
+        self.process_by_kind
+            .get(kind)
+            .copied()
+            .unwrap_or(self.process)
+    }
 }
 
 /// `[settings]`: what a node shows to fetch its settings and import its

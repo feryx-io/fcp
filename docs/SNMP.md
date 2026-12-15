@@ -579,6 +579,44 @@ guide says so.
   - Certificates and their expiry.
   - Clears for today's one-way threshold events.
   - The log error burst (off by default).
+
+  N4a done (v0.25.832): process resources and certificates.
+  - Every beacon carries `process` (CPU since the last beat in percent of
+    one CPU, and the CPUs it may use; RSS and the memory it may use, its
+    cgroup's limit or the machine's; open files and their soft limit;
+    threads; Tokio's live tasks and global queue), read from `/proc/self`
+    and the cgroup (`fcp_cluster::process`), and `certificates` (name, file,
+    subject, `notAfter`). Each certificate is read by `fcp_core::tls::Reloading`
+    at every build from the files it is built from, so all sixteen binaries
+    report theirs and a renewal in place is seen within a check; the
+    STIR/SHAKEN signing certificate (`signing_cert_path`) is noted when the
+    signer is built. WebRTC's DTLS certificate is made per process and not
+    reported.
+  - The admin holding the sweep's lock judges every service that is up,
+    sites' included, each sweep (5 s), against `[alarms]` in its settings:
+    `process` (CPU, memory and open files in percent of what the process may
+    use, threads, the queue; 0 is off; a hysteresis in percent of the
+    threshold; `for_secs` over before it is said), `process_by_kind` in its
+    place for a kind, and `certificates` (`warning_days` 30, `major_days`
+    7). All are live.
+  - `system.process_resource_high`/`_normal` (major) and
+    `system.certificate_expiring` (warning, major, then critical once ended:
+    said again at each level) and `system.certificate_renewed`, for webhooks
+    and the emitter's `fcpProcessResourceHigh`/`Normal` and
+    `fcpCertificateExpiring`/`Renewed`. What was told is kept in
+    `threshold_notices` (migration 202), so an admin taking over the sweep
+    clears what the last raised; a certificate held no more, a threshold
+    turned off and a service forgotten are cleared too. A service that is
+    down is not judged, and what it raised stays.
+  - The Services list and a service's page show its process and
+    certificates.
+  - Proved by `fcp-registrar/tests/snmp_thresholds.rs`: a registrar whose
+    SIP TLS certificate ends in ten days and whose threads pass a threshold
+    of one, through the admin and the events server to a stand-in manager;
+    the threshold turned off live and the certificate renewed in place.
+
+  N4b is the rest: the pipeline thresholds, the one-way events' clears and
+  the log error burst.
 - **N5, the agent.**
   - The read-only agent on each node: `system` group, its row and counters.
   - The admin's cluster `fcpNodeTable` and `fcpAlarmTable`.

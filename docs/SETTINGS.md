@@ -26,7 +26,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
 | [tts](#tts) | `fcp-tts-server` | 26 | the store |
 | [presence](#presence) | `fcp-presence-server` | 55 | the store |
-| [admin](#admin) | `fcp-admin` | 116 | the store |
+| [admin](#admin) | `fcp-admin` | 119 | the store |
 | [events](#events) | `fcp-events-server` | 77 | the store |
 
 ## Shared keys
@@ -2325,6 +2325,14 @@ One platform setting each, stored under its first name and read by each service 
 
 ## admin
 
+
+### `[alarms]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `alarms.certificates` | table | `{"major_days":7,"warning_days":30}` | platform | live | When a certificate is said: a warning within `warning_days` of its end, major within `major_days`, critical once it has ended. |
+| `alarms.process` | table | (see the description) | platform | live | Every process's thresholds: CPU, memory and open files in percent of what it may use, threads, Tokio's queue, the hysteresis in percent of a threshold and how long it must be over, in seconds. 0 is off. By default CPU 90, memory 90, open files 80, threads off, the queue 1,000, a hysteresis of 10 and 120 seconds. |
+| `alarms.process_by_kind` | table | `{}` | platform | live | A service kind's own thresholds in place of `process`'s, by kind (`call_manager`, `conference`, …). |
 
 ### `[api]`
 

@@ -330,6 +330,69 @@ fn typed(event_type: &str, p: &Json) -> Option<Typed> {
             });
             t
         }
+        "system.process_resource_high" | "system.process_resource_normal" => Typed::new(format!(
+            "{} on {} ({}): {} is {} (threshold {})",
+            s(p, "service_id"),
+            s(p, "host"),
+            s(p, "kind"),
+            s(p, "resource"),
+            n(p, "value"),
+            n(p, "threshold")
+        ))
+        .on(format!("{}:{}", s(p, "service_id"), s(p, "resource")))
+        .obj("fcpResourceName", text(s(p, "resource")))
+        .obj("fcpResourceValue", gauge(n(p, "value")))
+        .obj("fcpResourceThreshold", gauge(n(p, "threshold")))
+        .service(p),
+        "system.certificate_expiring" | "system.certificate_renewed" => {
+            let expiring = event_type.ends_with("expiring");
+            let not_after = p.get("not_after").and_then(Json::as_u64);
+            let mut t = Typed::new(if expiring {
+                let left = p.get("days_left").and_then(Json::as_i64).unwrap_or(0);
+                format!(
+                    "{}'s certificate {} ({}) {}",
+                    s(p, "service_id"),
+                    s(p, "name"),
+                    s(p, "subject"),
+                    if left < 0 {
+                        format!("ended {} days ago", -left)
+                    } else {
+                        format!("ends in {left} days")
+                    }
+                )
+            } else {
+                format!(
+                    "{}'s certificate {} is renewed",
+                    s(p, "service_id"),
+                    s(p, "name")
+                )
+            })
+            .on(format!(
+                "{}:{}:{}",
+                s(p, "service_id"),
+                s(p, "name"),
+                s(p, "path")
+            ))
+            .obj("fcpCertificateName", text(s(p, "name")))
+            .obj("fcpCertificateSubject", text(s(p, "subject")))
+            .service(p);
+            if let Some(at) = not_after {
+                t = t.obj(
+                    "fcpCertificateNotAfter",
+                    Value::OctetString(crate::notify::date_and_time(
+                        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at),
+                    )),
+                );
+            }
+            if expiring {
+                t.severity = Some(match s(p, "level") {
+                    "expired" => Severity::Critical,
+                    "major" => Severity::Major,
+                    _ => Severity::Warning,
+                });
+            }
+            t
+        }
         "system.kek_unreachable" => Typed::new(format!(
             "The master key is unreachable from {}: {}",
             s(p, "service_id"),
@@ -799,6 +862,61 @@ mod tests {
             }
         );
         assert_eq!(p.about.service_kind, "media-server");
+    }
+
+    #[test]
+    fn a_certificate_alarm_takes_its_level_and_pairs_with_its_renewal() {
+        let ends = 1_800_000_000u64;
+        let p = prepare(
+            "system.certificate_expiring",
+            &json!({"service_id":"sbc-1","kind":"sbc","host":"h","name":"sip-tls",
+                    "path":"/certs/sip.pem","subject":"CN=sbc","level":"expired",
+                    "not_after":ends,"days_left":-2}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.transition,
+            Transition::Raise {
+                alarm_id: "fcpCertificateExpiring/sbc-1:sip-tls:/certs/sip.pem".into(),
+                severity: Severity::Critical
+            }
+        );
+        assert!(p.text.contains("ended 2 days ago"), "{}", p.text);
+        let not_after = p
+            .own
+            .iter()
+            .find(|(n, _)| *n == "fcpCertificateNotAfter")
+            .map(|(_, v)| v.clone());
+        assert_eq!(
+            not_after,
+            Some(Value::OctetString(crate::notify::date_and_time(
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(ends)
+            )))
+        );
+        let p = prepare(
+            "system.certificate_renewed",
+            &json!({"service_id":"sbc-1","kind":"sbc","host":"h","name":"sip-tls",
+                    "path":"/certs/sip.pem","not_after":ends}),
+        )
+        .unwrap();
+        assert!(matches!(
+            p.transition,
+            Transition::Clear { ref alarm_ids, .. }
+                if alarm_ids == &["fcpCertificateExpiring/sbc-1:sip-tls:/certs/sip.pem".to_string()]
+        ));
+        let p = prepare(
+            "system.process_resource_high",
+            &json!({"service_id":"cm-1","kind":"call_manager","host":"h",
+                    "resource":"fds","value":85,"threshold":80}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.transition,
+            Transition::Raise {
+                alarm_id: "fcpProcessResourceHigh/cm-1:fds".into(),
+                severity: Severity::Major
+            }
+        );
     }
 
     #[test]

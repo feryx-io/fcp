@@ -27,6 +27,16 @@ pub struct ServiceInstance {
     pub last: serde_json::Value,
 }
 
+/// What was told of one thing judged against a threshold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThresholdNotice {
+    /// `high`, or a certificate's `warning`, `major` or `expired`.
+    pub level: String,
+    /// What the raise said, so its clear can say the same thing (the
+    /// service's kind and host, a certificate's subject).
+    pub detail: serde_json::Value,
+}
+
 /// Where the records are kept.
 #[async_trait]
 pub trait ServiceInstanceStore: Send + Sync {
@@ -69,6 +79,22 @@ pub trait ServiceInstanceStore: Send + Sync {
         &self,
         _disk: &str,
         _level: crate::service_health::DiskLevel,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// What was last told of each thing the admin judges against a
+    /// threshold (`docs/SNMP.md` §2.4), by key: its level and what it said.
+    async fn threshold_notices(
+        &self,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, ThresholdNotice>> {
+        Ok(Default::default())
+    }
+    /// Keep what was told of one thing; `None` when it is normal again.
+    async fn note_threshold(
+        &self,
+        _key: &str,
+        _notice: Option<&ThresholdNotice>,
     ) -> anyhow::Result<()> {
         Ok(())
     }

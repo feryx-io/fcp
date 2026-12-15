@@ -96,6 +96,8 @@ async fn stopped_service(redis_url: &str, http: u16) {
         checks: Vec::new(),
         load: Default::default(),
         disks: Vec::new(),
+        process: None,
+        certificates: Vec::new(),
         beat_at: 1_700_000_000,
         settings: None,
         restarting: false,
@@ -167,6 +169,8 @@ async fn waiting_registrar(redis_url: &str, http: u16) -> tokio::task::JoinHandl
             checks: Vec::new(),
             load: Default::default(),
             disks: Vec::new(),
+            process: None,
+            certificates: Vec::new(),
             beat_at: now(),
             settings: Some(SettingsStatus {
                 version: 0,

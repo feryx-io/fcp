@@ -30,6 +30,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tracing::{info, warn};
 
+mod thresholds;
+
 /// How often the admin looks at the beacons.
 const SWEEP_EVERY: Duration = Duration::from_secs(fcp_cluster::SERVICE_INTERVAL_SECS);
 /// The sweep's lock outlives a missed tick or two, not a dead admin.
@@ -282,6 +284,9 @@ pub struct ServiceRegistry {
     /// The watchdog's own traps (`docs/SNMP.md` §2.2): a node whose beacon
     /// went is said down straight to the managers.
     traps: Option<Arc<fcp_snmp::NodeTraps>>,
+    /// Since when each process resource has been over its threshold, not
+    /// yet for long enough to be said (`docs/SNMP.md` §2.4).
+    over: std::sync::Mutex<HashMap<String, SystemTime>>,
 }
 
 impl ServiceRegistry {
@@ -292,6 +297,7 @@ impl ServiceRegistry {
             sweep: RwLock::new(Sweep::default()),
             looking: tokio::sync::Mutex::new(()),
             traps: None,
+            over: Default::default(),
         }
     }
 
@@ -551,12 +557,14 @@ impl ServiceRegistry {
     }
 
     /// Look at this admin's Redis every five seconds while holding the
-    /// sweep's lock there, and forget long-down services hourly.
+    /// sweep's lock there, judging every service against `alarms`, and
+    /// forget long-down services hourly.
     pub fn spawn_sweep(
         self: Arc<Self>,
         redis: fcp_storage_redis::RedisConfig,
         node_id: String,
         forget_after: Box<dyn Fn() -> Duration + Send + Sync>,
+        alarms: Box<dyn Fn() -> crate::config::AlarmsConfig + Send + Sync>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             let mut storage: Option<fcp_storage_redis::RedisStorage> = None;
@@ -591,6 +599,11 @@ impl ServiceRegistry {
                         self.swept(Ok(()));
                         if let Err(e) = self.observe(None, &live).await {
                             warn!(error = %e, "The service sweep could not keep its record");
+                        }
+                        // Every process and certificate against the
+                        // thresholds (docs/SNMP.md §2.4), sites' included.
+                        if let Err(e) = self.watch_thresholds(&alarms(), SystemTime::now()).await {
+                            warn!(error = %e, "Thresholds were not judged this round");
                         }
                         // A node asked to restart that is back lets its kind
                         // go, so the next may be restarted (C3b).
@@ -722,6 +735,10 @@ pub struct ServiceView {
     pub load: BTreeMap<String, u64>,
     /// The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
     pub disks: Vec<fcp_core::service_health::DiskUsage>,
+    /// What its process uses, from its last beacon (`docs/SNMP.md` §2.4).
+    pub process: Option<fcp_core::service_health::ProcessUsage>,
+    /// The certificates it presents or signs with, and when each ends.
+    pub certificates: Vec<fcp_core::service_health::CertificateInfo>,
     /// What it runs on of the settings store, in brief
     /// (`docs/CONFIGURATION_IN_DATABASE.md` C3b); none for a process
     /// still on its file alone. `GET /system/settings/nodes/{id}` has it
@@ -936,6 +953,11 @@ fn view(
             })
             .unwrap_or_default(),
         disks: record.as_ref().map(|r| r.disks.clone()).unwrap_or_default(),
+        process: record.as_ref().and_then(|r| r.process.clone()),
+        certificates: record
+            .as_ref()
+            .map(|r| r.certificates.clone())
+            .unwrap_or_default(),
         settings: record
             .as_ref()
             .and_then(|r| r.settings.as_ref())
@@ -1235,6 +1257,8 @@ mod tests {
             checks: Vec::new(),
             load: BTreeMap::new(),
             disks: Vec::new(),
+            process: None,
+            certificates: Vec::new(),
             beat_at: 0,
             settings: None,
             restarting: false,
@@ -1744,6 +1768,8 @@ mod storage_tests {
                 free_inodes: None,
                 dirs: vec!["recording_dir=/app/data/recordings".into()],
             }],
+            process: None,
+            certificates: Vec::new(),
             beat_at: 0,
             settings: None,
             restarting: false,
@@ -1836,6 +1862,8 @@ mod storage_tests {
                 .collect(),
             load: BTreeMap::new(),
             disks: vec![],
+            process: None,
+            certificates: Vec::new(),
             beat_at: 0,
             settings: None,
             restarting: false,

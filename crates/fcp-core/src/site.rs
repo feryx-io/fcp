@@ -529,6 +529,8 @@ mod tests {
             checks: vec![],
             load: Default::default(),
             disks: vec![],
+            process: None,
+            certificates: Vec::new(),
             beat_at: 0,
             settings,
             restarting: false,

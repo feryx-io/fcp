@@ -146,6 +146,55 @@ impl ServiceInstanceStore for PostgresStorage {
         Ok(())
     }
 
+    async fn threshold_notices(
+        &self,
+    ) -> anyhow::Result<
+        std::collections::BTreeMap<String, fcp_core::service_registry::ThresholdNotice>,
+    > {
+        let rows: Vec<(String, String, serde_json::Value)> =
+            sqlx::query_as("SELECT key, level, detail FROM threshold_notices")
+                .fetch_all(self.writes())
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, level, detail)| {
+                (
+                    key,
+                    fcp_core::service_registry::ThresholdNotice { level, detail },
+                )
+            })
+            .collect())
+    }
+
+    async fn note_threshold(
+        &self,
+        key: &str,
+        notice: Option<&fcp_core::service_registry::ThresholdNotice>,
+    ) -> anyhow::Result<()> {
+        match notice {
+            Some(n) => {
+                sqlx::query(
+                    "INSERT INTO threshold_notices (key, level, detail, noticed_at)
+                     VALUES ($1, $2, $3, now())
+                     ON CONFLICT (key) DO UPDATE SET level = EXCLUDED.level,
+                         detail = EXCLUDED.detail, noticed_at = now()",
+                )
+                .bind(key)
+                .bind(&n.level)
+                .bind(&n.detail)
+                .execute(self.writes())
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM threshold_notices WHERE key = $1")
+                    .bind(key)
+                    .execute(self.writes())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn database_size(
         &self,
         largest: usize,

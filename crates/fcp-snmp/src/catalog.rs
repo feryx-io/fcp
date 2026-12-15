@@ -276,6 +276,12 @@ pub const OBJECTS: &[TrapObject] = &[
     obj("fcpMailbox", 41, Syntax::Text, "A voicemail box's number."),
     obj("fcpPeerNodeId", 42, Syntax::Text, "Another node: the one that joined, left or was seen."),
     obj("fcpUsagePercent", 43, Syntax::Unsigned32, "How much of a cap or budget is used, in percent."),
+    obj("fcpResourceName", 44, Syntax::Text, "A process resource: cpu, memory, fds, threads or queue_depth."),
+    obj("fcpResourceValue", 45, Syntax::Unsigned32, "The resource's value: percent of what the process may use for cpu, memory and fds; a count for threads and queue_depth."),
+    obj("fcpResourceThreshold", 46, Syntax::Unsigned32, "The threshold it is judged against, in the value's unit."),
+    obj("fcpCertificateName", 47, Syntax::Text, "What holds a certificate: a TLS identity's name, or stir-shaken."),
+    obj("fcpCertificateSubject", 48, Syntax::Text, "A certificate's subject."),
+    obj("fcpCertificateNotAfter", 49, Syntax::DateAndTime, "When a certificate ends (its notAfter), in UTC."),
 ];
 
 const fn note(
@@ -390,6 +396,10 @@ pub const TRAPS: &[Trap] = &[
     note("fcpTrapsDropped", Sys, 29, Warning, E, &["fcpDestinationName", "fcpDroppedCount"], "A destination's rate limit dropped traps in the last minute; sent once a minute while it lasts."),
     raise("fcpDestinationUnreachable", Sys, 30, Major, "communicationsSubsystemFailure", E, &["fcpDestinationName"], "An SNMP destination has not answered an inform through all its retries."),
     clear("fcpDestinationReachable", Sys, 31, &["fcpDestinationUnreachable"], "communicationsSubsystemFailure", E, &["fcpDestinationName"], "The destination answers informs again."),
+    raise("fcpProcessResourceHigh", Sys, 32, Major, "thresholdCrossed", E, &["fcpResourceName", "fcpResourceValue", "fcpResourceThreshold"], "A node's process has used more CPU, memory, file descriptors, threads or queue than its threshold for longer than allowed. Judged by the admin from the node's beacon."),
+    clear("fcpProcessResourceNormal", Sys, 33, &["fcpProcessResourceHigh"], "thresholdCrossed", E, &["fcpResourceName", "fcpResourceValue", "fcpResourceThreshold"], "The resource is under its threshold less the hysteresis again."),
+    raise("fcpCertificateExpiring", Sys, 34, Warning, "keyExpired", E, &["fcpCertificateName", "fcpCertificateSubject", "fcpCertificateNotAfter"], "A certificate a node presents or signs with nears its end: warning within 30 days, major within 7, critical once ended. Sent again at each level."),
+    clear("fcpCertificateRenewed", Sys, 35, &["fcpCertificateExpiring"], "keyExpired", E, &["fcpCertificateName", "fcpCertificateNotAfter"], "The certificate was replaced by one far from its end, or the node holds it no more."),
     note("fcpTestTrap", Sys, 999, Warning, E, &[], "A test, sent from a destination's page through each sender to prove the manager takes it."),
     // ── Telephony ────────────────────────────────────────────────────
     raise("fcpTrunkRegistrationFailed", Tel, 1, Major, "communicationsSubsystemFailure", E, &["fcpTrunkId", "fcpTrunkName", "fcpReason"], "A trunk's registration with its carrier failed."),
@@ -483,6 +493,10 @@ pub const EVENTS: &[(&str, EventTrap)] = &[
     ("system.backup_overdue", T("fcpBackupOverdue")),
     ("system.storage_low", T("fcpStorageLow")),
     ("system.storage_recovered", T("fcpStorageRecovered")),
+    ("system.process_resource_high", T("fcpProcessResourceHigh")),
+    ("system.process_resource_normal", T("fcpProcessResourceNormal")),
+    ("system.certificate_expiring", T("fcpCertificateExpiring")),
+    ("system.certificate_renewed", T("fcpCertificateRenewed")),
     ("system.check_failed", T("fcpCheckFailed")),
     ("system.check_recovered", T("fcpCheckRecovered")),
     ("system.kek_unreachable", T("fcpKekUnreachable")),

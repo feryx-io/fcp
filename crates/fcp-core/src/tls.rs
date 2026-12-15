@@ -29,6 +29,9 @@ use tracing::{info, warn};
 static INTERVAL_MS: AtomicU64 = AtomicU64::new(5_000);
 static ANY: AtomicBool = AtomicBool::new(false);
 static FAILURES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// Each identity's certificates as last built, by name, then path.
+static CERTIFICATES: Mutex<BTreeMap<String, Vec<crate::service_health::CertificateInfo>>> =
+    Mutex::new(BTreeMap::new());
 
 /// How often every reloader looks at its paths and files.
 pub fn check_interval() -> Duration {
@@ -66,6 +69,74 @@ pub fn status() -> Result<(), String> {
         .map(|(name, error)| format!("{name}: {error}"))
         .collect::<Vec<_>>()
         .join("; "))
+}
+
+/// Every certificate the process's identities were last built from, and
+/// any noted by [`note_certificate`] (`docs/SNMP.md` §2.4): what the
+/// service beacon reports.
+pub fn certificates() -> Vec<crate::service_health::CertificateInfo> {
+    CERTIFICATES
+        .lock()
+        .map(|c| c.values().flatten().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Note a certificate this process uses outside a [`Reloading`] (the
+/// STIR/SHAKEN signer's), by name; `None` forgets it.
+pub fn note_certificate(name: &str, pem: Option<&[u8]>, path: Option<&str>) {
+    let found = pem.and_then(|b| read_certificate(name, b, path));
+    if let Ok(mut c) = CERTIFICATES.lock() {
+        match found {
+            Some(info) => {
+                c.insert(name.to_string(), vec![info]);
+            }
+            None => {
+                c.remove(name);
+            }
+        }
+    }
+}
+
+/// The first certificate in what a file holds (PEM or DER).
+fn read_certificate(
+    name: &str,
+    bytes: &[u8],
+    path: Option<&str>,
+) -> Option<crate::service_health::CertificateInfo> {
+    use x509_parser::prelude::*;
+    let der: Vec<u8> = if bytes.starts_with(b"-----") || bytes.iter().take(64).all(u8::is_ascii) {
+        x509_parser::pem::Pem::iter_from_buffer(bytes)
+            .filter_map(Result::ok)
+            .find(|p| p.label == "CERTIFICATE")?
+            .contents
+    } else {
+        bytes.to_vec()
+    };
+    let (_, cert) = X509Certificate::from_der(&der).ok()?;
+    Some(crate::service_health::CertificateInfo {
+        name: name.to_string(),
+        path: path.map(str::to_string),
+        subject: cert.subject().to_string(),
+        not_after: cert.validity().not_after.timestamp().max(0) as u64,
+    })
+}
+
+/// What the files an identity was built from hold of certificates.
+fn note_built(name: &str, files: &[PathBuf]) {
+    let found: Vec<_> = files
+        .iter()
+        .filter_map(|p| {
+            let bytes = std::fs::read(p).ok()?;
+            read_certificate(name, &bytes, Some(&p.to_string_lossy()))
+        })
+        .collect();
+    if let Ok(mut c) = CERTIFICATES.lock() {
+        if found.is_empty() {
+            c.remove(name);
+        } else {
+            c.insert(name.to_string(), found);
+        }
+    }
 }
 
 fn set_failure(name: &str, error: Option<String>) {
@@ -128,8 +199,10 @@ impl<T: Send + Sync + 'static> Reloading<T> {
     {
         let name: Arc<str> = Arc::from(name.into());
         let params = source();
-        let print = fingerprint(&files(&params));
+        let named = files(&params);
+        let print = fingerprint(&named);
         let first = build(&params)?;
+        note_built(&name, &named);
         let this = Self {
             name: name.clone(),
             swap: Arc::new(ArcSwap::from_pointee(first)),
@@ -223,7 +296,8 @@ async fn watch<T, P, S, F, B>(
             return;
         };
         let params = source();
-        let print = fingerprint(&files(&params));
+        let named = files(&params);
+        let print = fingerprint(&named);
         if params == seen.0 && print == seen.1 {
             continue;
         }
@@ -240,6 +314,7 @@ async fn watch<T, P, S, F, B>(
                     }
                 }
                 set_failure(&name, None);
+                note_built(&name, &named);
                 info!(
                     tls = %name,
                     cause = if paths_moved { "settings" } else { "files" },
@@ -260,6 +335,66 @@ async fn watch<T, P, S, F, B>(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    fn certificate(cn: &str, days: u8) -> (String, String) {
+        let mut params = rcgen::CertificateParams::new(vec![cn.to_string()]).unwrap();
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, cn);
+        // 1 January 2030, or 1 April (90 days on).
+        params.not_after = rcgen::date_time_ymd(2030, if days == 0 { 1 } else { 4 }, 1);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        (cert.pem(), key.serialize_pem())
+    }
+
+    #[tokio::test]
+    async fn the_certificates_an_identity_is_built_from_are_kept_with_their_end() {
+        set_check_interval(Duration::from_millis(20));
+        let dir = tempfile::tempdir().unwrap();
+        let cert = dir.path().join("sip.pem");
+        let key = dir.path().join("sip.key");
+        let (pem, k) = certificate("sip.example.com", 0);
+        std::fs::write(&cert, &pem).unwrap();
+        std::fs::write(&key, &k).unwrap();
+        let (c, kk) = (cert.clone(), key.clone());
+        let held = Reloading::new(
+            "sip-tls-test",
+            || (),
+            move |_: &()| vec![c.clone(), kk.clone()],
+            |_: &()| Ok(()),
+        )
+        .unwrap();
+        let mine = || {
+            certificates()
+                .into_iter()
+                .filter(|c| c.name == "sip-tls-test")
+                .collect::<Vec<_>>()
+        };
+        // The key file holds none: one certificate, from its file.
+        let found = mine();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].subject.contains("CN=sip.example.com"), "{found:?}");
+        assert_eq!(found[0].path.as_deref(), Some(cert.to_str().unwrap()));
+        let jan_2030 = 1_893_456_000;
+        assert_eq!(found[0].not_after, jan_2030);
+
+        // Renewed in place: the new end is kept.
+        let (pem, _) = certificate("sip.example.com", 90);
+        std::fs::write(&cert, &pem).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while mine()[0].not_after == jan_2030 && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(mine()[0].not_after, jan_2030 + 90 * 86_400);
+
+        // One noted by hand, and forgotten.
+        note_certificate("stir-shaken-test", Some(pem.as_bytes()), None);
+        assert!(certificates().iter().any(|c| c.name == "stir-shaken-test"));
+        note_certificate("stir-shaken-test", None, None);
+        assert!(!certificates().iter().any(|c| c.name == "stir-shaken-test"));
+        drop(held);
+    }
 
     #[tokio::test]
     async fn files_and_paths_are_followed_and_a_failure_keeps_the_old_value() {

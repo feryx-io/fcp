@@ -1099,6 +1099,81 @@ pub enum SystemEvent {
         timestamp: SystemTime,
     },
 
+    /// A service's process uses more of something than its threshold
+    /// allows, for longer than it may (`docs/SNMP.md` §2.4): said once by
+    /// the admin that judges the beacons, until it is normal again.
+    ProcessResourceHigh {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// `cpu`, `memory`, `fds`, `threads` or `queue_depth`.
+        resource: String,
+        /// Its value: percent for CPU, memory and open files, a count for
+        /// threads and the queue.
+        value: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The resource is under its threshold less the hysteresis again.
+    ProcessResourceNormal {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        resource: String,
+        value: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A certificate a service presents or signs with nears its end, or has
+    /// passed it (`docs/SNMP.md` §2.4): said at each level it reaches.
+    CertificateExpiring {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// The identity holding it (`sip-tls`, `http`, `link`, …).
+        name: String,
+        #[serde(default)]
+        path: Option<String>,
+        subject: String,
+        /// `warning`, `major` or `expired`.
+        level: String,
+        #[serde(with = "system_time_serde")]
+        not_after: SystemTime,
+        /// Whole days left; negative once it has ended.
+        days_left: i64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The certificate was replaced by one far from its end, or the service
+    /// no longer holds it.
+    CertificateRenewed {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        name: String,
+        #[serde(default)]
+        path: Option<String>,
+        /// The new certificate's `notAfter` in Unix seconds; none when it
+        /// is held no more.
+        #[serde(default)]
+        not_after: Option<u64>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// A SIP source was blocked for failing authentication too often
     /// (`docs/SIGN_IN_SECURITY.md`): said once per block, by the admin
     /// that recorded it.
@@ -2655,6 +2730,10 @@ impl PlatformEvent {
         "system.kek_recovered",
         "system.check_failed",
         "system.check_recovered",
+        "system.process_resource_high",
+        "system.process_resource_normal",
+        "system.certificate_expiring",
+        "system.certificate_renewed",
         "system.sip_source_blocked",
         "system.sip_source_denied",
         "system.settings_changed",
@@ -2855,6 +2934,10 @@ impl PlatformEvent {
                 SystemEvent::KekRecovered { .. } => "system.kek_recovered",
                 SystemEvent::CheckFailed { .. } => "system.check_failed",
                 SystemEvent::CheckRecovered { .. } => "system.check_recovered",
+                SystemEvent::ProcessResourceHigh { .. } => "system.process_resource_high",
+                SystemEvent::ProcessResourceNormal { .. } => "system.process_resource_normal",
+                SystemEvent::CertificateExpiring { .. } => "system.certificate_expiring",
+                SystemEvent::CertificateRenewed { .. } => "system.certificate_renewed",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::SettingsChanged { .. } => "system.settings_changed",
@@ -3169,6 +3252,10 @@ impl PlatformEvent {
                 | SystemEvent::KekRecovered { .. }
                 | SystemEvent::CheckFailed { .. }
                 | SystemEvent::CheckRecovered { .. }
+                | SystemEvent::ProcessResourceHigh { .. }
+                | SystemEvent::ProcessResourceNormal { .. }
+                | SystemEvent::CertificateExpiring { .. }
+                | SystemEvent::CertificateRenewed { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }
@@ -3461,6 +3548,10 @@ impl SystemEvent {
             | SystemEvent::KekRecovered { timestamp, .. }
             | SystemEvent::CheckFailed { timestamp, .. }
             | SystemEvent::CheckRecovered { timestamp, .. }
+            | SystemEvent::ProcessResourceHigh { timestamp, .. }
+            | SystemEvent::ProcessResourceNormal { timestamp, .. }
+            | SystemEvent::CertificateExpiring { timestamp, .. }
+            | SystemEvent::CertificateRenewed { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::SettingsChanged { timestamp, .. }

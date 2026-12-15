@@ -1264,6 +1264,10 @@ fn process_event_for_state(
                 | SystemEvent::KekRecovered { .. }
                 | SystemEvent::CheckFailed { .. }
                 | SystemEvent::CheckRecovered { .. }
+                | SystemEvent::ProcessResourceHigh { .. }
+                | SystemEvent::ProcessResourceNormal { .. }
+                | SystemEvent::CertificateExpiring { .. }
+                | SystemEvent::CertificateRenewed { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }

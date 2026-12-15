@@ -34880,6 +34880,38 @@
           "custom_data": {}
         }
       },
+      "CertificateInfo": {
+        "type": "object",
+        "description": "A certificate a process presents or signs with (`docs/SNMP.md` §2.4).",
+        "required": [
+          "name",
+          "subject",
+          "not_after"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What holds it: the TLS identity's name (`sip-tls`, `http`, `link`,\n…) or `stir-shaken`."
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file it came from."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Its subject, as `CN=…, O=…`."
+          },
+          "not_after": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its `notAfter`, Unix seconds.",
+            "minimum": 0
+          }
+        }
+      },
       "ChangeExpiredPasswordRequest": {
         "type": "object",
         "required": [
@@ -52881,6 +52913,7 @@
                 "checks",
                 "load",
                 "disks",
+                "certificates",
                 "restarting"
               ],
               "properties": {
@@ -52991,6 +53024,24 @@
                     "$ref": "#/components/schemas/DiskUsage"
                   },
                   "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
+                },
+                "process": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ProcessUsage",
+                      "description": "What its process uses, from its last beacon (`docs/SNMP.md` §2.4)."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "certificates": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CertificateInfo"
+                  },
+                  "description": "The certificates it presents or signs with, and when each ends."
                 },
                 "settings": {
                   "oneOf": [
@@ -57853,6 +57904,78 @@
           }
         }
       },
+      "ProcessUsage": {
+        "type": "object",
+        "description": "What a process uses (`docs/SNMP.md` §2.4), read from `/proc/self` and\nits cgroup on each beat.",
+        "required": [
+          "cpu_percent",
+          "cpus",
+          "rss_bytes",
+          "open_fds",
+          "threads",
+          "tasks",
+          "queue_depth"
+        ],
+        "properties": {
+          "cpu_percent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "CPU used since the last beat, in percent of one CPU: 250 is two and\na half CPUs busy.",
+            "minimum": 0
+          },
+          "cpus": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The CPUs it may use: the machine's, or fewer under a cgroup quota.",
+            "minimum": 0
+          },
+          "rss_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Resident memory, in bytes.",
+            "minimum": 0
+          },
+          "memory_limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The memory it may use: its cgroup's limit, else the machine's.",
+            "minimum": 0
+          },
+          "open_fds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "File descriptors open, and the most it may open.",
+            "minimum": 0
+          },
+          "max_fds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "threads": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tasks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tokio's live tasks, and tasks waiting in its global queue.",
+            "minimum": 0
+          },
+          "queue_depth": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "ProfileResponse": {
         "type": "object",
         "description": "Profile response (limited fields for end users).",
@@ -61521,6 +61644,7 @@
           "checks",
           "load",
           "disks",
+          "certificates",
           "restarting"
         ],
         "properties": {
@@ -61631,6 +61755,24 @@
               "$ref": "#/components/schemas/DiskUsage"
             },
             "description": "The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1)."
+          },
+          "process": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcessUsage",
+                "description": "What its process uses, from its last beacon (`docs/SNMP.md` §2.4)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "certificates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CertificateInfo"
+            },
+            "description": "The certificates it presents or signs with, and when each ends."
           },
           "settings": {
             "oneOf": [
@@ -70583,6 +70725,10 @@
               "system.kek_recovered",
               "system.check_failed",
               "system.check_recovered",
+              "system.process_resource_high",
+              "system.process_resource_normal",
+              "system.certificate_expiring",
+              "system.certificate_renewed",
               "system.sip_source_blocked",
               "system.sip_source_denied",
               "system.settings_changed",

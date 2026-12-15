@@ -267,6 +267,8 @@ pub struct ServiceBeacon {
     /// (`docs/STORAGE_MONITORING.md` T1).
     disk_dirs: Vec<(String, std::path::PathBuf)>,
     disks: Vec<fcp_core::service_health::DiskUsage>,
+    /// The process's own use, measured each beat (`docs/SNMP.md` §2.4).
+    process: crate::process::ProcessMeter,
     /// The node's SIP block table, kept in step with the cluster's
     /// (`crate::auth_blocks`).
     auth_blocks: Option<AuthBlocksFn>,
@@ -297,6 +299,7 @@ impl ServiceBeacon {
             draining: None,
             disk_dirs: Vec::new(),
             disks: Vec::new(),
+            process: Default::default(),
             auth_blocks: None,
             settings: None,
             traps: None,
@@ -556,7 +559,9 @@ impl ServiceBeacon {
                 // A record that lands is Redis answering; one that does not
                 // is put right below.
                 self.health.record("redis", true, Ok(()), unix_now());
-                let record = self.record(&host, started_at, state);
+                let process = self.process.measure();
+                let mut record = self.record(&host, started_at, state);
+                record.process = process;
                 match tokio::time::timeout(CHECK_TIMEOUT, write(s, &record, self.ttl)).await {
                     Ok(Ok(())) => {
                         told_unreachable = false;
@@ -747,6 +752,8 @@ impl ServiceBeacon {
             checks: self.health.checks(),
             load: self.health.load(),
             disks: self.disks.clone(),
+            process: None,
+            certificates: fcp_core::tls::certificates(),
             beat_at: unix_now(),
             settings: self.settings.as_ref().and_then(|c| c.status()),
             restarting: self.restarting,
