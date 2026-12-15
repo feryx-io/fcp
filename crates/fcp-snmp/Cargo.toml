@@ -6,6 +6,7 @@ license.workspace = true
 description = "SNMP traps and informs for FCP: v2c and v3 (USM) on the wire (docs/SNMP.md)"
 
 [dependencies]
+fcp-core = { path = "../fcp-core" }
 rasn = "0.30"
 rasn-snmp = "0.30"
 rasn-smi = "0.30"

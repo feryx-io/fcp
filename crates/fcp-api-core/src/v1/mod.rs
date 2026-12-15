@@ -75,6 +75,7 @@ pub mod signup;
 pub mod sip_trace;
 pub mod siprec;
 pub mod sites;
+pub mod snmp;
 pub mod softphone;
 pub mod speech;
 pub mod speech_providers;
@@ -612,6 +613,23 @@ pub fn router() -> Router<ApiState> {
             "/system/email/relay/test",
             post(email_relay::test_platform_relay),
         )
+        // docs/SNMP.md §3.
+        .route(
+            "/system/snmp/destinations",
+            get(snmp::list_destinations).post(snmp::create_destination),
+        )
+        .route(
+            "/system/snmp/destinations/:id",
+            get(snmp::get_destination)
+                .put(snmp::put_destination)
+                .delete(snmp::delete_destination),
+        )
+        .route(
+            "/system/snmp/destinations/:id/test",
+            post(snmp::test_destination),
+        )
+        .route("/system/snmp/catalog", get(snmp::get_catalog))
+        .route("/system/snmp/mib", get(snmp::get_mib))
         .route(
             "/email/relay",
             get(email_relay::get_relay)

@@ -3980,6 +3980,7 @@ pub struct DynStorage {
     storage_usage_store: Option<Arc<dyn crate::storage_usage::StorageUsageStore>>,
     sign_in_security_store: Option<Arc<dyn crate::sign_in_security::SignInSecurityStore>>,
     email_relay_store: Option<Arc<dyn crate::email_relay::EmailRelayStore>>,
+    snmp_store: Option<Arc<dyn crate::snmp::SnmpStore>>,
     settings_store: Option<Arc<dyn crate::settings::SettingsStore>>,
     pstn_account_store: Option<Arc<dyn crate::pstn::PstnAccountStore>>,
     email_delivery_store: Option<Arc<dyn crate::email_delivery::EmailDeliveryStore>>,
@@ -4081,6 +4082,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            snmp_store: None,
             settings_store: None,
             pstn_account_store: None,
             email_delivery_store: None,
@@ -4191,6 +4193,7 @@ impl DynStorage {
             storage_usage_store: None,
             sign_in_security_store: None,
             email_relay_store: None,
+            snmp_store: None,
             settings_store: None,
             pstn_account_store: None,
             email_delivery_store: None,
@@ -4750,6 +4753,16 @@ impl DynStorage {
     /// The platform's and tenants' email relays (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.5).
     pub fn email_relay_store(&self) -> Option<&Arc<dyn crate::email_relay::EmailRelayStore>> {
         self.email_relay_store.as_ref()
+    }
+
+    pub fn with_snmp_store(mut self, store: Arc<dyn crate::snmp::SnmpStore>) -> Self {
+        self.snmp_store = Some(store);
+        self
+    }
+
+    /// SNMP destinations (`docs/SNMP.md` §2.6).
+    pub fn snmp_store(&self) -> Option<&Arc<dyn crate::snmp::SnmpStore>> {
+        self.snmp_store.as_ref()
     }
 
     pub fn with_email_delivery_store(

@@ -3183,3 +3183,93 @@ async fn a_tenants_authorization_codes_are_sealed_and_its_own() {
     let got = s.get_account_code_policy(&a.id).await.unwrap().unwrap();
     assert_eq!((got.fac, got.cmc), (policy.fac, policy.cmc));
 }
+
+/// SNMP destinations (docs/SNMP.md §2.6): the community and both v3
+/// passwords sealed at rest, opened when read, and in the re-encrypt pass.
+#[tokio::test]
+async fn an_snmp_destinations_secrets_are_sealed() {
+    use fcp_core::snmp::{
+        SnmpAuth, SnmpDestination, SnmpFilter, SnmpNotify, SnmpPrivacy, SnmpStore, SnmpUser,
+        SnmpVersion,
+    };
+    let Some(db) = TestDb::with_encryption(master_key(9)).await else {
+        return;
+    };
+    let s = db.storage();
+    let mut d = SnmpDestination {
+        id: "snmp-1".into(),
+        name: "NOC".into(),
+        host: "nms.example.com".into(),
+        port: 162,
+        version: SnmpVersion::V3,
+        community: None,
+        user: Some(SnmpUser {
+            name: "noc".into(),
+            auth: SnmpAuth::Sha512,
+            auth_password: "auth-secret-1".into(),
+            privacy: SnmpPrivacy::Aes256,
+            privacy_password: "priv-secret-1".into(),
+        }),
+        notify: SnmpNotify::Inform,
+        timeout_ms: 5_000,
+        retries: 3,
+        filter: SnmpFilter {
+            min_severity: Some("major".into()),
+            include: vec!["call.*".into()],
+            ..Default::default()
+        },
+        rate_per_sec: 50,
+        burst: 200,
+        enabled: true,
+    };
+    s.put_snmp_destination(&d, Some("admin")).await.unwrap();
+    for column in ["auth_password", "privacy_password"] {
+        let raw = db
+            .raw(
+                &format!("SELECT {column} FROM snmp_destinations WHERE id = $1"),
+                "snmp-1",
+            )
+            .await
+            .unwrap();
+        assert!(
+            raw.starts_with("enc:v1:") && !raw.contains("secret"),
+            "{raw}"
+        );
+    }
+    let back = s.get_snmp_destination("snmp-1").await.unwrap().unwrap();
+    assert_eq!(back.destination, d);
+    assert_eq!(back.updated_by.as_deref(), Some("admin"));
+
+    // As v2c: the community sealed, the user gone.
+    d.version = SnmpVersion::V2c;
+    d.user = None;
+    d.community = Some("public-noc".into());
+    s.put_snmp_destination(&d, None).await.unwrap();
+    let raw = db
+        .raw(
+            "SELECT community FROM snmp_destinations WHERE id = $1",
+            "snmp-1",
+        )
+        .await
+        .unwrap();
+    assert!(
+        raw.starts_with("enc:v1:") && !raw.contains("public"),
+        "{raw}"
+    );
+    assert_eq!(
+        s.get_snmp_destination("snmp-1")
+            .await
+            .unwrap()
+            .unwrap()
+            .destination,
+        d
+    );
+    let status = s.encryption_status().await.unwrap();
+    for c in ["community", "auth_password", "privacy_password"] {
+        let name = format!("snmp_destinations.{c}");
+        assert!(status.sealed_columns.contains(&name), "{name}");
+    }
+    assert_eq!(s.list_snmp_destinations().await.unwrap().len(), 1);
+    assert!(s.delete_snmp_destination("snmp-1").await.unwrap());
+    assert!(s.list_snmp_destinations().await.unwrap().is_empty());
+}

@@ -387,6 +387,7 @@ async fn run() -> Result<()> {
     // This admin's own settings from its store (C8b), as every node's from
     // it: its file imported at its first start, the store's values then,
     // the lifelines and restart keys held to its next start.
+    let snmp_state_dir;
     let settings = {
         let options = fcp_settings::client::Options {
             kind: "admin",
@@ -396,6 +397,13 @@ async fn run() -> Result<()> {
             file: node_file,
             pins,
         };
+        // The engine's boots are kept beside the last-known-good file
+        // (docs/SNMP.md §2.5).
+        snmp_state_dir = fcp_settings::client::cache_path(&options)
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
         let (mode, source): (_, Arc<dyn fcp_settings::client::Source>) =
             match (settings_mode, storage.settings_store()) {
                 (mode, Some(store)) => (
@@ -1091,7 +1099,20 @@ async fn run() -> Result<()> {
     // the store's version told through the same Redis, at every save and
     // every few seconds, so a change made while this admin was away, by
     // another admin or from the command line reaches the nodes too.
+    // This admin's SNMP engine (docs/SNMP.md §2.5): its id from the node
+    // id, its boots counted up once per start.
+    let snmp_engine = {
+        let id = fcp_snmp::engine_id_text(&config.service.node_id);
+        match fcp_snmp::LocalEngine::start(id.clone(), &snmp_state_dir) {
+            Ok(engine) => engine,
+            Err(e) => {
+                warn!(error = %e, "SNMP: the engine's boots cannot be kept; counting from 1");
+                fcp_snmp::LocalEngine::ephemeral(id)
+            }
+        }
+    };
     let api_state = api_state
+        .with_snmp_engine(Arc::new(snmp_engine))
         .with_settings_node_token(config.settings.node_token.clone())
         .with_settings_self_node(
             (settings.mode() == fcp_settings::client::Mode::Delivered)

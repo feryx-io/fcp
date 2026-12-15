@@ -1,0 +1,263 @@
+//! SNMP destinations (docs/SNMP.md §3, N2a): kept with their secrets
+//! sealed and never returned, checked, a test trap sent from the admin to
+//! a manager as a trap and as an inform, the catalog and the MIB, and none
+//! of it for anyone but a platform administrator.
+
+use super::*;
+use fcp_core::snmp::SnmpStore;
+use fcp_snmp::{AuthProtocol, PrivProtocol, UsmUser};
+use fcp_testkit::snmp::StandInManager;
+
+fn v3_destination(manager: &StandInManager, name: &str) -> serde_json::Value {
+    json!({
+        "name": name,
+        "host": "127.0.0.1",
+        "port": manager.addr().port(),
+        "version": "v3",
+        "user": {
+            "name": "noc",
+            "auth": "sha256",
+            "auth_password": "auth-secret-1",
+            "privacy": "aes128",
+            "privacy_password": "priv-secret-1"
+        },
+        "notify": "inform",
+        "timeout_ms": 500,
+        "retries": 1,
+        "filter": { "min_severity": "minor", "include": ["call.*", "fcpNodeStarted"] }
+    })
+}
+
+#[tokio::test]
+async fn snmp_destinations_are_kept_tested_and_never_shown_their_secrets() {
+    let app = require_app!();
+    let user = UsmUser::new(
+        "noc",
+        AuthProtocol::Sha256,
+        "auth-secret-1",
+        Some((PrivProtocol::Aes128, "priv-secret-1")),
+    )
+    .unwrap();
+    let manager = StandInManager::start(&["public-noc"], vec![user]).await;
+
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/snmp/destinations",
+            Some(v3_destination(&manager, "NOC")),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    assert_eq!(made.json["user"]["name"], "noc");
+    assert_eq!(made.json["port"], manager.addr().port());
+    assert!(!made.text.contains("secret"), "{}", made.text);
+    let kept = app
+        .storage
+        .get_snmp_destination(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        kept.destination.user.unwrap().privacy_password,
+        "priv-secret-1"
+    );
+
+    // A second destination of the same name is refused; nonsense too.
+    let again = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/snmp/destinations",
+            Some(v3_destination(&manager, "noc")),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text);
+    for bad in [
+        json!({ "name": "x", "host": "h", "version": "v2c" }),
+        json!({ "name": "x", "host": "h", "version": "v3",
+                "user": { "name": "u", "auth_password": "short" } }),
+        json!({ "name": "x", "host": "h", "version": "v2c", "community": "c",
+                "filter": { "include": ["nothing.here"] } }),
+        json!({ "name": "x", "host": "h", "version": "v2c", "community": "c",
+                "filter": { "min_severity": "loud" } }),
+    ] {
+        let res = app
+            .admin(
+                Method::POST,
+                "/api/v1/system/snmp/destinations",
+                Some(bad.clone()),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{bad}: {}", res.text);
+    }
+
+    // The test inform reaches the manager from the admin's engine, which
+    // answers it.
+    let test = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/destinations/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(test.status, StatusCode::OK, "{}", test.text);
+    assert_eq!(test.json["sent"], true, "{}", test.text);
+    assert_eq!(test.json["acknowledged"], true, "{}", test.text);
+    assert_eq!(
+        test.json["engine_id"],
+        hex::encode(fcp_snmp::engine_id_text("api-test-admin"))
+    );
+    let taken = manager
+        .expect(Duration::from_secs(5), |t| {
+            t.trap_oid() == Some(fcp_snmp::test_trap_oid().as_slice())
+        })
+        .await
+        .expect("the test inform");
+    assert!(taken.encrypted && taken.authenticated);
+    let node = fcp_snmp::catalog::object_oid("fcpNodeId").unwrap();
+    assert_eq!(taken.text(&node), Some("api-test-admin"));
+
+    // Changed to v2c without its community: refused; with it, a trap.
+    let mut v2c = v3_destination(&manager, "NOC");
+    v2c["version"] = json!("v2c");
+    v2c["notify"] = json!("trap");
+    v2c.as_object_mut().unwrap().remove("user");
+    let res = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/snmp/destinations/{id}"),
+            Some(v2c.clone()),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.text);
+    v2c["community"] = json!("public-noc");
+    let res = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/snmp/destinations/{id}"),
+            Some(v2c.clone()),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    assert_eq!(res.json["has_community"], true);
+    assert!(res.json["user"].is_null());
+    assert!(!res.text.contains("public-noc"), "{}", res.text);
+    // Saved again without the community: it is kept.
+    v2c.as_object_mut().unwrap().remove("community");
+    v2c["port"] = json!(manager.addr().port());
+    let res = app
+        .admin(
+            Method::PUT,
+            &format!("/api/v1/system/snmp/destinations/{id}"),
+            Some(v2c),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    let test = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/destinations/{id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(test.json["sent"], true, "{}", test.text);
+    assert_eq!(test.json["acknowledged"], false, "{}", test.text);
+    manager
+        .expect(Duration::from_secs(5), |t| t.version == "v2c")
+        .await
+        .expect("the test trap over v2c");
+
+    // An inform nobody answers is reported, not an error.
+    manager.set_silent(true);
+    let mut silent = v3_destination(&manager, "Silent");
+    silent["retries"] = json!(0);
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/snmp/destinations",
+            Some(silent),
+        )
+        .await;
+    let silent_id = made.json["id"].as_str().unwrap().to_string();
+    let test = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/destinations/{silent_id}/test"),
+            None,
+        )
+        .await;
+    assert_eq!(test.status, StatusCode::OK, "{}", test.text);
+    assert_eq!(test.json["sent"], false, "{}", test.text);
+    assert!(
+        test.json["error"]
+            .as_str()
+            .unwrap()
+            .contains("did not answer"),
+        "{}",
+        test.text
+    );
+
+    let list = app
+        .admin(Method::GET, "/api/v1/system/snmp/destinations", None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text);
+    assert_eq!(list.body["total"], 2, "{}", list.text);
+    assert_eq!(list.json[0]["name"], "NOC");
+
+    // A tenant administrator sees none of it.
+    app.create_user_with_role("snmpta", "tenant_admin").await;
+    let ta = session(&app, "snmpta").await;
+    let res = app
+        .send_as(&ta, Method::GET, "/api/v1/system/snmp/destinations", None)
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.text);
+
+    for gone in [&id, &silent_id] {
+        let res = app
+            .admin(
+                Method::DELETE,
+                &format!("/api/v1/system/snmp/destinations/{gone}"),
+                None,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.text);
+    }
+    let res = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/snmp/destinations/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.text);
+}
+
+#[tokio::test]
+async fn the_snmp_catalog_and_mib_are_served() {
+    let app = require_app!();
+    let res = app
+        .admin(Method::GET, "/api/v1/system/snmp/catalog", None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text);
+    assert_eq!(res.json["enterprise_number"], fcp_snmp::PEN);
+    let traps = res.json["traps"].as_array().unwrap();
+    assert_eq!(traps.len(), fcp_snmp::catalog::TRAPS.len());
+    let down = traps.iter().find(|t| t["name"] == "fcpTrunkDown").unwrap();
+    assert_eq!(down["kind"], "raise");
+    assert_eq!(down["events"], json!(["trunk.health_changed"]));
+    let events = res.json["events"].as_array().unwrap();
+    assert_eq!(events.len(), fcp_events::PlatformEvent::EVENT_TYPES.len());
+    let ended = events
+        .iter()
+        .find(|e| e["event_type"] == "call.ended")
+        .unwrap();
+    assert_eq!(ended["becomes"], "generic");
+    assert_eq!(ended["sent_by_default"], false);
+
+    let mib = app
+        .admin(Method::GET, "/api/v1/system/snmp/mib", None)
+        .await;
+    assert_eq!(mib.status, StatusCode::OK);
+    assert!(mib.text.starts_with("FCP-MIB DEFINITIONS ::= BEGIN"));
+    assert_eq!(mib.text, fcp_snmp::mib::render());
+}

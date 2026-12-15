@@ -460,15 +460,25 @@ guide says so.
     `snmptrapd` with the MIB loaded names every trap and object as the MIB
     does. CI installs `smitools` and the IETF base MIBs (from net-snmp's
     source, checksummed) into `FCP_MIB_DIR`.
-- **N2, destinations and the event emitter.**
-  - `snmp_destinations` (migration, sealed secrets) and `[snmp]` in the
-    settings catalog.
-  - The API.
+- **N2, destinations and the event emitter.** In two parts. N2a done
+  (v0.25.828): `fcp_core::snmp` (`SnmpDestination`, `SnmpFilter`,
+  `SnmpStore`), `snmp_destinations` (migration 200; the community and both
+  v3 passwords sealed and in the re-encrypt pass), `/api/v1/system/snmp/
+  {destinations, destinations/{id}, destinations/{id}/test, catalog, mib}`
+  for platform administrators under `system_config` (as every System page,
+  not a separate `snmp_manage`), the admin's engine (`engine_id_text(node
+  id)`, boots beside its settings cache) sending `fcpTestTrap` as a trap or
+  an inform, `fcp_snmp::notify` laying out a notification's varbinds and
+  `fcp_snmp::destination` speaking to a kept destination; proved by
+  `fcp-api-core/tests/api_postgres/snmp.rs` against the stand-in manager.
+  N2b is the rest:
+  - `[snmp]` in the settings catalog.
   - The `snmp` consumer group in the events server: alarms and notifications,
     filters, rate limits, informs with retries, damping.
-  - `snmp_alarms` and the active alarm table.
-  - Delivery counts, `fcpTrapsDropped`, `fcpDestinationUnreachable`, and the
-    test trap.
+  - `snmp_alarms`, the active alarm table and `/api/v1/system/snmp/alarms`.
+  - Delivery counts and the recent traps (`…/destinations/{id}/deliveries`),
+    `fcp_snmp_traps_total`, `fcpTrapsDropped`, `fcpDestinationUnreachable`,
+    and the test trap sent through the events server too.
 - **N3, nodes and the watchdog.**
   - `NodeTraps` in every binary: started, stopping, its checks, dependency
     lost and back.

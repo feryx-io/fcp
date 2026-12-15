@@ -319,6 +319,7 @@ impl App {
                     .with_email_relay_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::email_relay::EmailRelayStore>
                     )
+                    .with_snmp_store(Arc::clone(&storage) as Arc<dyn fcp_core::snmp::SnmpStore>)
                     .with_settings_store(
                         Arc::clone(&storage) as Arc<dyn fcp_core::settings::SettingsStore>
                     )
@@ -421,6 +422,10 @@ impl App {
             tenant_a,
         )
         .with_deployment_mode(mode)
+        .with_events_node_id("api-test-admin")
+        .with_snmp_engine(Arc::new(fcp_snmp::LocalEngine::ephemeral(
+            fcp_snmp::engine_id_text("api-test-admin"),
+        )))
         // Each person's presence; a test hands it events itself.
         .with_people_presence(fcp_api_core::people_presence::PeoplePresence::new(
             Arc::clone(&dyn_storage),
@@ -19011,6 +19016,9 @@ mod pstn;
 
 #[path = "api_postgres/platform.rs"]
 mod platform;
+
+#[path = "api_postgres/snmp.rs"]
+mod snmp;
 
 #[path = "api_postgres/contacts.rs"]
 mod contacts;

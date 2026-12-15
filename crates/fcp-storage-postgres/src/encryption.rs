@@ -152,6 +152,22 @@ pub(crate) const SEALED_COLUMNS: &[SealedColumn] = &[
         column: "password",
         json_field: None,
     },
+    // An SNMP destination's community and v3 passwords (docs/SNMP.md §2.6).
+    SealedColumn {
+        table: "snmp_destinations",
+        column: "community",
+        json_field: None,
+    },
+    SealedColumn {
+        table: "snmp_destinations",
+        column: "auth_password",
+        json_field: None,
+    },
+    SealedColumn {
+        table: "snmp_destinations",
+        column: "privacy_password",
+        json_field: None,
+    },
     // A cloud PSTN provider account's credentials, one JSON document
     // (docs/CLOUD_PSTN_PROVIDERS.md §3.1).
     SealedColumn {
