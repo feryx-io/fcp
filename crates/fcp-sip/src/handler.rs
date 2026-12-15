@@ -15161,6 +15161,9 @@ impl SipMessageHandler {
         refer_to: &str,
     ) -> sip_core::Response {
         let referrer = fcp_b2bua_core::LegSide::of(is_a_leg);
+        // `Refer-Sub: false` (RFC 4488): the referrer wants no NOTIFYs. The
+        // node honours it, and says so in the 202 as §4 requires.
+        let refer_sub = refer_sub_wanted(request);
         if call.state != fcp_b2bua_core::CallState::Established {
             return self.create_simple_response(request, 491, "Request Pending");
         }
@@ -15239,20 +15242,23 @@ impl SipMessageHandler {
                             let drop = self.leg_dropper(referrer_dialog, flow);
                             let call_id = call.id;
                             crate::spawn_here(async move {
-                                if let Err(e) = crate::conference_migration::report_refer_outcome(
-                                    &uac,
-                                    &local_uri,
-                                    &mut dialog,
-                                    200,
-                                    "OK",
-                                )
-                                .await
-                                {
-                                    warn!(call_id = %call_id, error = %e, "The park's NOTIFY was not delivered");
+                                if refer_sub {
+                                    if let Err(e) =
+                                        crate::conference_migration::report_refer_outcome(
+                                            &uac,
+                                            &local_uri,
+                                            &mut dialog,
+                                            200,
+                                            "OK",
+                                        )
+                                        .await
+                                    {
+                                        warn!(call_id = %call_id, error = %e, "The park's NOTIFY was not delivered");
+                                    }
                                 }
                                 drop.await;
                             });
-                            self.create_simple_response(request, 202, "Accepted")
+                            self.refer_accepted(request, refer_sub)
                         }
                         Err(e) if e.downcast_ref::<SlotTaken>().is_some() => {
                             info!(call_id = %call.id, slot = ?only, "Directed park: the slot is taken");
@@ -15294,10 +15300,22 @@ impl SipMessageHandler {
             Some(referrer_dialog),
             &to,
             target.replaces.clone(),
-            true,
+            refer_sub,
         );
         crate::spawn_here(run.run());
-        self.create_simple_response(request, 202, "Accepted")
+        self.refer_accepted(request, refer_sub)
+    }
+
+    /// The 202 to a REFER the node carries out: with `Refer-Sub: false`
+    /// when the referrer asked for no NOTIFYs (RFC 4488 §4).
+    fn refer_accepted(&self, request: &sip_core::Request, refer_sub: bool) -> sip_core::Response {
+        let mut response = self.create_simple_response(request, 202, "Accepted");
+        if !refer_sub {
+            let _ = response
+                .headers_mut()
+                .push(SmolStr::new("Refer-Sub"), SmolStr::new("false"));
+        }
+        response
     }
 
     /// Why a transfer by `referrer` to `destination` is refused, if it is
@@ -22321,6 +22339,18 @@ enum RoutingVerdict {
     Refused(String),
 }
 
+/// Whether a REFER keeps its implicit subscription: true unless it says
+/// `Refer-Sub: false` (RFC 4488 §4; a parameter after the value ignored).
+fn refer_sub_wanted(request: &sip_core::Request) -> bool {
+    !sip_parse::header(request.headers(), "Refer-Sub").is_some_and(|v| {
+        v.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("false")
+    })
+}
+
 /// The user part of a URI (`sip:alice@host` → `alice`).
 fn user_of_uri(uri: &str) -> Option<String> {
     let uri = uri.trim().trim_start_matches('<');
@@ -23275,6 +23305,30 @@ fn with_transcodable_g711(sdp: &str) -> String {
 #[cfg(test)]
 #[allow(unused_must_use)]
 mod tests {
+    fn refer_saying(refer_sub: Option<&str>) -> sip_core::Request {
+        let extra = refer_sub
+            .map(|v| format!("Refer-Sub: {v}\r\n"))
+            .unwrap_or_default();
+        let raw = format!(
+            "REFER sip:bob@example.com SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bKrefer\r\n\
+             From: <sip:alice@example.com>;tag=a\r\n\
+             To: <sip:bob@example.com>;tag=b\r\n\
+             Call-ID: refer-sub@test\r\n\
+             CSeq: 2 REFER\r\n\
+             Refer-To: <sip:carol@example.com>\r\n\
+             {extra}Content-Length: 0\r\n\r\n"
+        );
+        sip_parse::parse_request(&bytes::Bytes::from(raw)).expect("a REFER")
+    }
+
+    #[test]
+    fn a_refer_keeps_its_subscription_unless_it_says_refer_sub_false() {
+        assert!(super::refer_sub_wanted(&refer_saying(None)));
+        assert!(super::refer_sub_wanted(&refer_saying(Some("true"))));
+        assert!(!super::refer_sub_wanted(&refer_saying(Some("false"))));
+        assert!(!super::refer_sub_wanted(&refer_saying(Some("FALSE;x=1"))));
+    }
 
     #[test]
     fn a_uri_takes_a_new_user_and_keeps_its_host_and_parameters() {
