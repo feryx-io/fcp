@@ -1,0 +1,2015 @@
+FCP-MIB DEFINITIONS ::= BEGIN
+
+-- Generated from crates/fcp-snmp/src/catalog.rs: do not edit by hand.
+-- FCP_WRITE_MIB=1 cargo test -p fcp-snmp rewrites it.
+--
+-- The enterprise number 32473 is RFC 5612's, for documentation: Feryx's own
+-- is applied for. Every OID here moves under it when it is assigned.
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE, Unsigned32, enterprises
+        FROM SNMPv2-SMI
+    TEXTUAL-CONVENTION, DateAndTime
+        FROM SNMPv2-TC
+    MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
+        FROM SNMPv2-CONF
+    SnmpAdminString
+        FROM SNMP-FRAMEWORK-MIB;
+
+fcpMIB MODULE-IDENTITY
+    LAST-UPDATED "202612150000Z"
+    ORGANIZATION "Feryx"
+    CONTACT-INFO
+        "Feryx. https://github.com/feryx-io/fcp"
+    DESCRIPTION
+        "The notifications of the Ferrous Communications Platform (FCP):
+         alarms, raised and cleared, and notifications of what happened,
+         from every node, every service and the platform. A trap carries
+         where it happened, whose it is and one line to read; an alarm
+         carries its severity, its instance and its probable cause, so a
+         raise and its clear pair. Events without a typed notification
+         are sent as fcpEventNotification."
+    REVISION "202612150000Z"
+    DESCRIPTION
+        "The first version: system, telephony and service traps, the
+         generic event notification, and the objects they carry."
+    ::= { feryx 1 }
+
+feryx OBJECT IDENTIFIER ::= { enterprises 32473 }
+
+FcpAlarmSeverity ::= TEXTUAL-CONVENTION
+    STATUS current
+    DESCRIPTION
+        "A perceived severity as ITU X.733 defines it, numbered as
+         ITU-ALARM-TC numbers it."
+    SYNTAX INTEGER { cleared(1), indeterminate(2), critical(3), major(4), minor(5), warning(6) }
+
+fcpNotifications OBJECT IDENTIFIER ::= { fcpMIB 0 }
+fcpSystemTraps OBJECT IDENTIFIER ::= { fcpNotifications 1 }
+fcpSystemTrapsPrefix OBJECT IDENTIFIER ::= { fcpSystemTraps 0 }
+fcpTelephonyTraps OBJECT IDENTIFIER ::= { fcpNotifications 2 }
+fcpTelephonyTrapsPrefix OBJECT IDENTIFIER ::= { fcpTelephonyTraps 0 }
+fcpServiceTraps OBJECT IDENTIFIER ::= { fcpNotifications 3 }
+fcpServiceTrapsPrefix OBJECT IDENTIFIER ::= { fcpServiceTraps 0 }
+fcpObjects OBJECT IDENTIFIER ::= { fcpMIB 1 }
+fcpTrapObjects OBJECT IDENTIFIER ::= { fcpObjects 1 }
+fcpConformance OBJECT IDENTIFIER ::= { fcpMIB 2 }
+fcpCompliances OBJECT IDENTIFIER ::= { fcpConformance 1 }
+fcpGroups OBJECT IDENTIFIER ::= { fcpConformance 2 }
+
+-- The objects traps carry.
+
+fcpTrapSeq OBJECT-TYPE
+    SYNTAX Unsigned32
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "Increases by one with every trap from this sender; a gap is a
+         lost trap. Starts again at 1 when the sender restarts."
+    ::= { fcpTrapObjects 1 }
+
+fcpTrapTime OBJECT-TYPE
+    SYNTAX DateAndTime
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "When the condition or event happened, in UTC."
+    ::= { fcpTrapObjects 2 }
+
+fcpNodeId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The node the trap is about: the service instance's id."
+    ::= { fcpTrapObjects 3 }
+
+fcpServiceKind OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The kind of service the node runs, as the Services page names
+         it: call-manager, sbc, admin, and so on."
+    ::= { fcpTrapObjects 4 }
+
+fcpHost OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The host name of the node the trap is about."
+    ::= { fcpTrapObjects 5 }
+
+fcpRegion OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The node's region; empty where regions are not used."
+    ::= { fcpTrapObjects 6 }
+
+fcpSiteId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The site the node belongs to; empty for the cloud."
+    ::= { fcpTrapObjects 7 }
+
+fcpTenantId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The tenant the trap is about; empty when it is about the
+         platform."
+    ::= { fcpTrapObjects 8 }
+
+fcpText OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "One line a person can read."
+    ::= { fcpTrapObjects 9 }
+
+fcpSeverity OBJECT-TYPE
+    SYNTAX FcpAlarmSeverity
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The perceived severity, as ITU X.733 orders it."
+    ::= { fcpTrapObjects 10 }
+
+fcpAlarmId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "Names the alarm's instance, so its raise and clear pair: the
+         trap's name and what it is about, such as fcpTrunkDown/trunk-7."
+    ::= { fcpTrapObjects 11 }
+
+fcpProbableCause OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The alarm's probable cause, in ITU X.733's words where one
+         fits."
+    ::= { fcpTrapObjects 12 }
+
+fcpEventType OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The platform event's type, such as conference.hand_raised."
+    ::= { fcpTrapObjects 13 }
+
+fcpEventId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The platform event's id, as webhooks carry it."
+    ::= { fcpTrapObjects 14 }
+
+fcpEventDetails OBJECT-TYPE
+    SYNTAX OCTET STRING (SIZE (0..1000))
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The platform event as JSON, cut at 1,000 bytes, with what a
+         caller said or keyed left out."
+    ::= { fcpTrapObjects 15 }
+
+fcpCheckName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The name of a service's health check."
+    ::= { fcpTrapObjects 20 }
+
+fcpDependencyName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "What a node depends on: redis, database, settings-admin or
+         events-server."
+    ::= { fcpTrapObjects 21 }
+
+fcpTrunkId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A trunk's id."
+    ::= { fcpTrapObjects 22 }
+
+fcpTrunkName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A trunk's name."
+    ::= { fcpTrapObjects 23 }
+
+fcpTrunkStatus OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A trunk's health: up, degraded or down."
+    ::= { fcpTrapObjects 24 }
+
+fcpDiskPath OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A directory whose file system is measured."
+    ::= { fcpTrapObjects 25 }
+
+fcpDiskUsedPercent OBJECT-TYPE
+    SYNTAX Unsigned32
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "How full that file system is, in percent."
+    ::= { fcpTrapObjects 26 }
+
+fcpBackupDestination OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A backup destination's name."
+    ::= { fcpTrapObjects 27 }
+
+fcpSourceAddress OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A network address that sent requests."
+    ::= { fcpTrapObjects 28 }
+
+fcpUserName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A user's name, or a name that was tried."
+    ::= { fcpTrapObjects 29 }
+
+fcpRoomNumber OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A conference room's number."
+    ::= { fcpTrapObjects 30 }
+
+fcpQueueName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A call queue's name."
+    ::= { fcpTrapObjects 31 }
+
+fcpPhoneNumber OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A telephone number, E.164 where known."
+    ::= { fcpTrapObjects 32 }
+
+fcpProviderAccount OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A PSTN provider account's name."
+    ::= { fcpTrapObjects 33 }
+
+fcpDestinationName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "An SNMP destination's name."
+    ::= { fcpTrapObjects 34 }
+
+fcpDroppedCount OBJECT-TYPE
+    SYNTAX Unsigned32
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "How many traps a destination's rate limit dropped in the last
+         minute."
+    ::= { fcpTrapObjects 35 }
+
+fcpVersionSummary OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "The releases the cluster's nodes run, summarised."
+    ::= { fcpTrapObjects 36 }
+
+fcpClusterState OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "What a node sees of its cluster: whole, store_unreachable or
+         remote_regions_lost."
+    ::= { fcpTrapObjects 37 }
+
+fcpReason OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "Why, as the source said it."
+    ::= { fcpTrapObjects 38 }
+
+fcpSiteName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A site's name."
+    ::= { fcpTrapObjects 39 }
+
+fcpCallId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A call's id."
+    ::= { fcpTrapObjects 40 }
+
+fcpMailbox OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "A voicemail box's number."
+    ::= { fcpTrapObjects 41 }
+
+fcpPeerNodeId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "Another node: the one that joined, left or was seen."
+    ::= { fcpTrapObjects 42 }
+
+fcpUsagePercent OBJECT-TYPE
+    SYNTAX Unsigned32
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "How much of a cap or budget is used, in percent."
+    ::= { fcpTrapObjects 43 }
+
+-- fcpSystemTraps
+
+fcpNodeStarted NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "The node started (coldStart's meaning, from FCP's service): its
+         engine boots rose by one. Sent by the node itself. From the
+         event system.started."
+    ::= { fcpSystemTrapsPrefix 1 }
+
+fcpNodeStopping NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "The node is stopping: drained, restarted or shut down. Sent by
+         the node itself. From the event system.stopping."
+    ::= { fcpSystemTrapsPrefix 2 }
+
+fcpCheckFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpCheckName,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "One of the node's health checks failed: major for a check its
+         readiness requires, warning for another. An alarm, raised at
+         major unless its source says otherwise, cleared by
+         fcpCheckRecovered. Probable cause: softwareError. Sent by the
+         node itself."
+    ::= { fcpSystemTrapsPrefix 3 }
+
+fcpCheckRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpCheckName
+    }
+    STATUS current
+    DESCRIPTION
+        "The check passes again. Clears fcpCheckFailed for the same
+         fcpAlarmId. Sent by the node itself."
+    ::= { fcpSystemTrapsPrefix 4 }
+
+fcpDependencyLost NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDependencyName,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "The node cannot reach something it depends on. Sent by the node
+         itself, so it arrives when Redis, the database or the events
+         server is down; every node that loses it sends its own. An
+         alarm, raised at major unless its source says otherwise,
+         cleared by fcpDependencyRestored. Probable cause:
+         communicationsSubsystemFailure. Sent by the node itself."
+    ::= { fcpSystemTrapsPrefix 5 }
+
+fcpDependencyRestored NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDependencyName
+    }
+    STATUS current
+    DESCRIPTION
+        "The node reaches the dependency again. Clears fcpDependencyLost
+         for the same fcpAlarmId. Sent by the node itself."
+    ::= { fcpSystemTrapsPrefix 6 }
+
+fcpServiceDown NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpPeerNodeId
+    }
+    STATUS current
+    DESCRIPTION
+        "A node's beacon stopped: it is down or cannot reach Redis. Sent
+         by the admin's watchdog, which needs neither the node nor the
+         events server. An alarm, raised at critical unless its source
+         says otherwise, cleared by fcpServiceUp. Probable cause:
+         outOfService. Sent by the admin's watchdog. From the event
+         system.service_down."
+    ::= { fcpSystemTrapsPrefix 7 }
+
+fcpServiceUp NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpPeerNodeId
+    }
+    STATUS current
+    DESCRIPTION
+        "The node's beacon is back. Clears fcpServiceDown for the same
+         fcpAlarmId. Sent by the admin's watchdog. From the event
+         system.service_up."
+    ::= { fcpSystemTrapsPrefix 8 }
+
+fcpNodeDraining NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "The node is draining: it takes no new calls and finishes those
+         it has. From the event system.node_draining."
+    ::= { fcpSystemTrapsPrefix 9 }
+
+fcpNodeDrained NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "The node has drained: nothing is left on it. From the event
+         system.node_drained."
+    ::= { fcpSystemTrapsPrefix 10 }
+
+fcpNodeJoined NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpPeerNodeId
+    }
+    STATUS current
+    DESCRIPTION
+        "A node joined the cluster. From the event system.node_joined."
+    ::= { fcpSystemTrapsPrefix 11 }
+
+fcpNodeLeft NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpPeerNodeId
+    }
+    STATUS current
+    DESCRIPTION
+        "A node left the cluster. From the event system.node_left."
+    ::= { fcpSystemTrapsPrefix 12 }
+
+fcpClusterPartitioned NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpClusterState,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A node no longer sees its whole cluster: the cluster store is
+         unreachable or remote regions are lost. An alarm, raised at
+         major unless its source says otherwise, cleared by
+         fcpClusterWhole. Probable cause:
+         communicationsSubsystemFailure. From the event
+         system.cluster_view_changed."
+    ::= { fcpSystemTrapsPrefix 13 }
+
+fcpClusterWhole NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpClusterState
+    }
+    STATUS current
+    DESCRIPTION
+        "The node sees its whole cluster again. Clears
+         fcpClusterPartitioned for the same fcpAlarmId. From the event
+         system.cluster_view_changed."
+    ::= { fcpSystemTrapsPrefix 14 }
+
+fcpVersionSkew NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpVersionSummary
+    }
+    STATUS current
+    DESCRIPTION
+        "The cluster's nodes run more than one release. An alarm, raised
+         at warning unless its source says otherwise, cleared by
+         fcpVersionSkewResolved. Probable cause: versionMismatch. From
+         the event system.version_skew."
+    ::= { fcpSystemTrapsPrefix 15 }
+
+fcpVersionSkewResolved NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpVersionSummary
+    }
+    STATUS current
+    DESCRIPTION
+        "Every node runs the same release again. Clears fcpVersionSkew
+         for the same fcpAlarmId. From the event system.version_skew."
+    ::= { fcpSystemTrapsPrefix 16 }
+
+fcpSiteLinkDown NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpSiteName
+    }
+    STATUS current
+    DESCRIPTION
+        "A site's link to the cloud is down; the site runs alone. An
+         alarm, raised at major unless its source says otherwise,
+         cleared by fcpSiteLinkUp. Probable cause:
+         communicationsSubsystemFailure. From the event
+         system.site_link_changed."
+    ::= { fcpSystemTrapsPrefix 17 }
+
+fcpSiteLinkUp NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpSiteName
+    }
+    STATUS current
+    DESCRIPTION
+        "The site's link is back. Clears fcpSiteLinkDown for the same
+         fcpAlarmId. From the event system.site_link_changed."
+    ::= { fcpSystemTrapsPrefix 18 }
+
+fcpBackupFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpBackupDestination,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A backup run failed. An alarm, raised at major unless its
+         source says otherwise, cleared by fcpBackupSucceeded. Probable
+         cause: softwareError. From the event system.backup_failed."
+    ::= { fcpSystemTrapsPrefix 19 }
+
+fcpBackupOverdue NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpBackupDestination
+    }
+    STATUS current
+    DESCRIPTION
+        "No backup to a destination has succeeded within 26 hours. An
+         alarm, raised at major unless its source says otherwise,
+         cleared by fcpBackupSucceeded. Probable cause: timeoutExpired.
+         From the event system.backup_overdue."
+    ::= { fcpSystemTrapsPrefix 20 }
+
+fcpBackupSucceeded NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpBackupDestination
+    }
+    STATUS current
+    DESCRIPTION
+        "A backup run succeeded: a failure or lapse on its destination
+         is over. Clears fcpBackupFailed and fcpBackupOverdue for the
+         same fcpAlarmId. From the event system.backup_completed."
+    ::= { fcpSystemTrapsPrefix 21 }
+
+fcpStorageLow NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDiskPath,
+        fcpDiskUsedPercent
+    }
+    STATUS current
+    DESCRIPTION
+        "A file system a node writes to is nearly full: warning, major
+         or critical by how full. An alarm, raised at major unless its
+         source says otherwise, cleared by fcpStorageRecovered. Probable
+         cause: storageCapacityProblem. From the event
+         system.storage_low."
+    ::= { fcpSystemTrapsPrefix 22 }
+
+fcpStorageRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDiskPath,
+        fcpDiskUsedPercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The file system has room again. Clears fcpStorageLow for the
+         same fcpAlarmId. From the event system.storage_recovered."
+    ::= { fcpSystemTrapsPrefix 23 }
+
+fcpKekUnreachable NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "The key that unwraps the platform's secrets cannot be reached:
+         nothing sealed can be opened. An alarm, raised at critical
+         unless its source says otherwise, cleared by fcpKekRecovered.
+         Probable cause: keyUnavailable. From the event
+         system.kek_unreachable."
+    ::= { fcpSystemTrapsPrefix 24 }
+
+fcpKekRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause
+    }
+    STATUS current
+    DESCRIPTION
+        "The key can be reached again. Clears fcpKekUnreachable for the
+         same fcpAlarmId. From the event system.kek_recovered."
+    ::= { fcpSystemTrapsPrefix 25 }
+
+fcpSettingsChanged NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpUserName
+    }
+    STATUS current
+    DESCRIPTION
+        "Settings were changed in the settings store. From the event
+         system.settings_changed."
+    ::= { fcpSystemTrapsPrefix 26 }
+
+fcpRestartPending NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A node runs with settings older than the store's: a change it
+         takes only at a restart is waiting. An alarm, raised at warning
+         unless its source says otherwise, cleared by
+         fcpRestartCompleted. Probable cause:
+         configurationOrCustomizationError. From the event
+         system.restart_pending."
+    ::= { fcpSystemTrapsPrefix 27 }
+
+fcpRestartCompleted NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause
+    }
+    STATUS current
+    DESCRIPTION
+        "The node restarted and runs the store's settings. Clears
+         fcpRestartPending for the same fcpAlarmId. From the event
+         system.restart_completed."
+    ::= { fcpSystemTrapsPrefix 28 }
+
+fcpTrapsDropped NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpDestinationName,
+        fcpDroppedCount
+    }
+    STATUS current
+    DESCRIPTION
+        "A destination's rate limit dropped traps in the last minute;
+         sent once a minute while it lasts."
+    ::= { fcpSystemTrapsPrefix 29 }
+
+fcpDestinationUnreachable NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDestinationName
+    }
+    STATUS current
+    DESCRIPTION
+        "An SNMP destination has not answered an inform through all its
+         retries. An alarm, raised at major unless its source says
+         otherwise, cleared by fcpDestinationReachable. Probable cause:
+         communicationsSubsystemFailure."
+    ::= { fcpSystemTrapsPrefix 30 }
+
+fcpDestinationReachable NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpDestinationName
+    }
+    STATUS current
+    DESCRIPTION
+        "The destination answers informs again. Clears
+         fcpDestinationUnreachable for the same fcpAlarmId."
+    ::= { fcpSystemTrapsPrefix 31 }
+
+fcpTestTrap NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "A test, sent from a destination's page through each sender to
+         prove the manager takes it."
+    ::= { fcpSystemTrapsPrefix 999 }
+
+-- fcpTelephonyTraps
+
+fcpTrunkRegistrationFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A trunk's registration with its carrier failed. An alarm,
+         raised at major unless its source says otherwise, cleared by
+         fcpTrunkRegistered. Probable cause:
+         communicationsSubsystemFailure. From the event
+         trunk.registration_failed."
+    ::= { fcpTelephonyTrapsPrefix 1 }
+
+fcpTrunkRegistered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName
+    }
+    STATUS current
+    DESCRIPTION
+        "The trunk is registered with its carrier. Clears
+         fcpTrunkRegistrationFailed for the same fcpAlarmId. From the
+         event trunk.registered."
+    ::= { fcpTelephonyTrapsPrefix 2 }
+
+fcpTrunkDown NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpTrunkStatus
+    }
+    STATUS current
+    DESCRIPTION
+        "A trunk's health checks fail: down is major, degraded minor. An
+         alarm, raised at major unless its source says otherwise,
+         cleared by fcpTrunkUp. Probable cause:
+         communicationsSubsystemFailure. From the event
+         trunk.health_changed."
+    ::= { fcpTelephonyTrapsPrefix 3 }
+
+fcpTrunkUp NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpTrunkStatus
+    }
+    STATUS current
+    DESCRIPTION
+        "The trunk is healthy again. Clears fcpTrunkDown for the same
+         fcpAlarmId. From the event trunk.health_changed."
+    ::= { fcpTelephonyTrapsPrefix 4 }
+
+fcpSipSourceBlocked NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSourceAddress,
+        fcpUserName,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "An address was blocked for failing SIP authentication, leaving
+         challenges unanswered or naming no trunk. From the event
+         system.sip_source_blocked."
+    ::= { fcpTelephonyTrapsPrefix 5 }
+
+fcpSipSourceDenied NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSourceAddress,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "An address blocked too often was given a deny rule. From the
+         event system.sip_source_denied."
+    ::= { fcpTelephonyTrapsPrefix 6 }
+
+fcpEmergencyCall NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpCallId,
+        fcpPhoneNumber
+    }
+    STATUS current
+    DESCRIPTION
+        "An emergency call was placed. From the event call.emergency."
+    ::= { fcpTelephonyTrapsPrefix 7 }
+
+fcpEmergencyNotificationFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpCallId,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "An emergency call's on-site notification could not be
+         delivered. From the event emergency.notification_failed."
+    ::= { fcpTelephonyTrapsPrefix 8 }
+
+fcpPstnNumberFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpPhoneNumber,
+        fcpProviderAccount,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A number could not be bought from its provider. From the event
+         pstn.number_failed."
+    ::= { fcpTelephonyTrapsPrefix 9 }
+
+fcpPstnConnectionDrifted NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpProviderAccount,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A provider connection no longer matches what FCP made. From the
+         event pstn.connection_drifted."
+    ::= { fcpTelephonyTrapsPrefix 10 }
+
+fcpPstnAccountFailing NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpProviderAccount,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A PSTN provider account's credentials are refused. From the
+         event pstn.account_failing."
+    ::= { fcpTelephonyTrapsPrefix 11 }
+
+fcpPstnEmergencyRegistrationFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpPhoneNumber,
+        fcpProviderAccount,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A number's emergency address was refused by its provider. From
+         the event pstn.emergency_registration_failed."
+    ::= { fcpTelephonyTrapsPrefix 12 }
+
+fcpBalanceLow NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A tenant's prepaid balance fell below its threshold. An alarm,
+         raised at warning unless its source says otherwise, cleared by
+         fcpBalanceRecovered. Probable cause: thresholdCrossed. From the
+         event billing.balance_low."
+    ::= { fcpTelephonyTrapsPrefix 13 }
+
+fcpBalanceRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause
+    }
+    STATUS current
+    DESCRIPTION
+        "The tenant's balance is above its threshold again. Clears
+         fcpBalanceLow for the same fcpAlarmId."
+    ::= { fcpTelephonyTrapsPrefix 14 }
+
+fcpBalanceDepleted NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText
+    }
+    STATUS current
+    DESCRIPTION
+        "A tenant's balance is exhausted: its calls are refused. From
+         the event billing.balance_depleted."
+    ::= { fcpTelephonyTrapsPrefix 15 }
+
+fcpMediaQualityPoor NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpCallId,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A media session's quality fell below its threshold. An alarm,
+         raised at warning unless its source says otherwise, cleared by
+         fcpMediaQualityRecovered. Probable cause: thresholdCrossed.
+         From the event media.quality_warning."
+    ::= { fcpTelephonyTrapsPrefix 16 }
+
+fcpMediaQualityRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpCallId
+    }
+    STATUS current
+    DESCRIPTION
+        "The session's quality is above its threshold again. Clears
+         fcpMediaQualityPoor for the same fcpAlarmId."
+    ::= { fcpTelephonyTrapsPrefix 17 }
+
+-- fcpServiceTraps
+
+fcpRecordingFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpCallId,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A recording could not be made or kept. From the event
+         recording.failed."
+    ::= { fcpServiceTrapsPrefix 1 }
+
+fcpFlowFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpCallId,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A call flow ended in an error. From the event flow.failed."
+    ::= { fcpServiceTrapsPrefix 2 }
+
+fcpConferenceVideoOverload NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpRoomNumber,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A conference node shed video work to keep within its budget.
+         From the event conference.video_overload."
+    ::= { fcpServiceTrapsPrefix 3 }
+
+fcpConferenceDialOutFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpRoomNumber,
+        fcpPhoneNumber,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A conference's dial-out was not answered or failed. From the
+         event conference.dial_out_failed."
+    ::= { fcpServiceTrapsPrefix 4 }
+
+fcpStreamPushFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpRoomNumber,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A webinar's RTMP push failed. From the event
+         conference.rtmp_failed."
+    ::= { fcpServiceTrapsPrefix 5 }
+
+fcpQueueServiceLevelLow NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpQueueName,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "A queue's service level fell below its target. An alarm, raised
+         at warning unless its source says otherwise, cleared by
+         fcpQueueServiceLevelRecovered. Probable cause:
+         thresholdCrossed. From the event queue.service_level_warning."
+    ::= { fcpServiceTrapsPrefix 6 }
+
+fcpQueueServiceLevelRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpQueueName,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The queue meets its service level again. Clears
+         fcpQueueServiceLevelLow for the same fcpAlarmId."
+    ::= { fcpServiceTrapsPrefix 7 }
+
+fcpVoicemailPinLocked NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpMailbox
+    }
+    STATUS current
+    DESCRIPTION
+        "A voicemail box was locked after too many wrong PINs. From the
+         event voicemail.pin_locked."
+    ::= { fcpServiceTrapsPrefix 8 }
+
+fcpHotelingPinLocked NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpUserName
+    }
+    STATUS current
+    DESCRIPTION
+        "A user's hoteling PIN was locked after too many wrong tries.
+         From the event hoteling.pin_locked."
+    ::= { fcpServiceTrapsPrefix 9 }
+
+fcpSpeechCapNear NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "Speech usage reached 80% of a monthly cap. An alarm, raised at
+         warning unless its source says otherwise, cleared by
+         fcpSpeechCapCleared. Probable cause: thresholdCrossed. From the
+         event speech.cap_near."
+    ::= { fcpServiceTrapsPrefix 10 }
+
+fcpSpeechCapReached NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "Speech usage reached a monthly cap: the default provider
+         speaks, a named one is refused. An alarm, raised at major
+         unless its source says otherwise, cleared by
+         fcpSpeechCapCleared. Probable cause: thresholdCrossed. From the
+         event speech.cap_reached."
+    ::= { fcpServiceTrapsPrefix 11 }
+
+fcpSpeechCapCleared NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause
+    }
+    STATUS current
+    DESCRIPTION
+        "Speech usage is under the cap again: a new month or a higher
+         cap. Clears fcpSpeechCapNear and fcpSpeechCapReached for the
+         same fcpAlarmId."
+    ::= { fcpServiceTrapsPrefix 12 }
+
+fcpEmailFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "An email could not be delivered through all its retries. From
+         the event email.failed."
+    ::= { fcpServiceTrapsPrefix 13 }
+
+fcpPushFailed NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpReason
+    }
+    STATUS current
+    DESCRIPTION
+        "A push to a phone app failed. From the event
+         device.push_failed."
+    ::= { fcpServiceTrapsPrefix 14 }
+
+-- Every other event.
+
+fcpEventNotification NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpEventType,
+        fcpEventId,
+        fcpEventDetails
+    }
+    STATUS current
+    DESCRIPTION
+        "A platform event with no typed notification: fcpEventType names
+         it and fcpEventDetails carries it as JSON. The default filter
+         leaves out the families call, media, registration, presence,
+         line, sip, ivr, flow (their typed notifications are still
+         sent). The event types sent this way: call.initiated,
+         call.ringing, call.progress, call.answered, call.ended,
+         call.failed, call.emergency_completed, call.parked,
+         call.unparked, call.park_timed_out, call.quality_poor,
+         call.held, call.resumed, call.transcript, call.party_joined,
+         call.party_left, media.session_started, media.session_ended,
+         media.dtmf_received, ivr.prompt_started, ivr.prompt_completed,
+         ivr.input_gathered, ivr.gather_timeout, recording.started,
+         recording.completed, flow.started, flow.node_executed,
+         flow.waiting_for_input, flow.completed, system.config_changed,
+         device.firmware_behind, user.created, user.updated,
+         user.deleted, user.deprovisioned, user.restored, user.renamed,
+         user.enabled, user.disabled, user.calling_changed,
+         user.contact_changed, user.signed_in, user.sign_in_failed,
+         hoteling.login, hoteling.logout, hoteling.pin_unlocked,
+         registration.registered, registration.refreshed,
+         registration.unregistered, registration.expired,
+         registration.failed, voicemail.message_recorded,
+         voicemail.transcribed, voicemail.message_deleted,
+         voicemail.message_played, voicemail.mwi_updated,
+         voicemail.mailbox_created, voicemail.mailbox_updated,
+         voicemail.mailbox_deleted, voicemail.pin_unlocked,
+         conference.participant_joined, conference.participant_left,
+         conference.room_locked, conference.room_unlocked,
+         conference.recording_started, conference.recording_stopped,
+         conference.pin_failed, conference.room_destroyed,
+         conference.meeting_created, conference.meeting_updated,
+         conference.meeting_deleted, conference.meeting_started,
+         conference.meeting_ended, conference.dial_out_invited,
+         conference.video_state_changed, conference.content_started,
+         conference.content_stopped, conference.video_layout_changed,
+         conference.active_speaker_changed, conference.hand_raised,
+         conference.hand_lowered, conference.stage_joined,
+         conference.stage_left, conference.question_asked,
+         conference.question_published, conference.question_answered,
+         conference.question_dismissed, conference.chat_deleted,
+         conference.chat_muted, conference.webinar_live,
+         conference.webinar_ended, conference.rtmp_live,
+         queue.caller_enqueued, queue.caller_dequeued,
+         queue.caller_abandoned, queue.caller_overflowed,
+         queue.agent_logged_in, queue.agent_logged_out,
+         queue.agent_state_changed, queue.agent_kicked,
+         queue.callback_initiated, queue.caller_transferred,
+         queue.supervisor_joined, queue.supervisor_left,
+         queue.callback_attempted, queue.callback_completed,
+         queue.callback_failed, queue.queue_draining,
+         queue.queue_drained, queue.campaign_call_placed,
+         queue.campaign_call_connected, queue.campaign_call_failed,
+         presence.status_changed, presence.watcher_added,
+         presence.watcher_removed, presence.publish_received,
+         presence.dialog_changed, presence.user_changed,
+         presence.user_call, presence.publish_expiry_warning,
+         presence.publish_expired, line.appearance_changed,
+         billing.call_rated, billing.balance_changed,
+         billing.call_rejected, billing.call_cut_off, cdr.written,
+         cdr.archived, compliance.hold_placed, compliance.hold_released,
+         compliance.subject_request_completed, pstn.number_bought,
+         pstn.number_released."
+    ::= { fcpNotifications 100 }
+
+-- Conformance.
+
+fcpCompliance MODULE-COMPLIANCE
+    STATUS current
+    DESCRIPTION
+        "What an FCP deployment sends."
+    MODULE -- this module
+        MANDATORY-GROUPS {
+            fcpTrapObjectsGroup,
+            fcpSystemTrapsGroup,
+            fcpTelephonyTrapsGroup,
+            fcpServiceTrapsGroup,
+            fcpEventNotificationGroup
+        }
+    ::= { fcpCompliances 1 }
+
+fcpTrapObjectsGroup OBJECT-GROUP
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpEventType,
+        fcpEventId,
+        fcpEventDetails,
+        fcpCheckName,
+        fcpDependencyName,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpTrunkStatus,
+        fcpDiskPath,
+        fcpDiskUsedPercent,
+        fcpBackupDestination,
+        fcpSourceAddress,
+        fcpUserName,
+        fcpRoomNumber,
+        fcpQueueName,
+        fcpPhoneNumber,
+        fcpProviderAccount,
+        fcpDestinationName,
+        fcpDroppedCount,
+        fcpVersionSummary,
+        fcpClusterState,
+        fcpReason,
+        fcpSiteName,
+        fcpCallId,
+        fcpMailbox,
+        fcpPeerNodeId,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The objects FCP's notifications carry."
+    ::= { fcpGroups 1 }
+
+fcpSystemTrapsGroup NOTIFICATION-GROUP
+    NOTIFICATIONS {
+        fcpNodeStarted,
+        fcpNodeStopping,
+        fcpCheckFailed,
+        fcpCheckRecovered,
+        fcpDependencyLost,
+        fcpDependencyRestored,
+        fcpServiceDown,
+        fcpServiceUp,
+        fcpNodeDraining,
+        fcpNodeDrained,
+        fcpNodeJoined,
+        fcpNodeLeft,
+        fcpClusterPartitioned,
+        fcpClusterWhole,
+        fcpVersionSkew,
+        fcpVersionSkewResolved,
+        fcpSiteLinkDown,
+        fcpSiteLinkUp,
+        fcpBackupFailed,
+        fcpBackupOverdue,
+        fcpBackupSucceeded,
+        fcpStorageLow,
+        fcpStorageRecovered,
+        fcpKekUnreachable,
+        fcpKekRecovered,
+        fcpSettingsChanged,
+        fcpRestartPending,
+        fcpRestartCompleted,
+        fcpTrapsDropped,
+        fcpDestinationUnreachable,
+        fcpDestinationReachable,
+        fcpTestTrap
+    }
+    STATUS current
+    DESCRIPTION
+        "The notifications under fcpSystemTraps."
+    ::= { fcpGroups 2 }
+
+fcpTelephonyTrapsGroup NOTIFICATION-GROUP
+    NOTIFICATIONS {
+        fcpTrunkRegistrationFailed,
+        fcpTrunkRegistered,
+        fcpTrunkDown,
+        fcpTrunkUp,
+        fcpSipSourceBlocked,
+        fcpSipSourceDenied,
+        fcpEmergencyCall,
+        fcpEmergencyNotificationFailed,
+        fcpPstnNumberFailed,
+        fcpPstnConnectionDrifted,
+        fcpPstnAccountFailing,
+        fcpPstnEmergencyRegistrationFailed,
+        fcpBalanceLow,
+        fcpBalanceRecovered,
+        fcpBalanceDepleted,
+        fcpMediaQualityPoor,
+        fcpMediaQualityRecovered
+    }
+    STATUS current
+    DESCRIPTION
+        "The notifications under fcpTelephonyTraps."
+    ::= { fcpGroups 3 }
+
+fcpServiceTrapsGroup NOTIFICATION-GROUP
+    NOTIFICATIONS {
+        fcpRecordingFailed,
+        fcpFlowFailed,
+        fcpConferenceVideoOverload,
+        fcpConferenceDialOutFailed,
+        fcpStreamPushFailed,
+        fcpQueueServiceLevelLow,
+        fcpQueueServiceLevelRecovered,
+        fcpVoicemailPinLocked,
+        fcpHotelingPinLocked,
+        fcpSpeechCapNear,
+        fcpSpeechCapReached,
+        fcpSpeechCapCleared,
+        fcpEmailFailed,
+        fcpPushFailed
+    }
+    STATUS current
+    DESCRIPTION
+        "The notifications under fcpServiceTraps."
+    ::= { fcpGroups 4 }
+
+fcpEventNotificationGroup NOTIFICATION-GROUP
+    NOTIFICATIONS { fcpEventNotification }
+    STATUS current
+    DESCRIPTION
+        "The generic event notification."
+    ::= { fcpGroups 5 }
+
+END
