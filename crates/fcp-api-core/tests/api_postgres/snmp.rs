@@ -261,3 +261,103 @@ async fn the_snmp_catalog_and_mib_are_served() {
     assert!(mib.text.starts_with("FCP-MIB DEFINITIONS ::= BEGIN"));
     assert_eq!(mib.text, fcp_snmp::mib::render());
 }
+
+#[tokio::test]
+async fn the_alarm_table_and_deliveries_are_read() {
+    use fcp_core::snmp::{NewAlarm, SnmpDelivery};
+    let app = require_app!();
+    let manager = StandInManager::start(&["c"], Vec::new()).await;
+    let made = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/snmp/destinations",
+            Some(json!({ "name": "Audit", "host": "127.0.0.1",
+                         "port": manager.addr().port(), "version": "v2c",
+                         "community": "c" })),
+        )
+        .await;
+    let id = made.json["id"].as_str().unwrap().to_string();
+    for n in 1..=3 {
+        app.storage
+            .raise_snmp_alarm(&NewAlarm {
+                alarm_id: format!("fcpTrunkDown/t-{n}@sbc-1"),
+                trap: "fcpTrunkDown".into(),
+                severity: "major".into(),
+                text: format!("Trunk {n} is down"),
+                node_id: "sbc-1".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    app.storage
+        .clear_snmp_alarm(
+            "fcpTrunkDown/t-1@sbc-1",
+            &fcp_core::snmp::Damping {
+                raises: 4,
+                window: Duration::from_secs(600),
+            },
+        )
+        .await
+        .unwrap();
+    let active = app
+        .admin(Method::GET, "/api/v1/system/snmp/alarms?limit=1", None)
+        .await;
+    assert_eq!(active.status, StatusCode::OK, "{}", active.text);
+    assert_eq!(active.body["total"], 2, "{}", active.text);
+    assert_eq!(active.json.as_array().unwrap().len(), 1);
+    assert!(active.json[0]["cleared_at"].is_null());
+    let cursor = active.body["next_cursor"].as_str().unwrap().to_string();
+    let next = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/snmp/alarms?limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+    assert_eq!(next.json.as_array().unwrap().len(), 1, "{}", next.text);
+    assert_ne!(next.json[0]["alarm_id"], active.json[0]["alarm_id"]);
+    let all = app
+        .admin(Method::GET, "/api/v1/system/snmp/alarms?all=true", None)
+        .await;
+    assert_eq!(all.body["total"], 3, "{}", all.text);
+    assert!(all
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["alarm_id"] == "fcpTrunkDown/t-1@sbc-1" && a["cleared_at"].is_string()));
+
+    app.storage
+        .record_snmp_deliveries(&[SnmpDelivery {
+            destination_id: id.clone(),
+            at: SystemTime::now(),
+            trap: "fcpTrunkDown".into(),
+            event_type: Some("trunk.health_changed".into()),
+            alarm_id: Some("fcpTrunkDown/t-2@sbc-1".into()),
+            outcome: "sent".into(),
+            attempts: 1,
+            error: None,
+            sender: "events-1".into(),
+        }])
+        .await
+        .unwrap();
+    let sent = app
+        .admin(
+            Method::GET,
+            &format!("/api/v1/system/snmp/destinations/{id}/deliveries"),
+            None,
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::OK, "{}", sent.text);
+    assert_eq!(sent.json[0]["outcome"], "sent");
+    assert_eq!(sent.json[0]["sender"], "events-1");
+    let none = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/snmp/destinations/snmp-nothing/deliveries",
+            None,
+        )
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND, "{}", none.text);
+}

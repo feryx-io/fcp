@@ -796,6 +796,12 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         "/system/snmp/destinations/:id/test",
         Needs(SystemConfig),
     ),
+    (
+        GET,
+        "/system/snmp/destinations/:id/deliveries",
+        Needs(SystemConfig),
+    ),
+    (GET, "/system/snmp/alarms", Needs(SystemConfig)),
     (GET, "/system/snmp/catalog", Needs(SystemConfig)),
     (GET, "/system/snmp/mib", Needs(SystemConfig)),
     (GET, "/email/relay", Needs(TenantRead)),

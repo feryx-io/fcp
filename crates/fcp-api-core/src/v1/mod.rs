@@ -628,6 +628,11 @@ pub fn router() -> Router<ApiState> {
             "/system/snmp/destinations/:id/test",
             post(snmp::test_destination),
         )
+        .route(
+            "/system/snmp/destinations/:id/deliveries",
+            get(snmp::list_deliveries),
+        )
+        .route("/system/snmp/alarms", get(snmp::list_alarms))
         .route("/system/snmp/catalog", get(snmp::get_catalog))
         .route("/system/snmp/mib", get(snmp::get_mib))
         .route(

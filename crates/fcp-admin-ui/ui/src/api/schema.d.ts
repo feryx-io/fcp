@@ -6249,6 +6249,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/snmp/destinations/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/snmp/destinations/{id}/deliveries — the last traps sent to
+         *     a destination (up to 1,000), newest first.
+         */
+        get: operations["snmp_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/alarms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /system/snmp/alarms — the active alarm table, or its history. */
+        get: operations["snmp_alarms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/snmp/catalog": {
         parameters: {
             query?: never;
@@ -16916,6 +16953,60 @@ export interface components {
             total?: number | null;
         };
         /** @description A page of a list. */
+        Page_SnmpAlarmView: {
+            data: {
+                /** Format: int64 */
+                id: number;
+                /** @description `<raise trap>/<what>`: what a manager pairs a raise and clear by. */
+                alarm_id: string;
+                trap: string;
+                severity: string;
+                text: string;
+                node_id: string;
+                service_kind: string;
+                host: string;
+                region: string;
+                site_id: string;
+                tenant_id?: string | null;
+                raised_at: string;
+                changed_at: string;
+                cleared_at?: string | null;
+                /** @description Raised and cleared too often: held raised until it stays clear. */
+                flapping: boolean;
+                clear_pending_since?: string | null;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
+        Page_SnmpDeliveryView: {
+            data: {
+                at: string;
+                trap: string;
+                event_type?: string | null;
+                alarm_id?: string | null;
+                /** @description `sent`, `acknowledged`, `failed` or `dropped`. */
+                outcome: string;
+                /** Format: int32 */
+                attempts: number;
+                error?: string | null;
+                /** @description The events server that sent it. */
+                sender: string;
+            }[];
+            /** @description The cursor for the next page; null on the last. */
+            next_cursor?: string | null;
+            /**
+             * Format: int64
+             * @description How many items the whole list holds, where that is known.
+             */
+            total?: number | null;
+        };
+        /** @description A page of a list. */
         Page_SnmpDestinationView: {
             data: {
                 id: string;
@@ -20312,6 +20403,28 @@ export interface components {
             /** @description The volumes the files hold. */
             volumes: string[];
         };
+        /** @description An alarm in the table (`docs/SNMP.md` §2.1). */
+        SnmpAlarmView: {
+            /** Format: int64 */
+            id: number;
+            /** @description `<raise trap>/<what>`: what a manager pairs a raise and clear by. */
+            alarm_id: string;
+            trap: string;
+            severity: string;
+            text: string;
+            node_id: string;
+            service_kind: string;
+            host: string;
+            region: string;
+            site_id: string;
+            tenant_id?: string | null;
+            raised_at: string;
+            changed_at: string;
+            cleared_at?: string | null;
+            /** @description Raised and cleared too often: held raised until it stays clear. */
+            flapping: boolean;
+            clear_pending_since?: string | null;
+        };
         /**
          * @description How a v3 user's messages are authenticated. MD5 is not offered
          *     (`docs/SNMP.md` §6 Q12).
@@ -20333,6 +20446,20 @@ export interface components {
             generic_oid: string;
             traps: components["schemas"]["SnmpTrapView"][];
             events: components["schemas"]["SnmpEventView"][];
+        };
+        /** @description One trap sent, answered, given up on or dropped. */
+        SnmpDeliveryView: {
+            at: string;
+            trap: string;
+            event_type?: string | null;
+            alarm_id?: string | null;
+            /** @description `sent`, `acknowledged`, `failed` or `dropped`. */
+            outcome: string;
+            /** Format: int32 */
+            attempts: number;
+            error?: string | null;
+            /** @description The events server that sent it. */
+            sender: string;
         };
         /** @description A destination to keep. Secrets absent or null keep the ones there are. */
         SnmpDestinationInput: {
@@ -37428,6 +37555,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SnmpTestResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_deliveries: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The destination's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpDeliveryView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_alarms: {
+        parameters: {
+            query?: {
+                /** @description The active alarms (the default), or every alarm kept, newest first. */
+                all?: boolean;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpAlarmView"];
                 };
             };
             /** @description An error */

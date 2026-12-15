@@ -52,6 +52,33 @@ impl Taken {
     pub fn text(&self, oid: &[u32]) -> Option<&str> {
         self.pdu.value(oid).and_then(Value::as_text)
     }
+
+    /// The text of the FCP-MIB object `name` (`fcpAlarmId`).
+    pub fn object(&self, name: &str) -> Option<&str> {
+        self.text(&fcp_snmp::catalog::object_oid(name)?)
+    }
+
+    /// The number in the FCP-MIB object `name` (`fcpSeverity`,
+    /// `fcpDroppedCount`).
+    pub fn number(&self, name: &str) -> Option<i64> {
+        match self.pdu.value(&fcp_snmp::catalog::object_oid(name)?)? {
+            Value::Integer(n) => Some(*n),
+            Value::Gauge32(n) | Value::Counter32(n) => Some(i64::from(*n)),
+            _ => None,
+        }
+    }
+
+    /// Whether it is the catalog's trap `name`, or the generic
+    /// notification for `name` as an event type.
+    pub fn is(&self, name: &str) -> bool {
+        match fcp_snmp::catalog::trap(name) {
+            Some(trap) => self.trap_oid() == Some(trap.oid().as_slice()),
+            None => {
+                self.trap_oid() == Some(fcp_snmp::catalog::generic_oid().as_slice())
+                    && self.object("fcpEventType") == Some(name)
+            }
+        }
+    }
 }
 
 struct State {

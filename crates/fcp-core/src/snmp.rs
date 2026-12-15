@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::TenantId;
 
@@ -309,6 +309,120 @@ pub trait SnmpStore: Send + Sync {
         by: Option<&str>,
     ) -> anyhow::Result<()>;
     async fn delete_snmp_destination(&self, id: &str) -> anyhow::Result<bool>;
+
+    /// Raise an alarm (§2.1): what it did to the active alarm table.
+    async fn raise_snmp_alarm(&self, alarm: &NewAlarm) -> anyhow::Result<RaiseOutcome>;
+    /// Clear an alarm, unless it is flapping (§2.6): then it is held raised
+    /// until `release_flapping_snmp_alarms` lets it go.
+    async fn clear_snmp_alarm(
+        &self,
+        alarm_id: &str,
+        damping: &Damping,
+    ) -> anyhow::Result<ClearOutcome>;
+    /// Clear the flapping alarms that have stayed clear for `quiet`; those
+    /// cleared, each by one caller only.
+    async fn release_flapping_snmp_alarms(&self, quiet: Duration)
+        -> anyhow::Result<Vec<SnmpAlarm>>;
+    /// The active alarms (`active`), or every alarm newest first, at most
+    /// `limit`.
+    async fn list_snmp_alarms(&self, active: bool, limit: u32) -> anyhow::Result<Vec<SnmpAlarm>>;
+    /// Forget alarms cleared more than `older_than` ago; how many.
+    async fn prune_snmp_alarms(&self, older_than: Duration) -> anyhow::Result<u64>;
+    /// Keep what was sent.
+    async fn record_snmp_deliveries(&self, deliveries: &[SnmpDelivery]) -> anyhow::Result<()>;
+    /// What was sent to a destination, newest first, at most `limit`.
+    async fn list_snmp_deliveries(
+        &self,
+        destination_id: &str,
+        limit: u32,
+    ) -> anyhow::Result<Vec<SnmpDelivery>>;
+    /// Keep the newest `keep` deliveries of each destination; how many went.
+    async fn prune_snmp_deliveries(&self, keep: u32) -> anyhow::Result<u64>;
+}
+
+/// An alarm in the table (§2.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnmpAlarm {
+    pub id: i64,
+    /// `<raise trap>/<what>`: a raise and its clear name the same one.
+    pub alarm_id: String,
+    /// The raise's trap.
+    pub trap: String,
+    pub severity: String,
+    pub text: String,
+    pub node_id: String,
+    pub service_kind: String,
+    pub host: String,
+    pub region: String,
+    pub site_id: String,
+    pub tenant_id: Option<String>,
+    pub raised_at: SystemTime,
+    /// The last raise or severity change.
+    pub changed_at: SystemTime,
+    pub cleared_at: Option<SystemTime>,
+    pub flapping: bool,
+    /// A flapping alarm's clear, held since.
+    pub clear_pending_since: Option<SystemTime>,
+}
+
+/// An alarm to raise.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewAlarm {
+    pub alarm_id: String,
+    pub trap: String,
+    pub severity: String,
+    pub text: String,
+    pub node_id: String,
+    pub service_kind: String,
+    pub host: String,
+    pub region: String,
+    pub site_id: String,
+    pub tenant_id: Option<String>,
+}
+
+/// What a raise did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RaiseOutcome {
+    /// It was not raised: send the raise.
+    Raised,
+    /// It was raised at another severity: send the raise again.
+    Changed { previous: String },
+    /// It was raised already, or held raised while flapping: send nothing.
+    Unchanged,
+}
+
+/// What a clear did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClearOutcome {
+    /// Cleared: send the clear.
+    Cleared(Box<SnmpAlarm>),
+    /// Held raised, flapping: send nothing now.
+    Held,
+    /// It was not raised: send nothing.
+    NotRaised,
+}
+
+/// When an alarm is flapping: raised more than `raises` times in `window`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Damping {
+    pub raises: u32,
+    pub window: Duration,
+}
+
+/// One trap sent, dropped or failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnmpDelivery {
+    pub destination_id: String,
+    pub at: SystemTime,
+    pub trap: String,
+    pub event_type: Option<String>,
+    pub alarm_id: Option<String>,
+    /// `sent`, `acknowledged`, `failed` or `dropped`.
+    pub outcome: String,
+    pub attempts: u32,
+    pub error: Option<String>,
+    /// The events server that sent it.
+    pub sender: String,
 }
 
 #[cfg(test)]

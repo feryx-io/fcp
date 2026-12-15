@@ -713,3 +713,156 @@ pub async fn get_mib(
         fcp_snmp::mib::render(),
     ))
 }
+
+/// An alarm in the table (`docs/SNMP.md` §2.1).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SnmpAlarmView {
+    pub id: i64,
+    /// `<raise trap>/<what>`: what a manager pairs a raise and clear by.
+    pub alarm_id: String,
+    pub trap: String,
+    pub severity: String,
+    pub text: String,
+    pub node_id: String,
+    pub service_kind: String,
+    pub host: String,
+    pub region: String,
+    pub site_id: String,
+    pub tenant_id: Option<String>,
+    pub raised_at: String,
+    pub changed_at: String,
+    pub cleared_at: Option<String>,
+    /// Raised and cleared too often: held raised until it stays clear.
+    pub flapping: bool,
+    pub clear_pending_since: Option<String>,
+}
+
+impl From<fcp_core::snmp::SnmpAlarm> for SnmpAlarmView {
+    fn from(a: fcp_core::snmp::SnmpAlarm) -> Self {
+        use crate::time::format_system_time as t;
+        Self {
+            id: a.id,
+            alarm_id: a.alarm_id,
+            trap: a.trap,
+            severity: a.severity,
+            text: a.text,
+            node_id: a.node_id,
+            service_kind: a.service_kind,
+            host: a.host,
+            region: a.region,
+            site_id: a.site_id,
+            tenant_id: a.tenant_id,
+            raised_at: t(a.raised_at),
+            changed_at: t(a.changed_at),
+            cleared_at: a.cleared_at.map(t),
+            flapping: a.flapping,
+            clear_pending_since: a.clear_pending_since.map(t),
+        }
+    }
+}
+
+/// Which alarms.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AlarmQuery {
+    /// The active alarms (the default), or every alarm kept, newest first.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// GET /system/snmp/alarms — the active alarm table, or its history.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/snmp/alarms",
+    tag = "snmp",
+    operation_id = "snmp_alarms",
+    params(AlarmQuery, crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SnmpAlarmView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_alarms(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(which): Query<AlarmQuery>,
+    Query(page): Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let alarms: Vec<SnmpAlarmView> = store(&state)?
+        .list_snmp_alarms(!which.all, 10_000)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    Ok(Json(crate::page::paginate(
+        alarms,
+        &page,
+        crate::page::Order::Descending,
+        |a| format!("{:020}", a.id),
+    )?))
+}
+
+/// One trap sent, answered, given up on or dropped.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SnmpDeliveryView {
+    pub at: String,
+    pub trap: String,
+    pub event_type: Option<String>,
+    pub alarm_id: Option<String>,
+    /// `sent`, `acknowledged`, `failed` or `dropped`.
+    pub outcome: String,
+    pub attempts: u32,
+    pub error: Option<String>,
+    /// The events server that sent it.
+    pub sender: String,
+}
+
+/// GET /system/snmp/destinations/{id}/deliveries — the last traps sent to
+/// a destination (up to 1,000), newest first.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/snmp/destinations/{id}/deliveries",
+    tag = "snmp",
+    operation_id = "snmp_deliveries",
+    params(("id" = String, Path, description = "The destination's id"), crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SnmpDeliveryView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_deliveries(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<String>,
+    Query(page): Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    kept(&state, &id).await?;
+    let rows: Vec<(usize, SnmpDeliveryView)> = store(&state)?
+        .list_snmp_deliveries(&id, 1_000)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|d| SnmpDeliveryView {
+            at: crate::time::format_system_time(d.at),
+            trap: d.trap,
+            event_type: d.event_type,
+            alarm_id: d.alarm_id,
+            outcome: d.outcome,
+            attempts: d.attempts,
+            error: d.error,
+            sender: d.sender,
+        })
+        .enumerate()
+        .collect();
+    let page = crate::page::paginate(rows, &page, crate::page::Order::Ascending, |(n, _)| {
+        format!("{n:06}")
+    })?;
+    Ok(Json(crate::page::Page {
+        data: page.data.into_iter().map(|(_, d)| d).collect(),
+        next_cursor: page.next_cursor,
+        total: page.total,
+    }))
+}

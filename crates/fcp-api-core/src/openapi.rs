@@ -468,6 +468,8 @@ use utoipa::{Modify, OpenApi};
         crate::v1::snmp::put_destination,
         crate::v1::snmp::delete_destination,
         crate::v1::snmp::test_destination,
+        crate::v1::snmp::list_deliveries,
+        crate::v1::snmp::list_alarms,
         crate::v1::snmp::get_catalog,
         crate::v1::snmp::get_mib,
         crate::v1::pstn::list_platform_accounts,

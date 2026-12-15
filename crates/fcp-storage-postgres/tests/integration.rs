@@ -3273,3 +3273,121 @@ async fn an_snmp_destinations_secrets_are_sealed() {
     assert!(s.delete_snmp_destination("snmp-1").await.unwrap());
     assert!(s.list_snmp_destinations().await.unwrap().is_empty());
 }
+
+/// The SNMP alarm table (docs/SNMP.md §2.1, §2.6): a raise once, again at
+/// another severity, a clear once, a flapping alarm held raised and then
+/// cleared once; deliveries kept newest first and pruned per destination.
+#[tokio::test]
+async fn snmp_alarms_pair_and_damp_and_deliveries_are_pruned() {
+    use fcp_core::snmp::{ClearOutcome, Damping, NewAlarm, RaiseOutcome, SnmpDelivery, SnmpStore};
+    let Some(db) = TestDb::new().await else {
+        return;
+    };
+    let s = db.storage();
+    let damping = Damping {
+        raises: 2,
+        window: Duration::from_secs(600),
+    };
+    let alarm = |severity: &str| NewAlarm {
+        alarm_id: "fcpTrunkDown/t-1@sbc-1".into(),
+        trap: "fcpTrunkDown".into(),
+        severity: severity.into(),
+        text: "Trunk carrier is down".into(),
+        node_id: "sbc-1".into(),
+        ..Default::default()
+    };
+    let id = "fcpTrunkDown/t-1@sbc-1";
+    assert_eq!(
+        s.raise_snmp_alarm(&alarm("major")).await.unwrap(),
+        RaiseOutcome::Raised
+    );
+    assert_eq!(
+        s.raise_snmp_alarm(&alarm("major")).await.unwrap(),
+        RaiseOutcome::Unchanged
+    );
+    assert_eq!(
+        s.raise_snmp_alarm(&alarm("minor")).await.unwrap(),
+        RaiseOutcome::Changed {
+            previous: "major".into()
+        }
+    );
+    let active = s.list_snmp_alarms(true, 10).await.unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].severity, "minor");
+    match s.clear_snmp_alarm(id, &damping).await.unwrap() {
+        ClearOutcome::Cleared(a) => assert_eq!(a.severity, "minor"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        s.clear_snmp_alarm(id, &damping).await.unwrap(),
+        ClearOutcome::NotRaised
+    );
+
+    // Raised a second and a third time in the window: the third clear is
+    // held, a raise while held sends nothing, and the release clears it once.
+    s.raise_snmp_alarm(&alarm("major")).await.unwrap();
+    assert!(matches!(
+        s.clear_snmp_alarm(id, &damping).await.unwrap(),
+        ClearOutcome::Cleared(_)
+    ));
+    assert_eq!(
+        s.raise_snmp_alarm(&alarm("major")).await.unwrap(),
+        RaiseOutcome::Raised
+    );
+    assert_eq!(
+        s.clear_snmp_alarm(id, &damping).await.unwrap(),
+        ClearOutcome::Held
+    );
+    assert_eq!(
+        s.raise_snmp_alarm(&alarm("major")).await.unwrap(),
+        RaiseOutcome::Unchanged
+    );
+    assert_eq!(
+        s.clear_snmp_alarm(id, &damping).await.unwrap(),
+        ClearOutcome::Held
+    );
+    let held = s.list_snmp_alarms(true, 10).await.unwrap();
+    assert!(held[0].flapping && held[0].clear_pending_since.is_some());
+    assert!(s
+        .release_flapping_snmp_alarms(Duration::from_secs(60))
+        .await
+        .unwrap()
+        .is_empty());
+    let released = s
+        .release_flapping_snmp_alarms(Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(released.len(), 1);
+    assert!(s.list_snmp_alarms(true, 10).await.unwrap().is_empty());
+    assert!(s
+        .release_flapping_snmp_alarms(Duration::ZERO)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(s.list_snmp_alarms(false, 10).await.unwrap().len(), 3);
+    assert_eq!(s.prune_snmp_alarms(Duration::ZERO).await.unwrap(), 3);
+
+    let delivery = |dest: &str, n: u32| SnmpDelivery {
+        destination_id: dest.into(),
+        at: SystemTime::now(),
+        trap: "fcpTrunkDown".into(),
+        event_type: Some("trunk.health_changed".into()),
+        alarm_id: None,
+        outcome: "sent".into(),
+        attempts: n,
+        error: None,
+        sender: "events-1".into(),
+    };
+    let batch: Vec<_> = (1..=5)
+        .map(|n| delivery("a", n))
+        .chain((1..=2).map(|n| delivery("b", n)))
+        .collect();
+    s.record_snmp_deliveries(&batch).await.unwrap();
+    assert_eq!(s.prune_snmp_deliveries(3).await.unwrap(), 2);
+    let a = s.list_snmp_deliveries("a", 10).await.unwrap();
+    assert_eq!(
+        a.iter().map(|d| d.attempts).collect::<Vec<_>>(),
+        vec![5, 4, 3]
+    );
+    assert_eq!(s.list_snmp_deliveries("b", 10).await.unwrap().len(), 2);
+}
