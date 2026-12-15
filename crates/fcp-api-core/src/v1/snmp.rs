@@ -27,6 +27,13 @@ fn store(state: &ApiState) -> Result<&Arc<dyn SnmpStore>, ApiError> {
         .ok_or_else(|| ApiError::ServiceUnavailable("SNMP destinations are not stored here".into()))
 }
 
+/// Tell this admin's own sender the destinations moved.
+fn changed(state: &ApiState) {
+    if let Some(f) = &state.snmp_changed {
+        f();
+    }
+}
+
 fn internal(e: anyhow::Error) -> ApiError {
     ApiError::Internal(e.to_string())
 }
@@ -309,6 +316,7 @@ pub async fn create_destination(
         .await
         .map_err(internal)?;
     tracing::info!(id = %id, host = %destination.host, by = %identity.actor(), "SNMP destination made");
+    changed(&state);
     let view: SnmpDestinationView = kept(&state, &id).await?.into();
     Ok((StatusCode::CREATED, Json(view)))
 }
@@ -368,6 +376,7 @@ pub async fn put_destination(
         .await
         .map_err(internal)?;
     tracing::info!(id = %id, by = %identity.actor(), "SNMP destination changed");
+    changed(&state);
     Ok(Json(kept(&state, &id).await?.into()))
 }
 
@@ -397,6 +406,7 @@ pub async fn delete_destination(
         return Err(ApiError::NotFound(format!("No SNMP destination {id}")));
     }
     tracing::info!(id = %id, by = %identity.actor(), "SNMP destination deleted");
+    changed(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -418,6 +428,20 @@ pub struct SnmpTestResult {
     pub engine_id: String,
     /// The address the destination's host resolved to.
     pub address: Option<String>,
+    /// The node it was sent from, when one was asked; none for this admin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+}
+
+/// Which process sends the test trap.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TestQuery {
+    /// A node's id, as the Services page lists it: the test is sent from
+    /// it, which its beacon takes within a few seconds (`docs/SNMP.md`
+    /// N3b). This admin sends it when none is given.
+    #[serde(default)]
+    pub node: Option<String>,
 }
 
 /// Test traps from this admin are numbered on their own.
@@ -430,7 +454,7 @@ static TEST_SEQ: AtomicU32 = AtomicU32::new(1);
     path = "/api/v1/system/snmp/destinations/{id}/test",
     tag = "snmp",
     operation_id = "snmp_test_destination",
-    params(("id" = String, Path, description = "The destination's id")),
+    params(("id" = String, Path, description = "The destination's id"), TestQuery),
     responses(
         (status = 200, description = "OK", body = SnmpTestResult),
         (status = "default", description = "An error", body = crate::error::ErrorResponse),
@@ -440,9 +464,28 @@ pub async fn test_destination(
     State(state): State<ApiState>,
     Extension(identity): Extension<AuthIdentity>,
     Path(id): Path<String>,
+    Query(q): Query<TestQuery>,
 ) -> Result<Json<SnmpTestResult>, ApiError> {
     require_platform(&identity)?;
     let destination = kept(&state, &id).await?.destination;
+    if let Some(node) = q.node.filter(|n| !n.trim().is_empty()) {
+        let hub = state.settings_hub.as_ref().ok_or_else(|| {
+            ApiError::ServiceUnavailable("This admin has no Redis to ask a node through".into())
+        })?;
+        let ask = crate::v1::settings_delivery::SnmpTestAsk {
+            node: node.clone(),
+            request: uuid::Uuid::new_v4().to_string(),
+            destination: id.clone(),
+            by: identity.actor(),
+        };
+        tracing::info!(id = %id, node = %node, by = %identity.actor(), "SNMP test trap asked of a node");
+        let mut answer = hub
+            .snmp_test(&ask)
+            .await
+            .map_err(ApiError::ServiceUnavailable)?;
+        answer.node = Some(node);
+        return Ok(Json(answer));
+    }
     let engine = state
         .snmp_engine
         .clone()
@@ -455,6 +498,7 @@ pub async fn test_destination(
         error: Some(error),
         engine_id: engine_id.clone(),
         address,
+        node: None,
     };
     let wire = match fcp_snmp::destination::to_wire(&destination).await {
         Ok(w) => w,
@@ -504,6 +548,7 @@ pub async fn test_destination(
             error: None,
             engine_id,
             address: Some(address),
+            node: None,
         },
         Ok(fcp_snmp::Outcome::Acknowledged { attempts }) => SnmpTestResult {
             sent: true,
@@ -512,6 +557,7 @@ pub async fn test_destination(
             error: None,
             engine_id,
             address: Some(address),
+            node: None,
         },
         Err(e) => SnmpTestResult {
             attempts: if wire.inform { wire.retries + 1 } else { 0 },

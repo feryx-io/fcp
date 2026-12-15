@@ -376,7 +376,8 @@ async fn run() -> Result<()> {
     // made again when their settings change (`docs/LIVE_SETTINGS.md` L4).
     // This server's SNMP engine: its id from the node id, its boots counted
     // up once per start (docs/SNMP.md §2.5).
-    let snmp_engine = {
+    // The one its own traps go from when its settings are delivered (N3).
+    let snmp_engine = settings.snmp_engine().unwrap_or_else(|| {
         let id = fcp_snmp::engine_id_text(&config.service.node_id);
         match fcp_snmp::LocalEngine::start(id.clone(), &snmp_state_dir) {
             Ok(engine) => Arc::new(engine),
@@ -385,7 +386,7 @@ async fn run() -> Result<()> {
                 Arc::new(fcp_snmp::LocalEngine::ephemeral(id))
             }
         }
-    };
+    });
     #[cfg(feature = "redis-events")]
     let snmp_counters = Arc::new(snmp::Counters::default());
     let delivery = Arc::new(Delivery {
@@ -1261,6 +1262,8 @@ fn process_event_for_state(
                 | SystemEvent::StorageRecovered { .. }
                 | SystemEvent::KekUnreachable { .. }
                 | SystemEvent::KekRecovered { .. }
+                | SystemEvent::CheckFailed { .. }
+                | SystemEvent::CheckRecovered { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }

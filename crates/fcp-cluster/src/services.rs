@@ -124,6 +124,10 @@ pub fn restart_by_sigterm() -> RestartFn {
 pub struct Check {
     name: String,
     required: bool,
+    /// Something the process depends on (the database, a service it
+    /// calls), not its own: its trap is `fcpDependencyLost`, not
+    /// `fcpCheckFailed` (`docs/SNMP.md` §2.2).
+    dependency: bool,
     run: CheckFn,
 }
 
@@ -136,8 +140,15 @@ impl Check {
         Self {
             name: name.into(),
             required,
+            dependency: false,
             run: Arc::new(move || Box::pin(f())),
         }
+    }
+
+    /// Mark the check as one of something the process depends on.
+    pub fn dependency(mut self) -> Self {
+        self.dependency = true;
+        self
     }
 
     /// The database, asked one cheap question by `probe`; required.
@@ -146,7 +157,7 @@ impl Check {
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), String>> + Send + 'static,
     {
-        Self::new("database", true, probe)
+        Self::new("database", true, probe).dependency()
     }
 
     /// The database through a [`crate::DatabaseProbe`], the cluster's own
@@ -162,6 +173,7 @@ impl Check {
                 }
             }
         })
+        .dependency()
     }
 
     /// The database, asked for a tenant that does not exist: the cheapest
@@ -202,6 +214,7 @@ impl Check {
                 }
             }
         })
+        .dependency()
     }
 
     /// A service this one calls, named by any of its URLs: its `/health`
@@ -260,6 +273,8 @@ pub struct ServiceBeacon {
     /// The process's settings client: told the store's version each tick,
     /// asked what it runs on (`crate::settings`).
     settings: Option<Arc<dyn crate::settings::SettingsBeacon>>,
+    /// The process's own SNMP traps, from its settings client.
+    traps: Option<Arc<dyn crate::settings::HealthTraps>>,
     /// What it does when asked to restart (C3b); SIGTERM to itself unless
     /// told otherwise.
     restart: RestartFn,
@@ -284,6 +299,7 @@ impl ServiceBeacon {
             disks: Vec::new(),
             auth_blocks: None,
             settings: None,
+            traps: None,
             restart: restart_by_sigterm(),
             restarting: false,
             identity_now: None,
@@ -437,6 +453,10 @@ impl ServiceBeacon {
         let mut tick = tokio::time::interval(self.interval);
         let mut disk_round: u64 = 0;
         let mut auth_sync = crate::auth_blocks::SyncState::default();
+        self.traps = self.settings.as_ref().and_then(|c| c.traps());
+        if let Some(traps) = &self.traps {
+            traps.started(&self.identity.kind, self.identity.region.as_deref());
+        }
         loop {
             let stopping = tokio::select! {
                 _ = tick.tick() => false,
@@ -538,9 +558,44 @@ impl ServiceBeacon {
                 self.health.record("redis", true, Ok(()), unix_now());
                 let record = self.record(&host, started_at, state);
                 match tokio::time::timeout(CHECK_TIMEOUT, write(s, &record, self.ttl)).await {
-                    Ok(Ok(())) => told_unreachable = false,
+                    Ok(Ok(())) => {
+                        told_unreachable = false;
+                        self.redis_trap(&Ok(()));
+                    }
                     Ok(Err(e)) => self.redis_failed(&mut told_unreachable, e),
                     Err(_) => self.redis_failed(&mut told_unreachable, "no answer".into()),
+                }
+                // A test trap asked of this process (`docs/SNMP.md` N3b):
+                // sent apart from the beat, an inform may take a while.
+                if !stopping {
+                    if let Ok(Ok(Some(ask))) = tokio::time::timeout(
+                        CHECK_TIMEOUT,
+                        crate::settings::take_snmp_test(s, &self.identity.id),
+                    )
+                    .await
+                    {
+                        let (traps, storage) = (self.traps.clone(), s.clone());
+                        info!(destination = %ask.destination, by = %ask.by, "SNMP: a test trap asked of this process");
+                        tokio::spawn(async move {
+                            let answer = match &traps {
+                                Some(t) => t.test(&ask.destination, &ask.by).await,
+                                None => crate::settings::SnmpTestAnswer {
+                                    error: Some(
+                                        "this process sends no SNMP: its settings are not \
+                                         delivered by an admin"
+                                            .into(),
+                                    ),
+                                    ..Default::default()
+                                },
+                            };
+                            if let Err(e) =
+                                crate::settings::answer_snmp_test(&storage, &ask.request, &answer)
+                                    .await
+                            {
+                                warn!(error = %e, "SNMP: the test's answer could not be left");
+                            }
+                        });
+                    }
                 }
                 // A level set from the admin's Logs page, for a while
                 // (`docs/LOG_VIEWER.md` §2); none is the configured one.
@@ -593,8 +648,17 @@ impl ServiceBeacon {
             }
 
             if stopping {
+                if let Some(traps) = &self.traps {
+                    traps.stopping().await;
+                }
                 break;
             }
+        }
+    }
+
+    fn redis_trap(&self, outcome: &Result<(), String>) {
+        if let Some(traps) = &self.traps {
+            traps.check("redis", true, true, outcome);
         }
     }
 
@@ -603,6 +667,7 @@ impl ServiceBeacon {
             warn!(id = %self.identity.id, error = %error, "Service beacon cannot reach Redis");
             *told = true;
         }
+        self.redis_trap(&Err(error.clone()));
         self.health.record("redis", true, Err(error), unix_now());
     }
 
@@ -621,26 +686,43 @@ impl ServiceBeacon {
         // The key-encryption key, from memory: the storage that loaded the
         // ring probes its key manager on its own clock (K2).
         if let Some(kek) = fcp_core::service_health::kek_status() {
-            self.health.record("kek", false, kek.kek_status(), now);
+            let outcome = kek.kek_status();
+            self.check_trap("kek", false, false, &outcome);
+            self.health.record("kek", false, outcome, now);
         }
         // TLS identities that reload (L1): a failed reload keeps the old
         // identity, so it is reported, never taking the node out of `/ready`.
         if fcp_core::tls::any() {
-            self.health
-                .record("tls", false, fcp_core::tls::status(), now);
+            let outcome = fcp_core::tls::status();
+            self.check_trap("tls", false, false, &outcome);
+            self.health.record("tls", false, outcome, now);
         }
         // Components made again with changed settings (L2): a failed
         // rebuild keeps the one before, so it is reported, never taking the
         // node out of `/ready`.
         if fcp_core::live::any() {
-            self.health
-                .record("rebuild", false, fcp_core::live::status(), now);
+            let outcome = fcp_core::live::status();
+            self.check_trap("rebuild", false, false, &outcome);
+            self.health.record("rebuild", false, outcome, now);
         }
         for (c, outcome) in futures::future::join_all(runs).await {
             if let Err(e) = &outcome {
                 debug!(check = %c.name, error = %e, "Service check failing");
             }
+            self.check_trap(&c.name, c.required, c.dependency, &outcome);
             self.health.record(&c.name, c.required, outcome, now);
+        }
+    }
+
+    fn check_trap(
+        &self,
+        name: &str,
+        required: bool,
+        dependency: bool,
+        outcome: &Result<(), String>,
+    ) {
+        if let Some(traps) = &self.traps {
+            traps.check(name, required, dependency, outcome);
         }
     }
 

@@ -19870,6 +19870,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "description": "A node's id, as the Services page lists it: the test is sent from\nit, which its beacon takes within a few seconds (`docs/SNMP.md`\nN3b). This admin sends it when none is given.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -52861,6 +52870,7 @@
               "description": "One service.",
               "required": [
                 "id",
+                "snmp_engine_id",
                 "kind",
                 "host",
                 "version",
@@ -52876,6 +52886,10 @@
               "properties": {
                 "id": {
                   "type": "string"
+                },
+                "snmp_engine_id": {
+                  "type": "string",
+                  "description": "The SNMP engine its own traps come from, in hex (`docs/SNMP.md`\n§2.5): a v3 manager configures the user for it."
                 },
                 "site_id": {
                   "type": [
@@ -61496,6 +61510,7 @@
         "description": "One service.",
         "required": [
           "id",
+          "snmp_engine_id",
           "kind",
           "host",
           "version",
@@ -61511,6 +61526,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "snmp_engine_id": {
+            "type": "string",
+            "description": "The SNMP engine its own traps come from, in hex (`docs/SNMP.md`\n§2.5): a v3 manager configures the user for it."
           },
           "site_id": {
             "type": [
@@ -63777,6 +63796,13 @@
               "null"
             ],
             "description": "The address the destination's host resolved to."
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node it was sent from, when one was asked; none for this admin."
           }
         }
       },
@@ -70555,6 +70581,8 @@
               "system.storage_recovered",
               "system.kek_unreachable",
               "system.kek_recovered",
+              "system.check_failed",
+              "system.check_recovered",
               "system.sip_source_blocked",
               "system.sip_source_denied",
               "system.settings_changed",

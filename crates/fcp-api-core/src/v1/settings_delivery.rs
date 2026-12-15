@@ -29,6 +29,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use fcp_core::settings::SettingsStore;
+use fcp_core::snmp::DeliveredDestinations;
 use fcp_settings::client::{FetchError, Source};
 use fcp_settings::delivery::{Delivery, ImportAnswer, ImportRequest};
 use fcp_settings::store;
@@ -46,6 +47,26 @@ pub trait SettingsHub: Send + Sync {
         let _ = ask;
         Err("this admin cannot ask nodes to restart".into())
     }
+
+    /// Ask a node to send a test trap and wait for what it did
+    /// (`docs/SNMP.md` N3b).
+    async fn snmp_test(
+        &self,
+        ask: &SnmpTestAsk,
+    ) -> Result<crate::v1::snmp::SnmpTestResult, String> {
+        let _ = ask;
+        Err("this admin cannot ask nodes to send a test trap".into())
+    }
+}
+
+/// A test trap asked of one node.
+#[derive(Debug, Clone)]
+pub struct SnmpTestAsk {
+    pub node: String,
+    /// The id its answer is left under.
+    pub request: String,
+    pub destination: String,
+    pub by: String,
 }
 
 /// A request to drain and restart one node (C3b).
@@ -338,6 +359,8 @@ pub async fn import_node_file(
 /// as a node's over HTTP, without the HTTP.
 pub struct StoreSource {
     pub store: std::sync::Arc<dyn SettingsStore>,
+    /// Where the SNMP destinations its own traps go to are kept.
+    pub snmp: Option<std::sync::Arc<dyn fcp_core::snmp::SnmpStore>>,
 }
 
 fn source_error(e: ApiError) -> FetchError {
@@ -377,4 +400,62 @@ impl Source for StoreSource {
     fn unreachable_hint(&self) -> String {
         "the settings store (this admin's database)".into()
     }
+
+    async fn snmp_destinations(
+        &self,
+        _node: &str,
+        since: Option<&str>,
+    ) -> Result<Option<DeliveredDestinations>, FetchError> {
+        let Some(store) = &self.snmp else {
+            return Err(FetchError::Refused(
+                "no SNMP destinations are kept here".into(),
+            ));
+        };
+        let delivered = delivered_destinations(store.as_ref())
+            .await
+            .map_err(source_error)?;
+        Ok((since != Some(delivered.version.as_str())).then_some(delivered))
+    }
+}
+
+/// Every SNMP destination as nodes take it: secrets opened, by id, with
+/// its version (`docs/SNMP.md` §2.9, N3).
+pub async fn delivered_destinations(
+    store: &dyn fcp_core::snmp::SnmpStore,
+) -> Result<DeliveredDestinations, ApiError> {
+    let kept = store.list_snmp_destinations().await.map_err(internal)?;
+    Ok(DeliveredDestinations::of(
+        kept.into_iter().map(|k| k.destination).collect(),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SnmpQuery {
+    /// The node asking, for the log.
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+}
+
+/// GET /internal/v1/snmp/destinations — the destinations a node sends its
+/// own traps to, by the node's settings token; `304` while `since` is
+/// still their version.
+pub async fn snmp_destinations(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Query(q): Query<SnmpQuery>,
+) -> Result<Response, ApiError> {
+    check_node(&state, &headers)?;
+    let store = state
+        .storage
+        .as_ref()
+        .and_then(|s| s.snmp_store())
+        .ok_or_else(|| ApiError::NotFound("SNMP destinations are not kept here".into()))?;
+    let delivered = delivered_destinations(store.as_ref()).await?;
+    if q.since.as_deref() == Some(delivered.version.as_str()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    tracing::debug!(node = ?q.node, count = delivered.destinations.len(), "SNMP: destinations delivered to a node");
+    Ok(Json(delivered).into_response())
 }

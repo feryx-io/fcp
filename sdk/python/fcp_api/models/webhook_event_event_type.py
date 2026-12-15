@@ -137,6 +137,8 @@ class WebhookEventEventType(StrEnum):
     SYSTEM_BACKUP_COMPLETED = "system.backup_completed"
     SYSTEM_BACKUP_FAILED = "system.backup_failed"
     SYSTEM_BACKUP_OVERDUE = "system.backup_overdue"
+    SYSTEM_CHECK_FAILED = "system.check_failed"
+    SYSTEM_CHECK_RECOVERED = "system.check_recovered"
     SYSTEM_CLUSTER_VIEW_CHANGED = "system.cluster_view_changed"
     SYSTEM_CONFIG_CHANGED = "system.config_changed"
     SYSTEM_HEALTH_CHECK = "system.health_check"

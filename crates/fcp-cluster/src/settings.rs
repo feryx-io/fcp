@@ -22,6 +22,134 @@ pub trait SettingsBeacon: Send + Sync {
     fn version_seen(&self, version: Option<i64>);
     /// What the process runs on, for its beacon record.
     fn status(&self) -> Option<SettingsStatus>;
+    /// The process's own SNMP traps (`docs/SNMP.md` §2.2, N3), when its
+    /// settings client sends them: the beacon reports its start, its
+    /// checks and its stop into them.
+    fn traps(&self) -> Option<std::sync::Arc<dyn HealthTraps>> {
+        None
+    }
+}
+
+/// What a beacon reports to the process's own trap sender
+/// (`fcp_snmp::NodeTraps` behind the settings client): only transitions
+/// are sent, so it is told every round.
+pub trait HealthTraps: Send + Sync {
+    /// The process started, as the beacon names it.
+    fn started(&self, kind: &str, region: Option<&str>);
+    /// A check's outcome this round; `dependency` for something the
+    /// process depends on (Redis, the database, a service it calls) rather
+    /// than its own.
+    fn check(&self, name: &str, required: bool, dependency: bool, outcome: &Result<(), String>);
+    /// The process is stopping: sent, and waited for a moment.
+    fn stopping(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>;
+    /// Send `fcpTestTrap` to one destination from this process, as the
+    /// admin asked (`docs/SNMP.md` §3, N3b).
+    fn test<'a>(
+        &'a self,
+        destination: &'a str,
+        by: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = SnmpTestAnswer> + Send + 'a>>;
+}
+
+// ── An SNMP test trap from a chosen node (docs/SNMP.md N3b) ───────────
+
+/// How long a test asked of a node waits for its beacon to take it.
+pub const SNMP_TEST_REQUEST_SECS: u64 = 30;
+/// How long a node's answer is kept for the admin to read.
+pub const SNMP_TEST_ANSWER_SECS: u64 = 120;
+
+/// A test trap asked of one node, left at `snmp:test:<node>` until its
+/// beacon takes it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SnmpTestRequest {
+    /// The id its answer is left under.
+    pub request: String,
+    pub destination: String,
+    pub by: String,
+    /// Unix seconds.
+    pub at: u64,
+}
+
+/// What the node did, left at `snmp:test-answer:<request>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SnmpTestAnswer {
+    pub sent: bool,
+    pub acknowledged: bool,
+    pub attempts: u32,
+    pub error: Option<String>,
+    /// The engine it was sent from, in hex.
+    pub engine_id: String,
+    pub address: Option<String>,
+}
+
+fn snmp_test_key(node: &str) -> String {
+    format!("snmp:test:{node}")
+}
+
+fn snmp_answer_key(request: &str) -> String {
+    format!("snmp:test-answer:{request}")
+}
+
+/// Ask `node` to send a test trap; its beacon takes it within a tick.
+pub async fn ask_snmp_test(
+    storage: &RedisStorage,
+    node: &str,
+    request: &SnmpTestRequest,
+) -> Result<(), String> {
+    let mut conn = storage.connection();
+    redis::cmd("SET")
+        .arg(storage.key(&snmp_test_key(node)))
+        .arg(serde_json::to_string(request).map_err(|e| e.to_string())?)
+        .arg("EX")
+        .arg(SNMP_TEST_REQUEST_SECS)
+        .query_async::<()>(&mut conn)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The test asked of `node`, taken once.
+pub async fn take_snmp_test(
+    storage: &RedisStorage,
+    node: &str,
+) -> Result<Option<SnmpTestRequest>, String> {
+    let mut conn = storage.connection();
+    let raw: Option<String> = redis::cmd("GETDEL")
+        .arg(storage.key(&snmp_test_key(node)))
+        .query_async(&mut conn)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+}
+
+/// Leave the node's answer for the admin.
+pub async fn answer_snmp_test(
+    storage: &RedisStorage,
+    request: &str,
+    answer: &SnmpTestAnswer,
+) -> Result<(), String> {
+    let mut conn = storage.connection();
+    redis::cmd("SET")
+        .arg(storage.key(&snmp_answer_key(request)))
+        .arg(serde_json::to_string(answer).map_err(|e| e.to_string())?)
+        .arg("EX")
+        .arg(SNMP_TEST_ANSWER_SECS)
+        .query_async::<()>(&mut conn)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The node's answer, once it has left one.
+pub async fn read_snmp_test_answer(
+    storage: &RedisStorage,
+    request: &str,
+) -> Result<Option<SnmpTestAnswer>, String> {
+    let mut conn = storage.connection();
+    let raw: Option<String> = redis::cmd("GET")
+        .arg(storage.key(&snmp_answer_key(request)))
+        .query_async(&mut conn)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
 }
 
 /// Write the store's version for every node to see.

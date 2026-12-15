@@ -52,10 +52,12 @@ impl LocalEngine {
         }
     }
 
-    /// The engine `id`, its boots read from `dir/snmp-engine-boots`, one
+    /// The engine `id`, its boots read from `dir/snmp-engine-boots-<id in
+    /// hex>` (one file per engine, so processes sharing a directory keep
+    /// their own), one
     /// added, and written back before it is used.
     pub fn start(id: Vec<u8>, dir: &Path) -> Result<Self, SnmpError> {
-        let path = boots_path(dir);
+        let path = boots_path(dir, &id);
         let previous = match std::fs::read_to_string(&path) {
             Ok(text) => parse_boots(&text, &id),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
@@ -94,8 +96,8 @@ impl LocalEngine {
     }
 }
 
-fn boots_path(dir: &Path) -> PathBuf {
-    dir.join("snmp-engine-boots")
+fn boots_path(dir: &Path, id: &[u8]) -> PathBuf {
+    dir.join(format!("snmp-engine-boots-{}", hex::encode(id)))
 }
 
 /// The boots kept for this engine id; a file for another id counts as
@@ -134,7 +136,18 @@ mod tests {
             2
         );
         assert_eq!(LocalEngine::start(a, dir.path()).unwrap().boots(), 3);
+        // Another engine in the same directory keeps its own count.
         let b = engine_id_text("b");
-        assert_eq!(LocalEngine::start(b, dir.path()).unwrap().boots(), 1);
+        assert_eq!(
+            LocalEngine::start(b.clone(), dir.path()).unwrap().boots(),
+            1
+        );
+        assert_eq!(LocalEngine::start(b, dir.path()).unwrap().boots(), 2);
+        assert_eq!(
+            LocalEngine::start(engine_id_text("a"), dir.path())
+                .unwrap()
+                .boots(),
+            4
+        );
     }
 }

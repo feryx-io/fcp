@@ -35,6 +35,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const FETCH_PATH: &str = "/internal/v1/settings";
 /// Where a node's file is imported at its first start.
 pub const IMPORT_PATH: &str = "/internal/v1/settings/import";
+/// Where a node takes the SNMP destinations it sends its own traps to
+/// (`docs/SNMP.md` §2.9, N3), by the same token.
+pub const SNMP_PATH: &str = "/internal/v1/snmp/destinations";
 /// Every tenant's emergency numbers together with the platform's defaults,
 /// for a node serving every tenant with no database of its own (the WebRTC
 /// gateway, `docs/CONFIGURATION_IN_DATABASE.md` C9f2), by the same token.

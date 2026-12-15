@@ -295,6 +295,31 @@ pub struct StoredDestination {
     pub updated_at: SystemTime,
 }
 
+/// The destinations as the admin delivers them to the nodes that send
+/// their own traps (`docs/SNMP.md` §2.2, §2.9, N3): every destination with
+/// its secrets opened, over the node's settings token, kept in the node's
+/// last-known-good file beside its settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveredDestinations {
+    /// What the list is at: a digest of it, so a node asks with `since`
+    /// and is answered `304` while nothing changed.
+    pub version: String,
+    pub destinations: Vec<SnmpDestination>,
+}
+
+impl DeliveredDestinations {
+    /// The list as delivered: by id, its version the SHA-256 of its JSON.
+    pub fn of(mut destinations: Vec<SnmpDestination>) -> Self {
+        use sha2::{Digest, Sha256};
+        destinations.sort_by(|a, b| a.id.cmp(&b.id));
+        let json = serde_json::to_vec(&destinations).unwrap_or_default();
+        Self {
+            version: hex::encode(Sha256::digest(&json)),
+            destinations,
+        }
+    }
+}
+
 /// Where destinations are kept.
 #[async_trait]
 pub trait SnmpStore: Send + Sync {

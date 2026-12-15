@@ -14,12 +14,14 @@ pub mod events;
 pub mod filter;
 pub mod message;
 pub mod mib;
+pub mod node;
 pub mod notify;
 pub mod sender;
 pub mod usm;
 
 pub use engine::{engine_id_text, LocalEngine, PEN, PEN_IS_PLACEHOLDER};
 pub use message::{Pdu, PduKind, Received, Value, Varbind};
+pub use node::NodeTraps;
 pub use sender::{Destination, Notification, Outcome, Security, TrapSender};
 pub use usm::{AuthProtocol, PrivProtocol, UsmUser};
 
