@@ -38,6 +38,7 @@ pub mod service;
 pub mod sinks;
 pub mod sipp;
 pub mod smoke;
+pub mod snmp;
 pub mod stt;
 pub mod tls;
 pub mod tts;

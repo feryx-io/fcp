@@ -82,6 +82,12 @@ for documentation and examples (§6 Q1).
     sending it ourselves.
   - `rasn-snmp` 0.30 has the ASN.1 types for v1, v2c and v3 messages, and
     nothing above them.
+  - N0 found `snmp2` cannot send a trap from outside its crate: its PDU's
+    `version` is crate-private with no constructor, its buffer and `build`
+    are crate-private, and its v3 builder always sets the reportable flag a
+    trap must not carry. `fcp-snmp` is therefore written on `rasn-snmp`'s
+    types, with USM on RustCrypto's HMAC, SHA-1/SHA-2 and AES-CFB (Q13's
+    fallback).
   - `net-snmp`'s `snmptrapd` and `snmpwalk` are packaged for Debian 13, so CI
     can test interop against the reference implementation.
 
@@ -416,14 +422,22 @@ guide says so.
 
 ## 5. Phases
 
-- **N0, proof of the library.**
-  - Traps and informs from `snmp2` over v2c and v3 (each auth and priv
-    algorithm) are decoded by `snmptrapd`.
-  - The stand-in manager.
-  - Decision point: if `snmp2` can't be made interoperable (engine boots and
-    time on traps, informs' discovery, AES-192/256 key extension), `fcp-snmp`
-    is written on `rasn-snmp`'s types with RustCrypto. The rest of the design
-    doesn't change.
+- **N0, proof of the library.** Done (v0.25.826): `snmp2` could not build a
+  trap, so the decision point was taken — `fcp-snmp` on `rasn-snmp`'s types
+  with RustCrypto.
+  - `fcp_snmp`: v2c and v3 messages (`message`), USM with SHA-1/224/256/384/512
+    and AES-128/192/256 with Blumenthal's key extension (`usm`, checked
+    against RFC 3414's key vector), the engine ID in RFC 3411's text format
+    with boots kept on disk (`engine`), and `TrapSender` sending traps and
+    informs — discovery, the time window corrected once, an engine replaced
+    rediscovered once, retries.
+  - `fcp_testkit::snmp`: `StandInManager` (v2c and v3 traps and informs,
+    discovery answered, silence on demand) and `NetSnmp` (`snmptrapd`,
+    `snmptrap`, `snmpinform`, from `FCP_NETSNMP_DIR` or the PATH;
+    `FCP_SNMP_TESTS=required` in CI).
+  - `crates/fcp-testkit/tests/snmp.rs`: ours to `snmptrapd` and net-snmp's to
+    the stand-in, v2c and every auth and priv pair, traps and informs, wrong
+    passwords and communities refused, an unanswered inform sent three times.
 - **N1, `fcp-snmp`.**
   - The encoder and sender, USM, and the engine ID and persisted boots.
   - The catalog with every event type mapped or excused.
