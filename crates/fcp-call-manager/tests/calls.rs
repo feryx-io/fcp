@@ -1887,6 +1887,73 @@ async fn a_relayed_blind_transfer_moves_the_caller_to_a_third_phone() {
     stack.finish().await;
 }
 
+/// A relayed REFER that says `Refer-Sub: false` (RFC 4488) reaches the far
+/// phone saying so; the far phone's 202 says it agreed, Bob is told, and
+/// no NOTIFY follows. The transfer happens all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_transfer_without_a_subscription_sends_no_notify() {
+    let Some(stack) = Stack::start_with("[b2bua.transfer]\nexecute = false\n", 40).await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (alice_phone, alice_call, bob_phone, bob_call) = answered_call(&stack).await;
+    let carol = stack.seed.user("carol", "carol-pw", "1003").await;
+    let carol_phone = stack.phone(&carol).await;
+    assert_eq!(carol_phone.register().await.unwrap(), 200);
+    alice_phone.follow_refers(true);
+
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    let accepted = bob_call
+        .refer_with(&refer_to, &[("Refer-Sub", "false")])
+        .await
+        .unwrap();
+    assert_eq!(accepted.start_line().code(), 202);
+    assert_eq!(
+        accepted
+            .headers()
+            .iter()
+            .find(|h| h.name().eq_ignore_ascii_case("Refer-Sub"))
+            .map(|h| h.value().to_string()),
+        Some("false".to_string()),
+        "the far phone's agreement was not passed back to Bob"
+    );
+    let subscribed = alice_phone
+        .expect(SOON, |e| matches!(e, PhoneEvent::Refer { .. }))
+        .await
+        .map(|e| match e {
+            PhoneEvent::Refer { subscribed, .. } => subscribed,
+            _ => unreachable!(),
+        });
+    assert_eq!(
+        subscribed,
+        Some(false),
+        "Alice's phone got the REFER without Refer-Sub: false (or not at all)"
+    );
+    let carol_call = carol_phone
+        .incoming(Duration::from_secs(10))
+        .await
+        .expect("Carol's phone rings")
+        .answer()
+        .await
+        .unwrap();
+    // A NOTIFY relayed to Bob would come before the BYE ending his leg.
+    let first = bob_phone
+        .expect(Duration::from_secs(10), |e| {
+            matches!(e, PhoneEvent::Bye { .. })
+                || matches!(e, PhoneEvent::Notify { event, .. }
+                    if event.to_ascii_lowercase().starts_with("refer"))
+        })
+        .await;
+    match first {
+        Some(PhoneEvent::Bye { .. }) => {}
+        Some(_) => panic!("Bob was sent a NOTIFY after asking for none"),
+        None => panic!("Bob's phone got no BYE once the transfer succeeded"),
+    }
+    assert!(alice_call.ended(SOON).await, "Alice's old leg is over");
+    assert_eq!(carol_call.hangup().await.unwrap(), 200);
+    stack.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_queued_caller_leaves_a_call_record_and_a_queue_record_under_one_id() {
     let Some(stack) = Stack::start_with(

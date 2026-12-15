@@ -12899,46 +12899,61 @@ impl SipMessageHandler {
                     None,
                     None,
                 );
-                let (peer_resp, _) =
-                    match uac.send_refer(&mut target_dialog, &refer_uri, None).await {
-                        Ok(r) => {
-                            info!(status = r.0.start_line().code(), "Forwarded REFER to peer");
-                            self.metrics.inc_counter(
-                                "fcp_sip_mid_dialog_forward_total",
-                                &[("method", "REFER"), ("result", "ok")],
-                            );
-                            self.metrics.observe_ms(
-                                "fcp_sip_mid_dialog_forward_ms",
-                                start.elapsed().as_millis(),
-                                &[("method", "REFER"), ("result", "ok")],
-                            );
-                            r
+                // `Refer-Sub: false` (RFC 4488) is passed on, so the far end
+                // sends no NOTIFYs either; its answer says whether it agreed.
+                let sent = if refer_sub_wanted(request) {
+                    uac.send_refer(&mut target_dialog, &refer_uri, None)
+                        .await
+                        .map(|(resp, _)| resp)
+                } else {
+                    match self.relayed_refer_without_subscription(&target_dialog, &refer_uri) {
+                        Ok(out) => {
+                            uac.inner()
+                                .send_in_dialog_non_invite(&mut target_dialog, out)
+                                .await
                         }
-                        Err(e) => {
-                            warn!(error = %e, "Failed to forward REFER to peer");
-                            self.metrics.inc_counter(
-                                "fcp_sip_mid_dialog_forward_total",
-                                &[("method", "REFER"), ("result", "error")],
-                            );
-                            cleanup_after_forward_failure(
-                                &self.call_manager,
-                                &self.dialog_manager,
-                                &self.session_timer_manager,
-                                &self.rate_limits,
-                                &self.mid_dialog_lock,
-                                &self.subscription_index,
-                                &self.subscription_created_at,
-                                &call.id,
-                                target_dialog.id(),
-                                "REFER forward failed",
-                            );
-                            return Ok(self.create_simple_response(
-                                request,
-                                481,
-                                "Call/Transaction Does Not Exist",
-                            ));
-                        }
-                    };
+                        Err(e) => Err(e),
+                    }
+                };
+                let peer_resp = match sent {
+                    Ok(r) => {
+                        info!(status = r.start_line().code(), "Forwarded REFER to peer");
+                        self.metrics.inc_counter(
+                            "fcp_sip_mid_dialog_forward_total",
+                            &[("method", "REFER"), ("result", "ok")],
+                        );
+                        self.metrics.observe_ms(
+                            "fcp_sip_mid_dialog_forward_ms",
+                            start.elapsed().as_millis(),
+                            &[("method", "REFER"), ("result", "ok")],
+                        );
+                        r
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "Failed to forward REFER to peer");
+                        self.metrics.inc_counter(
+                            "fcp_sip_mid_dialog_forward_total",
+                            &[("method", "REFER"), ("result", "error")],
+                        );
+                        cleanup_after_forward_failure(
+                            &self.call_manager,
+                            &self.dialog_manager,
+                            &self.session_timer_manager,
+                            &self.rate_limits,
+                            &self.mid_dialog_lock,
+                            &self.subscription_index,
+                            &self.subscription_created_at,
+                            &call.id,
+                            target_dialog.id(),
+                            "REFER forward failed",
+                        );
+                        return Ok(self.create_simple_response(
+                            request,
+                            481,
+                            "Call/Transaction Does Not Exist",
+                        ));
+                    }
+                };
 
                 if peer_resp.start_line().code() == 481 {
                     cleanup_after_forward_failure(
@@ -13734,7 +13749,13 @@ impl SipMessageHandler {
         };
 
         // Propagate capability headers from peer
-        for name in ["Supported", "Allow", "Session-Expires", "Require"] {
+        for name in [
+            "Supported",
+            "Allow",
+            "Session-Expires",
+            "Require",
+            "Refer-Sub",
+        ] {
             for val in peer_response.headers().get_all(name) {
                 let _ = response.headers_mut().push(SmolStr::new(name), val);
             }
@@ -15304,6 +15325,24 @@ impl SipMessageHandler {
         );
         crate::spawn_here(run.run());
         self.refer_accepted(request, refer_sub)
+    }
+
+    /// A REFER relayed to the far leg for a referrer that asked for no
+    /// subscription: what `send_refer` builds, plus `Refer-Sub: false`.
+    fn relayed_refer_without_subscription(
+        &self,
+        dialog: &sip_dialog::Dialog,
+        refer_to: &sip_core::SipUri,
+    ) -> anyhow::Result<sip_core::Request> {
+        let headers = [
+            (
+                "Contact".to_string(),
+                format!("<{}>", self.uas.contact_uri.as_str()),
+            ),
+            ("Refer-To".to_string(), format!("<{}>", refer_to.as_str())),
+            ("Refer-Sub".to_string(), "false".to_string()),
+        ];
+        crate::conference_relay::in_dialog_request(dialog, Method::Refer, &headers, &[])
     }
 
     /// The 202 to a REFER the node carries out: with `Refer-Sub: false`

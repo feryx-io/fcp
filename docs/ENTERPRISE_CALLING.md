@@ -313,9 +313,10 @@ the referrer is sent the sipfrag NOTIFY and then a BYE. A failure is
 NOTIFYed and the referrer keeps the call. A REFER with `Refer-Sub:
 false` (RFC 4488) is answered with `Refer-Sub: false` in its 202 and sent
 no NOTIFY, a park by transfer included (v0.25.820). With `execute = false`
-the REFER is relayed as before, without the header, so the relayed 202
-does not say `Refer-Sub: false` and the referrer still expects NOTIFYs,
-as RFC 4488 allows. An attended transfer's Refer-To carries
+the REFER is relayed with the header (v0.25.823), and the far phone's
+`Refer-Sub` is passed back in the relayed 202: a phone that agrees sends
+no NOTIFY, and one that ignores the header answers without it, so the
+referrer keeps the subscription as RFC 4488 says. An attended transfer's Refer-To carries
 `Replaces`, which the node's INVITE carries, and the node's own handling
 of it joins the calls: the result is two anchored hops through a leg the
 node dialed to itself. Because such a leg is one SIP dialog with an end
