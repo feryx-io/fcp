@@ -612,9 +612,9 @@ fn verify_signature(alg: &str, key: &Jwk, input: &[u8], signature: &[u8]) -> Res
         "RS256" => {
             use rsa::signature::Verifier;
             use rsa::traits::PublicKeyParts;
-            let public = rsa::RsaPublicKey::new(
-                rsa::BigUint::from_bytes_be(&field(&key.n)?),
-                rsa::BigUint::from_bytes_be(&field(&key.e)?),
+            let public = rsa::PublicKey::new(
+                rsa::BoxedUint::from_be_slice_vartime(&field(&key.n)?),
+                rsa::BoxedUint::from_be_slice_vartime(&field(&key.e)?),
             )
             .map_err(|_| bad("a malformed RSA key"))?;
             if public.size() * 8 < MIN_RSA_BITS {
@@ -622,7 +622,7 @@ fn verify_signature(alg: &str, key: &Jwk, input: &[u8], signature: &[u8]) -> Res
             }
             let signature =
                 rsa::pkcs1v15::Signature::try_from(signature).map_err(|_| bad("signature"))?;
-            rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public)
+            rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(public)
                 .verify(input, &signature)
                 .map_err(|_| bad("the signature does not verify"))
         }

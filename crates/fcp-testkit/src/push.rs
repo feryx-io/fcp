@@ -290,9 +290,8 @@ async fn fcm_token(
     else {
         return refuse("assertion");
     };
-    let key =
-        rsa::RsaPrivateKey::from_pkcs8_pem(crate::oidc::TEST_KEY.trim()).expect("the test key");
-    let verifier = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(key.to_public_key());
+    let key = rsa::PrivateKey::from_pkcs8_pem(crate::oidc::TEST_KEY.trim()).expect("the test key");
+    let verifier = rsa::pkcs1v15::VerifyingKey::<rsa::sha2::Sha256>::new(key.to_public_key());
     let verified = rsa::pkcs1v15::Signature::try_from(signature.as_slice())
         .ok()
         .is_some_and(|s| verifier.verify(input.as_bytes(), &s).is_ok());
