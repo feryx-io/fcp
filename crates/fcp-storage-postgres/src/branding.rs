@@ -87,10 +87,10 @@ impl BrandStore for PostgresStorage {
     }
 
     async fn list_brand_assets(&self, tenant_id: &TenantId) -> anyhow::Result<Vec<BrandAsset>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ASSET_COLS} FROM brand_assets WHERE tenant_id = $1
              ORDER BY uploaded_at, sha256"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -102,9 +102,9 @@ impl BrandStore for PostgresStorage {
         tenant_id: &TenantId,
         sha256: &str,
     ) -> anyhow::Result<Option<BrandAsset>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ASSET_COLS} FROM brand_assets WHERE tenant_id = $1 AND sha256 = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(sha256)
         .fetch_optional(self.reads())
@@ -116,9 +116,9 @@ impl BrandStore for PostgresStorage {
         &self,
         sha256: &str,
     ) -> anyhow::Result<Option<(BrandAsset, Vec<u8>)>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ASSET_COLS}, bytes FROM brand_assets WHERE sha256 = $1 LIMIT 1"
-        ))
+        )))
         .bind(sha256)
         .fetch_optional(self.reads())
         .await?;

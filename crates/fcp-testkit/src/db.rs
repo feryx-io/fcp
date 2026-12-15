@@ -29,7 +29,7 @@ impl TestDatabase {
         let mut admin = PgConnection::connect(&admin_url)
             .await
             .expect("connect to admin database");
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
             .execute(&mut admin)
             .await
             .expect("create test database");
@@ -58,10 +58,13 @@ impl TestDatabase {
         let mut admin = PgConnection::connect(&self.admin_url)
             .await
             .expect("connect to admin database");
-        sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .execute(&mut admin)
-            .await
-            .expect("drop test database");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&mut admin)
+        .await
+        .expect("drop test database");
         admin.close().await.ok();
     }
 }

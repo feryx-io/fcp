@@ -53,9 +53,9 @@ const CHOSEN_SOMETHING: &str = "NOT (status = 'available' AND note IS NULL AND u
 #[async_trait]
 impl PresenceStatusStore for PostgresStorage {
     async fn get_chosen_status(&self, user: &UserId) -> anyhow::Result<Option<ChosenStatus>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CHOSEN} FROM user_presence WHERE user_id = $1 AND {CHOSEN_SOMETHING}"
-        ))
+        )))
         .bind(user.to_string())
         .fetch_optional(self.pool())
         .await?;
@@ -63,9 +63,9 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn list_chosen_statuses(&self) -> anyhow::Result<Vec<ChosenStatus>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CHOSEN} FROM user_presence WHERE {CHOSEN_SOMETHING}"
-        ))
+        )))
         .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_chosen).collect()
@@ -95,12 +95,12 @@ impl PresenceStatusStore for PostgresStorage {
         // A row, not a delete: shipping carries rows, so the clearing
         // reaches the other side of a site's link. Already plain
         // Available is left alone.
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE user_presence
              SET status = 'available', note = NULL, until = NULL,
                  updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
              WHERE user_id = $1 AND {CHOSEN_SOMETHING}"
-        ))
+        )))
         .bind(user.to_string())
         .execute(self.pool())
         .await?;
@@ -108,10 +108,10 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn list_own_statuses(&self, user: &UserId) -> anyhow::Result<Vec<OwnStatus>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {OWN} FROM presence_statuses
              WHERE user_id = $1 AND deleted_at IS NULL ORDER BY position, id"
-        ))
+        )))
         .bind(user.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -158,9 +158,9 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn get_chosen_status_row(&self, user: &UserId) -> anyhow::Result<Option<ChosenStatus>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CHOSEN} FROM user_presence WHERE user_id = $1"
-        ))
+        )))
         .bind(user.to_string())
         .fetch_optional(self.writes())
         .await?;
@@ -168,9 +168,9 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn tenant_chosen_statuses(&self, tenant: &TenantId) -> anyhow::Result<Vec<ChosenStatus>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CHOSEN} FROM user_presence WHERE tenant_id = $1 ORDER BY user_id"
-        ))
+        )))
         .bind(tenant.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -211,10 +211,10 @@ impl PresenceStatusStore for PostgresStorage {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, ChosenStatus)>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CHOSEN} FROM user_presence
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
-        ))
+        )))
         .bind(after)
         .bind(limit as i64)
         .fetch_all(self.writes())
@@ -225,9 +225,9 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn get_own_status(&self, id: &str) -> anyhow::Result<Option<OwnStatus>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {OWN} FROM presence_statuses WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(self.writes())
         .await?;
@@ -235,9 +235,9 @@ impl PresenceStatusStore for PostgresStorage {
     }
 
     async fn tenant_own_statuses(&self, tenant: &TenantId) -> anyhow::Result<Vec<OwnStatus>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {OWN} FROM presence_statuses WHERE tenant_id = $1 ORDER BY id"
-        ))
+        )))
         .bind(tenant.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -299,10 +299,10 @@ impl PresenceStatusStore for PostgresStorage {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, OwnStatus)>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {OWN} FROM presence_statuses
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
-        ))
+        )))
         .bind(after)
         .bind(limit as i64)
         .fetch_all(self.writes())

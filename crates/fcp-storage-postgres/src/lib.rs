@@ -1941,10 +1941,10 @@ const TENANT_SELECT_COLS: &str = "id, name, description, status, contact_email, 
 #[async_trait]
 impl TenantStore for PostgresStorage {
     async fn get_tenant(&self, id: &TenantId) -> Result<Option<Tenant>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM tenants WHERE id = $1",
             TENANT_SELECT_COLS
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.reads())
         .await?;
@@ -1956,10 +1956,10 @@ impl TenantStore for PostgresStorage {
     }
 
     async fn get_tenant_by_name(&self, name: &str) -> Result<Option<Tenant>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM tenants WHERE name = $1",
             TENANT_SELECT_COLS
-        ))
+        )))
         .bind(name)
         .fetch_optional(self.reads())
         .await?;
@@ -1982,10 +1982,10 @@ impl TenantStore for PostgresStorage {
         // `$1 = ANY(sip_domains)` leverages the GIN index created by
         // migration 042. Limit 1 is a defensive guard — the application
         // layer enforces uniqueness so there should be at most one match.
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM tenants WHERE $1 = ANY(sip_domains) LIMIT 1",
             TENANT_SELECT_COLS
-        ))
+        )))
         .bind(&needle)
         .fetch_optional(self.reads())
         .await?;
@@ -2001,10 +2001,10 @@ impl TenantStore for PostgresStorage {
         if needle.is_empty() {
             return Ok(None);
         }
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM tenants WHERE $1 = ANY(login_domains) LIMIT 1",
             TENANT_SELECT_COLS
-        ))
+        )))
         .bind(&needle)
         .fetch_optional(self.reads())
         .await?;
@@ -2012,10 +2012,10 @@ impl TenantStore for PostgresStorage {
     }
 
     async fn list_tenants(&self) -> Result<Vec<Tenant>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM tenants ORDER BY name",
             TENANT_SELECT_COLS
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
 
@@ -2361,7 +2361,7 @@ impl CdrStore for PostgresStorage {
             }
         }
 
-        let rows = bind_cdr_filters(sqlx::query(&sql), binds)
+        let rows = bind_cdr_filters(sqlx::query(sqlx::AssertSqlSafe(&*sql)), binds)
             .fetch_all(self.pool())
             .await?;
 
@@ -2373,7 +2373,7 @@ impl CdrStore for PostgresStorage {
     async fn count_cdrs(&self, query: CdrQuery) -> Result<usize> {
         // Same filter set as query_cdrs so paginated totals match the rows.
         let (sql, binds) = cdr_filter_sql("SELECT COUNT(*) AS count FROM cdrs", &query)?;
-        let row = bind_cdr_filters(sqlx::query(&sql), binds)
+        let row = bind_cdr_filters(sqlx::query(sqlx::AssertSqlSafe(&*sql)), binds)
             .fetch_one(self.pool())
             .await?;
         let count: i64 = row.get("count");
@@ -2400,7 +2400,7 @@ impl CdrStore for PostgresStorage {
         loop {
             let batch = deletion::execute(
                 self.writes(),
-                sqlx::query(&sql)
+                sqlx::query(sqlx::AssertSqlSafe(&*sql))
                     .bind(tenant_id.to_string())
                     .bind(system_time_to_datetime(before))
                     .bind(BATCH),
@@ -2504,13 +2504,13 @@ impl CdrStore for PostgresStorage {
     async fn count_cdrs_within(&self, query: CdrQuery, budget: Duration) -> Result<CdrCount> {
         let (sql, binds) = cdr_filter_sql("SELECT COUNT(*) AS count FROM cdrs", &query)?;
         let mut tx = self.pool().begin().await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SET LOCAL statement_timeout = {}",
             budget.as_millis().max(1)
-        ))
+        )))
         .execute(&mut *tx)
         .await?;
-        match bind_cdr_filters(sqlx::query(&sql), binds)
+        match bind_cdr_filters(sqlx::query(sqlx::AssertSqlSafe(&*sql)), binds)
             .fetch_one(&mut *tx)
             .await
         {
@@ -2530,7 +2530,7 @@ impl CdrStore for PostgresStorage {
                 drop(tx);
                 let (explain, binds) =
                     cdr_filter_sql("EXPLAIN (FORMAT JSON) SELECT 1 FROM cdrs", &query)?;
-                let row = bind_cdr_filters(sqlx::query(&explain), binds)
+                let row = bind_cdr_filters(sqlx::query(sqlx::AssertSqlSafe(&*explain)), binds)
                     .fetch_one(self.pool())
                     .await?;
                 let plan: serde_json::Value = row.try_get(0)?;
@@ -2695,7 +2695,7 @@ impl PostgresStorage {
             WHERE c.tenant_id = $1 AND c.kind = 'call' AND c.start_time >= $2 AND c.start_time < $3"
         );
 
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(&tenant_id_str)
             .bind(from_dt)
             .bind(to_dt)
@@ -2780,7 +2780,7 @@ impl PostgresStorage {
             {limit_sql}"
         );
 
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(&*sql))
             .bind(&tenant_id_str)
             .bind(from_dt)
             .bind(to_dt)
@@ -4112,7 +4112,7 @@ impl PhoneNumberStore for PostgresStorage {
         sql.push_str(&format!(" ORDER BY e164 LIMIT ${}", param_idx));
         let _ = param_idx;
 
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         for bind in &binds {
             q = q.bind(bind);
         }
@@ -6154,9 +6154,9 @@ impl TrunkStore for PostgresStorage {
     }
 
     async fn get_lcr_route(&self, id: &fcp_core::LcrRouteId) -> Result<Option<fcp_core::LcrRoute>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LCR_ROUTE_COLS} FROM lcr_routes WHERE id = $1"
-        ))
+        )))
         .bind(id.as_str())
         .fetch_optional(self.reads())
         .await?;
@@ -6164,10 +6164,10 @@ impl TrunkStore for PostgresStorage {
     }
 
     async fn list_lcr_routes(&self, tenant_id: &TenantId) -> Result<Vec<fcp_core::LcrRoute>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LCR_ROUTE_COLS} FROM lcr_routes WHERE tenant_id = $1
              ORDER BY prefix, cost_per_minute, priority, id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -6175,10 +6175,10 @@ impl TrunkStore for PostgresStorage {
     }
 
     async fn list_all_lcr_routes(&self) -> Result<Vec<fcp_core::LcrRoute>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LCR_ROUTE_COLS} FROM lcr_routes
              ORDER BY tenant_id NULLS FIRST, prefix, cost_per_minute, priority, id"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.into_iter().map(row_to_lcr_route).collect()
@@ -7787,7 +7787,7 @@ impl FlowStore for PostgresStorage {
 
         // Count total matching rows
         let count_query = format!("SELECT COUNT(*) as count FROM flows {}", where_clause);
-        let mut count_q = sqlx::query(&count_query);
+        let mut count_q = sqlx::query(sqlx::AssertSqlSafe(&*count_query));
 
         if let Some(ref tid) = query.tenant_id {
             count_q = count_q.bind(tid.clone());
@@ -7821,7 +7821,7 @@ impl FlowStore for PostgresStorage {
             where_clause, order_by, order_direction, limit_param, offset_param
         );
 
-        let mut select_q = sqlx::query(&select_query);
+        let mut select_q = sqlx::query(sqlx::AssertSqlSafe(&*select_query));
 
         if let Some(ref tid) = query.tenant_id {
             select_q = select_q.bind(tid.clone());
@@ -9177,11 +9177,11 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         session: fcp_core::HotelingSession,
     ) -> Result<Vec<fcp_core::HotelingSession>> {
         let mut tx = self.writes().begin().await?;
-        let ended = sqlx::query(&format!(
+        let ended = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE hoteling_sessions SET ended_at = $3, ended_by = 'replaced'
              WHERE ended_at IS NULL AND (device_id = $1 OR user_id = $2)
              RETURNING {HOTELING_COLUMNS}"
-        ))
+        )))
         .bind(session.device_id.to_string())
         .bind(session.user_id.to_string())
         .bind(system_time_to_datetime(session.started_at))
@@ -9207,9 +9207,9 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         &self,
         id: &fcp_core::HotelingSessionId,
     ) -> Result<Option<fcp_core::HotelingSession>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HOTELING_COLUMNS} FROM hoteling_sessions WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.writes())
         .await?
@@ -9221,10 +9221,10 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         &self,
         device_id: &DeviceId,
     ) -> Result<Option<fcp_core::HotelingSession>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HOTELING_COLUMNS} FROM hoteling_sessions
              WHERE device_id = $1 AND ended_at IS NULL AND expires_at > NOW()"
-        ))
+        )))
         .bind(device_id.to_string())
         .fetch_optional(self.writes())
         .await?
@@ -9236,10 +9236,10 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         &self,
         user_id: &UserId,
     ) -> Result<Option<fcp_core::HotelingSession>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HOTELING_COLUMNS} FROM hoteling_sessions
              WHERE user_id = $1 AND ended_at IS NULL AND expires_at > NOW()"
-        ))
+        )))
         .bind(user_id.to_string())
         .fetch_optional(self.writes())
         .await?
@@ -9257,11 +9257,11 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         } else {
             "AND ended_at IS NULL AND expires_at > NOW()"
         };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HOTELING_COLUMNS} FROM hoteling_sessions
              WHERE tenant_id = $1 {filter}
              ORDER BY started_at DESC LIMIT 500"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.reads())
         .await?
@@ -9275,11 +9275,11 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         id: &fcp_core::HotelingSessionId,
         by: fcp_core::SessionEnd,
     ) -> Result<Option<fcp_core::HotelingSession>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE hoteling_sessions SET ended_at = NOW(), ended_by = $2
              WHERE id = $1 AND ended_at IS NULL
              RETURNING {HOTELING_COLUMNS}"
-        ))
+        )))
         .bind(id.to_string())
         .bind(by.as_str())
         .fetch_optional(self.writes())
@@ -9292,11 +9292,11 @@ impl fcp_core::hoteling::HotelingStore for PostgresStorage {
         &self,
         now: SystemTime,
     ) -> Result<Vec<fcp_core::HotelingSession>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE hoteling_sessions SET ended_at = expires_at, ended_by = 'expired'
              WHERE ended_at IS NULL AND expires_at <= $1
              RETURNING {HOTELING_COLUMNS}"
-        ))
+        )))
         .bind(system_time_to_datetime(now))
         .fetch_all(self.writes())
         .await?

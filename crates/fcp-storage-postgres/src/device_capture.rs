@@ -67,10 +67,10 @@ impl DeviceCaptureStore for PostgresStorage {
             AllowSubject::User { user_id } => (Some(user_id.to_string()), None),
             AllowSubject::Device { device_id } => (None, Some(device_id.to_string())),
         };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO capture_allows ({ALLOW_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (id) DO UPDATE SET until = EXCLUDED.until, reason = EXCLUDED.reason"
-        ))
+        )))
         .bind(allow.id.to_string())
         .bind(allow.tenant_id.to_string())
         .bind(user)
@@ -85,10 +85,10 @@ impl DeviceCaptureStore for PostgresStorage {
     }
 
     async fn list_capture_allows(&self, tenant: &TenantId) -> anyhow::Result<Vec<CaptureAllow>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ALLOW_COLUMNS} FROM capture_allows WHERE tenant_id = $1
              ORDER BY created_at DESC, id"
-        ))
+        )))
         .bind(tenant.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -100,9 +100,9 @@ impl DeviceCaptureStore for PostgresStorage {
         tenant: &TenantId,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<CaptureAllow>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ALLOW_COLUMNS} FROM capture_allows WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(id.to_string())
         .fetch_optional(self.pool())
@@ -129,10 +129,10 @@ impl DeviceCaptureStore for PostgresStorage {
         user: &UserId,
         device: &DeviceId,
     ) -> anyhow::Result<Vec<CaptureAllow>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ALLOW_COLUMNS} FROM capture_allows
              WHERE tenant_id = $1 AND (user_id = $2 OR device_id = $3)"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(user.to_string())
         .bind(device.to_string())
@@ -142,10 +142,10 @@ impl DeviceCaptureStore for PostgresStorage {
     }
 
     async fn put_device_capture(&self, c: &DeviceCapture) -> anyhow::Result<()> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO device_captures ({CAPTURE_COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
-        ))
+        )))
         .bind(c.id.to_string())
         .bind(c.tenant_id.to_string())
         .bind(c.device_id.to_string())
@@ -168,13 +168,13 @@ impl DeviceCaptureStore for PostgresStorage {
         device: Option<&DeviceId>,
         user: Option<&UserId>,
     ) -> anyhow::Result<Vec<DeviceCapture>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CAPTURE_COLUMNS} FROM device_captures
              WHERE tenant_id = $1
                AND ($2::text IS NULL OR device_id = $2)
                AND ($3::text IS NULL OR user_id = $3)
              ORDER BY uploaded_at DESC, id"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(device.map(ToString::to_string))
         .bind(user.map(ToString::to_string))
@@ -188,9 +188,9 @@ impl DeviceCaptureStore for PostgresStorage {
         tenant: &TenantId,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<DeviceCapture>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CAPTURE_COLUMNS} FROM device_captures WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(id.to_string())
         .fetch_optional(self.pool())
@@ -203,10 +203,10 @@ impl DeviceCaptureStore for PostgresStorage {
         tenant: &TenantId,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<DeviceCapture>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM device_captures WHERE tenant_id = $1 AND id = $2
              RETURNING {CAPTURE_COLUMNS}"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(id.to_string())
         .fetch_optional(self.pool())
@@ -220,13 +220,13 @@ impl DeviceCaptureStore for PostgresStorage {
         now: SystemTime,
         limit: usize,
     ) -> anyhow::Result<Vec<DeviceCapture>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CAPTURE_COLUMNS} FROM device_captures
              WHERE expires_at <= $1
                AND fcp_device_capture_hold(tenant_id, uploaded_at, subject_keys, call_id) IS NULL
              ORDER BY expires_at, id
              LIMIT $2"
-        ))
+        )))
         .bind(system_time_to_datetime(now))
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(self.pool())

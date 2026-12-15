@@ -214,9 +214,9 @@ pub(crate) async fn get(
     tenant: &TenantId,
     id: &LegalHoldId,
 ) -> Result<Option<LegalHold>> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM legal_holds WHERE tenant_id = $1 AND id = $2"
-    ))
+    )))
     .bind(tenant.to_string())
     .bind(id.to_string())
     .fetch_optional(pool)
@@ -235,10 +235,10 @@ pub(crate) async fn list(
     } else {
         " AND released_at IS NULL"
     };
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM legal_holds WHERE tenant_id = $1{released}
          ORDER BY created_at DESC, id"
-    ))
+    )))
     .bind(tenant.to_string())
     .fetch_all(pool)
     .await?
@@ -297,13 +297,13 @@ pub(crate) async fn counts(
             class = class.as_str(),
         );
         let mut tx = pool.begin().await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SET LOCAL statement_timeout = {}",
             COUNT_BUDGET.as_millis()
-        ))
+        )))
         .execute(&mut *tx)
         .await?;
-        let counted: Result<i64, sqlx::Error> = sqlx::query_scalar(&sql)
+        let counted: Result<i64, sqlx::Error> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*sql))
             .bind(tenant.to_string())
             .bind(id.to_string())
             .bind(hold.scope.from.map(to_datetime))
@@ -335,13 +335,13 @@ pub(crate) async fn hold_on(
     item: &str,
 ) -> Result<Option<LegalHoldId>> {
     let c = class_sql(class);
-    let id: Option<Option<String>> = sqlx::query_scalar(&format!(
+    let id: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT {hold} FROM {table} WHERE {tenant} AND {id} = $2 LIMIT 1",
         hold = c.hold,
         table = c.table,
         tenant = c.tenant,
         id = c.id,
-    ))
+    )))
     .bind(tenant.to_string())
     .bind(item)
     .fetch_optional(pool)
@@ -356,13 +356,13 @@ pub(crate) async fn held_before(
     before: SystemTime,
 ) -> Result<u64> {
     let c = class_sql(class);
-    let n: i64 = sqlx::query_scalar(&format!(
+    let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM {table} WHERE {tenant} AND {at} < $2 AND {hold} IS NOT NULL",
         table = c.table,
         tenant = c.tenant,
         at = c.at,
         hold = c.hold,
-    ))
+    )))
     .bind(tenant.to_string())
     .bind(to_datetime(before))
     .fetch_one(pool)

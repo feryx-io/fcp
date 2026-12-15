@@ -78,10 +78,10 @@ const PROMPT_COLUMNS: &str = "id, tenant_id, name, description, category, langua
 #[async_trait]
 impl PromptStore for PostgresPromptStore {
     async fn get_prompt(&self, id: &PromptId) -> anyhow::Result<Option<Prompt>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM prompts WHERE id = $1",
             PROMPT_COLUMNS
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await?;
@@ -100,13 +100,13 @@ impl PromptStore for PostgresPromptStore {
     ) -> anyhow::Result<Option<Prompt>> {
         // The language asked for first, the tenant's own before the system's,
         // then any language in a stable order.
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM prompts
              WHERE name = $2 AND (tenant_id IS NULL OR tenant_id = $1)
              ORDER BY (language = $3) IS TRUE DESC, (tenant_id IS NULL), language
              LIMIT 1",
             PROMPT_COLUMNS
-        ))
+        )))
         .bind(tenant.map(|t| t.to_string()))
         .bind(name)
         .bind(language)
@@ -122,11 +122,11 @@ impl PromptStore for PostgresPromptStore {
         name: &str,
         language: &str,
     ) -> anyhow::Result<Option<Prompt>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM prompts
              WHERE tenant_id IS NOT DISTINCT FROM $1 AND name = $2 AND language = $3",
             PROMPT_COLUMNS
-        ))
+        )))
         .bind(owner.map(|t| t.to_string()))
         .bind(name)
         .bind(language)
@@ -157,7 +157,7 @@ impl PromptStore for PostgresPromptStore {
         }
         query.push_str(" ORDER BY name, language");
 
-        let mut q = sqlx::query(&query).bind(owner.map(|t| t.to_string()));
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(&*query)).bind(owner.map(|t| t.to_string()));
         if let Some(cat) = category {
             q = q.bind(cat.to_string());
         }
@@ -188,7 +188,7 @@ impl PromptStore for PostgresPromptStore {
         } else {
             "(name, language) WHERE tenant_id IS NULL"
         };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO prompts (id, tenant_id, name, description, category, language, source_type,
                                   tts_text, tts_voice, audio_path, audio_format, duration_ms,
                                   file_size, is_system, created_at, updated_at)
@@ -205,7 +205,7 @@ impl PromptStore for PostgresPromptStore {
                 file_size = EXCLUDED.file_size,
                 is_system = EXCLUDED.is_system,
                 updated_at = EXCLUDED.updated_at"
-        ))
+        )))
         .bind(prompt.id.to_string())
         .bind(prompt.tenant_id.map(|t| t.to_string()))
         .bind(&prompt.name)

@@ -88,9 +88,9 @@ fn run_from(row: &sqlx::postgres::PgRow) -> anyhow::Result<BackupRun> {
 #[async_trait]
 impl BackupStore for PostgresStorage {
     async fn list_backup_destinations(&self) -> anyhow::Result<Vec<BackupDestination>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {DESTINATION_COLUMNS} FROM backup_destinations ORDER BY name"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         let mut out = Vec::with_capacity(rows.len());
@@ -104,9 +104,9 @@ impl BackupStore for PostgresStorage {
         &self,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<BackupDestination>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {DESTINATION_COLUMNS} FROM backup_destinations WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.reads())
         .await?;
@@ -184,12 +184,12 @@ impl BackupStore for PostgresStorage {
     }
 
     async fn claim_backup_run(&self, node: &str) -> anyhow::Result<Option<BackupRun>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE backup_runs SET state = 'running', started_at = NOW(), node = $1
               WHERE id = (SELECT id FROM backup_runs WHERE state = 'requested'
                            ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED)
               RETURNING {RUN_COLUMNS}"
-        ))
+        )))
         .bind(node)
         .fetch_optional(self.writes())
         .await?;
@@ -214,9 +214,9 @@ impl BackupStore for PostgresStorage {
     }
 
     async fn get_backup_run(&self, id: &uuid::Uuid) -> anyhow::Result<Option<BackupRun>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {RUN_COLUMNS} FROM backup_runs WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.reads())
         .await?;
@@ -228,11 +228,11 @@ impl BackupStore for PostgresStorage {
         destination: Option<&uuid::Uuid>,
         limit: usize,
     ) -> anyhow::Result<Vec<BackupRun>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {RUN_COLUMNS} FROM backup_runs
               WHERE $1::text IS NULL OR destination_id = $1
               ORDER BY requested_at DESC LIMIT $2"
-        ))
+        )))
         .bind(destination.map(|d| d.to_string()))
         .bind(limit.min(1000) as i64)
         .fetch_all(self.reads())
@@ -419,11 +419,11 @@ impl BackupStore for PostgresStorage {
         &self,
         destination: &uuid::Uuid,
     ) -> anyhow::Result<Option<BackupRun>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {RUN_COLUMNS} FROM backup_runs
               WHERE destination_id = $1 AND trigger = 'schedule'
               ORDER BY requested_at DESC LIMIT 1"
-        ))
+        )))
         .bind(destination.to_string())
         .fetch_optional(self.reads())
         .await?;

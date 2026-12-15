@@ -21,19 +21,21 @@ fn row_to_entry(row: &sqlx::postgres::PgRow) -> anyhow::Result<StoredSiprec> {
 
 impl PostgresStorage {
     pub(crate) async fn siprec_list(&self) -> anyhow::Result<Vec<StoredSiprec>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM siprec ORDER BY kind DESC, priority, name"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.iter().map(row_to_entry).collect()
     }
 
     pub(crate) async fn siprec_get(&self, id: &str) -> anyhow::Result<Option<StoredSiprec>> {
-        let row = sqlx::query(&format!("SELECT {COLUMNS} FROM siprec WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(self.writes())
-            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM siprec WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(self.writes())
+        .await?;
         row.as_ref().map(row_to_entry).transpose()
     }
 

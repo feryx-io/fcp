@@ -429,7 +429,9 @@ impl EncryptionState {
                 ),
             };
 
-            let rows = sqlx::query(&select).fetch_all(pool).await?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(&*select))
+                .fetch_all(pool)
+                .await?;
             let mut rewritten = 0u64;
             for row in rows {
                 let id: String = row.get("id");
@@ -441,7 +443,7 @@ impl EncryptionState {
                     .reseal_if_stale(&value);
                 match resealed {
                     Ok(Some(new_value)) => {
-                        sqlx::query(&update)
+                        sqlx::query(sqlx::AssertSqlSafe(&*update))
                             .bind(new_value)
                             .bind(&id)
                             .execute(pool)

@@ -72,7 +72,7 @@ impl PostgresQuestionStore {
 #[async_trait]
 impl QuestionStore for PostgresQuestionStore {
     async fn put_question(&self, q: &Question) -> anyhow::Result<()> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO webinar_questions ({COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
              ON CONFLICT (id) DO UPDATE SET
@@ -85,7 +85,7 @@ impl QuestionStore for PostgresQuestionStore {
                answer = EXCLUDED.answer,
                answered_live = EXCLUDED.answered_live,
                updated_at = EXCLUDED.updated_at"
-        ))
+        )))
         .bind(&q.id)
         .bind(q.tenant_id.to_string())
         .bind(q.meeting_id.as_deref())
@@ -113,11 +113,11 @@ impl QuestionStore for PostgresQuestionStore {
         room_number: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<Question>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM webinar_questions
              WHERE tenant_id = $1 AND room_number = $2
              ORDER BY asked_at, id LIMIT $3"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(room_number)
         .bind(limit.min(i64::MAX as usize) as i64)
@@ -132,11 +132,11 @@ impl QuestionStore for PostgresQuestionStore {
         session_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<Question>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM webinar_questions
              WHERE tenant_id = $1 AND session_id = $2
              ORDER BY asked_at, id LIMIT $3"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(session_id)
         .bind(limit.min(i64::MAX as usize) as i64)

@@ -368,7 +368,7 @@ impl SubjectDataStore for PostgresStorage {
         if class == ExportClass::WebhookDeliveries && like_patterns(scope).is_empty() {
             return Ok(SubjectPage::default());
         }
-        let rows = sqlx::query(&class_query(class))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(class_query(class)))
             .bind(tenant.to_string())
             .bind(after)
             .bind(limit.max(1) as i64)

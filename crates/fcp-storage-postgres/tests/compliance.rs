@@ -44,7 +44,7 @@ impl Db {
         let admin_url = std::env::var("FCP_TEST_DATABASE_URL").ok()?;
         let name = format!("fcp_test_{}", uuid::Uuid::new_v4().simple());
         let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
             .execute(&mut admin)
             .await
             .unwrap();
@@ -81,7 +81,7 @@ impl Db {
     }
 
     async fn scalar(&self, sql: &str) -> i64 {
-        sqlx::query_scalar(sql)
+        sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .fetch_one(self.pg.pool())
             .await
             .unwrap()
@@ -91,10 +91,13 @@ impl Db {
         drop(self.storage);
         self.pg.close().await;
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
-        sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .execute(&mut admin)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&mut admin)
+        .await
+        .unwrap();
     }
 }
 
@@ -1227,7 +1230,7 @@ async fn an_export_gathers_the_subject_from_every_store_and_nobody_else() {
         "INSERT INTO webhook_delivery_logs (id, endpoint_id, delivery_json, delivered, created_at) VALUES ('d-1', 'wh-1', '{\"event_type\":\"call.started\",\"payload\":\"{\\\"from\\\":\\\"sip:alice@pbx.example\\\"}\"}', true, now())".to_string(),
         "INSERT INTO webhook_delivery_logs (id, endpoint_id, delivery_json, delivered, created_at) VALUES ('d-2', 'wh-1', '{\"event_type\":\"call.started\",\"payload\":\"{\\\"from\\\":\\\"sip:alice@elsewhere.example\\\"}\"}', true, now())".to_string(),
     ] {
-        sqlx::query(&sql).execute(&pool).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
+        sqlx::query(sqlx::AssertSqlSafe(&*sql)).execute(&pool).await.unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
     let mut blocked = PhoneNumber::new("+14155550177".into(), t).unwrap();
     blocked.block_list = vec!["+14155550100".into(), "+14155550999".into()];
@@ -1478,7 +1481,7 @@ async fn an_erasure_previews_then_deletes_pseudonymises_and_keeps_what_it_must()
     let scalar = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(&*sql))
                 .fetch_one(&pool)
                 .await
                 .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -1487,7 +1490,7 @@ async fn an_erasure_previews_then_deletes_pseudonymises_and_keeps_what_it_must()
     let text = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, Option<String>>(&sql)
+            sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(&*sql))
                 .fetch_one(&pool)
                 .await
                 .unwrap_or_else(|e| panic!("{sql}: {e}"))
@@ -1496,7 +1499,7 @@ async fn an_erasure_previews_then_deletes_pseudonymises_and_keeps_what_it_must()
     let exec = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(&*sql))
                 .execute(&pool)
                 .await
                 .unwrap_or_else(|e| panic!("{sql}: {e}"));
@@ -2032,7 +2035,7 @@ async fn a_tenants_deletion_removes_every_row_and_then_the_tenant() {
     let count = |sql: String| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, i64>(&sql)
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(&*sql))
                 .fetch_one(&pool)
                 .await
                 .unwrap()
@@ -2075,30 +2078,30 @@ async fn a_tenants_deletion_removes_every_row_and_then_the_tenant() {
             .await
             .unwrap();
         let ts = tenant.to_string();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO sip_trace_messages (call_id, sip_call_id, tenant_id, timestamp, direction, method_or_status, cseq, from_uri, to_uri, source_addr, dest_addr, transport, raw_message)
              VALUES ('{call}', 'x', '_system', now(), 'in', 'INVITE', '1', 'a', 'b', '', '', 'udp', '')"
-        ))
+        )))
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(&format!("INSERT INTO admin_audit_log (tenant_id, actor, actor_kind, method, path, status, action, occurred_at) VALUES ('{ts}', 'u', 'session', 'PUT', '/x', 200, 'PUT /x', now())"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO admin_audit_log (tenant_id, actor, actor_kind, method, path, status, action, occurred_at) VALUES ('{ts}', 'u', 'session', 'PUT', '/x', 200, 'PUT /x', now())")))
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query(&format!("INSERT INTO conference_chat (id, tenant_id, room_number, session_id, participant_id, text, sent_at) VALUES ('m-{ts}', '{ts}', '8001', 's', 'p', 'hi', now())"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO conference_chat (id, tenant_id, room_number, session_id, participant_id, text, sent_at) VALUES ('m-{ts}', '{ts}', '8001', 's', 'p', 'hi', now())")))
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query(&format!("INSERT INTO webinar_questions (id, tenant_id, room_number, session_id, participant_id, text, asked_at, updated_at) VALUES ('q-{ts}', '{ts}', '8001', 's', 'p', 'why?', now(), now())"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO webinar_questions (id, tenant_id, room_number, session_id, participant_id, text, asked_at, updated_at) VALUES ('q-{ts}', '{ts}', '8001', 's', 'p', 'why?', now(), now())")))
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query(&format!("INSERT INTO conference_meetings (id, tenant_id, room_number, name) VALUES ('meet-{ts}', '{ts}', '8001', 'Town hall')"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO conference_meetings (id, tenant_id, room_number, name) VALUES ('meet-{ts}', '{ts}', '8001', 'Town hall')")))
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query(&format!("INSERT INTO webinar_registrants (id, tenant_id, meeting_id, name, created_at) VALUES ('reg-{ts}', '{ts}', 'meet-{ts}', 'Ann', now())"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO webinar_registrants (id, tenant_id, meeting_id, name, created_at) VALUES ('reg-{ts}', '{ts}', 'meet-{ts}', 'Ann', now())")))
             .execute(&pool)
             .await
             .unwrap();
@@ -2492,10 +2495,12 @@ async fn webinar_questions_and_registrations_are_kept_held_found_and_erased() {
     let ids = |table: &'static str| {
         let pool = pool.clone();
         async move {
-            sqlx::query_scalar::<_, String>(&format!("SELECT id FROM {table} ORDER BY id"))
-                .fetch_all(&pool)
-                .await
-                .unwrap()
+            sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
+                "SELECT id FROM {table} ORDER BY id"
+            )))
+            .fetch_all(&pool)
+            .await
+            .unwrap()
         }
     };
 

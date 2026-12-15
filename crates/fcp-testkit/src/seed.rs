@@ -432,7 +432,7 @@ impl Seed {
     /// that has to break something on purpose (the CDR pipeline's outage
     /// test takes the table away and gives it back).
     pub async fn execute(&self, sql: &str) {
-        sqlx::query(sql)
+        sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(self.storage.pool())
             .await
             .unwrap_or_else(|e| panic!("{sql}: {e}"));

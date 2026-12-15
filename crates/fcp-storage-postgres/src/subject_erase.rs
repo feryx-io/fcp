@@ -216,10 +216,10 @@ impl SubjectEraseStore for PostgresStorage {
                     "block" => "block_list",
                     _ => continue,
                 };
-                n += sqlx::query(&format!(
+                n += sqlx::query(sqlx::AssertSqlSafe(format!(
                     "UPDATE phone_numbers SET {column} = {column} - $3
                      WHERE tenant_id = $1 AND id = $2 AND {column} ? $3"
-                ))
+                )))
                 .bind(tenant.to_string())
                 .bind(number)
                 .bind(entry)
@@ -235,10 +235,10 @@ impl SubjectEraseStore for PostgresStorage {
             if class == ExportClass::Cdrs {
                 note_archive_days(&mut tx, tenant, ids).await?;
             }
-            let n = sqlx::query(&format!(
+            let n = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DELETE FROM {} WHERE {} AND {} = ANY($2)",
                 t.table, t.tenant, t.id
-            ))
+            )))
             .bind(tenant.to_string())
             .bind(ids)
             .execute(&mut *tx)
@@ -288,7 +288,9 @@ impl SubjectEraseStore for PostgresStorage {
                 t.tenant,
                 t.id
             );
-            let mut query = sqlx::query(&sql).bind(tenant.to_string()).bind(&update.id);
+            let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql))
+                .bind(tenant.to_string())
+                .bind(&update.id);
             for (kind, value) in values {
                 query = match (kind, value) {
                     ("jsonb", v) => query.bind(v.clone()),
@@ -331,7 +333,7 @@ impl SubjectEraseStore for PostgresStorage {
             let tenant_s = tenant_s.clone();
             async move {
                 let mut tx = deletion::attributed(pool).await?;
-                let n = sqlx::query(&sql)
+                let n = sqlx::query(sqlx::AssertSqlSafe(&*sql))
                     .bind(&tenant_s)
                     .execute(&mut *tx)
                     .await

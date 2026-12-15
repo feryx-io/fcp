@@ -48,9 +48,9 @@ fn row_to_member(row: &sqlx::postgres::PgRow) -> anyhow::Result<GroupMember> {
 #[async_trait]
 impl GroupStore for PostgresStorage {
     async fn list_groups(&self, tenant_id: &TenantId) -> anyhow::Result<Vec<Group>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {GROUP_COLS} FROM groups g WHERE g.tenant_id = $1 ORDER BY lower(g.name)"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -58,9 +58,9 @@ impl GroupStore for PostgresStorage {
     }
 
     async fn get_group(&self, id: &GroupId) -> anyhow::Result<Option<Group>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {GROUP_COLS} FROM groups g WHERE g.id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.reads())
         .await?;
@@ -190,11 +190,11 @@ impl GroupStore for PostgresStorage {
     }
 
     async fn groups_of_user(&self, user_id: &UserId) -> anyhow::Result<Vec<Group>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {GROUP_COLS} FROM groups g
              JOIN group_members m ON m.group_id = g.id
              WHERE m.user_id = $1 ORDER BY lower(g.name)"
-        ))
+        )))
         .bind(user_id.to_string())
         .fetch_all(self.reads())
         .await?;

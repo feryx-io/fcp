@@ -37,7 +37,7 @@ async fn a_new_master_key_takes_over_the_ring_the_old_one_wrapped() {
     std::env::remove_var("FCP_PREVIOUS_MASTER_KEY");
     let name = format!("fcp_test_{}", uuid::Uuid::new_v4().simple());
     let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut admin)
         .await
         .unwrap();
@@ -108,7 +108,9 @@ async fn a_new_master_key_takes_over_the_ring_the_old_one_wrapped() {
 
     drop(admin);
     let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-        .execute(&mut admin)
-        .await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+    )))
+    .execute(&mut admin)
+    .await;
 }

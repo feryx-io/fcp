@@ -37,7 +37,7 @@ impl Db {
         let admin_url = std::env::var("FCP_TEST_DATABASE_URL").ok()?;
         let name = format!("fcp_test_{}", uuid::Uuid::new_v4().simple());
         let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
             .execute(&mut admin)
             .await
             .unwrap();
@@ -62,10 +62,10 @@ impl Db {
 
     async fn drop_it(self) {
         let mut admin = PgConnection::connect(&self.admin_url).await.unwrap();
-        let _ = sqlx::query(&format!(
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS {} WITH (FORCE)",
             self.name
-        ))
+        )))
         .execute(&mut admin)
         .await;
     }

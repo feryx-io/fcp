@@ -262,7 +262,7 @@ impl ComplianceStore for PostgresComplianceStore {
         sql.push_str(" ORDER BY occurred_at DESC, id DESC LIMIT ");
         sql.push_str(&query.limit.clamp(1, 1000).to_string());
 
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         if let Some(t) = &query.tenant_id {
             q = q.bind(t.to_string());
         }
@@ -429,7 +429,7 @@ impl ComplianceStore for PostgresComplianceStore {
             " ORDER BY deleted_at DESC, id DESC LIMIT ${}",
             next()
         ));
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(&*sql));
         if let Some(t) = &query.tenant_id {
             q = q.bind(t.to_string());
         }
@@ -497,7 +497,7 @@ impl ComplianceStore for PostgresComplianceStore {
     }
 
     async fn due_file_deletions(&self, limit: usize) -> anyhow::Result<Vec<PendingFileDeletion>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT p.id, p.tenant_id, p.class, p.path, p.attempts, p.site_id,
                     ({REFERENCED}) AS still_referenced
              FROM pending_file_deletions p
@@ -505,7 +505,7 @@ impl ComplianceStore for PostgresComplianceStore {
              ORDER BY p.next_attempt_at, p.id
              LIMIT $1",
             REFERENCED = referenced_sql("p.path")
-        ))
+        )))
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(self.pool())
         .await?;
@@ -595,10 +595,10 @@ impl ComplianceStore for PostgresComplianceStore {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(sqlx::query_scalar(&format!(
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT p FROM unnest($1::text[]) AS p WHERE {}",
             referenced_sql("p")
-        ))
+        )))
         .bind(paths)
         .fetch_all(self.pool())
         .await?)

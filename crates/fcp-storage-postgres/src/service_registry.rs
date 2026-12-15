@@ -34,16 +34,16 @@ fn row_to_instance(row: &sqlx::postgres::PgRow) -> anyhow::Result<ServiceInstanc
 #[async_trait]
 impl ServiceInstanceStore for PostgresStorage {
     async fn list_service_instances(&self) -> anyhow::Result<Vec<ServiceInstance>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM service_instances ORDER BY site_id, id"
-        ))
+        )))
         .fetch_all(self.pool())
         .await?;
         rows.iter().map(row_to_instance).collect()
     }
 
     async fn put_service_instance(&self, i: &ServiceInstance) -> anyhow::Result<()> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO service_instances ({COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT (site_id, id) DO UPDATE SET
@@ -51,7 +51,7 @@ impl ServiceInstanceStore for PostgresStorage {
                 first_seen = EXCLUDED.first_seen, last_seen = EXCLUDED.last_seen,
                 up = EXCLUDED.up, down_since = EXCLUDED.down_since,
                 stopped = EXCLUDED.stopped, last = EXCLUDED.last"
-        ))
+        )))
         .bind(i.site_id.clone().unwrap_or_default())
         .bind(&i.id)
         .bind(&i.kind)

@@ -82,9 +82,9 @@ impl IdentityStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> fcp_core::Result<Vec<IdentityProvider>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PROVIDER_COLUMNS} FROM identity_providers WHERE tenant_id = $1 ORDER BY name, id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await
@@ -100,9 +100,9 @@ impl IdentityStore for PostgresStorage {
         &self,
         id: &IdentityProviderId,
     ) -> fcp_core::Result<Option<IdentityProvider>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PROVIDER_COLUMNS} FROM identity_providers WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await
@@ -155,9 +155,9 @@ impl IdentityStore for PostgresStorage {
         provider_id: &IdentityProviderId,
         subject: &str,
     ) -> fcp_core::Result<Option<UserIdentity>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {IDENTITY_COLUMNS} FROM user_identities WHERE provider_id = $1 AND subject = $2"
-        ))
+        )))
         .bind(provider_id.to_string())
         .bind(subject)
         .fetch_optional(self.pool())
@@ -188,9 +188,9 @@ impl IdentityStore for PostgresStorage {
     }
 
     async fn list_user_identities(&self, user_id: &UserId) -> fcp_core::Result<Vec<UserIdentity>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {IDENTITY_COLUMNS} FROM user_identities WHERE user_id = $1 ORDER BY created_at"
-        ))
+        )))
         .bind(user_id.to_string())
         .fetch_all(self.pool())
         .await
@@ -202,10 +202,10 @@ impl IdentityStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> fcp_core::Result<Vec<UserIdentity>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {IDENTITY_COLUMNS} FROM user_identities WHERE tenant_id = $1
              ORDER BY provider_id, subject"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await

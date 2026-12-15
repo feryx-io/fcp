@@ -788,9 +788,9 @@ async fn the_database_and_the_files_go_to_an_sftp_server() {
         let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&admin)
             .await
             .unwrap();
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS \"{previous}\" WITH (FORCE)"
-        ))
+        )))
         .execute(&mut conn)
         .await
         .unwrap();
@@ -1268,9 +1268,9 @@ async fn a_backup_under_a_kms_key_needs_no_key_file() {
         let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(u.as_str())
             .await
             .unwrap();
-        let _ = sqlx::query(&format!(
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS \"{previous}\" WITH (FORCE)"
-        ))
+        )))
         .execute(&mut conn)
         .await;
     }

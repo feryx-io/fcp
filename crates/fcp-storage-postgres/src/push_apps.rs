@@ -24,9 +24,9 @@ impl PostgresStorage {
     }
 
     pub(crate) async fn push_apps_list(&self) -> anyhow::Result<Vec<PushApp>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM push_apps ORDER BY provider, app_id"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         let mut apps = Vec::with_capacity(rows.len());
@@ -37,10 +37,12 @@ impl PostgresStorage {
     }
 
     pub(crate) async fn push_app_get(&self, id: &str) -> anyhow::Result<Option<PushApp>> {
-        let row = sqlx::query(&format!("SELECT {COLUMNS} FROM push_apps WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(self.writes())
-            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM push_apps WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(self.writes())
+        .await?;
         match row {
             Some(row) => Ok(Some(self.row_to_push_app(&row).await?)),
             None => Ok(None),

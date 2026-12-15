@@ -21,9 +21,9 @@ fn row_to_rule(row: &sqlx::postgres::PgRow) -> anyhow::Result<StoredHeaderRule> 
 
 impl PostgresStorage {
     pub(crate) async fn header_rules_list(&self) -> anyhow::Result<Vec<StoredHeaderRule>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM header_rules ORDER BY priority, name"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.iter().map(row_to_rule).collect()
@@ -33,10 +33,12 @@ impl PostgresStorage {
         &self,
         id: &str,
     ) -> anyhow::Result<Option<StoredHeaderRule>> {
-        let row = sqlx::query(&format!("SELECT {COLUMNS} FROM header_rules WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(self.writes())
-            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM header_rules WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(self.writes())
+        .await?;
         row.as_ref().map(row_to_rule).transpose()
     }
 

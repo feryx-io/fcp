@@ -177,10 +177,10 @@ impl RecordingStore for PostgresRecordingStore {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, Recording)>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_recordings
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
-        ))
+        )))
         .bind(after)
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(self.pool())
@@ -215,9 +215,9 @@ impl RecordingStore for PostgresRecordingStore {
     }
 
     async fn get_recording(&self, id: &RecordingId) -> anyhow::Result<Option<Recording>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_recordings WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await?;
@@ -264,7 +264,7 @@ impl RecordingStore for PostgresRecordingStore {
         n += 1;
         sql.push_str(&format!(" OFFSET ${n}"));
 
-        let mut query = sqlx::query(&sql).bind(tenant_id.to_string());
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql)).bind(tenant_id.to_string());
         if let Some(room) = &filter.room_number {
             query = query.bind(room.clone());
         }
@@ -300,12 +300,12 @@ impl RecordingStore for PostgresRecordingStore {
         tenant_id: &TenantId,
         before: SystemTime,
     ) -> anyhow::Result<Vec<Recording>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_recordings
              WHERE tenant_id = $1 AND started_at < $2 AND ended_at IS NOT NULL
                AND fcp_conference_recording_hold(tenant_id, started_at, participant_list) IS NULL
              ORDER BY started_at"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(to_datetime(before))
         .fetch_all(self.pool())
@@ -314,11 +314,11 @@ impl RecordingStore for PostgresRecordingStore {
     }
 
     async fn running_recordings(&self, node_id: &str) -> anyhow::Result<Vec<Recording>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_recordings
              WHERE node_id = $1 AND ended_at IS NULL
              ORDER BY started_at"
-        ))
+        )))
         .bind(node_id)
         .fetch_all(self.pool())
         .await?;
@@ -340,12 +340,12 @@ impl RecordingStore for PostgresRecordingStore {
     }
 
     async fn recording_at(&self, node_id: &str, path: &str) -> anyhow::Result<Option<Recording>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_recordings
              WHERE node_id = $1 AND path = $2
              ORDER BY started_at DESC
              LIMIT 1"
-        ))
+        )))
         .bind(node_id)
         .bind(path)
         .fetch_optional(self.pool())
@@ -478,10 +478,10 @@ impl CallRecordingStore for PostgresRecordingStore {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, CallRecording)>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CALL_COLUMNS} FROM call_recordings
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
-        ))
+        )))
         .bind(after)
         .bind(limit.clamp(1, 10_000) as i64)
         .fetch_all(self.pool())
@@ -508,9 +508,9 @@ impl CallRecordingStore for PostgresRecordingStore {
     }
 
     async fn get_call_recording(&self, id: &RecordingId) -> anyhow::Result<Option<CallRecording>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CALL_COLUMNS} FROM call_recordings WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await?
@@ -519,9 +519,9 @@ impl CallRecordingStore for PostgresRecordingStore {
     }
 
     async fn call_recordings_for(&self, call_id: &str) -> anyhow::Result<Vec<CallRecording>> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CALL_COLUMNS} FROM call_recordings WHERE call_id = $1 ORDER BY started_at, id"
-        ))
+        )))
         .bind(call_id)
         .fetch_all(self.pool())
         .await?

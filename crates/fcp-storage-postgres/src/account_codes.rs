@@ -97,9 +97,9 @@ impl AccountCodeStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> anyhow::Result<Vec<ClientMatterCode>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CMC} FROM client_matter_codes WHERE tenant_id = $1 ORDER BY code, id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -111,9 +111,9 @@ impl AccountCodeStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<ClientMatterCode>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CMC} FROM client_matter_codes WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id)
         .fetch_optional(self.pool())
@@ -159,9 +159,9 @@ impl AccountCodeStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> anyhow::Result<Vec<AuthorizationCode>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {FAC} FROM authorization_codes WHERE tenant_id = $1 ORDER BY lower(name), id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -177,9 +177,9 @@ impl AccountCodeStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<AuthorizationCode>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {FAC} FROM authorization_codes WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id)
         .fetch_optional(self.pool())

@@ -166,9 +166,9 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         &self,
         id: &LoginSessionId,
     ) -> fcp_core::Result<Option<LoginSession>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM login_sessions WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await
@@ -287,11 +287,11 @@ impl LoginSessionStore for PostgresLoginSessionStore {
     }
 
     async fn list_user_sessions(&self, user_id: &UserId) -> fcp_core::Result<Vec<LoginSession>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM login_sessions
              WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
              ORDER BY created_at DESC"
-        ))
+        )))
         .bind(user_id.to_string())
         .fetch_all(self.pool())
         .await
@@ -321,11 +321,11 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         user_id: &UserId,
         install_id: &str,
     ) -> fcp_core::Result<Vec<LoginSession>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM login_sessions
              WHERE user_id = $1 AND app_install_id = $2
                AND revoked_at IS NULL AND expires_at > NOW()"
-        ))
+        )))
         .bind(user_id.to_string())
         .bind(install_id)
         .fetch_all(self.pool())
@@ -456,9 +456,9 @@ impl LoginSessionStore for PostgresLoginSessionStore {
     }
 
     async fn get_app_authorization(&self, id: &str) -> fcp_core::Result<Option<AppAuthorization>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {AUTHORIZATION_COLUMNS} FROM app_authorizations WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(self.pool())
         .await
@@ -497,11 +497,11 @@ impl LoginSessionStore for PostgresLoginSessionStore {
         code_hash: &str,
         now: SystemTime,
     ) -> fcp_core::Result<Option<AppAuthorization>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE app_authorizations SET redeemed_at = $2
              WHERE code_hash = $1 AND redeemed_at IS NULL AND code_expires_at > $2
              RETURNING {AUTHORIZATION_COLUMNS}"
-        ))
+        )))
         .bind(code_hash)
         .bind(at(now))
         .fetch_optional(self.pool())

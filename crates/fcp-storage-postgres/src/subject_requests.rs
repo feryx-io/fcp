@@ -58,11 +58,11 @@ fn row_to_request(row: sqlx::postgres::PgRow) -> Result<SubjectRequest> {
 }
 
 pub(crate) async fn create(pool: &Pool<Postgres>, r: &SubjectRequest) -> Result<()> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "INSERT INTO subject_requests ({COLUMNS})
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
                  $16, $17, $18, $19)"
-    ))
+    )))
     .bind(r.id.to_string())
     .bind(r.tenant_id.to_string())
     .bind(r.kind.as_str())
@@ -92,9 +92,9 @@ pub(crate) async fn get(
     tenant: &TenantId,
     id: &SubjectRequestId,
 ) -> Result<Option<SubjectRequest>> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM subject_requests WHERE tenant_id = $1 AND id = $2"
-    ))
+    )))
     .bind(tenant.to_string())
     .bind(id.to_string())
     .fetch_optional(pool)
@@ -109,11 +109,11 @@ pub(crate) async fn list(
     status: Option<SubjectRequestStatus>,
     limit: usize,
 ) -> Result<Vec<SubjectRequest>> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM subject_requests
          WHERE tenant_id = $1 AND ($2::text IS NULL OR status = $2)
          ORDER BY received_at DESC, id LIMIT $3"
-    ))
+    )))
     .bind(tenant.to_string())
     .bind(status.map(|s| s.as_str()))
     .bind(limit.min(10_000) as i64)
@@ -125,12 +125,12 @@ pub(crate) async fn list(
 }
 
 pub(crate) async fn claim(pool: &Pool<Postgres>) -> Result<Option<SubjectRequest>> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE subject_requests SET status = 'running', started_at = now()
          WHERE id = (SELECT id FROM subject_requests WHERE status IN ('received', 'confirmed')
                      ORDER BY received_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
          RETURNING {COLUMNS}"
-    ))
+    )))
     .fetch_optional(pool)
     .await?
     .map(row_to_request)
@@ -179,13 +179,13 @@ pub(crate) async fn expired_bundles(
     pool: &Pool<Postgres>,
     now: SystemTime,
 ) -> Result<Vec<SubjectRequest>> {
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM subject_requests
          WHERE bundle IS NOT NULL AND bundle <> 'null'::jsonb
            AND NOT COALESCE((bundle->>'removed')::boolean, false)
            AND (bundle->'expires_at'->>'secs_since_epoch')::bigint < $1
          ORDER BY completed_at LIMIT 500"
-    ))
+    )))
     .bind(
         now.duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)

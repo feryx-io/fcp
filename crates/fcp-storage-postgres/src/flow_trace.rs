@@ -141,8 +141,8 @@ impl FlowTraceStore for PostgresFlowTraceStore {
         );
 
         // Build and execute count query
-        let mut count_q = sqlx::query(&count_sql);
-        let mut data_q = sqlx::query(&data_sql);
+        let mut count_q = sqlx::query(sqlx::AssertSqlSafe(&*count_sql));
+        let mut data_q = sqlx::query(sqlx::AssertSqlSafe(&*data_sql));
 
         // Bind parameters in the same order for both queries
         if let Some(ref tenant_id) = query.tenant_id {

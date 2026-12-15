@@ -92,11 +92,11 @@ impl PstnAccountStore for PostgresStorage {
         &self,
         tenant: Option<&TenantId>,
     ) -> anyhow::Result<Vec<PstnAccount>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ACCOUNT_COLUMNS} FROM pstn_accounts
               WHERE tenant_id IS NOT DISTINCT FROM $1
               ORDER BY lower(name), id"
-        ))
+        )))
         .bind(tenant.map(|t| t.to_string()))
         .fetch_all(self.reads())
         .await?;
@@ -108,9 +108,9 @@ impl PstnAccountStore for PostgresStorage {
     }
 
     async fn get_pstn_account(&self, id: &str) -> anyhow::Result<Option<PstnAccount>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ACCOUNT_COLUMNS} FROM pstn_accounts WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(self.reads())
         .await?;
@@ -241,9 +241,9 @@ impl PstnAccountStore for PostgresStorage {
         &self,
         account_id: &str,
     ) -> anyhow::Result<Option<PstnConnection>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CONNECTION_COLUMNS} FROM pstn_connections WHERE account_id = $1"
-        ))
+        )))
         .bind(account_id)
         .fetch_optional(self.reads())
         .await?;
@@ -251,9 +251,9 @@ impl PstnAccountStore for PostgresStorage {
     }
 
     async fn list_pstn_connections(&self) -> anyhow::Result<Vec<PstnConnection>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {CONNECTION_COLUMNS} FROM pstn_connections ORDER BY account_id"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.iter().map(connection_of).collect()
@@ -309,9 +309,9 @@ impl PstnAccountStore for PostgresStorage {
         &self,
         account_id: &str,
     ) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {NUMBER_COLUMNS} FROM phone_numbers WHERE pstn_account_id = $1 ORDER BY e164"
-        ))
+        )))
         .bind(account_id)
         .fetch_all(self.reads())
         .await?;
@@ -319,20 +319,20 @@ impl PstnAccountStore for PostgresStorage {
     }
 
     async fn list_ordering_numbers(&self) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {NUMBER_COLUMNS} FROM phone_numbers
              WHERE provider->>'state' = 'ordering' ORDER BY e164"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.into_iter().map(crate::row_to_phone_number).collect()
     }
 
     async fn list_emergency_pending_numbers(&self) -> anyhow::Result<Vec<fcp_core::PhoneNumber>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {NUMBER_COLUMNS} FROM phone_numbers
              WHERE provider->'emergency'->>'state' IN ('registering', 'unregistering') ORDER BY e164"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         rows.into_iter().map(crate::row_to_phone_number).collect()
