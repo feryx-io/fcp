@@ -1,0 +1,531 @@
+# SNMP
+
+Designed 2026-12-15. Asked for: SNMP set up so every node, every service in the
+cluster, and the system as a whole send traps for monitoring, with just about
+everything a trap. Nothing is built yet. The questions in §6 settle what the
+phases in §5 build.
+
+## 1. What there is
+
+- **No SNMP anywhere.** No crate, setting, document or dependency mentions it.
+  Operators watch FCP through `/metrics` (Prometheus), the admin's pages,
+  tenant webhooks and the log viewer. An operator whose network operations
+  centre runs an SNMP manager (Zabbix, LibreNMS, SolarWinds, PRTG, Nagios with
+  snmptrapd, an OSS) sees nothing.
+- **Events are the richest source.** `PlatformEvent::EVENT_TYPES` lists 183
+  types in 25 families:
+
+  | Family | Types | Kind |
+  |---|---|---|
+  | `system` | 25 | the platform's own: started/stopping, nodes joined/left/draining, cluster partition, version skew, site link, services up/down, backups, storage, KEK, SIP sources blocked/denied, settings and restarts |
+  | `trunk`, `pstn`, `emergency`, `email`, `speech`, `device` | 15 | operational: trunk registration and health, provider accounts and numbers, emergency notification failed, mail failed, speech caps, firmware and push |
+  | `call`, `media`, `registration`, `presence`, `line`, `sip` | 37 | per call and per phone, at call rate |
+  | `conference`, `queue`, `ivr`, `flow`, `recording`, `voicemail`, `hoteling` | 83 | per room, caller, flow, message |
+  | `user`, `billing`, `cdr`, `compliance` | 23 | business and audit |
+
+  Some are alarms already, even though nothing calls them that. They come in
+  pairs that raise and clear: `kek_unreachable`/`kek_recovered`,
+  `storage_low`/`storage_recovered`, `service_down`/`service_up`,
+  `restart_pending`/`restart_completed`. Others are thresholds:
+  `queue.service_level_warning`, `billing.balance_low`,
+  `media.quality_warning`, `call.quality_poor`, `speech.cap_near`.
+- **How events travel.** Four binaries write to the Redis event bus directly:
+  the call manager, events server, jobs and link. Pub/Sub carries the
+  real-time fan-out and a stream (`event_stream`, 10,000 entries) makes it
+  durable. The conference, IVR and voicemail servers, the admin and the backup
+  service post theirs to the events server's `/ingest`. The events server
+  already reads the stream through a consumer group, which is how a tenant's
+  webhook fires once per region however many events servers run.
+- **Seven services publish no events at all.** The SBC, registrar, media
+  server, presence server, WebRTC gateway, TTS server and API gateway are
+  silent on the bus.
+- **Every binary has a beacon.** All fifteen binaries plus the link write a
+  `ServiceRecord` to `fcp:service:<id>` every 5 s (`docs/SERVICES.md`). It
+  carries:
+  - the service's state;
+  - its checks (database, Redis, dependencies; each required or not, ok,
+    error, since);
+  - a `load` map (only `calls`, `jobs_queued` and `jobs_failed` today);
+  - its disks and its settings status.
+
+  The admin reconciles beacons under one lock (`fcp:services:sweep`), keeps
+  them in `service_instances`, and raises `system.service_up`/`_down`, the
+  KEK, storage and restart events from them. So the admin is already the
+  cluster's watchdog: a node that dies says nothing, and the admin notices.
+- **Gaps that "everything a trap" exposes:**
+  - **A failing check is a metric only.** `fcp_service_check_failing` exists,
+    but there is no event when the database check of a node turns red.
+  - **Beacons carry no process resources.** CPU, memory, file descriptors and
+    threads aren't reported.
+  - **No certificate expiry warning.** TLS identities reload with their files
+    (L4), but nothing warns before a certificate lapses. The SBC's
+    STIR/SHAKEN certificate isn't covered either.
+  - **Pipeline backlogs aren't alarmed.** The CDR stream's pending entries,
+    the jobs queue and a replica's lag have no alarm.
+  - **The central path can't report its own failure.** An events server that
+    is down can't tell anyone, and nor can a node that has lost Redis.
+- **Settings and sites already have homes.**
+  - Configuration goes in the settings store (`fcp-settings`, the catalog,
+    live where it can be, a last-known-good file per node).
+  - Content with secrets goes in its own table, sealed at rest.
+  - A site's services and events already come up its link
+    (`SiteHeartbeat.services`, `origin_site`).
+- **Libraries.**
+  - `snmp2` 0.5.3 (MIT/Apache) encodes v1/v2c/v3 PDUs, including Trap and
+    InformRequest. It has USM with MD5/SHA-1/SHA-2 authentication and
+    DES/AES-128/192/256 privacy, on RustCrypto or OpenSSL. Its session type is
+    a manager's: it does get, getnext, getbulk and set, but has no trap
+    sender and no agent. Sending a trap means building the PDU with
+    `to_bytes_with_security` and our own engine ID, boots and time, then
+    sending it ourselves.
+  - `rasn-snmp` 0.30 has the ASN.1 types for v1, v2c and v3 messages, and
+    nothing above them.
+  - `net-snmp`'s `snmptrapd` and `snmpwalk` are packaged for Debian 13, so CI
+    can test interop against the reference implementation.
+
+## 2. The model
+
+### 2.1 Alarms and notifications
+
+Every trap is one of two kinds:
+
+- **An alarm** is a condition that is raised and later cleared. It has:
+  - a **severity** on the ITU X.733 scale: critical, major, minor, warning,
+    indeterminate, cleared;
+  - an **alarm id** that names the instance, so a manager can pair its raise
+    and clear. Examples: the KEK on node `cm-1`; trunk `t-7`; disk `/var/lib`
+    on `media-2`;
+  - a **probable cause**.
+
+  Raise and clear are sent once per transition. A condition that flaps is
+  damped (§2.6). The system keeps an **active alarm table**: what is raised
+  now, since when, at what severity. A manager that missed a trap
+  (UDP loses them) or restarted can read the table instead of guessing.
+- **A notification** is something that happened, with nothing to clear:
+  `user.created`, `pstn.number_bought`, `conference.webinar_live`,
+  `call.ended`.
+
+The catalog (§2.3) says which kind each trap is. Today's raise/clear event
+pairs become alarms. Today's threshold events become alarms too, each gaining
+the clear it lacks.
+
+### 2.2 Who sends what
+
+Three senders. Each exists because the others can't see what it reports.
+
+1. **The event emitter**, in the events server. It reads the event stream
+   through its own consumer group, `snmp`, as the webhook dispatcher does.
+   So every event becomes at most one trap per region, however many events
+   servers run, and nothing is lost while one restarts. It covers every event
+   from every binary that publishes, from sites (`origin_site`) and from the
+   admin's watchdog. It also keeps the active alarm table in Postgres
+   (`snmp_alarms`), so a raise on one events server and its clear on another
+   still pair.
+2. **The node's own sender**, in every binary, `fcp-snmp`'s `NodeTraps`. It
+   reports what the central path can't, because it is about the central path
+   or because the node is the only witness:
+   - **its own lifecycle:** `fcpNodeStarted` (with SNMPv2-MIB `coldStart`
+     semantics) and `fcpNodeStopping`;
+   - **its own checks turning red and green:** `fcpCheckFailed` and
+     `fcpCheckRecovered`;
+   - **losing a dependency:** Redis, the database, the settings admin, or the
+     events server it posts to.
+
+   It sends straight to the managers over UDP. It needs nothing but its
+   configuration, which comes from the settings store and survives in the
+   last-known-good file when the admin can't be reached. These are the traps
+   still sent when Redis or the events server is down.
+3. **The watchdog**, in the admin that holds the sweep lock. It sends
+   `fcpServiceDown`/`fcpServiceUp` directly for nodes whose beacons stop, as
+   well as publishing the event. A dead node sends nothing, and a dead events
+   server can't emit its own death; the watchdog sends the alarm without
+   depending on either. A second admin covers the first: the lock moves to
+   it.
+
+Duplicates are allowed where they mean something. When Redis goes down, every
+node that loses it sends its own `fcpDependencyLost`, each from its own agent
+address, and the manager correlates them. That is what a NOC expects.
+
+### 2.3 The catalog, the MIB, and "just about everything"
+
+**The catalog.** A new crate, `fcp-snmp`, holds `TRAPS`, one entry per trap:
+
+- its OID and name;
+- alarm or notification;
+- default severity and probable cause;
+- its varbinds;
+- the event type it comes from, if any.
+
+It works the way the settings catalog does:
+
+- **Every `PlatformEvent` type is listed**: mapped to a trap, or marked
+  `not_a_trap` with a reason. A catalog test fails on an event type missing
+  from it, so a new event can't be forgotten. "Just about everything" is
+  enforced, and each exception is written down.
+- **The MIB is generated** from the catalog, as `docs/SETTINGS.md` is:
+  `docs/snmp/FCP-MIB.txt`, SMIv2. CI checks it is current
+  (`FCP_WRITE_MIB=1` rewrites it) and runs `smilint` (libsmi) at level 6. A
+  trap in code that isn't in the MIB, or a MIB that doesn't compile, fails
+  the build.
+
+**The OID tree**, under the enterprise number `1.3.6.1.4.1.<PEN>` (§6 Q1):
+
+```
+fcp(<PEN>).fcpMIB(1)
+  fcpNotifications(0)           -- the traps
+    fcpSystemTraps(1)           -- node, service, cluster, site, KEK, storage, backup, settings
+    fcpTelephonyTraps(2)        -- trunks, PSTN, emergency, SIP security
+    fcpServiceTraps(3)          -- conference, queue, voicemail, flows, recording, speech, email, push
+    fcpEventNotification(100)   -- one generic notification for every other event
+  fcpObjects(1)
+    fcpTrapObjects(1)           -- the varbinds every trap carries
+    fcpNodeTable(2)             -- the agent's: one row per service (§2.7)
+    fcpAlarmTable(3)            -- the agent's: the active alarm table
+    fcpCounters(4)              -- calls, registrations, traps sent/dropped
+  fcpConformance(2)
+```
+
+**Typed or generic.** Operational traps get an OID and typed varbinds each.
+That covers the `system`, telephony and service-health traps, about 70 in
+all (with §2.4's new ones), and lets a manager write a rule on, say,
+`fcpTrunkDown`'s `fcpTrunkName` without parsing text. Every other event
+(per-call, per-room, business) goes out as `fcpEventNotification`. That one
+OID carries `fcpEventType` (`conference.hand_raised`), the tenant, the
+severity and the event's JSON as `fcpEventDetails`, cut at 1,000 bytes. So
+all 183 types can be traps without 183 OIDs, and a new event is a trap the
+day it is added.
+
+**What every trap carries**, after `sysUpTime.0` and `snmpTrapOID.0`:
+
+| Varbind | Meaning |
+|---|---|
+| `fcpTrapSeq` | per sender, increasing; a gap shows a lost trap |
+| `fcpTrapTime` | when it happened (DateAndTime) |
+| `fcpNodeId`, `fcpServiceKind`, `fcpHost`, `fcpRegion`, `fcpSiteId` | where it happened |
+| `fcpTenantId` | whose, where there is one |
+| `fcpSeverity`, `fcpAlarmId`, `fcpProbableCause` | alarms only |
+| `fcpText` | one line a person can read |
+
+### 2.4 New alarm sources
+
+For "just about everything" to mean the system's health and not only its
+events, these are added:
+
+- **Checks.**
+  - The admin's reconcile raises `system.check_failed` and
+    `system.check_recovered` per check transition, as an event. That reaches
+    the event emitter and webhooks too.
+  - The node's own sender raises them directly.
+  - Severity: major for a required check, warning for one that isn't.
+- **Process resources** on the beacon: CPU percent, RSS, open file
+  descriptors against their limit, threads, and the Tokio runtime's
+  queue depth where cheap. All are read from `/proc/self`. Thresholds raise
+  `fcpProcessResourceHigh` (cleared below the threshold less a hysteresis).
+- **Load and pipeline thresholds**, judged by the admin from beacons and
+  stores:
+  - registrations falling by more than a set share in a minute;
+  - a trunk's failed-call ratio;
+  - the CDR stream's pending entries and spool backlog;
+  - `jobs_queued` and `jobs_failed`;
+  - the event stream's consumer lag;
+  - a read replica's lag;
+  - Redis memory against `maxmemory`.
+- **Certificates.**
+  - Every TLS identity a node serves (SIP TLS, HTTPS, the link, BFCP,
+    WebRTC's DTLS) and the STIR/SHAKEN signing certificate are reported on
+    the beacon with their `notAfter`.
+  - `fcpCertificateExpiring` warns at 30 days, goes major at 7 days, and is
+    critical once the certificate has expired.
+- **Bursts of errors**, off by default: more than N `ERROR` log records a
+  minute from one service raise `fcpLogErrorBurst`. The log viewer's records
+  are already counted at the source.
+- **Clears for today's one-way threshold events:**
+  `queue.service_level_warning`, `billing.balance_low`,
+  `media.quality_warning` and `speech.cap_near` gain recovery events.
+
+Thresholds live in the settings store: platform defaults, overridden per
+service kind. Each has a value, a hysteresis and a minimum duration.
+
+### 2.5 Protocol
+
+- **Versions:** SNMPv2c and SNMPv3. SNMPv1 traps aren't sent (§6 Q2).
+- **Traps and informs, per destination.** An InformRequest is acknowledged and
+  retried: timeout 5 s, 3 retries. The emitter commits its stream position
+  only after an inform is acknowledged or has run out of retries.
+- **SNMPv3 USM** (RFC 3414, RFC 7860):
+  - authentication by HMAC-SHA-256 (the default), SHA-384, SHA-512, or SHA-1
+    for older managers;
+  - privacy by AES-128 (RFC 3826, the default), with AES-192/256 by the
+    Blumenthal key extension that net-snmp and most managers use;
+  - MD5 and DES refused (§6 Q12);
+  - security levels `authPriv` (the default) or `authNoPriv`.
+- **Engine IDs.**
+  - Each sending process has an engine ID (RFC 3411 format, enterprise
+    number plus a stable node id) and `engineBoots`. `engineBoots` is kept
+    beside the last-known-good settings file, so it survives restarts, as
+    RFC 3414 requires.
+  - Traps are sent with the sender as the authoritative engine. A manager
+    configures the user per engine ID, so the page shows every node's.
+  - Informs discover the receiver's engine (RFC 3414 §4) and cache it.
+- **Transport:** UDP to the manager's port 162 by default, IPv4 and IPv6.
+  TLS/DTLS transport (RFC 6353) isn't planned (§6 Q2).
+
+### 2.6 Destinations, filters, limits
+
+- **Destinations** are content, in `snmp_destinations`. Each has:
+  - name and address;
+  - version, community or v3 user, keys sealed at rest as every other secret;
+  - trap or inform;
+  - filter and rate limit;
+  - enabled.
+
+  A destination belongs to the platform or to one site (§2.8).
+- **Filters**, per destination:
+  - a minimum severity;
+  - families and event types included or excluded;
+  - tenants;
+  - service kinds.
+
+  **The default filter** sends every alarm and every operational
+  notification: the `system`, telephony and service-health traps. It
+  doesn't send `fcpEventNotification` for the high-volume families (`call`,
+  `media`, `registration`, `presence`, `line`, `sip`, `ivr`, `flow`). At
+  100 calls a second those would be several hundred traps a second, which
+  would bury the alarms. Every trap can be switched on in the filter; the
+  default only chooses what is sent before anyone touches it (§6 Q4).
+- **Damping.** An alarm that raises and clears more than 4 times in 10 minutes
+  is held raised as `flapping` until it has been clear for 5 minutes. Then one
+  clear is sent.
+- **Rate limits.** Each destination defaults to 50 traps a second with a
+  burst of 200. Alarms jump the queue ahead of notifications. What is dropped
+  is counted, and `fcpTrapsDropped` is sent once a minute while dropping
+  lasts.
+- **Visibility.**
+  - Every trap and inform is counted per destination and outcome in
+    `fcp_snmp_traps_total`.
+  - The last 1,000 sent are kept per events server for the page.
+  - An inform that fails all its retries raises the alarm
+    `fcpDestinationUnreachable` toward the other destinations, the page and
+    `/metrics`.
+- **A test trap** (`fcpTestTrap`) is sent from a destination's page through
+  each sender (events server, the admin, and a chosen node). This proves the
+  manager has the user and engine ID for each.
+
+### 2.7 The agent (polling)
+
+Traps alone leave the manager unable to ask. Each node can run a read-only
+SNMP agent, off by default and bound to a node-scoped address. It is SNMPv3
+only, or v2c with a read community if the operator chooses, and answers:
+
+- **SNMPv2-MIB `system`:** `sysDescr`, `sysObjectID`, `sysUpTime`,
+  `sysName`, `sysContact`, `sysLocation`, plus `snmpEngine` and the SNMPv2
+  counters. Basic discovery and uptime then work in any manager.
+- **This node's row of `fcpNodeTable`** and its counters: calls, registrations,
+  checks, resources, settings version, traps sent and dropped.
+- **On the admin, the whole cluster:**
+  - every service's row (from `service_instances`), sites' included;
+  - the active `fcpAlarmTable`.
+
+  A manager can then poll one address for the cluster's state and resync
+  alarms after a gap.
+
+There is no SET: configuration stays in the admin. HOST-RESOURCES-MIB and
+IF-MIB are the host's business (the OS's snmpd), not FCP's. The operator's
+guide says so.
+
+### 2.8 Sites
+
+- A site's nodes send their node traps to the site's destinations: the
+  customer's own NOC.
+- The site's events server emits the site's events to the same
+  destinations.
+- The site's events and services also come up the link, as they do today. So
+  the cloud's emitter can send them, marked with `fcpSiteId`, to the cloud's
+  destinations, when a cloud destination's filter includes sites.
+- Site destinations are made at the cloud on the site's page. They are
+  journaled down with their keys sealed with the site's key, as identity
+  providers' secrets are. A site's admin refuses to change them
+  (`managed_by`).
+
+### 2.9 Configuration
+
+- **`[snmp]` in the settings catalog**, live:
+  - enabled;
+  - the engine ID's node part (defaulting to the node id);
+  - `sysContact` and `sysLocation`;
+  - the agent's bind and its v3 user or community;
+  - the damping, rate and threshold settings.
+- The agent's bind is node-scoped, and it moves with a 30 s grace as other
+  listeners do (L5).
+- Destinations are content (§2.6). The events server and the admin read
+  them from the database. Nodes get them from the admin's settings delivery
+  (`GET /internal/v1/settings`), which gains them as a new part: secrets
+  delivered sealed only to the nodes that send. Nodes keep them in the
+  last-known-good file, so a node keeps sending with the admin gone.
+
+## 3. The API and page
+
+- **API**, for platform administrators, `snmp_manage`:
+  - `/api/v1/system/snmp/destinations` (CRUD, `test`, `deliveries`);
+  - `/api/v1/system/snmp/alarms` (the active alarm table and its history);
+  - `/api/v1/system/snmp/catalog` (every trap, its OID, kind, default
+    severity and the event it comes from);
+  - `/api/v1/system/snmp/engines` (every sender's engine ID);
+  - `/api/v1/system/snmp/mib` (the MIB to download);
+  - `/sites/{id}/snmp/destinations` for a site's own.
+- **System › SNMP:**
+  - destinations with a filter builder and Send test trap;
+  - active alarms, with their history and acknowledge (an acknowledgement is
+    a note for the page, not a trap);
+  - recent traps;
+  - the catalog, searchable, with each trap's default on or off;
+  - engine IDs;
+  - thresholds;
+  - the MIB to download.
+- **Events and webhooks.** `system.check_failed`/`_recovered` and the new
+  threshold and certificate alarms are events like any other, so a tenant's
+  webhooks and the platform's event stream see the platform-scoped ones. A
+  tenant's own events stay the tenant's.
+
+## 4. How it is proved
+
+- **A stand-in receiver.**
+  - `fcp_testkit::snmp::StandInManager` decodes v2c and v3 (it knows the
+    users and keys) and records each trap's OID and varbinds.
+  - It answers informs, or doesn't when told to.
+  - Every phase's tests use it, as the PSTN and KMS stand-ins are used.
+- **The reference implementation.** CI installs net-snmp's `snmptrapd` and
+  `snmpwalk`:
+  - the stack test sends every trap kind through v2c, v3 `authPriv` with each
+    algorithm, and informs, and checks `snmptrapd` logs them decoded against
+    `FCP-MIB`;
+  - `snmpwalk` reads the agent.
+- **The MIB.** `smilint -l 6` on the generated MIB, and the catalog test that
+  every event type is mapped or excused.
+- **Failure cases.** In the binaries' tests:
+  - Redis taken away: every node's `fcpDependencyLost`;
+  - the events server killed: the watchdog's `fcpServiceDown`;
+  - a node killed: the same;
+  - a check failing and recovering;
+  - a flapping alarm;
+  - a destination that stops answering informs.
+- **D8 by hand.** A real manager on a VM: LibreNMS or Zabbix with the MIB
+  loaded, and the alarms seen raised and cleared.
+
+## 5. Phases
+
+- **N0, proof of the library.**
+  - Traps and informs from `snmp2` over v2c and v3 (each auth and priv
+    algorithm) are decoded by `snmptrapd`.
+  - The stand-in manager.
+  - Decision point: if `snmp2` can't be made interoperable (engine boots and
+    time on traps, informs' discovery, AES-192/256 key extension), `fcp-snmp`
+    is written on `rasn-snmp`'s types with RustCrypto. The rest of the design
+    doesn't change.
+- **N1, `fcp-snmp`.**
+  - The encoder and sender, USM, and the engine ID and persisted boots.
+  - The catalog with every event type mapped or excused.
+  - The MIB generated, current in CI, and checked by `smilint`.
+- **N2, destinations and the event emitter.**
+  - `snmp_destinations` (migration, sealed secrets) and `[snmp]` in the
+    settings catalog.
+  - The API.
+  - The `snmp` consumer group in the events server: alarms and notifications,
+    filters, rate limits, informs with retries, damping.
+  - `snmp_alarms` and the active alarm table.
+  - Delivery counts, `fcpTrapsDropped`, `fcpDestinationUnreachable`, and the
+    test trap.
+- **N3, nodes and the watchdog.**
+  - `NodeTraps` in every binary: started, stopping, its checks, dependency
+    lost and back.
+  - Destinations delivered through settings and kept in the last-known-good
+    file.
+  - The admin's direct `fcpServiceDown`/`Up`.
+  - `system.check_failed`/`_recovered` events.
+- **N4, new alarm sources.**
+  - Process resources on the beacon.
+  - The admin's threshold engine over beacons and pipelines (registrations,
+    trunk failure ratio, CDR backlog, jobs, stream and replica lag, Redis
+    memory).
+  - Certificates and their expiry.
+  - Clears for today's one-way threshold events.
+  - The log error burst (off by default).
+- **N5, the agent.**
+  - The read-only agent on each node: `system` group, its row and counters.
+  - The admin's cluster `fcpNodeTable` and `fcpAlarmTable`.
+  - Proved by `snmpwalk`.
+- **N6, the page.**
+  - System › SNMP: destinations and filters, alarms, recent traps, catalog,
+    engines, thresholds, MIB.
+  - The dashboard's active alarm count.
+  - A Playwright test against the stand-in.
+- **N7, sites and the guide.**
+  - Site destinations journaled down and enforced at the site.
+  - The cloud sending site traps marked with `fcpSiteId`.
+  - `docs/SNMP_GUIDE.md`: setting up Zabbix, LibreNMS and net-snmp
+    `snmptrapd` with the MIB, v3 users per engine ID, the default filter, and
+    what each alarm means and what to do.
+  - D8 by hand.
+
+## 6. Questions
+
+1. **The enterprise number.** OIDs need a Private Enterprise Number from IANA.
+   It is free, and asked for at iana.org by the organisation (Feryx) with a
+   contact. It usually takes a few days to a few weeks.
+   - **Recommended:** you apply now. N0–N1 use a placeholder constant that
+     is swapped before the MIB ships.
+   - Or Feryx already holds one.
+2. **Versions.**
+   - **Recommended:** v2c and v3, with v3 the default for a new destination.
+     No v1, no TLS/DTLS transport.
+   - Or v3 only.
+3. **Traps or informs.**
+   - **Recommended:** either, per destination.
+   - Or informs only, for reliability at the cost of a manager that must
+     answer.
+4. **What is on by default.**
+   - **Recommended:** every alarm and operational notification on. The
+     high-volume families (call, media, registration, presence, line, sip,
+     ivr, flow) are catalogued and available but off until a destination's
+     filter includes them.
+   - Or every event on.
+5. **Who sends.**
+   - **Recommended:** the three senders of §2.2: the events server for
+     events, every node for its own lifecycle and dependencies, and the admin
+     as watchdog.
+   - Or every node sends everything itself, with no central emitter.
+   - Or only the central emitter.
+6. **OIDs.**
+   - **Recommended:** typed traps for the ~70 operational ones and one
+     generic `fcpEventNotification` for every other event.
+   - Or an OID per event type (183 and growing).
+7. **Alarms.**
+   - **Recommended:** raise/clear pairs with X.733 severities, damping and an
+     active alarm table.
+   - Or traps only, with no state.
+8. **The agent.**
+   - **Recommended:** a read-only agent per node, off by default (its
+     `system` group, row and counters). The admin's agent answers for the
+     whole cluster and its alarms.
+   - Or traps only, no polling.
+9. **New alarm sources (§2.4).**
+   - **Recommended:** all of them, with platform defaults overridable per
+     service kind. The log error burst is off by default.
+   - Or only what the events say today.
+10. **Tenants.**
+    - **Recommended:** SNMP is the platform operator's, so platform and site
+      destinations only. A tenant uses webhooks.
+    - Or tenant destinations receiving their own tenant's traps.
+11. **Sites.**
+    - **Recommended:** a site's own destinations, set at the cloud and synced.
+      The site's traps also reach the cloud's destinations through the link,
+      when their filter includes sites.
+    - Or sites send only to the cloud.
+12. **USM algorithms.**
+    - **Recommended:** SHA-256/384/512 and AES-128/192/256, plus SHA-1 for
+      older managers; MD5 and DES refused.
+    - Or SHA-2 only.
+13. **The library.**
+    - **Recommended:** `snmp2` for BER and USM if N0 proves it against
+      `snmptrapd`, else `rasn-snmp` with our own USM.
+    - Or our own encoder from the start.
