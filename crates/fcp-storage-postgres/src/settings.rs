@@ -427,9 +427,9 @@ impl SettingsStore for PostgresStorage {
         &self,
         open_only: bool,
     ) -> anyhow::Result<Vec<SettingsConflict>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{CONFLICT_SELECT} WHERE (NOT $1 OR status = 'open') ORDER BY id DESC"
-        ))
+        )))
         .bind(open_only)
         .fetch_all(self.writes())
         .await?;
@@ -437,10 +437,12 @@ impl SettingsStore for PostgresStorage {
     }
 
     async fn get_settings_conflict(&self, id: i64) -> anyhow::Result<Option<SettingsConflict>> {
-        let row = sqlx::query(&format!("{CONFLICT_SELECT} WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(self.writes())
-            .await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{CONFLICT_SELECT} WHERE id = $1"
+        )))
+        .bind(id)
+        .fetch_optional(self.writes())
+        .await?;
         row.as_ref().map(conflict).transpose()
     }
 

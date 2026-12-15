@@ -35,7 +35,7 @@ async fn services_starting_together_on_an_empty_database_share_one_key() {
     };
     let name = format!("fcp_test_{}", uuid::Uuid::new_v4().simple());
     let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut admin)
         .await
         .unwrap();
@@ -80,8 +80,10 @@ async fn services_starting_together_on_an_empty_database_share_one_key() {
     assert_eq!((keys, active), (1, 1), "one key, and it is the active one");
     conn.close().await.ok();
 
-    sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
-        .execute(&mut admin)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE {name} WITH (FORCE)"
+    )))
+    .execute(&mut admin)
+    .await
+    .unwrap();
 }

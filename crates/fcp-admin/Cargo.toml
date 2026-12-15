@@ -106,5 +106,5 @@ fcp-crypto = { path = "../fcp-crypto", features = ["aws-kms"] }
 tower = { version = "0.5", features = ["util"] }
 # config_settings rows written as a node of the release before would have
 # (tests/settings_cli.rs).
-sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "postgres"] }
 tempfile = "3"

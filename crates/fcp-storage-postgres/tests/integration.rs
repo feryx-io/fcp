@@ -64,7 +64,7 @@ impl TestDb {
         let mut admin = PgConnection::connect(&admin_url)
             .await
             .expect("connect to admin database");
-        sqlx::query(&format!("CREATE DATABASE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
             .execute(&mut admin)
             .await
             .expect("create test database");
@@ -109,7 +109,7 @@ impl TestDb {
 
     /// Raw column value, bypassing the backend's open step.
     async fn raw(&self, sql: &str, id: &str) -> Option<String> {
-        sqlx::query_scalar::<_, Option<String>>(sql)
+        sqlx::query_scalar::<_, Option<String>>(sqlx::AssertSqlSafe(sql))
             .bind(id)
             .fetch_one(self.storage.pool())
             .await
@@ -122,10 +122,13 @@ impl TestDb {
         let mut admin = PgConnection::connect(&self.admin_url)
             .await
             .expect("connect to admin database");
-        sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .execute(&mut admin)
-            .await
-            .expect("drop test database");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.name
+        )))
+        .execute(&mut admin)
+        .await
+        .expect("drop test database");
         admin.close().await.ok();
     }
 }
@@ -965,7 +968,7 @@ async fn records_live_in_monthly_partitions_and_a_new_month_takes_its_rows_from_
     .fetch_one(pool)
     .await
     .unwrap();
-    sqlx::query(&format!("DROP TABLE {month}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {month}")))
         .execute(pool)
         .await
         .unwrap();
@@ -974,10 +977,11 @@ async fn records_live_in_monthly_partitions_and_a_new_month_takes_its_rows_from_
     s.insert_cdr(soon.clone()).await.unwrap();
     let created = s.ensure_cdr_partitions().await.unwrap();
     assert_eq!(created, vec![month.clone()]);
-    let in_month: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {month}"))
-        .fetch_one(pool)
-        .await
-        .unwrap();
+    let in_month: i64 =
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {month}")))
+            .fetch_one(pool)
+            .await
+            .unwrap();
     assert_eq!(in_month, 1, "moved out of the default partition");
     assert!(s.get_cdr(&soon.call_id).await.unwrap().is_some());
     assert!(

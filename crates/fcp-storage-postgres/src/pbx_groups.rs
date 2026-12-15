@@ -53,10 +53,10 @@ fn row_to_pickup(row: &sqlx::postgres::PgRow) -> anyhow::Result<PickupGroupRecor
 #[async_trait]
 impl PbxGroupStore for PostgresStorage {
     async fn list_hunt_groups(&self, tenant_id: &TenantId) -> anyhow::Result<Vec<HuntGroupRecord>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HUNT} FROM hunt_groups WHERE tenant_id = $1
              ORDER BY char_length(extension), extension, id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -68,9 +68,9 @@ impl PbxGroupStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<HuntGroupRecord>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {HUNT} FROM hunt_groups WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id)
         .fetch_optional(self.pool())
@@ -125,9 +125,9 @@ impl PbxGroupStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> anyhow::Result<Vec<PickupGroupRecord>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PICKUP} FROM pickup_groups WHERE tenant_id = $1 ORDER BY lower(name), id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -139,9 +139,9 @@ impl PbxGroupStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<PickupGroupRecord>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PICKUP} FROM pickup_groups WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id)
         .fetch_optional(self.pool())

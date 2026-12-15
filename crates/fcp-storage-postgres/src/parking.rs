@@ -39,10 +39,10 @@ fn row_to_lot(row: &sqlx::postgres::PgRow) -> anyhow::Result<ParkingLot> {
 #[async_trait]
 impl ParkingLotStore for PostgresStorage {
     async fn list_parking_lots(&self, tenant_id: &TenantId) -> anyhow::Result<Vec<ParkingLot>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LOT} FROM parking_lots WHERE tenant_id = $1
              ORDER BY char_length(first_slot), first_slot, id"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -54,9 +54,9 @@ impl ParkingLotStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<ParkingLot>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LOT} FROM parking_lots WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id)
         .fetch_optional(self.pool())

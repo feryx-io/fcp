@@ -46,7 +46,7 @@ fn delivery(row: &PgRow) -> anyhow::Result<EmailDelivery> {
     })
 }
 
-fn filtered<'a>(builder: &mut QueryBuilder<'a, Postgres>, filter: &'a DeliveryFilter) {
+fn filtered(builder: &mut QueryBuilder<Postgres>, filter: &DeliveryFilter) {
     builder.push(" WHERE true");
     match &filter.scope {
         DeliveryScope::All => {}
@@ -139,7 +139,7 @@ impl EmailDeliveryStore for PostgresStorage {
         limit: i64,
         lease: Duration,
     ) -> anyhow::Result<Vec<EmailDelivery>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE email_deliveries
                 SET next_attempt_at = now() + make_interval(secs => $2), updated_at = now()
               WHERE id IN (
@@ -149,7 +149,7 @@ impl EmailDeliveryStore for PostgresStorage {
                      LIMIT $1
                      FOR UPDATE SKIP LOCKED)
               RETURNING {COLUMNS}"
-        ))
+        )))
         .bind(limit)
         .bind(lease.as_secs_f64())
         .fetch_all(self.writes())
@@ -176,9 +176,9 @@ impl EmailDeliveryStore for PostgresStorage {
     }
 
     async fn get_email_delivery(&self, id: i64) -> anyhow::Result<Option<EmailDelivery>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM email_deliveries WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(self.reads())
         .await?;

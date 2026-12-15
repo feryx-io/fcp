@@ -251,10 +251,10 @@ impl OffboardingStore for PostgresStorage {
         .execute(&mut *tx)
         .await?;
 
-        let mut aors: Vec<String> = sqlx::query_scalar(&format!(
+        let mut aors: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "DELETE FROM registrations WHERE tenant_id = $1 AND {} = ANY($2) RETURNING aor",
             user_part("aor")
-        ))
+        )))
         .bind(&tenant)
         .bind(&names)
         .fetch_all(&mut *tx)
@@ -264,21 +264,21 @@ impl OffboardingStore for PostgresStorage {
         aors.dedup();
         report.removed_aors = aors;
 
-        report.presence_removed = sqlx::query(&format!(
+        report.presence_removed = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM presence_subscriptions
              WHERE tenant_id = $1 AND ({} = ANY($2) OR {} = ANY($2))",
             user_part("watcher_aor"),
             user_part("presentity_aor")
-        ))
+        )))
         .bind(&tenant)
         .bind(&names)
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        report.presence_removed += sqlx::query(&format!(
+        report.presence_removed += sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM presence_presentities WHERE tenant_id = $1 AND {} = ANY($2)",
             user_part("aor")
-        ))
+        )))
         .bind(&tenant)
         .bind(&names)
         .execute(&mut *tx)

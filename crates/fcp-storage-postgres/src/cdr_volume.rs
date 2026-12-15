@@ -74,15 +74,15 @@ pub(crate) async fn ensure_partitions(pool: &Pool<Postgres>) -> Result<Vec<Strin
             continue;
         }
         let (lo_ts, hi_ts) = (midnight(lo), midnight(hi));
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "CREATE TABLE {name} (LIKE cdrs INCLUDING DEFAULTS)"
-        ))
+        )))
         .execute(&mut *tx)
         .await?;
-        let moved = sqlx::query(&format!(
+        let moved = sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {name} SELECT * FROM cdrs_default
              WHERE start_time >= $1 AND start_time < $2"
-        ))
+        )))
         .bind(lo_ts)
         .bind(hi_ts)
         .execute(&mut *tx)
@@ -93,11 +93,11 @@ pub(crate) async fn ensure_partitions(pool: &Pool<Postgres>) -> Result<Vec<Strin
             .bind(hi_ts)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "ALTER TABLE cdrs ATTACH PARTITION {name} FOR VALUES FROM ('{}') TO ('{}')",
             lo_ts.to_rfc3339(),
             hi_ts.to_rfc3339()
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| format!("attach {name}"))?;
@@ -137,14 +137,16 @@ pub(crate) async fn drop_partitions_before(
         if midnight(month_start(month, 1)) > before {
             continue;
         }
-        let empty: bool = sqlx::query_scalar(&format!("SELECT NOT EXISTS (SELECT 1 FROM {name})"))
-            .fetch_one(pool)
-            .await?;
+        let empty: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT NOT EXISTS (SELECT 1 FROM {name})"
+        )))
+        .fetch_one(pool)
+        .await?;
         if !empty {
             warn!(partition = %name, "CDR partition past retention still holds rows; kept");
             continue;
         }
-        sqlx::query(&format!("DROP TABLE {name}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP TABLE {name}")))
             .execute(pool)
             .await?;
         info!(partition = %name, "Dropped CDR partition past retention");
@@ -240,7 +242,7 @@ pub(crate) async fn rebuild_rollups(
             .bind(hi)
             .execute(&mut *tx)
             .await?;
-        rows += sqlx::query(&format!(
+        rows += sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO cdr_usage_hourly
                  (tenant_id, hour, kind, direction, calls, answered, duration_ms, cost)
              SELECT tenant_id, date_trunc('hour', start_time), kind, dir,
@@ -264,13 +266,13 @@ pub(crate) async fn rebuild_rollups(
                  WHERE c.start_time >= $1 AND c.start_time < $2
              ) r
              GROUP BY tenant_id, date_trunc('hour', start_time), kind, dir"
-        ))
+        )))
         .bind(lo)
         .bind(hi)
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        rows += sqlx::query(&format!(
+        rows += sqlx::query(sqlx::AssertSqlSafe(format!(
             "WITH matched AS (
                  SELECT DISTINCT c.tenant_id, date_trunc('hour', c.start_time) AS hour, c.cdr_id,
                         pn.e164 AS number, 'outbound' AS direction, c.call_duration_ms, c.answer_time
@@ -303,7 +305,7 @@ pub(crate) async fn rebuild_rollups(
                     COUNT(*) FILTER (WHERE has_outbound)
              FROM per_call
              GROUP BY tenant_id, hour, number"
-        ))
+        )))
         .bind(lo)
         .bind(hi)
         .execute(&mut *tx)

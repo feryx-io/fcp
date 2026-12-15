@@ -38,5 +38,5 @@ tracing = { workspace = true }
 [dev-dependencies]
 fcp-testkit = { path = "../fcp-testkit" }
 fcp-storage-postgres = { path = "../fcp-storage-postgres" }
-sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "postgres"] }
 uuid = { workspace = true }

@@ -53,7 +53,7 @@ fn from_row(row: &PgRow) -> anyhow::Result<CallQuality> {
 impl CallQualityStore for PostgresStorage {
     async fn put_call_quality(&self, q: &CallQuality) -> anyhow::Result<()> {
         let count = |n: u64| n.min(i64::MAX as u64) as i64;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO call_quality ({COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
                      $17, $18, $19, $20, $21, $22, $23)
@@ -69,7 +69,7 @@ impl CallQualityStore for PostgresStorage {
                 far_lost = EXCLUDED.far_lost, mos = EXCLUDED.mos, far_mos = EXCLUDED.far_mos,
                 local_rtp = EXCLUDED.local_rtp, remote_rtp = EXCLUDED.remote_rtp,
                 reported_at = EXCLUDED.reported_at"
-        ))
+        )))
         .bind(q.tenant_id.to_string())
         .bind(q.call_id.to_string())
         .bind(q.user_id.to_string())
@@ -103,10 +103,10 @@ impl CallQualityStore for PostgresStorage {
         tenant: &TenantId,
         call: &CallId,
     ) -> anyhow::Result<Vec<CallQuality>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM call_quality WHERE tenant_id = $1 AND call_id = $2
              ORDER BY reported_at"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(call.to_string())
         .fetch_all(self.pool())
@@ -123,10 +123,10 @@ impl CallQualityStore for PostgresStorage {
             return Ok(Vec::new());
         }
         let ids: Vec<String> = calls.iter().map(ToString::to_string).collect();
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM call_quality WHERE user_id = $1 AND call_id = ANY($2)
              ORDER BY reported_at"
-        ))
+        )))
         .bind(user.to_string())
         .bind(&ids)
         .fetch_all(self.pool())

@@ -54,7 +54,7 @@ impl ContactStore for PostgresStorage {
                     .replace('_', "\\_")
             )
         });
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM personal_contacts c
              WHERE owner_user_id = $1 AND deleted_at IS NULL
                AND ($2::text IS NULL
@@ -64,7 +64,7 @@ impl ContactStore for PostgresStorage {
                     (SELECT lower(name), id FROM personal_contacts WHERE id = $3))
              ORDER BY lower(name), id
              LIMIT $4"
-        ))
+        )))
         .bind(owner.to_string())
         .bind(pattern)
         .bind(after)
@@ -86,9 +86,9 @@ impl ContactStore for PostgresStorage {
     }
 
     async fn get_contact(&self, id: &str) -> anyhow::Result<Option<PersonalContact>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM personal_contacts WHERE id = $1"
-        ))
+        )))
         .bind(id)
         .fetch_optional(self.writes())
         .await?;
@@ -168,10 +168,10 @@ impl ContactStore for PostgresStorage {
         after: i64,
         limit: usize,
     ) -> anyhow::Result<Vec<(i64, PersonalContact)>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM personal_contacts
              WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2"
-        ))
+        )))
         .bind(after)
         .bind(limit as i64)
         .fetch_all(self.writes())
@@ -185,9 +185,9 @@ impl ContactStore for PostgresStorage {
     }
 
     async fn tenant_contacts(&self, tenant: &TenantId) -> anyhow::Result<Vec<PersonalContact>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLS} FROM personal_contacts WHERE tenant_id = $1 ORDER BY id"
-        ))
+        )))
         .bind(tenant.to_string())
         .fetch_all(self.reads())
         .await?;

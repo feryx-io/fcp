@@ -371,10 +371,13 @@ async fn restore_into(
     let mut conn = sqlx::PgConnection::connect(admin_url)
         .await
         .context("the server's postgres database")?;
-    sqlx::query(&format!("CREATE DATABASE {}", ident(target)))
-        .execute(&mut conn)
-        .await
-        .context("CREATE DATABASE")?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE DATABASE {}",
+        ident(target)
+    )))
+    .execute(&mut conn)
+    .await
+    .context("CREATE DATABASE")?;
     let mut target_url = url::Url::parse(db_url)?;
     target_url.set_path(&format!("/{target}"));
     let mut dump = repo
@@ -419,10 +422,10 @@ async fn restore_into(
 
 async fn drop_database(admin_url: &str, name: &str) {
     if let Ok(mut conn) = sqlx::PgConnection::connect(admin_url).await {
-        let _ = sqlx::query(&format!(
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS {} WITH (FORCE)",
             ident(name)
-        ))
+        )))
         .execute(&mut conn)
         .await;
     }
@@ -431,10 +434,10 @@ async fn drop_database(admin_url: &str, name: &str) {
 /// `restored` becomes `name`; `name` becomes `previous`.
 async fn swap(admin_url: &str, name: &str, restored: &str, previous: &str) -> Result<()> {
     let mut conn = sqlx::PgConnection::connect(admin_url).await?;
-    sqlx::query(&format!(
+    sqlx::query(sqlx::AssertSqlSafe(format!(
         "ALTER DATABASE {} ALLOW_CONNECTIONS false",
         ident(name)
-    ))
+    )))
     .execute(&mut conn)
     .await
     .context("closing the database to new connections")?;
@@ -454,11 +457,11 @@ async fn swap(admin_url: &str, name: &str, restored: &str, previous: &str) -> Re
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
-        sqlx::query(&format!("ALTER DATABASE {} RENAME TO {}", ident(name), ident(previous)))
+        sqlx::query(sqlx::AssertSqlSafe(format!("ALTER DATABASE {} RENAME TO {}", ident(name), ident(previous))))
             .execute(&mut conn)
             .await
             .context("renaming the database aside")?;
-        sqlx::query(&format!("ALTER DATABASE {} RENAME TO {}", ident(restored), ident(name)))
+        sqlx::query(sqlx::AssertSqlSafe(format!("ALTER DATABASE {} RENAME TO {}", ident(restored), ident(name))))
             .execute(&mut conn)
             .await
             .context("renaming the restored database in")?;
@@ -467,10 +470,10 @@ async fn swap(admin_url: &str, name: &str, restored: &str, previous: &str) -> Re
     .await;
     // Whichever name the old one has now, it takes connections again.
     for db in [name, previous] {
-        let _ = sqlx::query(&format!(
+        let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
             "ALTER DATABASE {} ALLOW_CONNECTIONS true",
             ident(db)
-        ))
+        )))
         .execute(&mut conn)
         .await;
     }

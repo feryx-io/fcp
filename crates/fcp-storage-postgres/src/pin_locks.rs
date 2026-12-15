@@ -70,11 +70,11 @@ const LOCK_COLUMNS: &str = "failed_attempts, locked, locked_at, locked_until, la
 
 impl PostgresStorage {
     pub(crate) async fn pin_lock_of(&self, owner: PinOwner<'_>) -> Result<Option<PinLock>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LOCK_COLUMNS} FROM {} WHERE {} = $1",
             owner.table(),
             owner.key_column()
-        ))
+        )))
         .bind(owner.id())
         .fetch_optional(self.reads())
         .await?;
@@ -94,17 +94,17 @@ impl PostgresStorage {
     ) -> Result<PinLock> {
         let (table, key) = (owner.table(), owner.key_column());
         let mut tx = self.writes().begin().await?;
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} ({key}, tenant_id) VALUES ($1, $2)
              ON CONFLICT ({key}) DO NOTHING"
-        ))
+        )))
         .bind(owner.id())
         .bind(tenant.to_string())
         .execute(&mut *tx)
         .await?;
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {LOCK_COLUMNS}, callers FROM {table} WHERE {key} = $1 FOR UPDATE"
-        ))
+        )))
         .bind(owner.id())
         .fetch_one(&mut *tx)
         .await?;
@@ -135,11 +135,11 @@ impl PostgresStorage {
             }
         }
         lock.last_caller = caller.map(str::to_string).or(lock.last_caller);
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET failed_attempts = $2, locked = $3, locked_at = $4,
                     locked_until = $5, last_failed_at = now(), last_caller = $6, callers = $7
               WHERE {key} = $1"
-        ))
+        )))
         .bind(owner.id())
         .bind(lock.failed_attempts.min(i32::MAX as u32) as i32)
         .bind(lock.locked)
@@ -209,12 +209,12 @@ impl PostgresStorage {
         by: Option<&str>,
     ) -> Result<bool> {
         let mut tx = self.writes().begin().await?;
-        let was: Option<bool> = sqlx::query_scalar(&format!(
+        let was: Option<bool> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {} WHERE {} = $1
              RETURNING locked AND (locked_until IS NULL OR locked_until > now())",
             owner.table(),
             owner.key_column()
-        ))
+        )))
         .bind(owner.id())
         .fetch_optional(&mut *tx)
         .await?;
@@ -244,12 +244,12 @@ impl PostgresStorage {
         } else {
             PinOwner::Mailbox("")
         };
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {key} AS owner, {LOCK_COLUMNS} FROM {table}
               WHERE tenant_id = $1 ORDER BY {key}",
             key = owner.key_column(),
             table = owner.table()
-        ))
+        )))
         .bind(tenant.to_string())
         .fetch_all(self.reads())
         .await?;

@@ -66,12 +66,12 @@ impl ApiTokenStore for PostgresApiTokenStore {
     }
 
     async fn list_api_tokens(&self, tenant_id: &TenantId) -> anyhow::Result<Vec<ApiToken>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {TOKEN_COLUMNS}
              FROM api_tokens
              WHERE tenant_id = $1
              ORDER BY created_at DESC"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.pool())
         .await?;
@@ -80,11 +80,11 @@ impl ApiTokenStore for PostgresApiTokenStore {
     }
 
     async fn get_api_token(&self, id: &ApiTokenId) -> anyhow::Result<Option<ApiToken>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {TOKEN_COLUMNS}
              FROM api_tokens
              WHERE id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.pool())
         .await?;
@@ -93,12 +93,12 @@ impl ApiTokenStore for PostgresApiTokenStore {
     }
 
     async fn get_api_token_by_hash(&self, token_hash: &str) -> anyhow::Result<Option<ApiToken>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {TOKEN_COLUMNS}
              FROM api_tokens
              WHERE token_hash = $1
                 OR (previous_token_hash = $1 AND previous_expires_at > NOW())"
-        ))
+        )))
         .bind(token_hash)
         .fetch_optional(self.pool())
         .await?;

@@ -62,13 +62,13 @@ impl PostgresChatStore {
 #[async_trait]
 impl ChatStore for PostgresChatStore {
     async fn put_chat(&self, m: &ChatRecord) -> anyhow::Result<()> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO conference_chat ({COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
              ON CONFLICT (id) DO UPDATE SET
                deleted_at = EXCLUDED.deleted_at,
                deleted_by = EXCLUDED.deleted_by"
-        ))
+        )))
         .bind(&m.id)
         .bind(m.tenant_id.to_string())
         .bind(m.meeting_id.as_deref())
@@ -93,11 +93,11 @@ impl ChatStore for PostgresChatStore {
         room_number: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<ChatRecord>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_chat
              WHERE tenant_id = $1 AND room_number = $2
              ORDER BY sent_at, id LIMIT $3"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(room_number)
         .bind(limit.min(i64::MAX as usize) as i64)
@@ -112,11 +112,11 @@ impl ChatStore for PostgresChatStore {
         session_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<ChatRecord>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_chat
              WHERE tenant_id = $1 AND session_id = $2
              ORDER BY sent_at, id LIMIT $3"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(session_id)
         .bind(limit.min(i64::MAX as usize) as i64)

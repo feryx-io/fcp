@@ -63,14 +63,14 @@ impl SittingStore for PostgresSittingStore {
     async fn put_sitting(&self, s: &Sitting) -> anyhow::Result<()> {
         // A sitting only moves forward: what a later write does not know
         // (one racing an earlier one) is kept.
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO conference_sittings ({COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (id) DO UPDATE SET
                live_at = COALESCE(EXCLUDED.live_at, conference_sittings.live_at),
                ended_at = COALESCE(EXCLUDED.ended_at, conference_sittings.ended_at),
                ended_by = COALESCE(EXCLUDED.ended_by, conference_sittings.ended_by)"
-        ))
+        )))
         .bind(&s.id)
         .bind(s.tenant_id.to_string())
         .bind(s.meeting_id.as_deref())
@@ -91,11 +91,11 @@ impl SittingStore for PostgresSittingStore {
         meeting_id: &str,
         limit: usize,
     ) -> anyhow::Result<Vec<Sitting>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_sittings
              WHERE tenant_id = $1 AND meeting_id = $2
              ORDER BY started_at DESC, id LIMIT $3"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(meeting_id)
         .bind(limit.min(i64::MAX as usize) as i64)
@@ -105,9 +105,9 @@ impl SittingStore for PostgresSittingStore {
     }
 
     async fn get_sitting(&self, tenant: &TenantId, id: &str) -> anyhow::Result<Option<Sitting>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM conference_sittings WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(id)
         .fetch_optional(self.pool())
@@ -161,14 +161,14 @@ impl PostgresRegistrantStore {
 #[async_trait]
 impl RegistrantStore for PostgresRegistrantStore {
     async fn put_registrant(&self, r: &Registrant) -> anyhow::Result<()> {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO webinar_registrants ({REGISTRANT_COLUMNS})
              VALUES ($1, $2, $3, $4, $5, $6, $7)
              ON CONFLICT (id) DO UPDATE SET
                name = EXCLUDED.name,
                email = EXCLUDED.email,
                revoked_at = EXCLUDED.revoked_at"
-        ))
+        )))
         .bind(&r.id)
         .bind(r.tenant_id.to_string())
         .bind(&r.meeting_id)
@@ -186,10 +186,10 @@ impl RegistrantStore for PostgresRegistrantStore {
         tenant: &TenantId,
         id: &str,
     ) -> anyhow::Result<Option<Registrant>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {REGISTRANT_COLUMNS} FROM webinar_registrants
              WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(id)
         .fetch_optional(self.pool())
@@ -205,14 +205,14 @@ impl RegistrantStore for PostgresRegistrantStore {
         limit: usize,
     ) -> anyhow::Result<(Vec<Registrant>, u64)> {
         // Keyset over (created_at, id), from the registration `after`.
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {REGISTRANT_COLUMNS} FROM webinar_registrants r
              WHERE tenant_id = $1 AND meeting_id = $2
                AND ($3::TEXT IS NULL OR (created_at, id) > (
                      SELECT created_at, id FROM webinar_registrants
                      WHERE tenant_id = $1 AND id = $3))
              ORDER BY created_at, id LIMIT $4"
-        ))
+        )))
         .bind(tenant.to_string())
         .bind(meeting_id)
         .bind(after)

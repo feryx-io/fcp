@@ -49,7 +49,7 @@ async fn the_record_table_at_volume() {
         .unwrap_or(1_000_000);
     let name = format!("fcp_volume_{}", uuid::Uuid::new_v4().simple());
     let mut admin = PgConnection::connect(&admin_url).await.unwrap();
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut admin)
         .await
         .unwrap();
@@ -70,6 +70,7 @@ async fn the_record_table_at_volume() {
         ignore_missing: false,
         locking: true,
         no_tx: false,
+        ..sqlx::migrate::Migrator::DEFAULT
     };
     old.run(&pool).await.unwrap();
 
@@ -89,7 +90,7 @@ async fn the_record_table_at_volume() {
         "idx_cdrs_call_id",
         "idx_cdrs_tenant_start",
     ] {
-        sqlx::query(&format!("DROP INDEX IF EXISTS {index}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP INDEX IF EXISTS {index}")))
             .execute(&pool)
             .await
             .unwrap();
@@ -408,9 +409,11 @@ async fn the_record_table_at_volume() {
 
     drop(s);
     if std::env::var("FCP_VOLUME_KEEP").is_err() {
-        sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
-            .execute(&mut admin)
-            .await
-            .unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {name} WITH (FORCE)"
+        )))
+        .execute(&mut admin)
+        .await
+        .unwrap();
     }
 }

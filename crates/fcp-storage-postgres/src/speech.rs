@@ -169,9 +169,9 @@ impl SpeechAccountStore for PostgresStorage {
         &self,
         tenant_id: &TenantId,
     ) -> anyhow::Result<Vec<SpeechAccount>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ACCOUNT_COLUMNS} FROM speech_accounts WHERE tenant_id = $1 ORDER BY name"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .fetch_all(self.reads())
         .await?;
@@ -187,9 +187,9 @@ impl SpeechAccountStore for PostgresStorage {
         tenant_id: &TenantId,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<SpeechAccount>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {ACCOUNT_COLUMNS} FROM speech_accounts WHERE tenant_id = $1 AND id = $2"
-        ))
+        )))
         .bind(tenant_id.to_string())
         .bind(id.to_string())
         .fetch_optional(self.reads())
@@ -255,10 +255,10 @@ impl SpeechAccountStore for PostgresStorage {
     async fn list_platform_speech_providers(
         &self,
     ) -> anyhow::Result<Vec<fcp_core::speech::PlatformSpeechProvider>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PLATFORM_COLUMNS} FROM speech_accounts
              WHERE tenant_id IS NULL ORDER BY purpose, name"
-        ))
+        )))
         .fetch_all(self.reads())
         .await?;
         let mut out = Vec::with_capacity(rows.len());
@@ -272,9 +272,9 @@ impl SpeechAccountStore for PostgresStorage {
         &self,
         id: &uuid::Uuid,
     ) -> anyhow::Result<Option<fcp_core::speech::PlatformSpeechProvider>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT {PLATFORM_COLUMNS} FROM speech_accounts WHERE tenant_id IS NULL AND id = $1"
-        ))
+        )))
         .bind(id.to_string())
         .fetch_optional(self.writes())
         .await?;
@@ -612,12 +612,12 @@ impl SpeechUsageStore for PostgresStorage {
             CapUnit::Characters => "synthesized_characters",
             CapUnit::Minutes => "recognized_ms",
         };
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT tenant_id, provider, site_id, SUM({column})::BIGINT AS n
                FROM speech_usage
               WHERE hour >= $1 AND {column} > 0
               GROUP BY tenant_id, provider, site_id"
-        ))
+        )))
         .bind(system_time_to_datetime(from))
         .fetch_all(self.reads())
         .await?;

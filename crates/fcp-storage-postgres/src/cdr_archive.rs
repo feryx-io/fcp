@@ -64,12 +64,12 @@ pub(crate) async fn next_day(pool: &Pool<Postgres>) -> Result<Option<NaiveDate>>
         tx.commit().await?;
         return Ok(walked);
     }
-    let oldest: Option<NaiveDate> = sqlx::query_scalar(&format!(
+    let oldest: Option<NaiveDate> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "{TENANT_WALK}
          SELECT (min((SELECT min(start_time) FROM cdrs c WHERE c.tenant_id = t.id))
                  AT TIME ZONE 'UTC')::date
          FROM t WHERE t.id IS NOT NULL"
-    ))
+    )))
     .fetch_one(&mut *tx)
     .await?;
     if let Some(day) = oldest {
@@ -103,14 +103,14 @@ pub(crate) async fn advance(pool: &Pool<Postgres>, day: NaiveDate) -> Result<()>
 }
 
 pub(crate) async fn tenants_on(pool: &Pool<Postgres>, day: NaiveDate) -> Result<Vec<TenantId>> {
-    let ids: Vec<String> = sqlx::query_scalar(&format!(
+    let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "{TENANT_WALK}
          SELECT id FROM t
          WHERE id IS NOT NULL
            AND EXISTS (SELECT 1 FROM cdrs c
                        WHERE c.tenant_id = t.id AND c.start_time >= $1 AND c.start_time < $2)
          ORDER BY id"
-    ))
+    )))
     .bind(midnight(day))
     .bind(midnight(next(day)?))
     .fetch_all(pool)
@@ -190,7 +190,7 @@ pub(crate) async fn page(
         sql.push_str(" AND (start_time, cdr_id) > ($5, $6)");
     }
     sql.push_str(" ORDER BY start_time, cdr_id LIMIT $4");
-    let mut query = sqlx::query(&sql)
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(&*sql))
         .bind(tenant_id.to_string())
         .bind(midnight(day))
         .bind(midnight(next(day)?))
