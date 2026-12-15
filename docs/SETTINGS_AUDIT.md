@@ -109,7 +109,7 @@ The behaviour is fixed and correct, or another setting does the job. Each key is
 | `b2bua.media_anchoring.anchor_for_{nat,recording,dtmf,transcoding}` | B2BUAs | `media_anchoring.mode`; turning these off breaks NAT, recording or DTMF |
 | `b2bua.media_anchoring.rewrite_sdp_connection` | B2BUAs | anchoring always rewrites; `core.nat.rewrite_sdp` |
 | `b2bua.transfer.loop_detection` | B2BUAs | `max_forwards` (§3), and D1 |
-| `b2bua.transfer.send_notify_progress` | B2BUAs | RFC 3515 requires it (honouring `Refer-Sub: false` is a follow-up) |
+| `b2bua.transfer.send_notify_progress` | B2BUAs | RFC 3515 requires it (`Refer-Sub: false` honoured since v0.25.820, relayed since v0.25.823) |
 | `b2bua.transfer.cleanup_on_failure` | B2BUAs | always |
 | `core.security.max_headers` | SBC | siphon-rs refuses over 200 |
 | `core.security.max_uri_length` | SBC | siphon-rs refuses over 2,048 |

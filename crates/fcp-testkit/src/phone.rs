@@ -43,8 +43,13 @@ pub enum PhoneEvent {
     Bye { call_id: String },
     /// A re-INVITE with this SDP (answered with our own).
     ReInvite { call_id: String, sdp: String },
-    /// A REFER, accepted with 202.
-    Refer { call_id: String, refer_to: String },
+    /// A REFER, accepted with 202. `subscribed` is false when it said
+    /// `Refer-Sub: false` (RFC 4488): the 202 says so and no NOTIFY follows.
+    Refer {
+        call_id: String,
+        refer_to: String,
+        subscribed: bool,
+    },
     /// An INFO with this body, answered 200.
     Info {
         call_id: String,
@@ -541,7 +546,13 @@ impl Inner {
     /// success drop the old leg. The Refer-To's URI headers become the
     /// INVITE's request headers (RFC 3261 §19.1.5) — that is how a
     /// migration ticket reaches the new node from a phone.
-    async fn follow_refer(self: Arc<Self>, old_call_id: String, dialog: Dialog, refer_to: String) {
+    async fn follow_refer(
+        self: Arc<Self>,
+        old_call_id: String,
+        dialog: Dialog,
+        refer_to: String,
+        subscribed: bool,
+    ) {
         let raw = refer_to
             .split('<')
             .nth(1)
@@ -574,7 +585,9 @@ impl Inner {
         };
         match outcome {
             Ok(()) => {
-                let _ = self.notify_refer(&dialog, 200, "OK").await;
+                if subscribed {
+                    let _ = self.notify_refer(&dialog, 200, "OK").await;
+                }
                 if let Some(old) = self.calls.get(&old_call_id).map(|e| e.value().clone()) {
                     let _ = tokio::time::timeout(Duration::from_secs(10), self.uac().bye(&dialog))
                         .await;
@@ -583,7 +596,9 @@ impl Inner {
                 }
             }
             Err(code) => {
-                let _ = self.notify_refer(&dialog, code, "Transfer Failed").await;
+                if subscribed {
+                    let _ = self.notify_refer(&dialog, code, "Transfer Failed").await;
+                }
             }
         }
     }
@@ -2215,12 +2230,23 @@ impl UasRequestHandler for Handler {
         dialog: &Dialog,
     ) -> anyhow::Result<()> {
         let uas = self.0.uas.get().expect("uas built");
-        let (response, refer_to) = uas
+        let (mut response, refer_to) = uas
             .helper()
             .lock()
             .await
             .accept_refer(request, dialog)
             .map_err(|e| anyhow!("REFER: {e}"))?;
+        let subscribed = !sip_parse::header(request.headers(), "Refer-Sub").is_some_and(|v| {
+            v.split(';')
+                .next()
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+        });
+        if !subscribed {
+            let _ = response.headers_mut().push(
+                smol_str::SmolStr::new("Refer-Sub"),
+                smol_str::SmolStr::new("false"),
+            );
+        }
         handle.send_final(response).await;
         let call_id = sip_parse::header(request.headers(), "Call-ID")
             .map(|v| v.to_string())
@@ -2228,6 +2254,7 @@ impl UasRequestHandler for Handler {
         self.0.emit(PhoneEvent::Refer {
             call_id: call_id.clone(),
             refer_to: refer_to.clone(),
+            subscribed,
         });
         if self
             .0
@@ -2236,7 +2263,11 @@ impl UasRequestHandler for Handler {
         {
             let inner = Arc::clone(&self.0);
             let dialog = dialog.clone();
-            tokio::spawn(async move { inner.follow_refer(call_id, dialog, refer_to).await });
+            tokio::spawn(async move {
+                inner
+                    .follow_refer(call_id, dialog, refer_to, subscribed)
+                    .await
+            });
         }
         Ok(())
     }
