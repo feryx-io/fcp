@@ -7,9 +7,9 @@ FCP-MIB DEFINITIONS ::= BEGIN
 -- is applied for. Every OID here moves under it when it is assigned.
 
 IMPORTS
-    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE, Unsigned32, enterprises
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE, Unsigned32, Gauge32, Counter32, enterprises
         FROM SNMPv2-SMI
-    TEXTUAL-CONVENTION, DateAndTime
+    TEXTUAL-CONVENTION, DateAndTime, TruthValue
         FROM SNMPv2-TC
     MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
         FROM SNMPv2-CONF
@@ -17,7 +17,7 @@ IMPORTS
         FROM SNMP-FRAMEWORK-MIB;
 
 fcpMIB MODULE-IDENTITY
-    LAST-UPDATED "202612150000Z"
+    LAST-UPDATED "202612160000Z"
     ORGANIZATION "Feryx"
     CONTACT-INFO
         "Feryx. https://github.com/feryx-io/fcp"
@@ -29,6 +29,10 @@ fcpMIB MODULE-IDENTITY
          carries its severity, its instance and its probable cause, so a
          raise and its clear pair. Events without a typed notification
          are sent as fcpEventNotification."
+    REVISION "202612160000Z"
+    DESCRIPTION
+        "The agent's objects: fcpNodeTable, fcpNodeLoadTable,
+         fcpAlarmTable, fcpCounters, and fcpAgents for sysObjectID."
     REVISION "202612150000Z"
     DESCRIPTION
         "The first version: system, telephony and service traps, the
@@ -53,7 +57,9 @@ fcpServiceTraps OBJECT IDENTIFIER ::= { fcpNotifications 3 }
 fcpServiceTrapsPrefix OBJECT IDENTIFIER ::= { fcpServiceTraps 0 }
 fcpObjects OBJECT IDENTIFIER ::= { fcpMIB 1 }
 fcpTrapObjects OBJECT IDENTIFIER ::= { fcpObjects 1 }
+fcpCounters OBJECT IDENTIFIER ::= { fcpObjects 4 }
 fcpConformance OBJECT IDENTIFIER ::= { fcpMIB 2 }
+fcpAgents OBJECT IDENTIFIER ::= { fcpMIB 3 }
 fcpCompliances OBJECT IDENTIFIER ::= { fcpConformance 1 }
 fcpGroups OBJECT IDENTIFIER ::= { fcpConformance 2 }
 
@@ -437,6 +443,412 @@ fcpRegistrationCount OBJECT-TYPE
     DESCRIPTION
         "How many registrations the platform holds."
     ::= { fcpTrapObjects 50 }
+
+-- What the agent answers.
+
+fcpNodeTable OBJECT-TYPE
+    SYNTAX SEQUENCE OF FcpNodeEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The services: on a node's agent its own row, on the admin's
+         every service the admin has seen, a site's included."
+    ::= { fcpObjects 2 }
+
+fcpNodeEntry OBJECT-TYPE
+    SYNTAX FcpNodeEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "One row of fcpNodeTable."
+    INDEX { fcpNodeName }
+    ::= { fcpNodeTable 1 }
+
+FcpNodeEntry ::= SEQUENCE {
+    fcpNodeName OCTET STRING,
+    fcpNodeKind SnmpAdminString,
+    fcpNodeHost SnmpAdminString,
+    fcpNodeVersion SnmpAdminString,
+    fcpNodeRegion SnmpAdminString,
+    fcpNodeSiteId SnmpAdminString,
+    fcpNodeStatus INTEGER,
+    fcpNodeStartedAt DateAndTime,
+    fcpNodeLastSeen DateAndTime,
+    fcpNodeChecksFailing Gauge32,
+    fcpNodeCpuPercent Gauge32,
+    fcpNodeMemoryPercent Gauge32,
+    fcpNodeMemoryKBytes Gauge32,
+    fcpNodeOpenFiles Gauge32,
+    fcpNodeThreads Gauge32,
+    fcpNodeSettingsVersion Gauge32
+}
+
+fcpNodeName OBJECT-TYPE
+    SYNTAX OCTET STRING (SIZE (1..64))
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The service's node id ([service] node_id)."
+    ::= { fcpNodeEntry 1 }
+
+fcpNodeKind OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "What it is: call_manager, sbc, registrar, admin, ..."
+    ::= { fcpNodeEntry 2 }
+
+fcpNodeHost OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The machine or container it runs on."
+    ::= { fcpNodeEntry 3 }
+
+fcpNodeVersion OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The FCP release it runs."
+    ::= { fcpNodeEntry 4 }
+
+fcpNodeRegion OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its cluster region; empty without one."
+    ::= { fcpNodeEntry 5 }
+
+fcpNodeSiteId OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The site it runs at; empty in the cloud."
+    ::= { fcpNodeEntry 6 }
+
+fcpNodeStatus OBJECT-TYPE
+    SYNTAX INTEGER { serving(1), degraded(2), draining(3), restarting(4), stopping(5), stopped(6), down(7) }
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "serving, degraded (a check failing), draining, restarting,
+         stopping, stopped (shut down on purpose) or down (its beacon is
+         gone)."
+    ::= { fcpNodeEntry 7 }
+
+fcpNodeStartedAt OBJECT-TYPE
+    SYNTAX DateAndTime
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "When it started."
+    ::= { fcpNodeEntry 8 }
+
+fcpNodeLastSeen OBJECT-TYPE
+    SYNTAX DateAndTime
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "When its beacon was last seen."
+    ::= { fcpNodeEntry 9 }
+
+fcpNodeChecksFailing OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "How many of its checks fail."
+    ::= { fcpNodeEntry 10 }
+
+fcpNodeCpuPercent OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its CPU as a percentage of the host's CPUs."
+    ::= { fcpNodeEntry 11 }
+
+fcpNodeMemoryPercent OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its resident memory as a percentage of its limit or the host's
+         memory."
+    ::= { fcpNodeEntry 12 }
+
+fcpNodeMemoryKBytes OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its resident memory, in KiB."
+    ::= { fcpNodeEntry 13 }
+
+fcpNodeOpenFiles OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its open file descriptors."
+    ::= { fcpNodeEntry 14 }
+
+fcpNodeThreads OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its threads."
+    ::= { fcpNodeEntry 15 }
+
+fcpNodeSettingsVersion OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The settings store's version it runs on; 0 when it takes no
+         settings from the admin."
+    ::= { fcpNodeEntry 16 }
+
+fcpAlarmTable OBJECT-TYPE
+    SYNTAX SEQUENCE OF FcpAlarmEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The active alarms, raised by any sender and not yet cleared:
+         what a manager reads after a gap to resynchronize."
+    ::= { fcpObjects 3 }
+
+fcpAlarmEntry OBJECT-TYPE
+    SYNTAX FcpAlarmEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "One row of fcpAlarmTable."
+    INDEX { fcpAlarmIndex }
+    ::= { fcpAlarmTable 1 }
+
+FcpAlarmEntry ::= SEQUENCE {
+    fcpAlarmIndex Unsigned32,
+    fcpAlarmName SnmpAdminString,
+    fcpAlarmTrap OBJECT IDENTIFIER,
+    fcpAlarmLevel FcpAlarmSeverity,
+    fcpAlarmNode SnmpAdminString,
+    fcpAlarmServiceKind SnmpAdminString,
+    fcpAlarmTenant SnmpAdminString,
+    fcpAlarmRaised DateAndTime,
+    fcpAlarmChanged DateAndTime,
+    fcpAlarmFlapping TruthValue,
+    fcpAlarmText SnmpAdminString
+}
+
+fcpAlarmIndex OBJECT-TYPE
+    SYNTAX Unsigned32 (1..4294967295)
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The alarm's row, kept until it clears."
+    ::= { fcpAlarmEntry 1 }
+
+fcpAlarmName OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its instance, as the fcpAlarmId its traps carry."
+    ::= { fcpAlarmEntry 2 }
+
+fcpAlarmTrap OBJECT-TYPE
+    SYNTAX OBJECT IDENTIFIER
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The notification that raised it."
+    ::= { fcpAlarmEntry 3 }
+
+fcpAlarmLevel OBJECT-TYPE
+    SYNTAX FcpAlarmSeverity
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its severity now."
+    ::= { fcpAlarmEntry 4 }
+
+fcpAlarmNode OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "The node it is about."
+    ::= { fcpAlarmEntry 5 }
+
+fcpAlarmServiceKind OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "That node's kind."
+    ::= { fcpAlarmEntry 6 }
+
+fcpAlarmTenant OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Whose it is; empty for the platform's."
+    ::= { fcpAlarmEntry 7 }
+
+fcpAlarmRaised OBJECT-TYPE
+    SYNTAX DateAndTime
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "When it was raised."
+    ::= { fcpAlarmEntry 8 }
+
+fcpAlarmChanged OBJECT-TYPE
+    SYNTAX DateAndTime
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "When it was last raised again or changed severity."
+    ::= { fcpAlarmEntry 9 }
+
+fcpAlarmFlapping OBJECT-TYPE
+    SYNTAX TruthValue
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Whether it is held raised as flapping."
+    ::= { fcpAlarmEntry 10 }
+
+fcpAlarmText OBJECT-TYPE
+    SYNTAX SnmpAdminString
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "One line a person can read."
+    ::= { fcpAlarmEntry 11 }
+
+fcpNodeLoadTable OBJECT-TYPE
+    SYNTAX SEQUENCE OF FcpNodeLoadEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The numbers each service reports in its beacon by name: calls,
+         rooms, jobs_queued, replica_lag_ms, log_errors_per_min, ..."
+    ::= { fcpObjects 5 }
+
+fcpNodeLoadEntry OBJECT-TYPE
+    SYNTAX FcpNodeLoadEntry
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "One row of fcpNodeLoadTable."
+    INDEX { fcpNodeName, fcpLoadName }
+    ::= { fcpNodeLoadTable 1 }
+
+FcpNodeLoadEntry ::= SEQUENCE {
+    fcpLoadName OCTET STRING,
+    fcpLoadValue Gauge32
+}
+
+fcpLoadName OBJECT-TYPE
+    SYNTAX OCTET STRING (SIZE (1..48))
+    MAX-ACCESS not-accessible
+    STATUS current
+    DESCRIPTION
+        "The number's name."
+    ::= { fcpNodeLoadEntry 1 }
+
+fcpLoadValue OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Its value, at most 4294967295."
+    ::= { fcpNodeLoadEntry 2 }
+
+fcpTrapsSent OBJECT-TYPE
+    SYNTAX Counter32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Traps and informs this process sent itself since it started."
+    ::= { fcpCounters 1 }
+
+fcpTrapsFailed OBJECT-TYPE
+    SYNTAX Counter32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Traps and informs this process failed to send."
+    ::= { fcpCounters 2 }
+
+fcpAlarmsActive OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Active alarms (the admin's agent; 0 on a node's)."
+    ::= { fcpCounters 3 }
+
+fcpAlarmsCritical OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Active critical alarms."
+    ::= { fcpCounters 4 }
+
+fcpAlarmsMajor OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Active major alarms."
+    ::= { fcpCounters 5 }
+
+fcpNodesUp OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Services whose beacon is there (the admin's agent; 1 on a
+         node's)."
+    ::= { fcpCounters 6 }
+
+fcpNodesDown OBJECT-TYPE
+    SYNTAX Gauge32
+    MAX-ACCESS read-only
+    STATUS current
+    DESCRIPTION
+        "Services lost: no beacon and not stopped on purpose."
+    ::= { fcpCounters 7 }
+
+-- sysObjectID, one per kind of service.
+
+fcpAgentCallManager OBJECT IDENTIFIER ::= { fcpAgents 1 } -- call_manager
+fcpAgentSbc OBJECT IDENTIFIER ::= { fcpAgents 2 } -- sbc
+fcpAgentRegistrar OBJECT IDENTIFIER ::= { fcpAgents 3 } -- registrar
+fcpAgentPresence OBJECT IDENTIFIER ::= { fcpAgents 4 } -- presence
+fcpAgentVoicemail OBJECT IDENTIFIER ::= { fcpAgents 5 } -- voicemail
+fcpAgentConference OBJECT IDENTIFIER ::= { fcpAgents 6 } -- conference
+fcpAgentIvr OBJECT IDENTIFIER ::= { fcpAgents 7 } -- ivr
+fcpAgentMedia OBJECT IDENTIFIER ::= { fcpAgents 8 } -- media
+fcpAgentWebrtcGateway OBJECT IDENTIFIER ::= { fcpAgents 9 } -- webrtc_gateway
+fcpAgentTts OBJECT IDENTIFIER ::= { fcpAgents 10 } -- tts
+fcpAgentEvents OBJECT IDENTIFIER ::= { fcpAgents 11 } -- events
+fcpAgentJobs OBJECT IDENTIFIER ::= { fcpAgents 12 } -- jobs
+fcpAgentApiGateway OBJECT IDENTIFIER ::= { fcpAgents 13 } -- api_gateway
+fcpAgentAdmin OBJECT IDENTIFIER ::= { fcpAgents 14 } -- admin
+fcpAgentLink OBJECT IDENTIFIER ::= { fcpAgents 15 } -- link
+fcpAgentBackup OBJECT IDENTIFIER ::= { fcpAgents 16 } -- backup
 
 -- fcpSystemTraps
 
@@ -2236,6 +2648,11 @@ fcpCompliance MODULE-COMPLIANCE
             fcpServiceTrapsGroup,
             fcpEventNotificationGroup
         }
+        GROUP fcpAgentObjectsGroup
+        DESCRIPTION
+            "Required of a node whose agent is on ([snmp]
+             agent_enabled); the alarm table and the cluster's rows only
+             of the admin's."
     ::= { fcpCompliances 1 }
 
 fcpTrapObjectsGroup OBJECT-GROUP
@@ -2397,5 +2814,46 @@ fcpEventNotificationGroup NOTIFICATION-GROUP
     DESCRIPTION
         "The generic event notification."
     ::= { fcpGroups 5 }
+
+fcpAgentObjectsGroup OBJECT-GROUP
+    OBJECTS {
+        fcpNodeKind,
+        fcpNodeHost,
+        fcpNodeVersion,
+        fcpNodeRegion,
+        fcpNodeSiteId,
+        fcpNodeStatus,
+        fcpNodeStartedAt,
+        fcpNodeLastSeen,
+        fcpNodeChecksFailing,
+        fcpNodeCpuPercent,
+        fcpNodeMemoryPercent,
+        fcpNodeMemoryKBytes,
+        fcpNodeOpenFiles,
+        fcpNodeThreads,
+        fcpNodeSettingsVersion,
+        fcpAlarmName,
+        fcpAlarmTrap,
+        fcpAlarmLevel,
+        fcpAlarmNode,
+        fcpAlarmServiceKind,
+        fcpAlarmTenant,
+        fcpAlarmRaised,
+        fcpAlarmChanged,
+        fcpAlarmFlapping,
+        fcpAlarmText,
+        fcpLoadValue,
+        fcpTrapsSent,
+        fcpTrapsFailed,
+        fcpAlarmsActive,
+        fcpAlarmsCritical,
+        fcpAlarmsMajor,
+        fcpNodesUp,
+        fcpNodesDown
+    }
+    STATUS current
+    DESCRIPTION
+        "What the agent answers."
+    ::= { fcpGroups 6 }
 
 END

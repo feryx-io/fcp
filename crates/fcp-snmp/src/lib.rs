@@ -7,6 +7,7 @@
 //! so messages are encoded here on `rasn-snmp`'s ASN.1 types and USM is
 //! RustCrypto's HMAC, SHA and AES.
 
+pub mod agent;
 pub mod catalog;
 pub mod destination;
 pub mod engine;
@@ -17,8 +18,10 @@ pub mod mib;
 pub mod node;
 pub mod notify;
 pub mod sender;
+pub mod tables;
 pub mod usm;
 
+pub use agent::{Agent, AgentConfig, Mib, MibSource, SystemInfo};
 pub use engine::{engine_id_text, LocalEngine, PEN, PEN_IS_PLACEHOLDER};
 pub use message::{Pdu, PduKind, Received, Value, Varbind};
 pub use node::NodeTraps;

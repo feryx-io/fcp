@@ -62,6 +62,11 @@ impl Varbind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PduKind {
     Get,
+    GetNext,
+    /// `non-repeaters` is carried in `error_status` and
+    /// `max-repetitions` in `error_index`, where the wire has them.
+    GetBulk,
+    Set,
     Response,
     Trap,
     Inform,
@@ -211,6 +216,14 @@ fn to_wire_pdu(pdu: &Pdu) -> Result<v2::Pdus, SnmpError> {
     };
     Ok(match pdu.kind {
         PduKind::Get => v2::Pdus::GetRequest(v2::GetRequest(inner)),
+        PduKind::GetNext => v2::Pdus::GetNextRequest(v2::GetNextRequest(inner)),
+        PduKind::GetBulk => v2::Pdus::GetBulkRequest(v2::GetBulkRequest(v2::BulkPdu {
+            request_id: inner.request_id,
+            non_repeaters: inner.error_status,
+            max_repetitions: inner.error_index,
+            variable_bindings: inner.variable_bindings,
+        })),
+        PduKind::Set => v2::Pdus::SetRequest(v2::SetRequest(inner)),
         PduKind::Response => v2::Pdus::Response(v2::Response(inner)),
         PduKind::Trap => v2::Pdus::Trap(v2::Trap(inner)),
         PduKind::Inform => v2::Pdus::InformRequest(v2::InformRequest(inner)),
@@ -219,13 +232,24 @@ fn to_wire_pdu(pdu: &Pdu) -> Result<v2::Pdus, SnmpError> {
 }
 
 fn from_wire_pdu(pdus: &v2::Pdus) -> Result<Pdu, SnmpError> {
+    let bulk;
     let (kind, inner) = match pdus {
         v2::Pdus::GetRequest(p) => (PduKind::Get, &p.0),
+        v2::Pdus::GetNextRequest(p) => (PduKind::GetNext, &p.0),
+        v2::Pdus::SetRequest(p) => (PduKind::Set, &p.0),
+        v2::Pdus::GetBulkRequest(p) => {
+            bulk = v2::Pdu {
+                request_id: p.0.request_id,
+                error_status: p.0.non_repeaters,
+                error_index: p.0.max_repetitions,
+                variable_bindings: p.0.variable_bindings.clone(),
+            };
+            (PduKind::GetBulk, &bulk)
+        }
         v2::Pdus::Response(p) => (PduKind::Response, &p.0),
         v2::Pdus::Trap(p) => (PduKind::Trap, &p.0),
         v2::Pdus::InformRequest(p) => (PduKind::Inform, &p.0),
         v2::Pdus::Report(p) => (PduKind::Report, &p.0),
-        _ => return Err(SnmpError::Decode("a PDU this end does not take".into())),
     };
     let varbinds = inner
         .variable_bindings
@@ -525,6 +549,56 @@ fn decode_v3(
             context_name: scoped.name.to_vec(),
         },
         pdu: from_wire_pdu(&scoped.data)?,
+    })
+}
+
+/// A v3 message's header and security parameters read without verifying
+/// or decrypting anything, with its PDU when it is in clear: what an agent
+/// needs to answer a discovery or say why it refuses (RFC 3414 §3.2).
+#[derive(Debug, Clone)]
+pub struct V3Peek {
+    pub header: V3Received,
+    /// `msgMaxSize`: the largest message the sender takes.
+    pub max_size: i32,
+    pub clear_pdu: Option<Pdu>,
+}
+
+/// Read a v3 message's header (see [`V3Peek`]).
+pub fn peek_v3(bytes: &[u8]) -> Result<V3Peek, SnmpError> {
+    let message: v3::Message =
+        rasn::ber::decode(bytes).map_err(|e| SnmpError::Decode(e.to_string()))?;
+    if int(&message.global_data.security_model, "security model")? != 3 {
+        return Err(SnmpError::Decode("not the USM security model".into()));
+    }
+    let flags = *message
+        .global_data
+        .flags
+        .first()
+        .ok_or_else(|| SnmpError::Decode("no msgFlags".into()))?;
+    let usm: v3::USMSecurityParameters = rasn::ber::decode(&message.security_parameters)
+        .map_err(|e| SnmpError::Decode(format!("USM parameters: {e}")))?;
+    let (context_engine_id, context_name, clear_pdu) = match &message.scoped_data {
+        v3::ScopedPduData::CleartextPdu(scoped) => (
+            scoped.engine_id.to_vec(),
+            scoped.name.to_vec(),
+            Some(from_wire_pdu(&scoped.data)?),
+        ),
+        v3::ScopedPduData::EncryptedPdu(_) => (Vec::new(), Vec::new(), None),
+    };
+    Ok(V3Peek {
+        header: V3Received {
+            msg_id: int(&message.global_data.message_id, "msgID")? as i32,
+            flags,
+            engine_id: usm.authoritative_engine_id.to_vec(),
+            engine_boots: int(&usm.authoritative_engine_boots, "engine boots")? as u32,
+            engine_time: int(&usm.authoritative_engine_time, "engine time")? as u32,
+            user_name: String::from_utf8_lossy(&usm.user_name).to_string(),
+            context_engine_id,
+            context_name,
+        },
+        max_size: int(&message.global_data.max_size, "msgMaxSize")?
+            .clamp(484, i64::from(MAX_MESSAGE)) as i32,
+        clear_pdu,
     })
 }
 

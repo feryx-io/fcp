@@ -456,7 +456,12 @@ impl Emitter {
         let Some(mut prepared) = prepare(event_type, &payload) else {
             return Ok(Vec::new());
         };
-        if self.workers.lock().expect("lock").is_empty() {
+        // With no destination there is nobody to send to, but the alarm
+        // table is still kept: the agent serves it to a manager that polls
+        // (docs/SNMP.md §2.7).
+        if self.workers.lock().expect("lock").is_empty()
+            && matches!(prepared.transition, Transition::Note)
+        {
             return Ok(Vec::new());
         }
         prepared.about = self

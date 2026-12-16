@@ -34,6 +34,7 @@ pub mod media_server;
 pub mod presence;
 pub mod registrar;
 pub mod sbc;
+pub mod snmp_agent;
 pub mod tts;
 pub mod voicemail;
 pub mod webrtc_gateway;

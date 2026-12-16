@@ -675,6 +675,58 @@ guide says so.
   - The read-only agent on each node: `system` group, its row and counters.
   - The admin's cluster `fcpNodeTable` and `fcpAlarmTable`.
   - Proved by `snmpwalk`.
+
+  N5 done (v0.25.835): the agent.
+  - `fcp_snmp::agent::Agent`: GET, GETNEXT and GETBULK over v2c (a read
+    community, compared in constant time; a wrong one is dropped and
+    counted) and SNMPv3 with the node's engine (the trap engine, its boots
+    kept). net-snmp discovers it and syncs its clock. A user is taken at
+    its own level only. Wrong engine, user, level, digest, decryption or
+    time window are answered by the `usmStats` Report a manager expects.
+    SET is `notWritable`. A bulk answer is cut to the manager's
+    `msgMaxSize`.
+  - It answers `system` (`sysObjectID` is `fcpAgents.<kind>`: a new arc,
+    `fcpMIB 3`), the `snmp` counters, `snmpEngine`, `usmStats`, and FCP's
+    objects (`fcp_snmp::tables`):
+    - `fcpNodeTable` (`fcpObjects 2`), indexed by the node's name: kind,
+      host, version, region, site, status, started, last seen, failing
+      checks, CPU, memory, open files, threads, settings version;
+    - `fcpNodeLoadTable` (`fcpObjects 5`), by node and load name (48
+      characters at most, so two names fit in an OID): every gauge on the
+      beacon;
+    - `fcpAlarmTable` (`fcpObjects 3`), by the alarm's row id: name, trap,
+      level, node, kind, tenant, raised, changed, flapping, text;
+    - `fcpCounters` (`fcpObjects 4`): traps sent and failed, alarms
+      active, critical and major, nodes up and down.
+
+    The MIB carries them all, with `fcpAgentObjectsGroup` optional in the
+    compliance. Two columns are named apart from the varbinds they would
+    clash with: `fcpNodeStartedAt`, `fcpAlarmLevel`.
+  - `[snmp_agent]` on every binary (not `[snmp]`, which the events server
+    already uses for its emitter). It holds `enabled` (off), `bind`
+    (node-scoped, `0.0.0.0:1161`), `community`, one v3 `user` with its
+    protocols and passwords (SHA-2 and AES only), `contact` and `location`.
+    Every key is live. The settings client runs the agent, so only a node
+    whose settings the admin delivers has one. A new `bind` closes the old
+    socket and opens the new one. There is no 30 s grace as other
+    listeners have: a poll is one datagram, and the manager retries it.
+  - A node answers for itself: its row from the record its beacon last
+    wrote (`fcp_core::service_health::last_record`), its load and its
+    trap counts. The admin answers for the cluster: every row of
+    `service_instances` (sites' too), the active alarms, and the counts,
+    read every 5 s while its agent is on (`fcp-admin/src/snmp_agent.rs`).
+  - The events server now keeps the alarm table with no destination, so a
+    manager that only polls still sees the cluster's alarms.
+  - Proved by `fcp-testkit/tests/snmp_agent.rs` (net-snmp's `snmpwalk` and
+    `snmpbulkwalk` over v2c and v3 under every algorithm) and
+    `fcp-registrar/tests/snmp_agent.rs`. That test starts an admin, an
+    events server and a registrar. It walks the admin's `system`,
+    `fcpNodeTable`, `fcpCounters` and an `fcpAlarmTable` with the
+    registrar's alarm in it. It walks the registrar's own row over v3 with
+    its `sysObjectID`. Then it moves the registrar's agent by a node
+    setting and turns it off.
+
+  N5 is complete.
 - **N6, the page.**
   - System › SNMP: destinations and filters, alarms, recent traps, catalog,
     engines, thresholds, MIB.

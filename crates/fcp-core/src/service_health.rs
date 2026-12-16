@@ -77,6 +77,22 @@ pub fn remove_gauge(name: &str) {
     }
 }
 
+static LAST_RECORD: std::sync::Mutex<Option<ServiceRecord>> = std::sync::Mutex::new(None);
+
+/// Keep the record this process's beacon last wrote, for what reads the
+/// process's own state without Redis (its SNMP agent, `docs/SNMP.md` N5).
+pub fn set_last_record(record: &ServiceRecord) {
+    if let Ok(mut last) = LAST_RECORD.lock() {
+        *last = Some(record.clone());
+    }
+}
+
+/// The record this process's beacon last wrote; none before its first beat
+/// or in a process with no beacon.
+pub fn last_record() -> Option<ServiceRecord> {
+    LAST_RECORD.lock().ok().and_then(|l| l.clone())
+}
+
 /// Every gauge's value now.
 pub fn gauges() -> BTreeMap<String, u64> {
     let all: Vec<(String, Gauge)> = GAUGES

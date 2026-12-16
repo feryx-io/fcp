@@ -81,6 +81,11 @@ pub struct EventsConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// `[snmp]`: the event emitter (`docs/SNMP.md` §2.2, §2.6). Every event in

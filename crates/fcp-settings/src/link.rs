@@ -41,6 +41,11 @@ pub struct LinkFileConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// Voicemail by email at the site (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.7):

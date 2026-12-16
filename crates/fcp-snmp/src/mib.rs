@@ -14,10 +14,16 @@ use crate::catalog::{
 
 /// The module's revisions, newest first: `LAST-UPDATED` is the first.
 /// Add one whenever the MIB changes after it is published.
-pub const REVISIONS: &[(&str, &str)] = &[(
-    "202612150000Z",
-    "The first version: system, telephony and service traps, the generic event notification, and the objects they carry.",
-)];
+pub const REVISIONS: &[(&str, &str)] = &[
+    (
+        "202612160000Z",
+        "The agent's objects: fcpNodeTable, fcpNodeLoadTable, fcpAlarmTable, fcpCounters, and fcpAgents for sysObjectID.",
+    ),
+    (
+        "202612150000Z",
+        "The first version: system, telephony and service traps, the generic event notification, and the objects they carry.",
+    ),
+];
 
 /// The enterprise node's name.
 const ENTERPRISE: &str = "feryx";
@@ -76,17 +82,17 @@ pub fn render() -> String {
     let mut m = String::new();
     let uses = |s: Syntax| OBJECTS.iter().any(|o| o.syntax == s);
     let mut smi = vec!["MODULE-IDENTITY", "OBJECT-TYPE", "NOTIFICATION-TYPE"];
-    if uses(Syntax::Unsigned32) {
-        smi.push("Unsigned32");
-    }
+    smi.push("Unsigned32");
+    smi.push("Gauge32");
+    smi.push("Counter32");
     if uses(Syntax::Counter64) {
         smi.push("Counter64");
     }
     smi.push("enterprises");
     let mut tc = vec!["TEXTUAL-CONVENTION"];
-    if uses(Syntax::DateAndTime) {
-        tc.push("DateAndTime");
-    }
+    let _ = uses(Syntax::Unsigned32);
+    tc.push("DateAndTime");
+    tc.push("TruthValue");
 
     writeln!(m, "FCP-MIB DEFINITIONS ::= BEGIN\n").unwrap();
     writeln!(
@@ -193,7 +199,9 @@ pub fn render() -> String {
     }
     writeln!(m, "fcpObjects OBJECT IDENTIFIER ::= {{ fcpMIB 1 }}").unwrap();
     writeln!(m, "fcpTrapObjects OBJECT IDENTIFIER ::= {{ fcpObjects 1 }}").unwrap();
+    writeln!(m, "fcpCounters OBJECT IDENTIFIER ::= {{ fcpObjects 4 }}").unwrap();
     writeln!(m, "fcpConformance OBJECT IDENTIFIER ::= {{ fcpMIB 2 }}").unwrap();
+    writeln!(m, "fcpAgents OBJECT IDENTIFIER ::= {{ fcpMIB 3 }}").unwrap();
     writeln!(
         m,
         "fcpCompliances OBJECT IDENTIFIER ::= {{ fcpConformance 1 }}"
@@ -215,6 +223,8 @@ pub fn render() -> String {
         writeln!(m, "    DESCRIPTION\n        {}", quoted(o.description, 8)).unwrap();
         writeln!(m, "    ::= {{ fcpTrapObjects {} }}\n", o.number).unwrap();
     }
+
+    render_agent_objects(&mut m);
 
     // The notifications.
     for family in Family::ALL {
@@ -318,6 +328,7 @@ pub fn render() -> String {
     )
     .unwrap();
     let mut groups = vec!["fcpTrapObjectsGroup".to_string()];
+    let optional = format!("fcpGroups {}", Family::ALL.len() + 3);
     for family in Family::ALL {
         groups.push(format!("{}Group", family.mib_name()));
     }
@@ -326,6 +337,16 @@ pub fn render() -> String {
         m,
         "    MODULE -- this module\n        MANDATORY-GROUPS {{\n            {}\n        }}",
         groups.join(",\n            ")
+    )
+    .unwrap();
+    let _ = &optional;
+    writeln!(
+        m,
+        "        GROUP fcpAgentObjectsGroup\n        DESCRIPTION\n            {}",
+        quoted(
+            "Required of a node whose agent is on ([snmp] agent_enabled); the alarm table and the cluster's rows only of the admin's.",
+            12
+        )
     )
     .unwrap();
     writeln!(m, "    ::= {{ fcpCompliances 1 }}\n").unwrap();
@@ -383,6 +404,130 @@ pub fn render() -> String {
     .unwrap();
     writeln!(m, "    ::= {{ fcpGroups {} }}\n", Family::ALL.len() + 2).unwrap();
 
+    writeln!(m, "fcpAgentObjectsGroup OBJECT-GROUP").unwrap();
+    writeln!(
+        m,
+        "    OBJECTS {{\n        {}\n    }}",
+        crate::tables::object_names().join(",\n        ")
+    )
+    .unwrap();
+    writeln!(m, "    STATUS current").unwrap();
+    writeln!(
+        m,
+        "    DESCRIPTION\n        {}",
+        quoted("What the agent answers.", 8)
+    )
+    .unwrap();
+    writeln!(m, "    ::= {{ fcpGroups {} }}\n", Family::ALL.len() + 3).unwrap();
+
     writeln!(m, "END").unwrap();
     m
+}
+
+fn table_syntax(kind: crate::tables::Kind) -> &'static str {
+    use crate::tables::Kind;
+    match kind {
+        Kind::Name => "OCTET STRING (SIZE (1..64))",
+        Kind::ShortName => "OCTET STRING (SIZE (1..48))",
+        Kind::Index => "Unsigned32 (1..4294967295)",
+        Kind::Text => "SnmpAdminString",
+        Kind::Gauge => "Gauge32",
+        Kind::Counter => "Counter32",
+        Kind::Time => "DateAndTime",
+        Kind::Oid => "OBJECT IDENTIFIER",
+        Kind::Truth => "TruthValue",
+        Kind::Severity => "FcpAlarmSeverity",
+        Kind::Status => "INTEGER",
+    }
+}
+
+/// The agent's tables, counters and `sysObjectID`s (N5).
+fn render_agent_objects(m: &mut String) {
+    use crate::tables::{Kind, AGENTS, COUNTERS, TABLES};
+    writeln!(m, "-- What the agent answers.\n").unwrap();
+    for t in TABLES {
+        writeln!(m, "{} OBJECT-TYPE", t.name).unwrap();
+        writeln!(m, "    SYNTAX SEQUENCE OF {}", entry_type(t.entry)).unwrap();
+        writeln!(m, "    MAX-ACCESS not-accessible").unwrap();
+        writeln!(m, "    STATUS current").unwrap();
+        writeln!(m, "    DESCRIPTION\n        {}", quoted(t.description, 8)).unwrap();
+        writeln!(m, "    ::= {{ fcpObjects {} }}\n", t.number).unwrap();
+
+        writeln!(m, "{} OBJECT-TYPE", t.entry).unwrap();
+        writeln!(m, "    SYNTAX {}", entry_type(t.entry)).unwrap();
+        writeln!(m, "    MAX-ACCESS not-accessible").unwrap();
+        writeln!(m, "    STATUS current").unwrap();
+        writeln!(
+            m,
+            "    DESCRIPTION\n        {}",
+            quoted(&format!("One row of {}.", t.name), 8)
+        )
+        .unwrap();
+        writeln!(m, "    INDEX {{ {} }}", t.index.join(", ")).unwrap();
+        writeln!(m, "    ::= {{ {} 1 }}\n", t.name).unwrap();
+
+        writeln!(m, "{} ::= SEQUENCE {{", entry_type(t.entry)).unwrap();
+        let fields: Vec<String> = t
+            .columns
+            .iter()
+            .map(|c| {
+                let syntax = match c.kind {
+                    Kind::Name | Kind::ShortName => "OCTET STRING",
+                    Kind::Index => "Unsigned32",
+                    Kind::Status => "INTEGER",
+                    k => table_syntax(k),
+                };
+                format!("    {} {}", c.name, syntax)
+            })
+            .collect();
+        writeln!(m, "{}\n}}\n", fields.join(",\n")).unwrap();
+
+        for c in t.columns {
+            writeln!(m, "{} OBJECT-TYPE", c.name).unwrap();
+            if c.kind == Kind::Status {
+                let values: Vec<String> = crate::tables::Status::ALL
+                    .iter()
+                    .map(|s| format!("{}({})", s.name(), *s as u32))
+                    .collect();
+                writeln!(m, "    SYNTAX INTEGER {{ {} }}", values.join(", ")).unwrap();
+            } else {
+                writeln!(m, "    SYNTAX {}", table_syntax(c.kind)).unwrap();
+            }
+            let access = if matches!(c.kind, Kind::Name | Kind::ShortName | Kind::Index) {
+                "not-accessible"
+            } else {
+                "read-only"
+            };
+            writeln!(m, "    MAX-ACCESS {access}").unwrap();
+            writeln!(m, "    STATUS current").unwrap();
+            writeln!(m, "    DESCRIPTION\n        {}", quoted(c.description, 8)).unwrap();
+            writeln!(m, "    ::= {{ {} {} }}\n", t.entry, c.number).unwrap();
+        }
+    }
+    for c in COUNTERS {
+        writeln!(m, "{} OBJECT-TYPE", c.name).unwrap();
+        writeln!(m, "    SYNTAX {}", table_syntax(c.kind)).unwrap();
+        writeln!(m, "    MAX-ACCESS read-only").unwrap();
+        writeln!(m, "    STATUS current").unwrap();
+        writeln!(m, "    DESCRIPTION\n        {}", quoted(c.description, 8)).unwrap();
+        writeln!(m, "    ::= {{ fcpCounters {} }}\n", c.number).unwrap();
+    }
+    writeln!(m, "-- sysObjectID, one per kind of service.\n").unwrap();
+    for (kind, name, n) in AGENTS {
+        writeln!(
+            m,
+            "{name} OBJECT IDENTIFIER ::= {{ fcpAgents {n} }} -- {kind}"
+        )
+        .unwrap();
+    }
+    writeln!(m).unwrap();
+}
+
+/// `fcpNodeEntry` → `FcpNodeEntry`.
+fn entry_type(entry: &str) -> String {
+    let mut c = entry.chars();
+    match c.next() {
+        Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
+        None => String::new(),
+    }
 }

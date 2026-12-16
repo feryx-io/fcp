@@ -53,6 +53,7 @@ mod services;
 mod sign_in_security;
 mod site_files;
 mod site_link;
+mod snmp_agent;
 mod storage;
 mod subject_requests;
 
@@ -1072,6 +1073,12 @@ async fn run() -> Result<()> {
         Arc::clone(&registry).spawn_storage_watch();
         registry
     });
+    // The cluster's tables on this admin's SNMP agent (docs/SNMP.md §2.7).
+    snmp_agent::spawn(
+        &settings,
+        Arc::clone(&postgres) as Arc<dyn fcp_core::service_registry::ServiceInstanceStore>,
+        Arc::clone(&postgres) as Arc<dyn fcp_core::snmp::SnmpStore>,
+    );
     let api_state = match &services_registry {
         Some(registry) => api_state
             .with_metrics_source(Arc::clone(registry) as Arc<dyn fcp_api_core::MetricsSource>),

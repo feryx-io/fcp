@@ -12,22 +12,22 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 
 | service | binary | settings | read from |
 |---|---|---|---|
-| [registrar](#registrar) | `fcp-registrar` | 45 | the store |
-| [api-gateway](#api-gateway) | `fcp-api-gateway` | 33 | the store |
-| [jobs](#jobs) | `fcp-jobs` | 52 | the store |
-| [backup](#backup) | `fcp-backup` | 30 | the store |
-| [link](#link) | `fcp-link` | 34 | the store |
-| [sbc](#sbc) | `fcp-sbc` | 126 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 222 | the store |
-| [conference](#conference) | `fcp-conference-server` | 177 | the store |
-| [ivr](#ivr) | `fcp-ivr` | 80 | the store |
-| [voicemail](#voicemail) | `fcp-voicemail-server` | 84 | the store |
-| [media](#media) | `fcp-media-server` | 34 | the store |
-| [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
-| [tts](#tts) | `fcp-tts-server` | 26 | the store |
-| [presence](#presence) | `fcp-presence-server` | 55 | the store |
-| [admin](#admin) | `fcp-admin` | 123 | the store |
-| [events](#events) | `fcp-events-server` | 77 | the store |
+| [registrar](#registrar) | `fcp-registrar` | 55 | the store |
+| [api-gateway](#api-gateway) | `fcp-api-gateway` | 43 | the store |
+| [jobs](#jobs) | `fcp-jobs` | 62 | the store |
+| [backup](#backup) | `fcp-backup` | 40 | the store |
+| [link](#link) | `fcp-link` | 44 | the store |
+| [sbc](#sbc) | `fcp-sbc` | 136 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 232 | the store |
+| [conference](#conference) | `fcp-conference-server` | 187 | the store |
+| [ivr](#ivr) | `fcp-ivr` | 90 | the store |
+| [voicemail](#voicemail) | `fcp-voicemail-server` | 94 | the store |
+| [media](#media) | `fcp-media-server` | 44 | the store |
+| [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 79 | the store |
+| [tts](#tts) | `fcp-tts-server` | 36 | the store |
+| [presence](#presence) | `fcp-presence-server` | 65 | the store |
+| [admin](#admin) | `fcp-admin` | 133 | the store |
+| [events](#events) | `fcp-events-server` | 87 | the store |
 
 ## Shared keys
 
@@ -121,6 +121,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. |
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[storage]`
 
@@ -223,6 +238,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ## jobs
 
 
@@ -324,6 +354,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[workers]`
 
 | key | type | default | scope | applied | description |
@@ -405,6 +450,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -471,6 +531,21 @@ One platform setting each, stored under its first name and read by each service 
 | `site.redis_url` | string or none (url) | secret |  | bootstrap | The site's Redis: its services' beacons and event stream. |
 | `site.ship_batch` | integer | `200` | service | live | Records per batch sent up. |
 | `site.ship_interval_secs` | integer | `5` | service | live | How often the site's records are looked at for shipping, when nothing was found to ship (`docs/HYBRID_CONTROL_PLANE.md` §3.3). |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[voicemail_email]`
 
@@ -771,6 +846,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ## call-manager
 
@@ -1139,6 +1229,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[stir_shaken]`
 
 | key | type | default | scope | applied | description |
@@ -1477,6 +1582,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -1674,6 +1794,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -1845,6 +1980,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -1956,6 +2106,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[storage]`
 
@@ -2092,6 +2257,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -2179,6 +2359,21 @@ One platform setting each, stored under its first name and read by each service 
 | `settings.cache_file` | string or none (path) |  |  | bootstrap | Where the node keeps the settings it last applied, to start on when the admin cannot be reached (mode 600; it holds the secrets the node needs). Unset, `<node id>.settings.json` beside the node's configuration file, else in the working directory. |
 | `settings.import_file` | string or none (path) |  |  | bootstrap | A file of this service's settings imported with the node's own at its first start: the settings a deployment ships (the compose stack's), so the node's file holds only its bootstrap. Read for that import alone, so nothing in it is drift; the node's own file wins where both set a key. A relative path is beside the node's file. |
 | `settings.token` | string or none | secret |  | bootstrap | The token the admin asks of a node fetching its settings: the admin's `[settings] node_token`. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[storage]`
 
@@ -2296,6 +2491,21 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.udp_bind` | string (address) | `127.0.0.1:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. Default: `127.0.0.1:5060`; a non-loopback bind needs `auth_enabled`. |
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
 | `sip.wss_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over secure WebSocket: where it listens; unset, it does not. Needs `tls_cert_path` and `tls_key_path`. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[storage]`
 
@@ -2610,6 +2820,21 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `sip.realm` | string or none |  | platform | live | The SIP realm digest hashes are made in: what the registrars' and call managers' `[registrar] realm` and the presence server's `[sip] realm` say. Each binary reads its own copy today, and this one is the realm the stored hashes are made in, again on a change; they must agree. Unset, the call managers' realm from the store, else `fcp.local`. At a site (`api.managed_by`) the users carry the cloud's hashes, which are left alone. |
 
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
+
 ### `[storage]`
 
 | key | type | default | scope | applied | description |
@@ -2778,6 +3003,21 @@ One platform setting each, stored under its first name and read by each service 
 | `snmp.flap_raises` | integer | `4` | platform | live | An alarm raised more than this many times within `flap_window_secs` is held raised as flapping. Default: 4. |
 | `snmp.flap_window_secs` | integer | `600` | platform | live | The window flapping is counted in, in seconds. Default: 600. |
 | `snmp.refresh_secs` | integer | `10` | service | live | Seconds between rereads of the destinations. Default: 10. |
+
+### `[snmp_agent]`
+
+| key | type | default | scope | applied | description |
+|---|---|---|---|---|---|
+| `snmp_agent.auth_password` | string or none | secret | service | live | Its authentication password, eight characters at least. |
+| `snmp_agent.auth_protocol` | string | `SHA-256` | service | live | Its authentication: `SHA`, `SHA-224`, `SHA-256` (the default), `SHA-384` or `SHA-512`. MD5 is not offered. |
+| `snmp_agent.bind` | string | `0.0.0.0:1161` | node | live | The UDP address the agent listens on. Default `0.0.0.0:1161` (161 needs privileges a service does not have; a manager is told the port). |
+| `snmp_agent.community` | string or none | secret | service | live | The SNMPv2c read community; unset, v2c is not answered. A community travels in clear: prefer the v3 user. |
+| `snmp_agent.contact` | string | `""` | platform | live | `sysContact`. |
+| `snmp_agent.enabled` | boolean | `false` | node | live | Answer SNMP polls on `bind`. Off by default. |
+| `snmp_agent.location` | string | `""` | node | live | `sysLocation`. |
+| `snmp_agent.priv_password` | string or none | secret | service | live | Its privacy password; unset, the user is `authNoPriv`. |
+| `snmp_agent.priv_protocol` | string | `AES` | service | live | Its privacy: `AES` (AES-128, the default), `AES-192` or `AES-256` (Blumenthal key extension, as net-snmp's). DES is not offered. |
+| `snmp_agent.user` | string or none |  | service | live | The SNMPv3 user; unset, v3 is not answered. Requests are taken at its own level: `authPriv` with a privacy password, else `authNoPriv`. |
 
 ### `[voicemail_email]`
 

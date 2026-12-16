@@ -205,6 +205,12 @@ pub struct AdminConfig {
     #[setting(section)]
     #[serde(default)]
     pub alarms: AlarmsConfig,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7): the admin's answers
+    /// for the whole cluster and its active alarms.
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// `[alarms]`: the thresholds the admin judges beacons against, raising
