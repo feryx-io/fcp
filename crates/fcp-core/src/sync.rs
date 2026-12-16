@@ -86,6 +86,10 @@ pub const SYNC_TABLES: &[&str] = &[
     // location's, which site serves it among them.
     "tenant_dial_plans",
     "location_dial_plans",
+    // A site's own SNMP destinations (docs/SNMP.md §2.8, N7), their
+    // secrets sealed again with the site's key; each link keeps its own
+    // site's.
+    "snmp_destinations",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

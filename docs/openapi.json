@@ -20153,6 +20153,218 @@
         }
       }
     },
+    "/api/v1/sites/{id}/snmp/destinations": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /sites/{id}/snmp/destinations — the site's own destinations: its\nNOC, sent to by the site's events server and nodes.",
+        "operationId": "snmp_list_site_destinations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "POST /sites/{id}/snmp/destinations — a new destination for the site.",
+        "operationId": "snmp_create_site_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnmpDestinationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sites/{id}/snmp/destinations/{destination}": {
+      "put": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "PUT /sites/{id}/snmp/destinations/{destination} — change a site's\ndestination; secrets not given are kept.",
+        "operationId": "snmp_put_site_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnmpDestinationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnmpDestinationView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "DELETE /sites/{id}/snmp/destinations/{destination}",
+        "operationId": "snmp_delete_site_destination",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The site's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination",
+            "in": "path",
+            "description": "The destination's id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/snmp/catalog": {
       "get": {
         "tags": [
@@ -64079,6 +64291,10 @@
               "type": "string"
             },
             "description": "Only what comes from these service kinds (`call-manager`, `sbc`).\nEmpty: every kind."
+          },
+          "sites": {
+            "type": "boolean",
+            "description": "Also what happens at the tenants' sites (`docs/SNMP.md` §2.8): their\nevents and services, as they come up the link, marked `fcpSiteId`.\nOff: a cloud destination hears the cloud alone, a site's own NOC\nhearing its site."
           }
         }
       },

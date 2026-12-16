@@ -101,6 +101,12 @@ pub struct SnmpFilter {
     /// Empty: every kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service_kinds: Vec<String>,
+    /// Also what happens at the tenants' sites (`docs/SNMP.md` §2.8): their
+    /// events and services, as they come up the link, marked `fcpSiteId`.
+    /// Off: a cloud destination hears the cloud alone, a site's own NOC
+    /// hearing its site.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sites: bool,
 }
 
 /// The severities a filter may name, most severe first.
@@ -335,6 +341,27 @@ pub trait SnmpStore: Send + Sync {
     ) -> anyhow::Result<()>;
     async fn delete_snmp_destination(&self, id: &str) -> anyhow::Result<bool>;
 
+    /// A site's own destinations (§2.8), by name.
+    async fn list_site_snmp_destinations(
+        &self,
+        site_id: &str,
+    ) -> anyhow::Result<Vec<StoredDestination>>;
+    /// Every destination of every site of `tenant`: the tenant's slice.
+    async fn list_tenant_site_snmp_destinations(
+        &self,
+        tenant_id: &str,
+    ) -> anyhow::Result<Vec<SiteDestination>>;
+    /// A site's destination by id, whichever site it is.
+    async fn get_site_snmp_destination(&self, id: &str) -> anyhow::Result<Option<SiteDestination>>;
+    /// Keep a site's destination; a name another of the site's has is
+    /// refused.
+    async fn put_site_snmp_destination(
+        &self,
+        site: &SiteDestination,
+        by: Option<&str>,
+    ) -> anyhow::Result<()>;
+    async fn delete_site_snmp_destination(&self, site_id: &str, id: &str) -> anyhow::Result<bool>;
+
     /// Raise an alarm (§2.1): what it did to the active alarm table.
     async fn raise_snmp_alarm(&self, alarm: &NewAlarm) -> anyhow::Result<RaiseOutcome>;
     /// Clear an alarm, unless it is flapping (§2.6): then it is held raised
@@ -372,6 +399,18 @@ pub trait SnmpStore: Send + Sync {
     async fn list_recent_snmp_deliveries(&self, limit: u32) -> anyhow::Result<Vec<SnmpDelivery>>;
     /// Keep the newest `keep` deliveries of each destination; how many went.
     async fn prune_snmp_deliveries(&self, keep: u32) -> anyhow::Result<u64>;
+}
+
+/// A site's own destination (§2.8): made at the cloud on the site's page,
+/// carried down the link, and sent to by the site's events server and nodes
+/// as if it were the site's platform's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteDestination {
+    pub site_id: String,
+    pub tenant_id: String,
+    /// Its secrets opened: the link carries them under mutual TLS and the
+    /// site seals them again with its own key.
+    pub destination: SnmpDestination,
 }
 
 /// An alarm in the table (§2.1).

@@ -1064,3 +1064,223 @@ pub async fn list_deliveries(
         total: page.total,
     }))
 }
+
+// ── A site's own destinations (docs/SNMP.md §2.8, N7) ──────────────────
+
+/// The site `id` of the caller's tenant, as the sites routes find it.
+async fn tenant_site(
+    state: &ApiState,
+    tenant: &crate::auth::TenantContext,
+    id: &str,
+) -> Result<fcp_core::Site, ApiError> {
+    let storage = state
+        .storage
+        .as_ref()
+        .ok_or_else(|| ApiError::ServiceUnavailable("storage is not configured".to_string()))?;
+    crate::v1::sites::site_in_tenant(storage, tenant, id).await
+}
+
+async fn site_kept(
+    state: &ApiState,
+    site: &fcp_core::Site,
+    id: &str,
+) -> Result<StoredDestination, ApiError> {
+    store(state)?
+        .list_site_snmp_destinations(&site.id.to_string())
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .find(|d| d.destination.id == id)
+        .ok_or_else(|| ApiError::NotFound(format!("No SNMP destination {id} at this site")))
+}
+
+async fn site_name_taken(
+    state: &ApiState,
+    site: &fcp_core::Site,
+    name: &str,
+    not: &str,
+) -> Result<bool, ApiError> {
+    Ok(store(state)?
+        .list_site_snmp_destinations(&site.id.to_string())
+        .await
+        .map_err(internal)?
+        .iter()
+        .any(|s| s.destination.id != not && s.destination.name.eq_ignore_ascii_case(name.trim())))
+}
+
+async fn put_at_site(
+    state: &ApiState,
+    site: &fcp_core::Site,
+    destination: SnmpDestination,
+    by: &str,
+) -> Result<(), ApiError> {
+    if site_name_taken(state, site, &destination.name, &destination.id).await? {
+        return Err(ApiError::Conflict(format!(
+            "A destination at this site is already called {}",
+            destination.name
+        )));
+    }
+    store(state)?
+        .put_site_snmp_destination(
+            &fcp_core::snmp::SiteDestination {
+                site_id: site.id.to_string(),
+                tenant_id: site.tenant_id.to_string(),
+                destination,
+            },
+            Some(by),
+        )
+        .await
+        .map_err(internal)
+}
+
+/// GET /sites/{id}/snmp/destinations — the site's own destinations: its
+/// NOC, sent to by the site's events server and nodes.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sites/{id}/snmp/destinations",
+    tag = "snmp",
+    operation_id = "snmp_list_site_destinations",
+    params(("id" = String, Path, description = "The site's id"), crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SnmpDestinationView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_site_destinations(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+    Query(page): Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    crate::auth::check_permission(
+        &identity,
+        fcp_core::permissions::Permission::SiteRead,
+        state.deployment_mode,
+    )?;
+    let site = tenant_site(&state, &tenant, &id).await?;
+    let all: Vec<SnmpDestinationView> = store(&state)?
+        .list_site_snmp_destinations(&site.id.to_string())
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    Ok(Json(crate::page::paginate(
+        all,
+        &page,
+        crate::page::Order::Ascending,
+        |d| format!("{}\u{0}{}", d.name.to_lowercase(), d.id),
+    )?))
+}
+
+/// POST /sites/{id}/snmp/destinations — a new destination for the site.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sites/{id}/snmp/destinations",
+    tag = "snmp",
+    operation_id = "snmp_create_site_destination",
+    params(("id" = String, Path, description = "The site's id")),
+    request_body = SnmpDestinationInput,
+    responses(
+        (status = 201, description = "Created", body = SnmpDestinationView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn create_site_destination(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path(id): Path<String>,
+    Json(input): Json<SnmpDestinationInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    crate::auth::check_permission(
+        &identity,
+        fcp_core::permissions::Permission::SiteManage,
+        state.deployment_mode,
+    )?;
+    let site = tenant_site(&state, &tenant, &id).await?;
+    let dest = format!("snmp-{}", uuid::Uuid::new_v4());
+    let destination = input.destination(dest.clone(), None)?;
+    put_at_site(&state, &site, destination, &identity.actor()).await?;
+    tracing::info!(site_id = %site.id, id = %dest, by = %identity.actor(), "A site's SNMP destination made");
+    let view: SnmpDestinationView = site_kept(&state, &site, &dest).await?.into();
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+/// PUT /sites/{id}/snmp/destinations/{destination} — change a site's
+/// destination; secrets not given are kept.
+#[utoipa::path(
+    put,
+    path = "/api/v1/sites/{id}/snmp/destinations/{destination}",
+    tag = "snmp",
+    operation_id = "snmp_put_site_destination",
+    params(
+        ("id" = String, Path, description = "The site's id"),
+        ("destination" = String, Path, description = "The destination's id"),
+    ),
+    request_body = SnmpDestinationInput,
+    responses(
+        (status = 200, description = "OK", body = SnmpDestinationView),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn put_site_destination(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path((id, dest)): Path<(String, String)>,
+    Json(input): Json<SnmpDestinationInput>,
+) -> Result<Json<SnmpDestinationView>, ApiError> {
+    crate::auth::check_permission(
+        &identity,
+        fcp_core::permissions::Permission::SiteManage,
+        state.deployment_mode,
+    )?;
+    let site = tenant_site(&state, &tenant, &id).await?;
+    let before = site_kept(&state, &site, &dest).await?;
+    let destination = input.destination(dest.clone(), Some(&before.destination))?;
+    put_at_site(&state, &site, destination, &identity.actor()).await?;
+    tracing::info!(site_id = %site.id, id = %dest, by = %identity.actor(), "A site's SNMP destination changed");
+    Ok(Json(site_kept(&state, &site, &dest).await?.into()))
+}
+
+/// DELETE /sites/{id}/snmp/destinations/{destination}
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sites/{id}/snmp/destinations/{destination}",
+    tag = "snmp",
+    operation_id = "snmp_delete_site_destination",
+    params(
+        ("id" = String, Path, description = "The site's id"),
+        ("destination" = String, Path, description = "The destination's id"),
+    ),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn delete_site_destination(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    tenant: crate::auth::TenantContext,
+    Path((id, dest)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    crate::auth::check_permission(
+        &identity,
+        fcp_core::permissions::Permission::SiteManage,
+        state.deployment_mode,
+    )?;
+    let site = tenant_site(&state, &tenant, &id).await?;
+    if !store(&state)?
+        .delete_site_snmp_destination(&site.id.to_string(), &dest)
+        .await
+        .map_err(internal)?
+    {
+        return Err(ApiError::NotFound(format!(
+            "No SNMP destination {dest} at this site"
+        )));
+    }
+    tracing::info!(site_id = %site.id, id = %dest, by = %identity.actor(), "A site's SNMP destination deleted");
+    Ok(StatusCode::NO_CONTENT)
+}

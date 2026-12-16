@@ -468,3 +468,124 @@ async fn the_alarm_table_and_deliveries_are_read() {
         .await;
     assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text);
 }
+
+/// A site's own destinations (docs/SNMP.md §2.8, N7): made on the site's
+/// page by its tenant, their secrets never returned, kept apart from the
+/// platform's and from another tenant's, journaled for the site's link, and
+/// refused at a site's own admin.
+#[tokio::test]
+async fn a_sites_own_destinations_are_kept_for_its_link() {
+    use fcp_core::SyncStore;
+    let app = require_app!();
+    let site = app
+        .admin(
+            Method::POST,
+            "/api/v1/sites",
+            Some(json!({ "name": "snmp-site" })),
+        )
+        .await;
+    assert!(site.status.is_success(), "{}", site.text);
+    let site_id = site.json["id"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/sites/{site_id}/snmp/destinations");
+    let head = app.storage.journal_head().await.unwrap();
+
+    let made = app
+        .admin(
+            Method::POST,
+            &base,
+            Some(
+                json!({ "name": "Branch NOC", "host": "10.9.0.5", "version": "v2c",
+                         "community": "branch-secret" }),
+            ),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    assert!(!made.text.contains("branch-secret"), "{}", made.text);
+    let id = made.json["id"].as_str().unwrap().to_string();
+    assert_eq!(made.json["has_community"], true);
+
+    // Not the platform's, and the same name may be the platform's too.
+    let platform = app
+        .admin(Method::GET, "/api/v1/system/snmp/destinations", None)
+        .await;
+    assert!(!platform.text.contains(&id), "{}", platform.text);
+    let twin = app
+        .admin(
+            Method::POST,
+            "/api/v1/system/snmp/destinations",
+            Some(
+                json!({ "name": "Branch NOC", "host": "10.0.0.1", "version": "v2c",
+                         "community": "c" }),
+            ),
+        )
+        .await;
+    assert_eq!(twin.status, StatusCode::CREATED, "{}", twin.text);
+    let clash = app
+        .admin(
+            Method::POST,
+            &base,
+            Some(
+                json!({ "name": "branch noc", "host": "10.9.0.6", "version": "v2c",
+                         "community": "x" }),
+            ),
+        )
+        .await;
+    assert_eq!(clash.status, StatusCode::CONFLICT, "{}", clash.text);
+
+    // Changed without its community, which is kept; the site's switch on.
+    let changed = app
+        .admin(
+            Method::PUT,
+            &format!("{base}/{id}"),
+            Some(
+                json!({ "name": "Branch NOC", "host": "10.9.0.7", "version": "v2c",
+                         "filter": { "min_severity": "major" } }),
+            ),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(changed.json["host"], "10.9.0.7");
+    let kept = app
+        .storage
+        .get_site_snmp_destination(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.site_id, site_id);
+    assert_eq!(kept.tenant_id, app.tenant_a.to_string());
+    assert_eq!(kept.destination.community.as_deref(), Some("branch-secret"));
+
+    // Journaled for the tenant's sites.
+    let entries = app
+        .storage
+        .journal_after(&app.tenant_a, head, 1000)
+        .await
+        .unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.table == "snmp_destinations" && e.row_id == id),
+        "{entries:?}"
+    );
+
+    // Another tenant does not see the site, nor its destinations.
+    let other = app.admin_in(app.tenant_b, Method::GET, &base, None).await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND, "{}", other.text);
+    let listed = app.admin(Method::GET, &base, None).await;
+    assert_eq!(listed.json.as_array().unwrap().len(), 1, "{}", listed.text);
+
+    let gone = app
+        .admin(Method::DELETE, &format!("{base}/{id}"), None)
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    assert!(app
+        .storage
+        .get_site_snmp_destination(&id)
+        .await
+        .unwrap()
+        .is_none());
+    let again = app
+        .admin(Method::DELETE, &format!("{base}/{id}"), None)
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND, "{}", again.text);
+}

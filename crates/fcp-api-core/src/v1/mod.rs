@@ -638,6 +638,14 @@ pub fn router() -> Router<ApiState> {
             post(snmp::acknowledge_alarm).delete(snmp::unacknowledge_alarm),
         )
         .route("/system/snmp/deliveries", get(snmp::list_recent_deliveries))
+        .route(
+            "/sites/:id/snmp/destinations",
+            get(snmp::list_site_destinations).post(snmp::create_site_destination),
+        )
+        .route(
+            "/sites/:id/snmp/destinations/:destination",
+            put(snmp::put_site_destination).delete(snmp::delete_site_destination),
+        )
         .route("/system/snmp/catalog", get(snmp::get_catalog))
         .route("/system/snmp/mib", get(snmp::get_mib))
         .route(

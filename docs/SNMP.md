@@ -355,8 +355,8 @@ guide says so.
   the cloud's emitter can send them, marked with `fcpSiteId`, to the cloud's
   destinations, when a cloud destination's filter includes sites.
 - Site destinations are made at the cloud on the site's page. They are
-  journaled down with their keys sealed with the site's key, as identity
-  providers' secrets are. A site's admin refuses to change them
+  journaled down with their keys opened for the link's mutual TLS and
+  sealed again by the site, as identity providers' secrets are. A site's admin refuses to change them
   (`managed_by`).
 
 ### 2.9 Configuration
@@ -776,6 +776,39 @@ guide says so.
     `snmptrapd` with the MIB, v3 users per engine ID, the default filter, and
     what each alarm means and what to do.
   - D8 by hand.
+
+  N7 done (v0.25.837): sites and the guide.
+  - A site's own destinations are rows of `snmp_destinations` with its
+    `site_id` and `tenant_id` (migration 205). A check keeps the two set
+    together, and the journal's trigger names the tenant, so the
+    platform's rows (neither set) are never synced.
+    - `/sites/{id}/snmp/destinations` (list, create, change, delete) is
+      under `site_read`/`site_manage`, within the caller's tenant. Names are
+      unique per site, secrets are kept when not given, and nothing secret
+      is returned.
+    - The tenant's slice and the change feed carry them as
+      `snmp_destinations`, their secrets opened for the link's mutual TLS.
+      The link keeps its own site's as the site's platform's destinations,
+      sealed by the site's store, and drops another site's. So the site's
+      events server and nodes send to them with nothing new.
+    - A site's admin refuses writes to `system/snmp/destinations`
+      (`managed_by`). A test trap stays the site's own.
+  - `SnmpFilter.sites`, off by default: a cloud destination is sent what
+    happens at sites, marked with `fcpSiteId`, only when it asks.
+  - The Sites page's site dialog has the site's SNMP destinations, the same
+    form as System › SNMP's without the test and history, which are the
+    site's. The platform's form gains the sites switch.
+  - [`SNMP_GUIDE.md`](SNMP_GUIDE.md) is the operator's guide: the MIB and
+    the placeholder enterprise number, destinations and the default filter,
+    v3 users per engine ID, polling, `snmptrapd`, Zabbix and LibreNMS, and
+    every alarm with what to do.
+  - Proved by `fcp-api-core/tests/api_postgres/snmp.rs` (the routes, the
+    journal, another tenant refused; the route matrix seeds one) and
+    `fcp-link/tests/snmp.rs`. That test makes a destination for the
+    enrolled site and one for another site of the tenant. Only the first
+    reaches the site's database, its community intact, and its change and
+    removal follow.
+  - D8 by hand is left for the owner's go.
 
 ## 6. Questions
 

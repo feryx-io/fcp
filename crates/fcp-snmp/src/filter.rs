@@ -47,6 +47,11 @@ pub fn passes(
     if filter.exclude.iter().any(|p| names(p, prepared)) {
         return false;
     }
+    // What happens at a site reaches a cloud destination only when it asks
+    // (`docs/SNMP.md` §2.8); the site's own NOC hears it from the site.
+    if !filter.sites && !prepared.about.site_id.is_empty() {
+        return false;
+    }
     if !filter.tenants.is_empty() {
         if let Some(tenant) = &prepared.tenant_id {
             if !filter.tenants.iter().any(|t| t.to_string() == *tenant) {
@@ -97,6 +102,20 @@ mod tests {
         ));
         let user = prepare("user.created", &json!({})).unwrap();
         assert!(passes(&f, &user, Severity::Indeterminate, "admin"));
+    }
+
+    #[test]
+    fn a_sites_traps_reach_a_cloud_destination_that_asks_for_them() {
+        let mut at_site = trunk_down();
+        at_site.about.site_id = "site-7".into();
+        let f = SnmpFilter::default();
+        assert!(!passes(&f, &at_site, Severity::Major, "sbc"));
+        assert!(passes(&f, &trunk_down(), Severity::Major, "sbc"));
+        let f = SnmpFilter {
+            sites: true,
+            ..Default::default()
+        };
+        assert!(passes(&f, &at_site, Severity::Major, "sbc"));
     }
 
     #[test]
