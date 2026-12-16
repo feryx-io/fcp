@@ -340,6 +340,34 @@ impl RedisStreamConsumer {
         &self.stream_key
     }
 
+    /// How far the group is behind (`XINFO GROUPS`): entries not yet
+    /// delivered to it (`lag`, Redis 7) and entries delivered and not yet
+    /// acknowledged (`pending`). `lag` is none where Redis cannot tell.
+    pub async fn lag(&self) -> Result<(Option<u64>, u64)> {
+        let mut conn = self.storage.connection();
+        let groups: Vec<std::collections::HashMap<String, redis::Value>> = redis::cmd("XINFO")
+            .arg("GROUPS")
+            .arg(&self.stream_key)
+            .query_async(&mut conn)
+            .await
+            .map_err(|e| anyhow::anyhow!("XINFO GROUPS failed: {}", e))?;
+        let number = |v: Option<&redis::Value>| match v {
+            Some(redis::Value::Int(n)) => u64::try_from(*n).ok(),
+            Some(v) => redis::from_redis_value::<u64>(v).ok(),
+            None => None,
+        };
+        let group = groups.iter().find(|g| {
+            g.get("name")
+                .and_then(|n| redis::from_redis_value::<String>(n).ok())
+                .as_deref()
+                == Some(self.group_name.as_str())
+        });
+        Ok(match group {
+            Some(g) => (number(g.get("lag")), number(g.get("pending")).unwrap_or(0)),
+            None => (None, 0),
+        })
+    }
+
     /// Ensure the consumer group exists (idempotent).
     pub async fn ensure_group(&self) -> Result<()> {
         // Read from the beginning.

@@ -289,6 +289,9 @@ impl Running {
         };
         let spool = Spool::open(dir, spool_config(config))?;
         let status = spool.status()?;
+        // On the service beacon for the admin's thresholds (docs/SNMP.md
+        // §2.4): what waits to be shipped, and how long the oldest has.
+        spool.report_gauges();
         info!(
             dir = %dir.display(),
             pending_bytes = status.pending_bytes,

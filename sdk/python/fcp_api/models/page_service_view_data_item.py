@@ -13,8 +13,10 @@ from typing import cast
 import datetime
 
 if TYPE_CHECKING:
+  from ..models.certificate_info import CertificateInfo
   from ..models.disk_usage import DiskUsage
   from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad
+  from ..models.process_usage import ProcessUsage
   from ..models.service_check_view import ServiceCheckView
   from ..models.service_settings_brief import ServiceSettingsBrief
 
@@ -47,6 +49,7 @@ class PageServiceViewDataItem:
             checks (list[ServiceCheckView]):
             load (PageServiceViewDataItemLoad):
             disks (list[DiskUsage]): The filesystems it writes to (`docs/STORAGE_MONITORING.md` T1).
+            certificates (list[CertificateInfo]): The certificates it presents or signs with, and when each ends.
             restarting (bool): Asked to drain and restart, and not yet back.
             site_id (None | str | Unset): The site it runs at; null for the platform's own.
             site_name (None | str | Unset):
@@ -56,6 +59,7 @@ class PageServiceViewDataItem:
             http_address (None | str | Unset):
             sip_address (None | str | Unset):
             public_url (None | str | Unset):
+            process (None | ProcessUsage | Unset):
             settings (None | ServiceSettingsBrief | Unset):
      """
 
@@ -71,6 +75,7 @@ class PageServiceViewDataItem:
     checks: list[ServiceCheckView]
     load: PageServiceViewDataItemLoad
     disks: list[DiskUsage]
+    certificates: list[CertificateInfo]
     restarting: bool
     site_id: None | str | Unset = UNSET
     site_name: None | str | Unset = UNSET
@@ -80,6 +85,7 @@ class PageServiceViewDataItem:
     http_address: None | str | Unset = UNSET
     sip_address: None | str | Unset = UNSET
     public_url: None | str | Unset = UNSET
+    process: None | ProcessUsage | Unset = UNSET
     settings: None | ServiceSettingsBrief | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -88,8 +94,10 @@ class PageServiceViewDataItem:
 
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.certificate_info import CertificateInfo # noqa: PLC0415
         from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad # noqa: PLC0415
+        from ..models.process_usage import ProcessUsage # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
         from ..models.service_settings_brief import ServiceSettingsBrief # noqa: PLC0415
         id = self.id
@@ -123,6 +131,13 @@ class PageServiceViewDataItem:
         for disks_item_data in self.disks:
             disks_item = disks_item_data.to_dict()
             disks.append(disks_item)
+
+
+
+        certificates = []
+        for certificates_item_data in self.certificates:
+            certificates_item = certificates_item_data.to_dict()
+            certificates.append(certificates_item)
 
 
 
@@ -180,6 +195,14 @@ class PageServiceViewDataItem:
         else:
             public_url = self.public_url
 
+        process: dict[str, Any] | None | Unset
+        if isinstance(self.process, Unset):
+            process = UNSET
+        elif isinstance(self.process, ProcessUsage):
+            process = self.process.to_dict()
+        else:
+            process = self.process
+
         settings: dict[str, Any] | None | Unset
         if isinstance(self.settings, Unset):
             settings = UNSET
@@ -204,6 +227,7 @@ class PageServiceViewDataItem:
             "checks": checks,
             "load": load,
             "disks": disks,
+            "certificates": certificates,
             "restarting": restarting,
         })
         if site_id is not UNSET:
@@ -222,6 +246,8 @@ class PageServiceViewDataItem:
             field_dict["sip_address"] = sip_address
         if public_url is not UNSET:
             field_dict["public_url"] = public_url
+        if process is not UNSET:
+            field_dict["process"] = process
         if settings is not UNSET:
             field_dict["settings"] = settings
 
@@ -231,8 +257,10 @@ class PageServiceViewDataItem:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.certificate_info import CertificateInfo # noqa: PLC0415
         from ..models.disk_usage import DiskUsage # noqa: PLC0415
         from ..models.page_service_view_data_item_load import PageServiceViewDataItemLoad # noqa: PLC0415
+        from ..models.process_usage import ProcessUsage # noqa: PLC0415
         from ..models.service_check_view import ServiceCheckView # noqa: PLC0415
         from ..models.service_settings_brief import ServiceSettingsBrief # noqa: PLC0415
         d = dict(src_dict)
@@ -283,6 +311,16 @@ class PageServiceViewDataItem:
 
 
             disks.append(disks_item)
+
+
+        certificates = []
+        _certificates = d.pop("certificates")
+        for certificates_item_data in (_certificates):
+            certificates_item = CertificateInfo.from_dict(certificates_item_data)
+
+
+
+            certificates.append(certificates_item)
 
 
         restarting = d.pop("restarting")
@@ -387,6 +425,26 @@ class PageServiceViewDataItem:
         public_url = _parse_public_url(d.pop("public_url", UNSET))
 
 
+        def _parse_process(data: object) -> None | ProcessUsage | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                process_type_0 = ProcessUsage.from_dict(data)
+
+
+
+                return process_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | ProcessUsage | Unset, data)
+
+        process = _parse_process(d.pop("process", UNSET))
+
+
         def _parse_settings(data: object) -> None | ServiceSettingsBrief | Unset:
             if data is None:
                 return data
@@ -420,6 +478,7 @@ class PageServiceViewDataItem:
             checks=checks,
             load=load,
             disks=disks,
+            certificates=certificates,
             restarting=restarting,
             site_id=site_id,
             site_name=site_name,
@@ -429,6 +488,7 @@ class PageServiceViewDataItem:
             http_address=http_address,
             sip_address=sip_address,
             public_url=public_url,
+            process=process,
             settings=settings,
         )
 

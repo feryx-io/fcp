@@ -438,6 +438,70 @@ export function ServicePage() {
         </Card>
 
         <Card>
+          <CardHeader><CardTitle>Process</CardTitle></CardHeader>
+          <CardContent>
+            {!s.process ? (
+              <p className="text-sm text-muted-foreground">Its beacon does not say.</p>
+            ) : (
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <div>
+                  <dt className="text-muted-foreground">CPU</dt>
+                  <dd className="text-2xl font-bold">{Math.round(s.process.cpu_percent / Math.max(1, s.process.cpus))}%</dd>
+                  <dd className="text-xs text-muted-foreground">of {s.process.cpus} CPU{s.process.cpus === 1 ? '' : 's'}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Memory</dt>
+                  <dd className="text-2xl font-bold">{formatBytes(s.process.rss_bytes)}</dd>
+                  {s.process.memory_limit_bytes != null && (
+                    <dd className="text-xs text-muted-foreground">of {formatBytes(s.process.memory_limit_bytes)}</dd>
+                  )}
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Open files</dt>
+                  <dd className="text-2xl font-bold">{s.process.open_fds}</dd>
+                  {s.process.max_fds != null && (
+                    <dd className="text-xs text-muted-foreground">of {s.process.max_fds}</dd>
+                  )}
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Threads · tasks · queued</dt>
+                  <dd className="text-2xl font-bold">{s.process.threads} · {s.process.tasks} · {s.process.queue_depth}</dd>
+                </div>
+              </dl>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><CardTitle>Certificates</CardTitle></CardHeader>
+          <CardContent>
+            {(s.certificates ?? []).length === 0 ? (
+              <p className="text-sm text-muted-foreground">It holds no certificate.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {s.certificates.map((c) => {
+                  const days = Math.floor((c.not_after * 1000 - Date.now()) / 86_400_000)
+                  return (
+                    <li key={`${c.name}:${c.path ?? ''}`}>
+                      <div className="flex items-center gap-2 font-medium">
+                        {c.name}
+                        <Badge variant={days < 0 ? 'destructive' : days <= 30 ? 'secondary' : 'outline'}>
+                          {days < 0 ? `ended ${-days} days ago` : `${days} days left`}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {c.subject} · ends {formatDateTime(new Date(c.not_after * 1000))}
+                        {c.path ? ` · ${c.path}` : ''}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
           <CardHeader><CardTitle>Load</CardTitle></CardHeader>
           <CardContent>
             {Object.keys(s.load ?? {}).length === 0 ? (

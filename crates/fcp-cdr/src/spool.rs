@@ -442,6 +442,27 @@ impl Spool {
     }
 
     /// What is waiting to be shipped.
+    /// Report the backlog on the service beacon as `cdr_spool_bytes` and
+    /// `cdr_spool_oldest_secs`, for as long as this spool lives.
+    pub fn report_gauges(&self) {
+        let weak = Arc::downgrade(&self.inner);
+        let status = move || {
+            let inner = weak.upgrade()?;
+            Spool { inner }.status().ok()
+        };
+        let bytes = status.clone();
+        fcp_core::service_health::set_gauge(
+            "cdr_spool_bytes",
+            Arc::new(move || bytes().map(|s| s.pending_bytes)),
+        );
+        fcp_core::service_health::set_gauge(
+            "cdr_spool_oldest_secs",
+            Arc::new(move || {
+                status().map(|s| s.oldest_pending_age.map(|a| a.as_secs()).unwrap_or(0))
+            }),
+        );
+    }
+
     pub fn status(&self) -> Result<SpoolStatus> {
         let cursor = self.cursor()?;
         let segments = list_segments(&self.inner.dir)?;

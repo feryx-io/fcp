@@ -837,6 +837,24 @@ impl PostgresStorage {
     }
 
     async fn start_replica_probe(&self) {
+        if let Some(replica) = &self.replica {
+            // On the service beacon for the admin's thresholds
+            // (docs/SNMP.md §2.4): how far behind, and whether reachable.
+            let lag = Arc::downgrade(replica);
+            fcp_core::service_health::set_gauge(
+                "replica_lag_ms",
+                Arc::new(move || lag.upgrade().map(|r| r.lag_ms.load(Ordering::Relaxed))),
+            );
+            let reach = Arc::downgrade(replica);
+            fcp_core::service_health::set_gauge(
+                "replica_unreachable",
+                Arc::new(move || {
+                    reach
+                        .upgrade()
+                        .map(|r| u64::from(!r.reachable.load(Ordering::Relaxed)))
+                }),
+            );
+        }
         if self.replica.is_some() {
             // First probe before serving, then in the background.
             self.probe_replica().await;

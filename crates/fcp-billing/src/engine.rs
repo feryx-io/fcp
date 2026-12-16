@@ -416,12 +416,29 @@ impl BillingEngine {
     }
 
     /// `BalanceChanged` for every entry, plus `BalanceLow` / `BalanceDepleted`
-    /// when the entry crosses the respective line downwards.
+    /// when the entry crosses the respective line downwards, and
+    /// `BalanceRecovered` when a credit crosses the low line upwards.
     async fn emit_balance_events(&self, before: &TenantBalance, txn: &BalanceTransaction) {
         self.hook.on_event(balance_changed(txn)).await;
 
         let after = txn.balance_after;
-        if txn.amount >= Decimal::ZERO {
+        if txn.amount > Decimal::ZERO {
+            if let Some(threshold) = before.low_balance_threshold {
+                if before.balance < threshold && after >= threshold {
+                    self.hook
+                        .on_event(BillingEvent::BalanceRecovered {
+                            tenant_id: txn.tenant_id,
+                            balance: after,
+                            threshold,
+                            currency: txn.currency.clone(),
+                            timestamp: txn.created_at,
+                        })
+                        .await;
+                }
+            }
+            return;
+        }
+        if txn.amount == Decimal::ZERO {
             return;
         }
         if let Some(threshold) = before.low_balance_threshold {
@@ -720,7 +737,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn top_up_emits_change_only() {
+    async fn top_up_across_the_threshold_emits_change_and_recovered() {
         let (tenant, _, hook, engine) = setup(dec!(0.0), true, Some(dec!(1.0)));
         let txn = engine
             .apply_transaction(BalanceTransactionRequest {
@@ -735,7 +752,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(txn.balance_after, dec!(10));
-        assert_eq!(names(&hook), vec!["billing.balance_changed"]);
+        // From under the low line to over it: the low balance is over.
+        assert_eq!(
+            names(&hook),
+            vec!["billing.balance_changed", "billing.balance_recovered"]
+        );
     }
 
     #[tokio::test]
@@ -756,6 +777,34 @@ mod tests {
         assert_eq!(
             names(&hook),
             vec!["billing.balance_changed", "billing.balance_low"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_credit_back_over_the_threshold_emits_recovered_once() {
+        let (tenant, _, hook, engine) = setup(dec!(0.5), false, Some(dec!(1.0)));
+        let credit = |amount| BalanceTransactionRequest {
+            tenant_id: tenant,
+            kind: BalanceTransactionKind::TopUp,
+            amount,
+            currency: "USD".into(),
+            call_id: None,
+            description: None,
+            external_ref: None,
+        };
+        // Still under: nothing but the change.
+        engine.apply_transaction(credit(dec!(0.2))).await.unwrap();
+        // Over: recovered; then over again: not said twice.
+        engine.apply_transaction(credit(dec!(0.5))).await.unwrap();
+        engine.apply_transaction(credit(dec!(1.0))).await.unwrap();
+        assert_eq!(
+            names(&hook),
+            vec![
+                "billing.balance_changed",
+                "billing.balance_changed",
+                "billing.balance_recovered",
+                "billing.balance_changed",
+            ]
         );
     }
 

@@ -292,6 +292,85 @@ struct Shipping {
 
 static SHIPPING: OnceLock<Shipping> = OnceLock::new();
 
+/// Error lines counted by the minute, for `log_errors_per_min` on the
+/// service beacon (`docs/SNMP.md` §2.4: a burst of errors, judged only when
+/// the platform gives the key a rule).
+pub mod errors {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// The minute counted, its count, and the minute before's.
+    static MINUTE: AtomicU64 = AtomicU64::new(0);
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    static LAST: AtomicU64 = AtomicU64::new(0);
+
+    fn minute() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() / 60)
+            .unwrap_or(0)
+    }
+
+    /// Move to `now`'s minute if it is a later one.
+    fn turn(now: u64) {
+        let was = MINUTE.load(Ordering::Relaxed);
+        if now > was
+            && MINUTE
+                .compare_exchange(was, now, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            let counted = NOW.swap(0, Ordering::AcqRel);
+            LAST.store(if now == was + 1 { counted } else { 0 }, Ordering::Release);
+        }
+    }
+
+    fn count() {
+        turn(minute());
+        NOW.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn count_at(minute: u64) {
+        turn(minute);
+        NOW.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn last_at(minute: u64) -> u64 {
+        turn(minute);
+        LAST.load(Ordering::Acquire)
+    }
+
+    /// Error lines in the last whole minute.
+    pub fn last_minute() -> u64 {
+        turn(minute());
+        LAST.load(Ordering::Acquire)
+    }
+
+    /// Counts each error line, shipped or not.
+    pub(super) struct Counter;
+
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Counter {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                count();
+            }
+        }
+    }
+
+    /// Put the count on the beacon's load.
+    pub fn report() {
+        fcp_core::service_health::set_gauge(
+            "log_errors_per_min",
+            std::sync::Arc::new(|| Some(last_minute())),
+        );
+    }
+}
+
 /// Install this process's logging: `level` unless `RUST_LOG` says
 /// otherwise, `format` (`json`, `compact`, else `pretty`), and the target
 /// shown or not. Shipping waits for the service beacon; an OTLP export
@@ -340,7 +419,11 @@ pub fn init(level: &str, format: &str, with_target: bool) -> anyhow::Result<()> 
     let stdout = tracing_subscriber::fmt::layer()
         .with_target(with_target)
         .with_writer(|| RedactingStdout);
-    let registry = tracing_subscriber::registry().with(filter).with(ship);
+    let registry = tracing_subscriber::registry()
+        .with(filter)
+        .with(errors::Counter)
+        .with(ship);
+    errors::report();
     let installed = match format {
         "json" => registry.with(stdout.json()).try_init(),
         "compact" => registry.with(stdout.compact()).try_init(),
@@ -691,6 +774,21 @@ async fn ship(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn error_lines_are_counted_by_the_whole_minute() {
+        // Minutes far past the clock's, so nothing else in this process
+        // turns them.
+        let m = 1u64 << 40;
+        for _ in 0..3 {
+            super::errors::count_at(m);
+        }
+        assert_eq!(super::errors::last_at(m), 0, "the minute is not over");
+        super::errors::count_at(m + 1);
+        assert_eq!(super::errors::last_at(m + 1), 3);
+        // A quiet minute between: the last whole minute had none.
+        assert_eq!(super::errors::last_at(m + 3), 0);
+    }
+
     use super::redact::{is_secret_field, scrub};
 
     #[test]

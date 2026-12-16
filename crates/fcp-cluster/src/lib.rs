@@ -18,6 +18,7 @@ pub mod line_appearances;
 pub mod logging;
 pub mod membership;
 pub mod node_client;
+pub mod process;
 pub mod reader;
 pub mod services;
 pub mod settings;

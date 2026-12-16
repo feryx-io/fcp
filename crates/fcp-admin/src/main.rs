@@ -1063,6 +1063,10 @@ async fn run() -> Result<()> {
                     settings.section(|c: &config::AdminConfig| c.services.forget_after_days);
                 Box::new(move || std::time::Duration::from_secs(*forget.get() * 86_400))
             },
+            {
+                let alarms = settings.section(|c: &config::AdminConfig| c.alarms.clone());
+                Box::new(move || (*alarms.get()).clone())
+            },
         );
         // Every disk against the storage levels (docs/STORAGE_MONITORING.md T1).
         Arc::clone(&registry).spawn_storage_watch();

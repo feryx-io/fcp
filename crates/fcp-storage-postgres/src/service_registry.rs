@@ -146,6 +146,94 @@ impl ServiceInstanceStore for PostgresStorage {
         Ok(())
     }
 
+    async fn registrations_now(&self) -> anyhow::Result<Option<u64>> {
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM registrations WHERE expires_at > NOW()")
+                .fetch_one(self.writes())
+                .await?;
+        Ok(Some(n.max(0) as u64))
+    }
+
+    async fn trunk_outcomes(
+        &self,
+        since: SystemTime,
+        min_calls: u64,
+    ) -> anyhow::Result<Vec<fcp_core::service_health::TrunkOutcome>> {
+        let rows: Vec<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as(
+            "SELECT c.trunk_id, MAX(t.name), MAX(t.tenant_id), COUNT(*),
+                    COUNT(*) FILTER (WHERE c.disposition = 'failed')
+               FROM cdrs c LEFT JOIN trunks t ON t.id = c.trunk_id
+              WHERE c.start_time >= $1 AND c.trunk_id IS NOT NULL
+              GROUP BY c.trunk_id
+             HAVING COUNT(*) >= $2",
+        )
+        .bind(system_time_to_datetime(since))
+        .bind(min_calls as i64)
+        .fetch_all(self.reads())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, name, tenant, calls, failed)| fcp_core::service_health::TrunkOutcome {
+                    trunk_name: name.unwrap_or_else(|| id.clone()),
+                    trunk_id: id,
+                    tenant_id: tenant,
+                    calls: calls.max(0) as u64,
+                    failed: failed.max(0) as u64,
+                },
+            )
+            .collect())
+    }
+
+    async fn threshold_notices(
+        &self,
+    ) -> anyhow::Result<
+        std::collections::BTreeMap<String, fcp_core::service_registry::ThresholdNotice>,
+    > {
+        let rows: Vec<(String, String, serde_json::Value)> =
+            sqlx::query_as("SELECT key, level, detail FROM threshold_notices")
+                .fetch_all(self.writes())
+                .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, level, detail)| {
+                (
+                    key,
+                    fcp_core::service_registry::ThresholdNotice { level, detail },
+                )
+            })
+            .collect())
+    }
+
+    async fn note_threshold(
+        &self,
+        key: &str,
+        notice: Option<&fcp_core::service_registry::ThresholdNotice>,
+    ) -> anyhow::Result<()> {
+        match notice {
+            Some(n) => {
+                sqlx::query(
+                    "INSERT INTO threshold_notices (key, level, detail, noticed_at)
+                     VALUES ($1, $2, $3, now())
+                     ON CONFLICT (key) DO UPDATE SET level = EXCLUDED.level,
+                         detail = EXCLUDED.detail, noticed_at = now()",
+                )
+                .bind(key)
+                .bind(&n.level)
+                .bind(&n.detail)
+                .execute(self.writes())
+                .await?;
+            }
+            None => {
+                sqlx::query("DELETE FROM threshold_notices WHERE key = $1")
+                    .bind(key)
+                    .execute(self.writes())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn database_size(
         &self,
         largest: usize,

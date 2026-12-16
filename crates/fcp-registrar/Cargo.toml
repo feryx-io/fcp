@@ -66,3 +66,6 @@ fcp-testkit = { path = "../fcp-testkit" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 tempfile = "3"
+# A certificate near its end for the thresholds test (docs/SNMP.md N4).
+rcgen = "0.13"
+time = "0.3"

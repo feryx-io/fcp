@@ -199,6 +199,93 @@ pub struct AdminConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: AdminSettingsSection,
+
+    /// What the admin judges every service's process and certificates
+    /// against (`docs/SNMP.md` §2.4).
+    #[setting(section)]
+    #[serde(default)]
+    pub alarms: AlarmsConfig,
+}
+
+/// `[alarms]`: the thresholds the admin judges beacons against, raising
+/// `system.process_resource_high` and `system.certificate_expiring`
+/// (`docs/SNMP.md` §2.4).
+#[crate::section]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AlarmsConfig {
+    /// Every process's thresholds: CPU, memory and open files in percent of
+    /// what it may use, threads, Tokio's queue, the hysteresis in percent of
+    /// a threshold and how long it must be over, in seconds. 0 is off. By
+    /// default CPU 90, memory 90, open files 80, threads off, the queue
+    /// 1,000, a hysteresis of 10 and 120 seconds.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub process: fcp_core::service_health::ProcessThresholds,
+    /// A service kind's own thresholds in place of `process`'s, by kind
+    /// (`call_manager`, `conference`, …).
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub process_by_kind:
+        std::collections::BTreeMap<String, fcp_core::service_health::ProcessThresholds>,
+    /// When a certificate is said: a warning within `warning_days` of its
+    /// end, major within `major_days`, critical once it has ended.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub certificates: fcp_core::service_health::CertificateThresholds,
+    /// Numbers beacons report, judged by key (`key`, `kind`, `above`,
+    /// `for_secs`, `hysteresis_percent`). By default: jobs queued over
+    /// 10,000 and failed over 100, the CDR stream over 50,000 and any dead
+    /// letter, a CDR spool's oldest record waiting over 300 seconds, the
+    /// events server's stream (and SNMP's) over 5,000 behind, a replica over
+    /// 30 seconds behind or unreachable. Every service also reports
+    /// `log_errors_per_min`, which has no rule unless one is added.
+    #[setting(platform, live)]
+    #[serde(default = "fcp_core::service_health::LoadThreshold::defaults")]
+    pub load: Vec<fcp_core::service_health::LoadThreshold>,
+    /// The platform's registrations falling: by `drop_percent` of the most
+    /// within `window_secs`, from at least `min_registrations`.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub registrations: fcp_core::service_health::RegistrationThresholds,
+    /// A trunk's calls failing: over `failure_percent` of those that started
+    /// within `window_secs`, of at least `min_calls`.
+    #[setting(platform, live)]
+    #[serde(default)]
+    pub trunks: fcp_core::service_health::TrunkThresholds,
+    /// The cluster's Redis using over this share of its `maxmemory`, in
+    /// percent; 0 is off. A Redis without `maxmemory` is not judged.
+    #[setting(platform, live)]
+    #[serde(default = "default_redis_memory_percent")]
+    pub redis_memory_percent: u64,
+}
+
+fn default_redis_memory_percent() -> u64 {
+    85
+}
+
+impl Default for AlarmsConfig {
+    fn default() -> Self {
+        Self {
+            process: Default::default(),
+            process_by_kind: Default::default(),
+            certificates: Default::default(),
+            load: fcp_core::service_health::LoadThreshold::defaults(),
+            registrations: Default::default(),
+            trunks: Default::default(),
+            redis_memory_percent: default_redis_memory_percent(),
+        }
+    }
+}
+
+impl AlarmsConfig {
+    /// The thresholds a kind is judged against.
+    pub fn process_for(&self, kind: &str) -> fcp_core::service_health::ProcessThresholds {
+        self.process_by_kind
+            .get(kind)
+            .copied()
+            .unwrap_or(self.process)
+    }
 }
 
 /// `[settings]`: what a node shows to fetch its settings and import its

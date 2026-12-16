@@ -65,6 +65,7 @@ from .capture_allow_request import CaptureAllowRequest
 from .capture_allow_response import CaptureAllowResponse
 from .capture_response import CaptureResponse
 from .cdr_response import CdrResponse
+from .certificate_info import CertificateInfo
 from .change_expired_password_request import ChangeExpiredPasswordRequest
 from .change_password_request import ChangePasswordRequest
 from .chat_audience import ChatAudience
@@ -598,6 +599,7 @@ from .presence_stats_response import PresenceStatsResponse
 from .preview_template_request import PreviewTemplateRequest
 from .preview_template_response import PreviewTemplateResponse
 from .preview_template_response_context import PreviewTemplateResponseContext
+from .process_usage import ProcessUsage
 from .profile_response import ProfileResponse
 from .prompt_audio_upload import PromptAudioUpload
 from .prompt_response import PromptResponse
@@ -993,6 +995,7 @@ __all__ = (
     "CaptureResponse",
     "CapUnit",
     "CdrResponse",
+    "CertificateInfo",
     "ChangeExpiredPasswordRequest",
     "ChangePasswordRequest",
     "ChatAudience",
@@ -1526,6 +1529,7 @@ __all__ = (
     "PreviewTemplateRequest",
     "PreviewTemplateResponse",
     "PreviewTemplateResponseContext",
+    "ProcessUsage",
     "ProfileResponse",
     "PromptAudioUpload",
     "PromptResponse",

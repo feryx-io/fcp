@@ -579,6 +579,98 @@ guide says so.
   - Certificates and their expiry.
   - Clears for today's one-way threshold events.
   - The log error burst (off by default).
+
+  N4a done (v0.25.832): process resources and certificates.
+  - Every beacon carries `process` (CPU since the last beat in percent of
+    one CPU, and the CPUs it may use; RSS and the memory it may use, its
+    cgroup's limit or the machine's; open files and their soft limit;
+    threads; Tokio's live tasks and global queue), read from `/proc/self`
+    and the cgroup (`fcp_cluster::process`), and `certificates` (name, file,
+    subject, `notAfter`). Each certificate is read by `fcp_core::tls::Reloading`
+    at every build from the files it is built from, so all sixteen binaries
+    report theirs and a renewal in place is seen within a check; the
+    STIR/SHAKEN signing certificate (`signing_cert_path`) is noted when the
+    signer is built. WebRTC's DTLS certificate is made per process and not
+    reported.
+  - The admin holding the sweep's lock judges every service that is up,
+    sites' included, each sweep (5 s), against `[alarms]` in its settings:
+    `process` (CPU, memory and open files in percent of what the process may
+    use, threads, the queue; 0 is off; a hysteresis in percent of the
+    threshold; `for_secs` over before it is said), `process_by_kind` in its
+    place for a kind, and `certificates` (`warning_days` 30, `major_days`
+    7). All are live.
+  - `system.process_resource_high`/`_normal` (major) and
+    `system.certificate_expiring` (warning, major, then critical once ended:
+    said again at each level) and `system.certificate_renewed`, for webhooks
+    and the emitter's `fcpProcessResourceHigh`/`Normal` and
+    `fcpCertificateExpiring`/`Renewed`. What was told is kept in
+    `threshold_notices` (migration 202), so an admin taking over the sweep
+    clears what the last raised; a certificate held no more, a threshold
+    turned off and a service forgotten are cleared too. A service that is
+    down is not judged, and what it raised stays.
+  - The Services list and a service's page show its process and
+    certificates.
+  - Proved by `fcp-registrar/tests/snmp_thresholds.rs`: a registrar whose
+    SIP TLS certificate ends in ten days and whose threads pass a threshold
+    of one, through the admin and the events server to a stand-in manager;
+    the threshold turned off live and the certificate renewed in place.
+
+  N4b done (v0.25.833): the pipeline thresholds.
+  - A library keeps a number on the beacon with
+    `fcp_core::service_health::set_gauge`, merged into the load each beat:
+    the CDR spool's `cdr_spool_bytes` and `cdr_spool_oldest_secs`, a read
+    replica's `replica_lag_ms` and `replica_unreachable`. Jobs add
+    `cdr_stream_length`, `cdr_stream_pending` and `cdr_dead_letters` to
+    `jobs_queued` and `jobs_failed`; the events server its consumer groups'
+    `event_lag`/`event_pending` and `snmp_event_lag`/`snmp_event_pending`
+    (`XINFO GROUPS`, every 5 s; the lag needs Redis 7).
+  - `[alarms] load`: rules by key, for a kind or every kind (a kind's own
+    wins), each with `above`, `for_secs` and a hysteresis. The defaults are
+    in `docs/SETTINGS.md`. `system.load_high`/`_normal`, mapped to
+    `fcpLoadHigh`/`Normal`; a key reported no more, or whose rule went, is
+    cleared.
+  - `[alarms] registrations`: the platform's live registrations (the
+    database's; a Redis registration store is not counted) against the most
+    seen within `window_secs` (60): a fall by more than `drop_percent` (30)
+    from at least `min_registrations` (50) is
+    `system.registrations_dropped`, and back within half of it
+    `system.registrations_recovered` (`fcpRegistrationsDropped`/
+    `Recovered`). A slow fall is not said.
+  - `[alarms] trunks`: once a minute, each trunk's calls that started within
+    `window_secs` (300) from the CDRs; over `failure_percent` (50) failed of
+    at least `min_calls` (20) is `system.trunk_failures_high`, and under it
+    less a fifth, or too few calls to judge, `_normal`
+    (`fcpTrunkFailuresHigh`/`Normal`).
+  - `[alarms] redis_memory_percent` (85): the cluster's Redis's
+    `used_memory` against its `maxmemory` (`INFO memory`, each sweep; none
+    set is not judged), `system.redis_memory_high`/`_normal`
+    (`fcpRedisMemoryHigh`/`Normal`).
+  - Proved by the judge's tests and `fcp-registrar/tests/snmp_thresholds.rs`
+    (a read replica on a closed port reaching the manager as `fcpLoadHigh`
+    for `replica_unreachable`; the events server's gauges on its record).
+
+  N4c done (v0.25.834): the one-way warnings cleared, and errors counted.
+  - `queue.service_level_recovered` once a queue that was warned is back at
+    its threshold (or its warning is turned off):
+    `fcpQueueServiceLevelRecovered`.
+  - `billing.balance_recovered` when a credit brings a balance back to its
+    low-balance threshold: `fcpBalanceRecovered`.
+  - `speech.cap_cleared` from the admin's cap sweep, when the month turns
+    (`reason` `month`) or the cap is raised or removed (`cap`): the
+    warning's notice is marked cleared (`speech_cap_notices.cleared_at`,
+    migration 203) and raised again if it is passed again. It clears
+    `fcpSpeechCapNear` and `fcpSpeechCapReached` for that month. A cap
+    raised from reached to near clears nothing until it is under 80 %.
+  - `media.quality_warning` is not cleared: no binary sends it.
+    `fcpMediaQualityPoor` and `fcpMediaQualityRecovered` stay in the MIB
+    for when one does.
+  - Every service counts its error lines by the minute as
+    `log_errors_per_min` in its beacon's load. It is judged only when the
+    platform gives it a rule, so it is off by default. For example:
+    `[[alarms.load]] key = "log_errors_per_min" above = 50` raises
+    `fcpLoadHigh` for a service logging over 50 errors a minute.
+
+  N4 is complete.
 - **N5, the agent.**
   - The read-only agent on each node: `system` group, its row and counters.
   - The admin's cluster `fcpNodeTable` and `fcpAlarmTable`.

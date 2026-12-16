@@ -369,6 +369,31 @@ pub async fn service_level_warning(
     .await;
 }
 
+/// Publish a ServiceLevelRecovered event when SL is back at the threshold.
+pub async fn service_level_recovered(
+    events: &Option<Arc<dyn EventPublisher>>,
+    queue_name: &str,
+    current_pct: f64,
+    threshold_pct: f64,
+    calls_offered: u64,
+    calls_within_sl: u64,
+    tenant_id: &TenantId,
+) {
+    publish(
+        events,
+        QueueEvent::ServiceLevelRecovered {
+            queue_name: queue_name.to_string(),
+            current_pct,
+            threshold_pct,
+            calls_offered,
+            calls_within_sl,
+            tenant_id: *tenant_id,
+            timestamp: SystemTime::now(),
+        },
+    )
+    .await;
+}
+
 /// Publish a QueueDraining event (queue entered drain mode).
 pub async fn queue_draining(
     events: &Option<Arc<dyn EventPublisher>>,

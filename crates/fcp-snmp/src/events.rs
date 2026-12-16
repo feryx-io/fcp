@@ -330,6 +330,120 @@ fn typed(event_type: &str, p: &Json) -> Option<Typed> {
             });
             t
         }
+        "system.process_resource_high" | "system.process_resource_normal" => Typed::new(format!(
+            "{} on {} ({}): {} is {} (threshold {})",
+            s(p, "service_id"),
+            s(p, "host"),
+            s(p, "kind"),
+            s(p, "resource"),
+            n(p, "value"),
+            n(p, "threshold")
+        ))
+        .on(format!("{}:{}", s(p, "service_id"), s(p, "resource")))
+        .obj("fcpResourceName", text(s(p, "resource")))
+        .obj("fcpResourceValue", gauge(n(p, "value")))
+        .obj("fcpResourceThreshold", gauge(n(p, "threshold")))
+        .service(p),
+        "system.certificate_expiring" | "system.certificate_renewed" => {
+            let expiring = event_type.ends_with("expiring");
+            let not_after = p.get("not_after").and_then(Json::as_u64);
+            let mut t = Typed::new(if expiring {
+                let left = p.get("days_left").and_then(Json::as_i64).unwrap_or(0);
+                format!(
+                    "{}'s certificate {} ({}) {}",
+                    s(p, "service_id"),
+                    s(p, "name"),
+                    s(p, "subject"),
+                    if left < 0 {
+                        format!("ended {} days ago", -left)
+                    } else {
+                        format!("ends in {left} days")
+                    }
+                )
+            } else {
+                format!(
+                    "{}'s certificate {} is renewed",
+                    s(p, "service_id"),
+                    s(p, "name")
+                )
+            })
+            .on(format!(
+                "{}:{}:{}",
+                s(p, "service_id"),
+                s(p, "name"),
+                s(p, "path")
+            ))
+            .obj("fcpCertificateName", text(s(p, "name")))
+            .obj("fcpCertificateSubject", text(s(p, "subject")))
+            .service(p);
+            if let Some(at) = not_after {
+                t = t.obj(
+                    "fcpCertificateNotAfter",
+                    Value::OctetString(crate::notify::date_and_time(
+                        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(at),
+                    )),
+                );
+            }
+            if expiring {
+                t.severity = Some(match s(p, "level") {
+                    "expired" => Severity::Critical,
+                    "major" => Severity::Major,
+                    _ => Severity::Warning,
+                });
+            }
+            t
+        }
+        "system.load_high" | "system.load_normal" => Typed::new(format!(
+            "{} on {} ({}): {} is {} (threshold {})",
+            s(p, "service_id"),
+            s(p, "host"),
+            s(p, "kind"),
+            s(p, "key"),
+            n(p, "value"),
+            n(p, "threshold")
+        ))
+        .on(format!("{}:{}", s(p, "service_id"), s(p, "key")))
+        .obj("fcpResourceName", text(s(p, "key")))
+        .obj("fcpResourceValue", gauge(n(p, "value")))
+        .obj("fcpResourceThreshold", gauge(n(p, "threshold")))
+        .service(p),
+        "system.redis_memory_high" | "system.redis_memory_normal" => Typed::new(format!(
+            "Redis uses {}% of its maxmemory ({} of {} bytes; threshold {}%)",
+            n(p, "used_percent"),
+            n(p, "used_bytes"),
+            n(p, "max_bytes"),
+            n(p, "threshold")
+        ))
+        .on("redis")
+        .obj("fcpUsagePercent", gauge(n(p, "used_percent"))),
+        "system.registrations_dropped" => Typed::new(format!(
+            "Registrations fell from {} to {} ({}% lost)",
+            n(p, "before"),
+            n(p, "now"),
+            n(p, "dropped_percent")
+        ))
+        .on("platform")
+        .obj("fcpRegistrationCount", gauge(n(p, "now")))
+        .obj("fcpUsagePercent", gauge(n(p, "dropped_percent"))),
+        "system.registrations_recovered" => Typed::new(format!(
+            "Registrations are back: {} (were {})",
+            n(p, "now"),
+            n(p, "before")
+        ))
+        .on("platform")
+        .obj("fcpRegistrationCount", gauge(n(p, "now"))),
+        "system.trunk_failures_high" | "system.trunk_failures_normal" => Typed::new(format!(
+            "Trunk {}: {} of {} calls failed ({}%, threshold {}%)",
+            s(p, "trunk_name"),
+            n(p, "failed"),
+            n(p, "calls"),
+            n(p, "failed_percent"),
+            n(p, "threshold")
+        ))
+        .on(s(p, "trunk_id"))
+        .obj("fcpTrunkId", text(s(p, "trunk_id")))
+        .obj("fcpTrunkName", text(s(p, "trunk_name")))
+        .obj("fcpUsagePercent", gauge(n(p, "failed_percent"))),
         "system.kek_unreachable" => Typed::new(format!(
             "The master key is unreachable from {}: {}",
             s(p, "service_id"),
@@ -450,6 +564,39 @@ fn typed(event_type: &str, p: &Json) -> Option<Typed> {
         ))
         .obj("fcpRoomNumber", text(s(p, "room_number")))
         .obj("fcpReason", text(s(p, "error"))),
+        "queue.service_level_recovered" => Typed::new(format!(
+            "Queue {}'s service level is back at {:.1}% (target {:.1}%)",
+            s(p, "queue_name"),
+            f(p, "current_pct"),
+            f(p, "threshold_pct")
+        ))
+        .on(format!("{}/{}", s(p, "tenant_id"), s(p, "queue_name")))
+        .obj("fcpQueueName", text(s(p, "queue_name")))
+        .obj("fcpUsagePercent", gauge(f(p, "current_pct").round() as u64)),
+        "billing.balance_recovered" => Typed::new(format!(
+            "A tenant's balance is back at {} {} (threshold {})",
+            decimal(p, "balance"),
+            s(p, "currency"),
+            decimal(p, "threshold")
+        ))
+        .on(s(p, "tenant_id")),
+        "speech.cap_cleared" => Typed::new(format!(
+            "{} speech for {} is under its cap's warning ({})",
+            s(p, "provider"),
+            s(p, "month"),
+            if s(p, "reason") == "month" {
+                "the month turned"
+            } else {
+                "the cap was raised or removed"
+            }
+        ))
+        .on(format!(
+            "{}/{}/{}/{}",
+            s(p, "tenant_id"),
+            s(p, "provider"),
+            s(p, "unit"),
+            s(p, "month")
+        )),
         "queue.service_level_warning" => Typed::new(format!(
             "Queue {}'s service level is {:.1}% (target {:.1}%)",
             s(p, "queue_name"),
@@ -799,6 +946,116 @@ mod tests {
             }
         );
         assert_eq!(p.about.service_kind, "media-server");
+    }
+
+    #[test]
+    fn a_certificate_alarm_takes_its_level_and_pairs_with_its_renewal() {
+        let ends = 1_800_000_000u64;
+        let p = prepare(
+            "system.certificate_expiring",
+            &json!({"service_id":"sbc-1","kind":"sbc","host":"h","name":"sip-tls",
+                    "path":"/certs/sip.pem","subject":"CN=sbc","level":"expired",
+                    "not_after":ends,"days_left":-2}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.transition,
+            Transition::Raise {
+                alarm_id: "fcpCertificateExpiring/sbc-1:sip-tls:/certs/sip.pem".into(),
+                severity: Severity::Critical
+            }
+        );
+        assert!(p.text.contains("ended 2 days ago"), "{}", p.text);
+        let not_after = p
+            .own
+            .iter()
+            .find(|(n, _)| *n == "fcpCertificateNotAfter")
+            .map(|(_, v)| v.clone());
+        assert_eq!(
+            not_after,
+            Some(Value::OctetString(crate::notify::date_and_time(
+                SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(ends)
+            )))
+        );
+        let p = prepare(
+            "system.certificate_renewed",
+            &json!({"service_id":"sbc-1","kind":"sbc","host":"h","name":"sip-tls",
+                    "path":"/certs/sip.pem","not_after":ends}),
+        )
+        .unwrap();
+        assert!(matches!(
+            p.transition,
+            Transition::Clear { ref alarm_ids, .. }
+                if alarm_ids == &["fcpCertificateExpiring/sbc-1:sip-tls:/certs/sip.pem".to_string()]
+        ));
+        let p = prepare(
+            "system.process_resource_high",
+            &json!({"service_id":"cm-1","kind":"call_manager","host":"h",
+                    "resource":"fds","value":85,"threshold":80}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.transition,
+            Transition::Raise {
+                alarm_id: "fcpProcessResourceHigh/cm-1:fds".into(),
+                severity: Severity::Major
+            }
+        );
+    }
+
+    #[test]
+    fn the_one_way_warnings_are_cleared_on_their_own_instance() {
+        let pairs = [
+            (
+                "queue.service_level_warning",
+                "queue.service_level_recovered",
+                json!({"tenant_id":"t1","queue_name":"sales","current_pct":50.0,
+                       "threshold_pct":80.0}),
+                "fcpQueueServiceLevelLow/t1/sales",
+            ),
+            (
+                "billing.balance_low",
+                "billing.balance_recovered",
+                json!({"tenant_id":"t1","balance":"0.5","threshold":"1","currency":"USD"}),
+                "fcpBalanceLow/t1",
+            ),
+            (
+                "speech.cap_reached",
+                "speech.cap_cleared",
+                json!({"tenant_id":"t1","provider":"elevenlabs","unit":"characters",
+                       "month":"2026-12","cap":100,"used":120,"reason":"month"}),
+                "fcpSpeechCapReached/t1/elevenlabs/characters/2026-12",
+            ),
+            (
+                "system.load_high",
+                "system.load_normal",
+                json!({"service_id":"jobs-1","kind":"jobs","host":"h","key":"jobs_queued",
+                       "value":20000,"threshold":10000}),
+                "fcpLoadHigh/jobs-1:jobs_queued",
+            ),
+            (
+                "system.trunk_failures_high",
+                "system.trunk_failures_normal",
+                json!({"trunk_id":"trunk-7","trunk_name":"carrier-a","calls":40,"failed":30,
+                       "failed_percent":75,"threshold":50}),
+                "fcpTrunkFailuresHigh/trunk-7",
+            ),
+        ];
+        for (raise, clear, payload, id) in pairs {
+            let p = prepare(raise, &payload).unwrap();
+            assert!(
+                matches!(p.transition, Transition::Raise { ref alarm_id, .. } if alarm_id == id),
+                "{raise}: {:?}",
+                p.transition
+            );
+            let p = prepare(clear, &payload).unwrap();
+            assert!(
+                matches!(p.transition, Transition::Clear { ref alarm_ids, .. }
+                    if alarm_ids.iter().any(|a| a == id)),
+                "{clear}: {:?}",
+                p.transition
+            );
+        }
     }
 
     #[test]
