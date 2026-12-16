@@ -30,6 +30,7 @@ const PASSWORD: &str = "Ui-test-pass-2026!";
 const TWILIO_SID: &str = "ACui00000000000000000000000000000";
 const TWILIO_TOKEN: &str = "ui-twilio-auth-token";
 const TELNYX_KEY: &str = "KEYui-telnyx-key";
+const SNMP_COMMUNITY: &str = "ui-noc";
 
 fn ui_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fcp-admin-ui/ui")
@@ -277,6 +278,9 @@ async fn the_admin_ui_works_in_a_browser() {
     ]);
     twilio.price("US", "local", "1.15");
     twilio.own("+15125550650", None);
+    // A manager standing in for the NOC (snmp.spec.ts): the page's test
+    // trap must reach it.
+    let manager = fcp_testkit::snmp::StandInManager::start(&[SNMP_COMMUNITY], Vec::new()).await;
     let dir = smoke::temp_dir();
     let http = free_port();
     let config = format!(
@@ -362,10 +366,36 @@ format = "compact"
     // database does not: branding's tables refer to it (branding.spec.ts).
     fcp_testkit::Seed::new(db.url(), "ui.example").await;
 
+    // Two raised alarms and a trap sent, as the events servers would have
+    // left them (snmp.spec.ts acknowledges one, reads the other).
+    {
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+            .await
+            .expect("the test database");
+        sqlx::query(
+            "INSERT INTO snmp_alarms (alarm_id, trap, severity, text, node_id, service_kind, host)
+             VALUES ('fcpTrunkDown/ui-carrier@sbc-1', 'fcpTrunkDown', 'critical',
+                     'Trunk ui-carrier is down', 'sbc-1', 'sbc', 'edge-1'),
+                    ('fcpCertificateExpiring/ui@reg-1', 'fcpCertificateExpiring', 'major',
+                     'The SIP certificate ends in 10 days', 'reg-1', 'registrar', 'core-1')",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("seed the alarms");
+        sqlx::query(
+            "INSERT INTO snmp_deliveries (destination_id, at, trap, event_type, outcome, attempts, sender)
+             VALUES ('snmp-ui-seeded', now(), 'fcpTrunkDown', 'trunk.health_changed', 'sent', 1, 'events-1')",
+        )
+        .execute(&mut conn)
+        .await
+        .expect("seed a delivery");
+    }
+
     let admin = user(&url, "root", "super_admin").await;
     let tenant_admin = user(&url, "ta", "tenant_admin").await;
     let person = user(&url, "pat", "end_user").await;
 
+    let snmp_manager = format!("127.0.0.1:{}:{SNMP_COMMUNITY}", manager.addr().port());
     let out = tokio::task::spawn_blocking(move || {
         Command::new("npx")
             .args(["playwright", "test"])
@@ -384,6 +414,7 @@ format = "compact"
             .env("FCP_UI_SERVICES", if redis.is_some() { "1" } else { "" })
             .env("FCP_UI_TWILIO", format!("{TWILIO_SID}:{TWILIO_TOKEN}"))
             .env("FCP_UI_TELNYX", TELNYX_KEY)
+            .env("FCP_UI_SNMP", &snmp_manager)
             .output()
             .expect("npx playwright test")
     })
@@ -402,6 +433,15 @@ format = "compact"
         );
     }
     println!("{stdout}");
+    // The page's test trap reached the manager (snmp.spec.ts), when it ran.
+    let ran_snmp = std::env::var("FCP_UI_SPEC").map_or(true, |v| v.contains("snmp"));
+    if ran_snmp {
+        assert!(
+            manager.taken().iter().any(|t| t.is("fcpTestTrap")),
+            "the page's test trap never reached the manager: {:?}",
+            manager.refused()
+        );
+    }
     service.stop().await;
     db.drop_db().await;
 }

@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Users, Phone, MonitorSmartphone, PhoneCall, HeartPulse, HardDrive } from 'lucide-react'
+import { Users, Phone, MonitorSmartphone, PhoneCall, HeartPulse, HardDrive, BellRing } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { dashboard, services, storage, system } from '@/api/endpoints'
+import { dashboard, services, snmp, storage, system } from '@/api/endpoints'
 import { formatBytes, formatDuration } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
@@ -94,6 +94,7 @@ export function DashboardPage() {
           <ServicesTile summary={serviceSummary} />
         )}
         {platformAdmin && <StorageTile />}
+        {platformAdmin && <AlarmsTile />}
       </div>
     </div>
   )
@@ -146,6 +147,44 @@ function StorageTile() {
           <div className="text-2xl font-bold">{fullest.used_percent}% used</div>
           <p className="text-xs text-muted-foreground">
             The fullest disk: {fullest.host}{fullest.mount ? ` ${fullest.mount}` : ''}, {formatBytes(fullest.free_bytes)} free ({fullest.level})
+          </p>
+        </CardContent>
+      </Card>
+    </Link>
+  )
+}
+
+/** The active alarm table (docs/SNMP.md §3, N6): how many, how bad. */
+function AlarmsTile() {
+  const { data } = useQuery({
+    queryKey: ['snmp', 'alarms', 'tile'],
+    queryFn: () => snmp.alarms(false, undefined, 1000),
+    refetchInterval: 15_000,
+  })
+  if (!data) return null
+  const active = data.data
+  const count = (s: string) => active.filter((a) => a.severity === s).length
+  const critical = count('critical')
+  const major = count('major')
+  const unacknowledged = active.filter((a) => !a.acknowledged_at).length
+  const total = data.total ?? active.length
+  return (
+    <Link to="/admin/snmp" className="block max-w-sm">
+      <Card className={critical > 0 ? 'border-destructive hover:bg-accent/50' : major > 0 ? 'border-yellow-500 hover:bg-accent/50' : 'hover:bg-accent/50'}>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+          <CardTitle className="text-sm font-medium">Active alarms</CardTitle>
+          <BellRing className="h-4 w-4 text-muted-foreground" />
+        </CardHeader>
+        <CardContent>
+          <div className="text-2xl font-bold" aria-label="Active alarms">{total}</div>
+          <p className="text-xs text-muted-foreground">
+            {total === 0
+              ? 'No alarm is raised'
+              : [
+                  critical > 0 && `${critical} critical`,
+                  major > 0 && `${major} major`,
+                  `${unacknowledged} not acknowledged`,
+                ].filter(Boolean).join(', ')}
           </p>
         </CardContent>
       </Card>

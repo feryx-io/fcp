@@ -38,9 +38,13 @@ class PageSnmpAlarmViewDataItem:
             raised_at (str):
             changed_at (str):
             flapping (bool): Raised and cleared too often: held raised until it stays clear.
+            acknowledged_note (str):
             tenant_id (None | str | Unset):
             cleared_at (None | str | Unset):
             clear_pending_since (None | str | Unset):
+            acknowledged_at (None | str | Unset): Acknowledged on the page: a note, never a trap. A raise at another
+                severity takes it away.
+            acknowledged_by (None | str | Unset):
      """
 
     id: int
@@ -56,9 +60,12 @@ class PageSnmpAlarmViewDataItem:
     raised_at: str
     changed_at: str
     flapping: bool
+    acknowledged_note: str
     tenant_id: None | str | Unset = UNSET
     cleared_at: None | str | Unset = UNSET
     clear_pending_since: None | str | Unset = UNSET
+    acknowledged_at: None | str | Unset = UNSET
+    acknowledged_by: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -92,6 +99,8 @@ class PageSnmpAlarmViewDataItem:
 
         flapping = self.flapping
 
+        acknowledged_note = self.acknowledged_note
+
         tenant_id: None | str | Unset
         if isinstance(self.tenant_id, Unset):
             tenant_id = UNSET
@@ -110,6 +119,18 @@ class PageSnmpAlarmViewDataItem:
         else:
             clear_pending_since = self.clear_pending_since
 
+        acknowledged_at: None | str | Unset
+        if isinstance(self.acknowledged_at, Unset):
+            acknowledged_at = UNSET
+        else:
+            acknowledged_at = self.acknowledged_at
+
+        acknowledged_by: None | str | Unset
+        if isinstance(self.acknowledged_by, Unset):
+            acknowledged_by = UNSET
+        else:
+            acknowledged_by = self.acknowledged_by
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -127,6 +148,7 @@ class PageSnmpAlarmViewDataItem:
             "raised_at": raised_at,
             "changed_at": changed_at,
             "flapping": flapping,
+            "acknowledged_note": acknowledged_note,
         })
         if tenant_id is not UNSET:
             field_dict["tenant_id"] = tenant_id
@@ -134,6 +156,10 @@ class PageSnmpAlarmViewDataItem:
             field_dict["cleared_at"] = cleared_at
         if clear_pending_since is not UNSET:
             field_dict["clear_pending_since"] = clear_pending_since
+        if acknowledged_at is not UNSET:
+            field_dict["acknowledged_at"] = acknowledged_at
+        if acknowledged_by is not UNSET:
+            field_dict["acknowledged_by"] = acknowledged_by
 
         return field_dict
 
@@ -168,6 +194,8 @@ class PageSnmpAlarmViewDataItem:
 
         flapping = d.pop("flapping")
 
+        acknowledged_note = d.pop("acknowledged_note")
+
         def _parse_tenant_id(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -198,6 +226,26 @@ class PageSnmpAlarmViewDataItem:
         clear_pending_since = _parse_clear_pending_since(d.pop("clear_pending_since", UNSET))
 
 
+        def _parse_acknowledged_at(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        acknowledged_at = _parse_acknowledged_at(d.pop("acknowledged_at", UNSET))
+
+
+        def _parse_acknowledged_by(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        acknowledged_by = _parse_acknowledged_by(d.pop("acknowledged_by", UNSET))
+
+
         page_snmp_alarm_view_data_item = cls(
             id=id,
             alarm_id=alarm_id,
@@ -212,9 +260,12 @@ class PageSnmpAlarmViewDataItem:
             raised_at=raised_at,
             changed_at=changed_at,
             flapping=flapping,
+            acknowledged_note=acknowledged_note,
             tenant_id=tenant_id,
             cleared_at=cleared_at,
             clear_pending_since=clear_pending_since,
+            acknowledged_at=acknowledged_at,
+            acknowledged_by=acknowledged_by,
         )
 
 

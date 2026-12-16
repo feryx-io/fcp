@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Archive,
-  LayoutDashboard, Users, Phone, MonitorSmartphone, Link2, Building2, PhoneCall, FileText, Headphones, Voicemail, Radio, Server, Shield, Workflow, Globe, Key, Coins, ScrollText, Search, Disc, Siren, Cable, Webhook, HeartPulse, HardDrive, ShieldAlert, Mail, Cloud, Lock,
+  LayoutDashboard, Users, Phone, MonitorSmartphone, Link2, Building2, PhoneCall, FileText, Headphones, Voicemail, Radio, RadioTower, Server, Shield, Workflow, Globe, Key, Coins, ScrollText, Search, Disc, Siren, Cable, Webhook, HeartPulse, HardDrive, ShieldAlert, Mail, Cloud, Lock,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
@@ -39,6 +39,7 @@ const commands: CommandItem[] = [
   { label: 'Platform Trunks', href: '/admin/platform-trunks', icon: Server, keywords: ['carrier', 'trunks', 'platform', 'sbc', 'system'] },
   { label: 'Encryption', href: '/admin/encryption', icon: Lock, keywords: ['kms', 'master key', 'kek', 'rotate', 'rewrap', 'recovery key', 'secrets'] },
   { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, keywords: ['blocked', 'brute force', 'lockout', 'unblock', 'allow', 'deny', 'failed login'] },
+  { label: 'SNMP', href: '/admin/snmp', icon: RadioTower, keywords: ['traps', 'alarms', 'mib', 'monitoring', 'nms', 'informs', 'engine'] },
   { label: 'Email', href: '/admin/email', icon: Mail, keywords: ['smtp', 'relay', 'mail server', 'test email'] },
   { label: 'Cluster Monitor', href: '/admin/cluster', icon: Globe, keywords: ['nodes', 'health', 'system'] },
   { label: 'Sites', href: '/admin/sites', icon: Cable, keywords: ['site', 'hybrid', 'link', 'enroll', 'premises'] },

@@ -351,6 +351,13 @@ pub trait SnmpStore: Send + Sync {
     /// The active alarms (`active`), or every alarm newest first, at most
     /// `limit`.
     async fn list_snmp_alarms(&self, active: bool, limit: u32) -> anyhow::Result<Vec<SnmpAlarm>>;
+    /// Acknowledge an active alarm by its row id (`Some((by, note))`), or
+    /// take its acknowledgement away (`None`); whether there was one active.
+    async fn acknowledge_snmp_alarm(
+        &self,
+        id: i64,
+        acknowledgement: Option<(&str, &str)>,
+    ) -> anyhow::Result<bool>;
     /// Forget alarms cleared more than `older_than` ago; how many.
     async fn prune_snmp_alarms(&self, older_than: Duration) -> anyhow::Result<u64>;
     /// Keep what was sent.
@@ -361,6 +368,8 @@ pub trait SnmpStore: Send + Sync {
         destination_id: &str,
         limit: u32,
     ) -> anyhow::Result<Vec<SnmpDelivery>>;
+    /// What was sent to every destination, newest first, at most `limit`.
+    async fn list_recent_snmp_deliveries(&self, limit: u32) -> anyhow::Result<Vec<SnmpDelivery>>;
     /// Keep the newest `keep` deliveries of each destination; how many went.
     async fn prune_snmp_deliveries(&self, keep: u32) -> anyhow::Result<u64>;
 }
@@ -388,6 +397,11 @@ pub struct SnmpAlarm {
     pub flapping: bool,
     /// A flapping alarm's clear, held since.
     pub clear_pending_since: Option<SystemTime>,
+    /// Acknowledged on the page (a note, never a trap): when, by whom, and
+    /// what they wrote. A raise at another severity takes it away.
+    pub acknowledged_at: Option<SystemTime>,
+    pub acknowledged_by: Option<String>,
+    pub acknowledged_note: String,
 }
 
 /// An alarm to raise.

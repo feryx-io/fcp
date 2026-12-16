@@ -732,6 +732,43 @@ guide says so.
     engines, thresholds, MIB.
   - The dashboard's active alarm count.
   - A Playwright test against the stand-in.
+
+  N6 done (v0.25.836): the page.
+  - System › SNMP (`SnmpPage.tsx`, platform administrators) has six tabs.
+    The MIB downloads from the header, which also says when the
+    enterprise number is the placeholder.
+    - **Alarms:** the active table, or the history. An alarm is
+      acknowledged with a note and the acknowledgement taken away again.
+    - **Destinations:** v2c or v3, traps or informs. The filter covers the
+      least severity, the service kinds, and what to also send and never
+      send, suggested from the catalog. A filter naming nothing is refused
+      and says why. Secrets are typed, never shown, and kept when left
+      empty. Each destination has Test, the traps it was sent, edit and
+      remove.
+    - **Recent traps:** what was sent to every destination.
+    - **Catalog:** traps and events, searchable. Each event shows what it
+      becomes and whether the default filter sends it.
+    - **Engines:** every service's engine ID, for a manager's v3
+      `createUser -e`.
+    - **Thresholds:** the admin's `alarms.*` and `snmp_agent.*` as they
+      are, with a link to edit them in System › Configuration.
+  - An acknowledgement is a note for the page, never a trap
+    (`snmp_alarms.acknowledged_at`/`_by`/`_note`, migration 204).
+    - `POST` and `DELETE /system/snmp/alarms/{id}/acknowledge`; only an
+      active alarm can be acknowledged.
+    - A raise at another severity takes the acknowledgement away, so a
+      worse alarm is looked at again.
+  - `GET /system/snmp/deliveries`: the last 1,000 traps across every
+    destination, each with its destination's name.
+  - The engines are `/system/services`' `snmp_engine_id`: no new route.
+  - The dashboard's Active alarms tile shows how many alarms are raised,
+    how many are critical or major, and how many are not acknowledged.
+  - Proved by `fcp-api-core/tests/api_postgres/snmp.rs` and
+    `e2e/snmp.spec.ts`. `fcp-admin/tests/ui.rs` seeds two alarms and a
+    delivery, and starts a stand-in manager. It checks that the page's
+    test trap reached the manager.
+
+  N6 is complete.
 - **N7, sites and the guide.**
   - Site destinations journaled down and enforced at the site.
   - The cloud sending site traps marked with `fcpSiteId`.

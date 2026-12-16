@@ -781,6 +781,11 @@ pub struct SnmpAlarmView {
     /// Raised and cleared too often: held raised until it stays clear.
     pub flapping: bool,
     pub clear_pending_since: Option<String>,
+    /// Acknowledged on the page: a note, never a trap. A raise at another
+    /// severity takes it away.
+    pub acknowledged_at: Option<String>,
+    pub acknowledged_by: Option<String>,
+    pub acknowledged_note: String,
 }
 
 impl From<fcp_core::snmp::SnmpAlarm> for SnmpAlarmView {
@@ -803,6 +808,9 @@ impl From<fcp_core::snmp::SnmpAlarm> for SnmpAlarmView {
             cleared_at: a.cleared_at.map(t),
             flapping: a.flapping,
             clear_pending_since: a.clear_pending_since.map(t),
+            acknowledged_at: a.acknowledged_at.map(t),
+            acknowledged_by: a.acknowledged_by,
+            acknowledged_note: a.acknowledged_note,
         }
     }
 }
@@ -850,6 +858,86 @@ pub async fn list_alarms(
     )?))
 }
 
+/// An acknowledgement.
+#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+pub struct SnmpAcknowledgeInput {
+    /// What was done, or who is on it.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// POST /system/snmp/alarms/{id}/acknowledge — acknowledge an active
+/// alarm. A note for the page: no trap is sent.
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/snmp/alarms/{id}/acknowledge",
+    tag = "snmp",
+    operation_id = "snmp_acknowledge_alarm",
+    params(("id" = i64, Path, description = "The alarm's row id")),
+    request_body = SnmpAcknowledgeInput,
+    responses(
+        (status = 204, description = "Acknowledged"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn acknowledge_alarm(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<i64>,
+    body: Option<Json<SnmpAcknowledgeInput>>,
+) -> Result<StatusCode, ApiError> {
+    require_platform(&identity)?;
+    let note = body
+        .and_then(|Json(b)| b.note)
+        .map(|n| n.trim().to_string())
+        .unwrap_or_default();
+    if note.chars().count() > 500 {
+        return Err(ApiError::BadRequest(
+            "a note is 500 characters at most".into(),
+        ));
+    }
+    let by = identity.actor();
+    if store(&state)?
+        .acknowledge_snmp_alarm(id, Some((&by, &note)))
+        .await
+        .map_err(internal)?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound(format!("no active alarm {id}")))
+    }
+}
+
+/// DELETE /system/snmp/alarms/{id}/acknowledge — take an acknowledgement
+/// away.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/snmp/alarms/{id}/acknowledge",
+    tag = "snmp",
+    operation_id = "snmp_unacknowledge_alarm",
+    params(("id" = i64, Path, description = "The alarm's row id")),
+    responses(
+        (status = 204, description = "No longer acknowledged"),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn unacknowledge_alarm(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    require_platform(&identity)?;
+    if store(&state)?
+        .acknowledge_snmp_alarm(id, None)
+        .await
+        .map_err(internal)?
+    {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound(format!("no active alarm {id}")))
+    }
+}
+
 /// One trap sent, answered, given up on or dropped.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SnmpDeliveryView {
@@ -863,6 +951,79 @@ pub struct SnmpDeliveryView {
     pub error: Option<String>,
     /// The events server that sent it.
     pub sender: String,
+    /// The destination it went to (only on the list across destinations).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+}
+
+impl SnmpDeliveryView {
+    fn of(d: fcp_core::snmp::SnmpDelivery) -> Self {
+        Self {
+            at: crate::time::format_system_time(d.at),
+            trap: d.trap,
+            event_type: d.event_type,
+            alarm_id: d.alarm_id,
+            outcome: d.outcome,
+            attempts: d.attempts,
+            error: d.error,
+            sender: d.sender,
+            destination_id: None,
+            destination: None,
+        }
+    }
+}
+
+/// GET /system/snmp/deliveries — the last traps sent to any destination
+/// (up to 1,000), newest first, each with its destination.
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/snmp/deliveries",
+    tag = "snmp",
+    operation_id = "snmp_recent_deliveries",
+    params(crate::page::PageQuery),
+    responses(
+        (status = 200, description = "OK", body = crate::page::Page<SnmpDeliveryView>),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn list_recent_deliveries(
+    State(state): State<ApiState>,
+    Extension(identity): Extension<AuthIdentity>,
+    Query(page): Query<crate::page::PageQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_platform(&identity)?;
+    let store = store(&state)?;
+    let names: std::collections::HashMap<String, String> = store
+        .list_snmp_destinations()
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|d| (d.destination.id, d.destination.name))
+        .collect();
+    let rows: Vec<(usize, SnmpDeliveryView)> = store
+        .list_recent_snmp_deliveries(1_000)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .map(|d| {
+            let id = d.destination_id.clone();
+            let mut view = SnmpDeliveryView::of(d);
+            view.destination = names.get(&id).cloned();
+            view.destination_id = Some(id);
+            view
+        })
+        .enumerate()
+        .collect();
+    let page = crate::page::paginate(rows, &page, crate::page::Order::Ascending, |(n, _)| {
+        format!("{n:06}")
+    })?;
+    Ok(Json(crate::page::Page {
+        data: page.data.into_iter().map(|(_, d)| d).collect(),
+        next_cursor: page.next_cursor,
+        total: page.total,
+    }))
 }
 
 /// GET /system/snmp/destinations/{id}/deliveries — the last traps sent to
@@ -891,16 +1052,7 @@ pub async fn list_deliveries(
         .await
         .map_err(internal)?
         .into_iter()
-        .map(|d| SnmpDeliveryView {
-            at: crate::time::format_system_time(d.at),
-            trap: d.trap,
-            event_type: d.event_type,
-            alarm_id: d.alarm_id,
-            outcome: d.outcome,
-            attempts: d.attempts,
-            error: d.error,
-            sender: d.sender,
-        })
+        .map(SnmpDeliveryView::of)
         .enumerate()
         .collect();
     let page = crate::page::paginate(rows, &page, crate::page::Order::Ascending, |(n, _)| {

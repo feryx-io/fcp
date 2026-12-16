@@ -802,6 +802,17 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
         Needs(SystemConfig),
     ),
     (GET, "/system/snmp/alarms", Needs(SystemConfig)),
+    (
+        POST,
+        "/system/snmp/alarms/:id/acknowledge",
+        Needs(SystemConfig),
+    ),
+    (
+        DELETE,
+        "/system/snmp/alarms/:id/acknowledge",
+        Needs(SystemConfig),
+    ),
+    (GET, "/system/snmp/deliveries", Needs(SystemConfig)),
     (GET, "/system/snmp/catalog", Needs(SystemConfig)),
     (GET, "/system/snmp/mib", Needs(SystemConfig)),
     (GET, "/email/relay", Needs(TenantRead)),
