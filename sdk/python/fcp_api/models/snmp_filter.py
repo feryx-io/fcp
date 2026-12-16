@@ -37,6 +37,10 @@ class SnmpFilter:
                 concerns none). Empty: every tenant.
             service_kinds (list[str] | Unset): Only what comes from these service kinds (`call-manager`, `sbc`).
                 Empty: every kind.
+            sites (bool | Unset): Also what happens at the tenants' sites (`docs/SNMP.md` §2.8): their
+                events and services, as they come up the link, marked `fcpSiteId`.
+                Off: a cloud destination hears the cloud alone, a site's own NOC
+                hearing its site.
      """
 
     min_severity: None | str | Unset = UNSET
@@ -44,6 +48,7 @@ class SnmpFilter:
     exclude: list[str] | Unset = UNSET
     tenants: list[str] | Unset = UNSET
     service_kinds: list[str] | Unset = UNSET
+    sites: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -81,6 +86,8 @@ class SnmpFilter:
 
 
 
+        sites = self.sites
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -96,6 +103,8 @@ class SnmpFilter:
             field_dict["tenants"] = tenants
         if service_kinds is not UNSET:
             field_dict["service_kinds"] = service_kinds
+        if sites is not UNSET:
+            field_dict["sites"] = sites
 
         return field_dict
 
@@ -126,12 +135,15 @@ class SnmpFilter:
         service_kinds = cast(list[str], d.pop("service_kinds", UNSET))
 
 
+        sites = d.pop("sites", UNSET)
+
         snmp_filter = cls(
             min_severity=min_severity,
             include=include,
             exclude=exclude,
             tenants=tenants,
             service_kinds=service_kinds,
+            sites=sites,
         )
 
 

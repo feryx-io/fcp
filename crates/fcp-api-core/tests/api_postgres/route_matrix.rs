@@ -500,10 +500,18 @@ async fn seed_tenant_b(app: &App) -> Seeded {
         )
         .await,
     );
+    let site = make_in_b(app, "/api/v1/sites", json!({"name": "bravo-site"}), "id").await;
     ids.insert(
-        "/sites",
-        make_in_b(app, "/api/v1/sites", json!({"name": "bravo-site"}), "id").await,
+        "/sites/:id/snmp/destinations",
+        make_in_b(
+            app,
+            &format!("/api/v1/sites/{site}/snmp/destinations"),
+            json!({"name": "Bravo NOC", "host": "10.20.0.1", "version": "v2c", "community": "bravo"}),
+            "id",
+        )
+        .await,
     );
+    ids.insert("/sites", site);
     // A webinar, so its registrations are routes to probe.
     let meeting = make_in_b(
         app,

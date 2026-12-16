@@ -79,6 +79,9 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     // a test email is the site's own.
     "email/relay",
     "system/email/relay",
+    // A site's SNMP destinations are made at the cloud on the site's page
+    // (docs/SNMP.md §2.8); a test trap is the site's own.
+    "system/snmp/destinations",
 ];
 
 /// Whether `path` (relative to the v1 root, no leading slash) is a synced
@@ -92,7 +95,11 @@ pub fn synced_resource(path: &str) -> Option<&'static str> {
     // Actions on a trunk or a queue's agents are the site's own.
     if matches!(
         resource,
-        "trunks" | "speech/accounts" | "email/relay" | "system/email/relay"
+        "trunks"
+            | "speech/accounts"
+            | "email/relay"
+            | "system/email/relay"
+            | "system/snmp/destinations"
     ) && path.ends_with("/test")
     {
         return None;
@@ -157,6 +164,15 @@ mod tests {
             Some("queue-configs")
         );
         assert_eq!(synced_resource("userspace"), None);
+        assert_eq!(
+            synced_resource("system/snmp/destinations/snmp-1"),
+            Some("system/snmp/destinations")
+        );
+        assert_eq!(
+            synced_resource("system/snmp/destinations/snmp-1/test"),
+            None
+        );
+        assert_eq!(synced_resource("system/snmp/alarms/7/acknowledge"), None);
         assert_eq!(
             synced_resource("classes-of-service/cos-1"),
             Some("classes-of-service")

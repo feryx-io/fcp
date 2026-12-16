@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use fcp_core::snmp::{
-    ClearOutcome, Damping, NewAlarm, RaiseOutcome, SnmpAlarm, SnmpAuth, SnmpDelivery,
-    SnmpDestination, SnmpFilter, SnmpNotify, SnmpPrivacy, SnmpStore, SnmpUser, SnmpVersion,
-    StoredDestination,
+    ClearOutcome, Damping, NewAlarm, RaiseOutcome, SiteDestination, SnmpAlarm, SnmpAuth,
+    SnmpDelivery, SnmpDestination, SnmpFilter, SnmpNotify, SnmpPrivacy, SnmpStore, SnmpUser,
+    SnmpVersion, StoredDestination,
 };
 use sqlx::postgres::PgRow;
 use sqlx::Row;
@@ -71,7 +71,7 @@ fn interval(d: Duration) -> f64 {
 
 const COLUMNS: &str = "id, name, host, port, version, community, user_name, auth, auth_password,
      privacy, privacy_password, notify, timeout_ms, retries, filter, rate_per_sec, burst,
-     enabled, created_at, updated_by, updated_at";
+     enabled, created_at, updated_by, updated_at, site_id, tenant_id";
 
 fn auth_str(a: SnmpAuth) -> &'static str {
     match a {
@@ -112,6 +112,86 @@ fn parse_privacy(s: &str) -> SnmpPrivacy {
 }
 
 impl PostgresStorage {
+    async fn site_destination_from_row(&self, row: PgRow) -> anyhow::Result<SiteDestination> {
+        let site_id: Option<String> = row.try_get("site_id")?;
+        let tenant_id: Option<String> = row.try_get("tenant_id")?;
+        let stored = self.destination_from_row(row).await?;
+        Ok(SiteDestination {
+            site_id: site_id.unwrap_or_default(),
+            tenant_id: tenant_id.unwrap_or_default(),
+            destination: stored.destination,
+        })
+    }
+
+    /// Keep a destination, the platform's (`site` none) or a site's
+    /// (`(site, tenant)`). An id another owner holds is not taken over.
+    async fn put_destination_at(
+        &self,
+        d: &SnmpDestination,
+        by: Option<&str>,
+        site: Option<(&str, &str)>,
+    ) -> anyhow::Result<()> {
+        let user = d.user.as_ref().filter(|_| d.version == SnmpVersion::V3);
+        let community = d
+            .community
+            .as_deref()
+            .filter(|_| d.version == SnmpVersion::V2c);
+        let privacy_password = user
+            .filter(|u| u.privacy != SnmpPrivacy::None)
+            .map(|u| u.privacy_password.as_str());
+        sqlx::query(
+            "INSERT INTO snmp_destinations
+                 (id, name, host, port, version, community, user_name, auth, auth_password,
+                  privacy, privacy_password, notify, timeout_ms, retries, filter, rate_per_sec,
+                  burst, enabled, updated_by, updated_at, site_id, tenant_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+                     $17, $18, $19, now(), $20, $21)
+             ON CONFLICT (id) DO UPDATE SET
+                 name = EXCLUDED.name, host = EXCLUDED.host, port = EXCLUDED.port,
+                 version = EXCLUDED.version, community = EXCLUDED.community,
+                 user_name = EXCLUDED.user_name, auth = EXCLUDED.auth,
+                 auth_password = EXCLUDED.auth_password, privacy = EXCLUDED.privacy,
+                 privacy_password = EXCLUDED.privacy_password, notify = EXCLUDED.notify,
+                 timeout_ms = EXCLUDED.timeout_ms, retries = EXCLUDED.retries,
+                 filter = EXCLUDED.filter, rate_per_sec = EXCLUDED.rate_per_sec,
+                 burst = EXCLUDED.burst, enabled = EXCLUDED.enabled,
+                 updated_by = EXCLUDED.updated_by, updated_at = now()
+             WHERE snmp_destinations.site_id IS NOT DISTINCT FROM EXCLUDED.site_id",
+        )
+        .bind(&d.id)
+        .bind(&d.name)
+        .bind(&d.host)
+        .bind(i32::from(d.port))
+        .bind(if d.version == SnmpVersion::V2c {
+            "v2c"
+        } else {
+            "v3"
+        })
+        .bind(self.seal_opt(community)?)
+        .bind(user.map(|u| u.name.as_str()))
+        .bind(user.map(|u| auth_str(u.auth)))
+        .bind(self.seal_opt(user.map(|u| u.auth_password.as_str()))?)
+        .bind(user.map(|u| privacy_str(u.privacy)))
+        .bind(self.seal_opt(privacy_password)?)
+        .bind(if d.notify == SnmpNotify::Inform {
+            "inform"
+        } else {
+            "trap"
+        })
+        .bind(i32::try_from(d.timeout_ms).unwrap_or(5_000))
+        .bind(i32::try_from(d.retries).unwrap_or(3))
+        .bind(serde_json::to_value(&d.filter)?)
+        .bind(i32::try_from(d.rate_per_sec).unwrap_or(50))
+        .bind(i32::try_from(d.burst).unwrap_or(200))
+        .bind(d.enabled)
+        .bind(by)
+        .bind(site.map(|(s, _)| s))
+        .bind(site.map(|(_, t)| t))
+        .execute(self.writes())
+        .await?;
+        Ok(())
+    }
+
     async fn destination_from_row(&self, row: PgRow) -> anyhow::Result<StoredDestination> {
         let version: String = row.try_get("version")?;
         let version = if version == "v2c" {
@@ -211,62 +291,76 @@ impl SnmpStore for PostgresStorage {
         d: &SnmpDestination,
         by: Option<&str>,
     ) -> anyhow::Result<()> {
-        let user = d.user.as_ref().filter(|_| d.version == SnmpVersion::V3);
-        let community = d
-            .community
-            .as_deref()
-            .filter(|_| d.version == SnmpVersion::V2c);
-        let privacy_password = user
-            .filter(|u| u.privacy != SnmpPrivacy::None)
-            .map(|u| u.privacy_password.as_str());
-        sqlx::query(
-            "INSERT INTO snmp_destinations
-                 (id, name, host, port, version, community, user_name, auth, auth_password,
-                  privacy, privacy_password, notify, timeout_ms, retries, filter, rate_per_sec,
-                  burst, enabled, updated_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                     $17, $18, $19, now())
-             ON CONFLICT (id) DO UPDATE SET
-                 name = EXCLUDED.name, host = EXCLUDED.host, port = EXCLUDED.port,
-                 version = EXCLUDED.version, community = EXCLUDED.community,
-                 user_name = EXCLUDED.user_name, auth = EXCLUDED.auth,
-                 auth_password = EXCLUDED.auth_password, privacy = EXCLUDED.privacy,
-                 privacy_password = EXCLUDED.privacy_password, notify = EXCLUDED.notify,
-                 timeout_ms = EXCLUDED.timeout_ms, retries = EXCLUDED.retries,
-                 filter = EXCLUDED.filter, rate_per_sec = EXCLUDED.rate_per_sec,
-                 burst = EXCLUDED.burst, enabled = EXCLUDED.enabled,
-                 updated_by = EXCLUDED.updated_by, updated_at = now()",
-        )
-        .bind(&d.id)
-        .bind(&d.name)
-        .bind(&d.host)
-        .bind(i32::from(d.port))
-        .bind(if d.version == SnmpVersion::V2c {
-            "v2c"
-        } else {
-            "v3"
-        })
-        .bind(self.seal_opt(community)?)
-        .bind(user.map(|u| u.name.as_str()))
-        .bind(user.map(|u| auth_str(u.auth)))
-        .bind(self.seal_opt(user.map(|u| u.auth_password.as_str()))?)
-        .bind(user.map(|u| privacy_str(u.privacy)))
-        .bind(self.seal_opt(privacy_password)?)
-        .bind(if d.notify == SnmpNotify::Inform {
-            "inform"
-        } else {
-            "trap"
-        })
-        .bind(i32::try_from(d.timeout_ms).unwrap_or(5_000))
-        .bind(i32::try_from(d.retries).unwrap_or(3))
-        .bind(serde_json::to_value(&d.filter)?)
-        .bind(i32::try_from(d.rate_per_sec).unwrap_or(50))
-        .bind(i32::try_from(d.burst).unwrap_or(200))
-        .bind(d.enabled)
-        .bind(by)
-        .execute(self.writes())
+        self.put_destination_at(d, by, None).await
+    }
+
+    async fn list_site_snmp_destinations(
+        &self,
+        site_id: &str,
+    ) -> anyhow::Result<Vec<StoredDestination>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM snmp_destinations WHERE site_id = $1 ORDER BY lower(name), id"
+        )))
+        .bind(site_id)
+        .fetch_all(self.reads())
         .await?;
-        Ok(())
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(self.destination_from_row(row).await?);
+        }
+        Ok(out)
+    }
+
+    async fn list_tenant_site_snmp_destinations(
+        &self,
+        tenant_id: &str,
+    ) -> anyhow::Result<Vec<SiteDestination>> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM snmp_destinations WHERE tenant_id = $1 ORDER BY site_id, id"
+        )))
+        .bind(tenant_id)
+        .fetch_all(self.reads())
+        .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(self.site_destination_from_row(row).await?);
+        }
+        Ok(out)
+    }
+
+    async fn get_site_snmp_destination(&self, id: &str) -> anyhow::Result<Option<SiteDestination>> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {COLUMNS} FROM snmp_destinations WHERE id = $1 AND site_id IS NOT NULL"
+        )))
+        .bind(id)
+        .fetch_optional(self.reads())
+        .await?;
+        match row {
+            Some(row) => Ok(Some(self.site_destination_from_row(row).await?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn put_site_snmp_destination(
+        &self,
+        site: &SiteDestination,
+        by: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.put_destination_at(
+            &site.destination,
+            by,
+            Some((site.site_id.as_str(), site.tenant_id.as_str())),
+        )
+        .await
+    }
+
+    async fn delete_site_snmp_destination(&self, site_id: &str, id: &str) -> anyhow::Result<bool> {
+        let done = sqlx::query("DELETE FROM snmp_destinations WHERE id = $1 AND site_id = $2")
+            .bind(id)
+            .bind(site_id)
+            .execute(self.writes())
+            .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn delete_snmp_destination(&self, id: &str) -> anyhow::Result<bool> {

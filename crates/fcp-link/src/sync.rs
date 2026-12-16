@@ -101,6 +101,7 @@ pub async fn open_site(database_url: &str, max_connections: u32) -> Result<SiteS
             storage.clone() as Arc<dyn fcp_core::email_delivery::EmailDeliveryStore>
         )
         .with_line_label_store(storage.clone() as Arc<dyn fcp_core::line_label::LineLabelStore>)
+        .with_snmp_store(storage.clone() as Arc<dyn fcp_core::snmp::SnmpStore>)
         .with_presence_status_store(
             storage.clone() as Arc<dyn fcp_core::presence_status::PresenceStatusStore>
         )
@@ -559,6 +560,22 @@ impl Syncer {
             "phone_numbers" => storage.put_phone_number(parse!()).await?,
             "routing_rules" => storage.put_routing_rule(parse!()).await?,
             "lcr_routes" => storage.put_lcr_route(parse!()).await?,
+            "snmp_destinations" => {
+                // A site's own NOC (docs/SNMP.md §2.8), kept here as the
+                // site's platform's destination and sealed with the site's
+                // key; the tenant's other sites' are not this site's.
+                let store = storage.snmp_store().context("no SNMP store")?;
+                let synced: fcp_core::snmp::SiteDestination = parse!();
+                if synced.site_id != self.site.to_string() {
+                    store
+                        .delete_snmp_destination(&synced.destination.id)
+                        .await?;
+                    return Ok(());
+                }
+                store
+                    .put_snmp_destination(&synced.destination, Some("cloud"))
+                    .await?
+            }
             "trunks" => {
                 // A trunk runs where its `site_id` says
                 // (`docs/HYBRID_CONTROL_PLANE.md` §3.6): the site holds its
@@ -833,6 +850,10 @@ impl Syncer {
             "routing_rules" => storage.delete_routing_rule(&string_id(id)?).await?,
             "lcr_routes" => storage.delete_lcr_route(&string_id(id)?).await?,
             "trunks" => storage.delete_trunk(&string_id(id)?).await?,
+            "snmp_destinations" => {
+                let store = storage.snmp_store().context("no SNMP store")?;
+                store.delete_snmp_destination(id).await?;
+            }
             "queue_configs" => storage.delete_queue_config(&string_id(id)?).await?,
             "flows" => self.stores.flows.delete_flow(id).await?,
             "prompts" => {

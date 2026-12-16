@@ -1475,6 +1475,17 @@ async fn slice_of(state: &LinkState, tenant: &TenantId) -> Result<Vec<SyncItem>>
             items.push(item("site_speech_caps", &c.row_id(), &c)?);
         }
     }
+    // The tenant's sites' own SNMP destinations (docs/SNMP.md §2.8), their
+    // secrets opened for the link's mutual TLS and sealed again by the site;
+    // each link keeps its own site's.
+    if let Some(store) = storage.snmp_store() {
+        for d in store
+            .list_tenant_site_snmp_destinations(&tenant.to_string())
+            .await?
+        {
+            items.push(item("snmp_destinations", &d.destination.id, &d)?);
+        }
+    }
     // Dial plans (docs/LOCATION_DIAL_PLANS.md L4), after the locations.
     if let Some(store) = storage.dial_plan_store() {
         let plan = store.get_tenant_dial_plan(tenant).await?;
@@ -1743,6 +1754,13 @@ async fn object_now(
                 .await?
                 .into_iter()
                 .find(|c| c.row_id() == id)),
+            None => None,
+        },
+        "snmp_destinations" => match storage.snmp_store() {
+            Some(store) => match store.get_site_snmp_destination(id).await? {
+                Some(d) if d.tenant_id == tenant.to_string() => Some(serde_json::to_value(&d)?),
+                _ => None,
+            },
             None => None,
         },
         _ => None,

@@ -253,13 +253,14 @@ type Draft = {
   exclude: string
   kinds: string
   tenants: string[]
+  sites: boolean
 }
 
 const EMPTY: Draft = {
   name: '', host: '', port: '162', version: 'v3', community: '', hasCommunity: false,
   user: '', auth: 'sha256', authPassword: '', privacy: 'aes128', privacyPassword: '',
   notify: 'trap', timeoutMs: '', retries: '', rate: '', burst: '', enabled: true,
-  minSeverity: 'any', include: '', exclude: '', kinds: '', tenants: [],
+  minSeverity: 'any', include: '', exclude: '', kinds: '', tenants: [], sites: false,
 }
 
 const list = (text: string) => text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
@@ -289,6 +290,7 @@ function draftOf(d: SnmpDestination): Draft {
     exclude: (d.filter.exclude ?? []).join(', '),
     kinds: (d.filter.service_kinds ?? []).join(', '),
     tenants: (d.filter.tenants ?? []) as string[],
+    sites: d.filter.sites ?? false,
   }
 }
 
@@ -322,25 +324,44 @@ function inputOf(d: Draft): SnmpDestinationInput {
       exclude: list(d.exclude),
       service_kinds: list(d.kinds),
       tenants: d.tenants,
+      sites: d.sites,
     },
   } as SnmpDestinationInput
 }
 
 function DestinationsTab({ catalog }: { catalog?: SnmpCatalog }) {
+  return <SnmpDestinations catalog={catalog} />
+}
+
+/**
+ * The destinations card: the platform's (System › SNMP), or a site's own
+ * when `site` is given (docs/SNMP.md §2.8) — made here, carried down the
+ * site's link and sent to by the site. A site's test traps and history are
+ * on its own admin.
+ */
+export function SnmpDestinations({ catalog, site }: { catalog?: SnmpCatalog; site?: { id: string; name: string } }) {
   const queryClient = useQueryClient()
-  const destinations = useQuery({ queryKey: ['snmp', 'destinations'], queryFn: snmp.destinations })
+  const key = site ? ['snmp', 'site-destinations', site.id] : ['snmp', 'destinations']
+  const destinations = useQuery({
+    queryKey: key,
+    queryFn: () => (site ? snmp.siteDestinations(site.id) : snmp.destinations()),
+  })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [sentTo, setSentTo] = useState<SnmpDestination | null>(null)
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['snmp', 'destinations'] })
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
   const save = useMutation({
-    mutationFn: (d: Draft) => (d.id ? snmp.update(d.id, inputOf(d)) : snmp.create(inputOf(d))),
+    mutationFn: (d: Draft) => {
+      const body = inputOf(d)
+      if (site) return d.id ? snmp.updateAtSite(site.id, d.id, body) : snmp.createAtSite(site.id, body)
+      return d.id ? snmp.update(d.id, body) : snmp.create(body)
+    },
     onSuccess: (saved) => { setDraft(null); setStatus(`Saved ${saved.name}.`); refresh() },
     onError: (e) => setError(errorText(e)),
   })
   const remove = useMutation({
-    mutationFn: (d: SnmpDestination) => snmp.remove(d.id),
+    mutationFn: (d: SnmpDestination) => (site ? snmp.removeAtSite(site.id, d.id) : snmp.remove(d.id)),
     onSuccess: (_, d) => { setStatus(`Removed ${d.name}.`); refresh() },
     onError: (e) => setStatus(errorText(e)),
   })
@@ -367,10 +388,11 @@ function DestinationsTab({ catalog }: { catalog?: SnmpCatalog }) {
     <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-4">
         <div>
-          <CardTitle>Destinations</CardTitle>
+          <CardTitle>{site ? 'SNMP destinations' : 'Destinations'}</CardTitle>
           <CardDescription>
-            The managers traps go to. With no filter, a destination is sent every alarm and typed notification, and
-            the generic notification for events outside the quiet families (calls, media, registrations, presence).
+            {site
+              ? `The site's own managers: carried to ${site.name} by its link and sent to by its services, as they would be by the cloud's. Test traps and what each was sent are on the site's admin.`
+              : 'The managers traps go to. With no filter, a destination is sent every alarm and typed notification, and the generic notification for events outside the quiet families (calls, media, registrations, presence). What happens at sites is sent only where asked for.'}
           </CardDescription>
         </div>
         <Button onClick={() => { setError(null); setDraft({ ...EMPTY }) }}>
@@ -404,18 +426,23 @@ function DestinationsTab({ catalog }: { catalog?: SnmpCatalog }) {
                     (d.filter.include ?? []).length > 0 && `+${(d.filter.include ?? []).join(', ')}`,
                     (d.filter.exclude ?? []).length > 0 && `−${(d.filter.exclude ?? []).join(', ')}`,
                     (d.filter.service_kinds ?? []).length > 0 && `only ${(d.filter.service_kinds ?? []).join(', ')}`,
+                    d.filter.sites && 'with sites',
                   ].filter(Boolean).join(' · ') || 'Default'}
                 </TableCell>
                 <TableCell>{d.enabled ? <Badge variant="success">On</Badge> : <Badge variant="secondary">Off</Badge>}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-1">
-                    <Button size="sm" variant="outline" aria-label={`Send a test trap to ${d.name}`}
-                      disabled={test.isPending} onClick={() => test.mutate(d)}>
-                      <Send className="mr-1 h-4 w-4" /> Test
-                    </Button>
-                    <Button size="sm" variant="ghost" aria-label={`Traps sent to ${d.name}`} onClick={() => setSentTo(d)}>
-                      <History className="h-4 w-4" />
-                    </Button>
+                    {!site && (
+                      <>
+                        <Button size="sm" variant="outline" aria-label={`Send a test trap to ${d.name}`}
+                          disabled={test.isPending} onClick={() => test.mutate(d)}>
+                          <Send className="mr-1 h-4 w-4" /> Test
+                        </Button>
+                        <Button size="sm" variant="ghost" aria-label={`Traps sent to ${d.name}`} onClick={() => setSentTo(d)}>
+                          <History className="h-4 w-4" />
+                        </Button>
+                      </>
+                    )}
                     <Button size="sm" variant="ghost" aria-label={`Edit ${d.name}`}
                       onClick={() => { setError(null); setDraft(draftOf(d)) }}>
                       <Pencil className="h-4 w-4" />
@@ -431,7 +458,9 @@ function DestinationsTab({ catalog }: { catalog?: SnmpCatalog }) {
             {destinations.data && destinations.data.length === 0 && (
               <TableRow>
                 <TableCell colSpan={6} className="text-center text-muted-foreground">
-                  No destination: traps go nowhere, though the alarm table is kept.
+                  {site
+                    ? 'No destination of its own: the site keeps its alarm table, and the cloud hears it only where a destination asks for sites.'
+                    : 'No destination: traps go nowhere, though the alarm table is kept.'}
                 </TableCell>
               </TableRow>
             )}
@@ -577,6 +606,13 @@ function DestinationsTab({ catalog }: { catalog?: SnmpCatalog }) {
                     placeholder="The same forms; never send wins"
                     onChange={(e) => set({ exclude: e.target.value })} />
                 </div>
+                {!site && (
+                  <label className="flex items-center gap-2 text-sm">
+                    <Switch checked={draft.sites} onCheckedChange={(v) => set({ sites: v })}
+                      aria-label="Also what happens at sites" />
+                    Also what happens at the tenants' sites, marked with the site
+                  </label>
+                )}
                 <datalist id="snmp-names">
                   {names.map((n) => <option key={n} value={n} />)}
                 </datalist>

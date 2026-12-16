@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SnmpDestinations } from './SnmpPage'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Plus, Trash2, Copy, Eye, EyeOff, KeyRound, Power, PowerOff, Cable } from 'lucide-react'
@@ -308,7 +309,7 @@ export function SitesPage() {
 
       {/* Detail */}
       <Dialog open={!!detail} onOpenChange={() => setDetail(null)}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{detail?.name}</DialogTitle>
             <DialogDescription className="font-mono text-xs">{detail?.id}</DialogDescription>
@@ -416,6 +417,7 @@ export function SitesPage() {
                   )}
                 </div>
               )}
+              <SnmpDestinations site={{ id: detail.id, name: detail.name }} />
             </div>
           )}
         </DialogContent>

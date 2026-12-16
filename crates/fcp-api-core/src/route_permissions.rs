@@ -389,6 +389,18 @@ pub const ROUTES: &[(&str, &str, Gate)] = &[
     (POST, "/sites/:id/enrollment-token", Needs(SiteManage)),
     (POST, "/sites/:id/disable", Needs(SiteManage)),
     (POST, "/sites/:id/enable", Needs(SiteManage)),
+    (GET, "/sites/:id/snmp/destinations", Needs(SiteRead)),
+    (POST, "/sites/:id/snmp/destinations", Needs(SiteManage)),
+    (
+        PUT,
+        "/sites/:id/snmp/destinations/:destination",
+        Needs(SiteManage),
+    ),
+    (
+        DELETE,
+        "/sites/:id/snmp/destinations/:destination",
+        Needs(SiteManage),
+    ),
     // Users.
     (GET, "/users", Needs(UserRead)),
     (POST, "/users", Needs(UserCreate)),

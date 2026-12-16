@@ -1879,6 +1879,16 @@ export const snmp = {
   update: (id: string, body: SnmpDestinationInput) =>
     apiClient.put<SnmpDestination>(`/system/snmp/destinations/${encodeURIComponent(id)}`, body),
   remove: (id: string) => apiClient.delete<void>(`/system/snmp/destinations/${encodeURIComponent(id)}`),
+  /** A site's own destinations (docs/SNMP.md §2.8). */
+  siteDestinations: (site: string) =>
+    apiClient.getAll<SnmpDestination>(`/sites/${encodeURIComponent(site)}/snmp/destinations`),
+  createAtSite: (site: string, body: SnmpDestinationInput) =>
+    apiClient.post<SnmpDestination>(`/sites/${encodeURIComponent(site)}/snmp/destinations`, body),
+  updateAtSite: (site: string, id: string, body: SnmpDestinationInput) =>
+    apiClient.put<SnmpDestination>(
+      `/sites/${encodeURIComponent(site)}/snmp/destinations/${encodeURIComponent(id)}`, body),
+  removeAtSite: (site: string, id: string) =>
+    apiClient.delete<void>(`/sites/${encodeURIComponent(site)}/snmp/destinations/${encodeURIComponent(id)}`),
   /** A test trap from this admin, or from a node when one is named. */
   test: (id: string, node?: string) => {
     const q = node ? `?node=${encodeURIComponent(node)}` : ''

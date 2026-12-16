@@ -257,7 +257,7 @@ macro_rules! storage {
     };
 }
 
-async fn site_in_tenant(
+pub(crate) async fn site_in_tenant(
     storage: &fcp_core::DynStorage,
     tenant: &TenantContext,
     id: &str,
