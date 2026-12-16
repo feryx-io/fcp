@@ -284,13 +284,26 @@ async fn run() -> Result<()> {
             .unwrap_or_default(),
     )]);
     let queue = Arc::clone(&state.queue);
+    let cdr = Arc::clone(&state.cdr);
     beacon = beacon.load(move || {
         let queue = Arc::clone(&queue);
+        let cdr = Arc::clone(&cdr);
         async move {
             let mut load = std::collections::BTreeMap::new();
             if let Ok(stats) = queue.get_stats().await {
                 load.insert("jobs_queued".to_string(), stats.total_pending() as u64);
                 load.insert("jobs_failed".to_string(), stats.failed as u64);
+            }
+            // The CDR stream this node processes, for the admin's
+            // thresholds (docs/SNMP.md §2.4).
+            let source = cdr.read().await.as_ref().map(|r| Arc::clone(&r.source));
+            if let Some(source) = source {
+                use fcp_cdr::consumer::RecordSource;
+                if let Ok(s) = source.status().await {
+                    load.insert("cdr_stream_length".to_string(), s.length);
+                    load.insert("cdr_stream_pending".to_string(), s.pending);
+                    load.insert("cdr_dead_letters".to_string(), s.dead_letters);
+                }
             }
             load
         }

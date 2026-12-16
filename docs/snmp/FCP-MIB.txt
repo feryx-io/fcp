@@ -430,6 +430,14 @@ fcpCertificateNotAfter OBJECT-TYPE
         "When a certificate ends (its notAfter), in UTC."
     ::= { fcpTrapObjects 49 }
 
+fcpRegistrationCount OBJECT-TYPE
+    SYNTAX Unsigned32
+    MAX-ACCESS accessible-for-notify
+    STATUS current
+    DESCRIPTION
+        "How many registrations the platform holds."
+    ::= { fcpTrapObjects 50 }
+
 -- fcpSystemTraps
 
 fcpNodeStarted NOTIFICATION-TYPE
@@ -1235,6 +1243,106 @@ fcpCertificateRenewed NOTIFICATION-TYPE
          same fcpAlarmId. From the event system.certificate_renewed."
     ::= { fcpSystemTrapsPrefix 35 }
 
+fcpLoadHigh NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpResourceName,
+        fcpResourceValue,
+        fcpResourceThreshold
+    }
+    STATUS current
+    DESCRIPTION
+        "A number a node reports is over its threshold for longer than
+         allowed: jobs queued or failed, the CDR stream or a spool's
+         backlog, the event stream's lag, a replica's lag. Judged by the
+         admin from the node's beacon. An alarm, raised at major unless
+         its source says otherwise, cleared by fcpLoadNormal. Probable
+         cause: thresholdCrossed. From the event system.load_high."
+    ::= { fcpSystemTrapsPrefix 36 }
+
+fcpLoadNormal NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpResourceName,
+        fcpResourceValue,
+        fcpResourceThreshold
+    }
+    STATUS current
+    DESCRIPTION
+        "The number is under its threshold less the hysteresis again.
+         Clears fcpLoadHigh for the same fcpAlarmId. From the event
+         system.load_normal."
+    ::= { fcpSystemTrapsPrefix 37 }
+
+fcpRedisMemoryHigh NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The cluster's Redis uses over its threshold of maxmemory. An
+         alarm, raised at major unless its source says otherwise,
+         cleared by fcpRedisMemoryNormal. Probable cause:
+         thresholdCrossed. From the event system.redis_memory_high."
+    ::= { fcpSystemTrapsPrefix 38 }
+
+fcpRedisMemoryNormal NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "Redis's memory is under the threshold again. Clears
+         fcpRedisMemoryHigh for the same fcpAlarmId. From the event
+         system.redis_memory_normal."
+    ::= { fcpSystemTrapsPrefix 39 }
+
 fcpTestTrap NOTIFICATION-TYPE
     OBJECTS {
         fcpTrapSeq,
@@ -1562,7 +1670,8 @@ fcpBalanceRecovered NOTIFICATION-TYPE
     STATUS current
     DESCRIPTION
         "The tenant's balance is above its threshold again. Clears
-         fcpBalanceLow for the same fcpAlarmId."
+         fcpBalanceLow for the same fcpAlarmId. From the event
+         billing.balance_recovered."
     ::= { fcpTelephonyTrapsPrefix 14 }
 
 fcpBalanceDepleted NOTIFICATION-TYPE
@@ -1629,6 +1738,107 @@ fcpMediaQualityRecovered NOTIFICATION-TYPE
         "The session's quality is above its threshold again. Clears
          fcpMediaQualityPoor for the same fcpAlarmId."
     ::= { fcpTelephonyTrapsPrefix 17 }
+
+fcpRegistrationsDropped NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpRegistrationCount,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The platform's registrations fell by more than their threshold
+         within a minute: phones lost at once (a site's network, a
+         firewall, a node). An alarm, raised at major unless its source
+         says otherwise, cleared by fcpRegistrationsRecovered. Probable
+         cause: thresholdCrossed. From the event
+         system.registrations_dropped."
+    ::= { fcpTelephonyTrapsPrefix 18 }
+
+fcpRegistrationsRecovered NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpRegistrationCount
+    }
+    STATUS current
+    DESCRIPTION
+        "The registrations are back. Clears fcpRegistrationsDropped for
+         the same fcpAlarmId. From the event
+         system.registrations_recovered."
+    ::= { fcpTelephonyTrapsPrefix 19 }
+
+fcpTrunkFailuresHigh NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "Over its threshold of a trunk's calls in the last minutes
+         failed. An alarm, raised at major unless its source says
+         otherwise, cleared by fcpTrunkFailuresNormal. Probable cause:
+         thresholdCrossed. From the event system.trunk_failures_high."
+    ::= { fcpTelephonyTrapsPrefix 20 }
+
+fcpTrunkFailuresNormal NOTIFICATION-TYPE
+    OBJECTS {
+        fcpTrapSeq,
+        fcpTrapTime,
+        fcpNodeId,
+        fcpServiceKind,
+        fcpHost,
+        fcpRegion,
+        fcpSiteId,
+        fcpTenantId,
+        fcpText,
+        fcpSeverity,
+        fcpAlarmId,
+        fcpProbableCause,
+        fcpTrunkId,
+        fcpTrunkName,
+        fcpUsagePercent
+    }
+    STATUS current
+    DESCRIPTION
+        "The trunk's calls fail under the threshold again. Clears
+         fcpTrunkFailuresHigh for the same fcpAlarmId. From the event
+         system.trunk_failures_normal."
+    ::= { fcpTelephonyTrapsPrefix 21 }
 
 -- fcpServiceTraps
 
@@ -1777,7 +1987,8 @@ fcpQueueServiceLevelRecovered NOTIFICATION-TYPE
     STATUS current
     DESCRIPTION
         "The queue meets its service level again. Clears
-         fcpQueueServiceLevelLow for the same fcpAlarmId."
+         fcpQueueServiceLevelLow for the same fcpAlarmId. From the event
+         queue.service_level_recovered."
     ::= { fcpServiceTrapsPrefix 7 }
 
 fcpVoicemailPinLocked NOTIFICATION-TYPE
@@ -1886,7 +2097,7 @@ fcpSpeechCapCleared NOTIFICATION-TYPE
     DESCRIPTION
         "Speech usage is under the cap again: a new month or a higher
          cap. Clears fcpSpeechCapNear and fcpSpeechCapReached for the
-         same fcpAlarmId."
+         same fcpAlarmId. From the event speech.cap_cleared."
     ::= { fcpServiceTrapsPrefix 12 }
 
 fcpEmailFailed NOTIFICATION-TYPE
@@ -2073,7 +2284,8 @@ fcpTrapObjectsGroup OBJECT-GROUP
         fcpResourceThreshold,
         fcpCertificateName,
         fcpCertificateSubject,
-        fcpCertificateNotAfter
+        fcpCertificateNotAfter,
+        fcpRegistrationCount
     }
     STATUS current
     DESCRIPTION
@@ -2117,6 +2329,10 @@ fcpSystemTrapsGroup NOTIFICATION-GROUP
         fcpProcessResourceNormal,
         fcpCertificateExpiring,
         fcpCertificateRenewed,
+        fcpLoadHigh,
+        fcpLoadNormal,
+        fcpRedisMemoryHigh,
+        fcpRedisMemoryNormal,
         fcpTestTrap
     }
     STATUS current
@@ -2142,7 +2358,11 @@ fcpTelephonyTrapsGroup NOTIFICATION-GROUP
         fcpBalanceRecovered,
         fcpBalanceDepleted,
         fcpMediaQualityPoor,
-        fcpMediaQualityRecovered
+        fcpMediaQualityRecovered,
+        fcpRegistrationsDropped,
+        fcpRegistrationsRecovered,
+        fcpTrunkFailuresHigh,
+        fcpTrunkFailuresNormal
     }
     STATUS current
     DESCRIPTION

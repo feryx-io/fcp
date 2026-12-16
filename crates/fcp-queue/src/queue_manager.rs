@@ -61,6 +61,9 @@ pub struct QueueManager {
     calls_abandoned_today: Arc<DashMap<QueueKey, u64>>,
     calls_within_sl: Arc<DashMap<QueueKey, u64>>,
     calls_offered_today: Arc<DashMap<QueueKey, u64>>,
+    /// Queues told their service level is under its warning threshold and
+    /// not yet that it recovered.
+    sla_warned: Arc<dashmap::DashSet<QueueKey>>,
     /// Optional persistent store for agent state.
     queue_store: Option<Arc<dyn QueueStore>>,
     /// In-memory ring buffer of stats snapshots per queue (max 1440 = 24h at 1-min intervals).
@@ -118,6 +121,7 @@ impl QueueManager {
             calls_abandoned_today,
             calls_within_sl,
             calls_offered_today,
+            sla_warned: Default::default(),
             queue_store: None,
             stats_history: Arc::new(DashMap::new()),
             wrap_up_cancels: Arc::new(DashMap::new()),
@@ -468,6 +472,7 @@ impl QueueManager {
         self.calls_abandoned_today.remove(key);
         self.calls_within_sl.remove(key);
         self.calls_offered_today.remove(key);
+        self.sla_warned.remove(key);
         self.stats_history.remove(key);
         self.campaign_numbers.remove(key);
         self.campaign_active_dials.remove(key);
@@ -1826,6 +1831,20 @@ impl QueueManager {
             };
             let threshold = queue.config.sla_warning_threshold_pct;
             if threshold <= 0.0 {
+                // Warned, then the warning turned off: over.
+                if self.sla_warned.remove(&key).is_some() {
+                    drop(queue);
+                    events::service_level_recovered(
+                        &self.events,
+                        &key.name,
+                        0.0,
+                        threshold,
+                        0,
+                        0,
+                        tenant_id,
+                    )
+                    .await;
+                }
                 continue;
             }
             let queue_name = queue.key().clone();
@@ -1847,7 +1866,26 @@ impl QueueManager {
             }
 
             let current_pct = (within_sl as f64 / offered as f64) * 100.0;
-            if current_pct < threshold {
+            if current_pct >= threshold {
+                if self.sla_warned.remove(&queue_name).is_some() {
+                    info!(
+                        queue = %queue_name,
+                        current_pct = %format!("{:.1}", current_pct),
+                        "Service level back at its warning threshold"
+                    );
+                    events::service_level_recovered(
+                        &self.events,
+                        &queue_name.name,
+                        current_pct,
+                        threshold,
+                        offered,
+                        within_sl,
+                        tenant_id,
+                    )
+                    .await;
+                }
+            } else {
+                self.sla_warned.insert(queue_name.clone());
                 warn!(
                     queue = %queue_name,
                     current_pct = %format!("{:.1}", current_pct),
@@ -3072,5 +3110,48 @@ mod tests {
             .unwrap();
         assert!(manager.get_queue_config(&theirs).is_none());
         assert!(manager.get_queue_config(&q("sales")).is_some());
+    }
+
+    #[derive(Default)]
+    struct Told(std::sync::Mutex<Vec<&'static str>>);
+
+    #[async_trait::async_trait]
+    impl EventPublisher for Told {
+        async fn publish(&self, event: fcp_events::PlatformEvent) -> anyhow::Result<()> {
+            self.0.lock().unwrap().push(event.event_type_name());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_level_back_at_its_threshold_is_said_once() {
+        let told = Arc::new(Told::default());
+        let manager = QueueManager::new(test_config(), Some(told.clone()), test_tenant());
+        manager
+            .queues
+            .get_mut(&q("sales"))
+            .unwrap()
+            .config
+            .sla_warning_threshold_pct = 80.0;
+        let set = |offered, within| {
+            manager.calls_offered_today.insert(q("sales"), offered);
+            manager.calls_within_sl.insert(q("sales"), within);
+        };
+        let tenant = test_tenant();
+        // At the threshold without a warning: nothing.
+        set(10, 9);
+        manager.check_sla_warnings(&tenant).await;
+        set(10, 5);
+        manager.check_sla_warnings(&tenant).await;
+        set(12, 10);
+        manager.check_sla_warnings(&tenant).await;
+        manager.check_sla_warnings(&tenant).await;
+        assert_eq!(
+            *told.0.lock().unwrap(),
+            vec![
+                "queue.service_level_warning",
+                "queue.service_level_recovered"
+            ]
+        );
     }
 }

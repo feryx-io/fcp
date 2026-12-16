@@ -146,6 +146,45 @@ impl ServiceInstanceStore for PostgresStorage {
         Ok(())
     }
 
+    async fn registrations_now(&self) -> anyhow::Result<Option<u64>> {
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM registrations WHERE expires_at > NOW()")
+                .fetch_one(self.writes())
+                .await?;
+        Ok(Some(n.max(0) as u64))
+    }
+
+    async fn trunk_outcomes(
+        &self,
+        since: SystemTime,
+        min_calls: u64,
+    ) -> anyhow::Result<Vec<fcp_core::service_health::TrunkOutcome>> {
+        let rows: Vec<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as(
+            "SELECT c.trunk_id, MAX(t.name), MAX(t.tenant_id), COUNT(*),
+                    COUNT(*) FILTER (WHERE c.disposition = 'failed')
+               FROM cdrs c LEFT JOIN trunks t ON t.id = c.trunk_id
+              WHERE c.start_time >= $1 AND c.trunk_id IS NOT NULL
+              GROUP BY c.trunk_id
+             HAVING COUNT(*) >= $2",
+        )
+        .bind(system_time_to_datetime(since))
+        .bind(min_calls as i64)
+        .fetch_all(self.reads())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, name, tenant, calls, failed)| fcp_core::service_health::TrunkOutcome {
+                    trunk_name: name.unwrap_or_else(|| id.clone()),
+                    trunk_id: id,
+                    tenant_id: tenant,
+                    calls: calls.max(0) as u64,
+                    failed: failed.max(0) as u64,
+                },
+            )
+            .collect())
+    }
+
     async fn threshold_notices(
         &self,
     ) -> anyhow::Result<

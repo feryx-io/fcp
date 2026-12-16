@@ -206,22 +206,35 @@ pub enum SpeechEvent {
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
+    /// A cap said near or reached is so no more (`docs/SNMP.md` §2.4): the
+    /// month turned (`reason` `month`), or the cap was raised or removed
+    /// (`cap`). `month` is the one the warning was for.
+    CapCleared {
+        tenant_id: TenantId,
+        provider: String,
+        #[serde(default = "characters")]
+        unit: String,
+        month: String,
+        reason: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
 }
 
 impl SpeechEvent {
     pub fn timestamp(&self) -> SystemTime {
         match self {
-            SpeechEvent::CapNear { timestamp, .. } | SpeechEvent::CapReached { timestamp, .. } => {
-                *timestamp
-            }
+            SpeechEvent::CapNear { timestamp, .. }
+            | SpeechEvent::CapReached { timestamp, .. }
+            | SpeechEvent::CapCleared { timestamp, .. } => *timestamp,
         }
     }
 
     pub fn tenant_id(&self) -> &TenantId {
         match self {
-            SpeechEvent::CapNear { tenant_id, .. } | SpeechEvent::CapReached { tenant_id, .. } => {
-                tenant_id
-            }
+            SpeechEvent::CapNear { tenant_id, .. }
+            | SpeechEvent::CapReached { tenant_id, .. }
+            | SpeechEvent::CapCleared { tenant_id, .. } => tenant_id,
         }
     }
 }
@@ -1170,6 +1183,107 @@ pub enum SystemEvent {
         /// is held no more.
         #[serde(default)]
         not_after: Option<u64>,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A number a service reports (jobs queued, CDRs waiting, events
+    /// behind, a replica's lag) is over its threshold for longer than it may
+    /// be (`docs/SNMP.md` §2.4): said once by the admin judging the beacons.
+    LoadHigh {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        /// The load key (`jobs_queued`, `replica_lag_ms`, …).
+        key: String,
+        value: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The number is under its threshold less the hysteresis again.
+    LoadNormal {
+        service_id: String,
+        kind: String,
+        host: String,
+        #[serde(default)]
+        site_id: Option<String>,
+        key: String,
+        value: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The platform's registrations fell by more than their threshold
+    /// within its window (`docs/SNMP.md` §2.4): phones lost at once.
+    RegistrationsDropped {
+        /// The most seen within the window.
+        before: u64,
+        now: u64,
+        dropped_percent: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// They are back within half the threshold of what they were.
+    RegistrationsRecovered {
+        before: u64,
+        now: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A trunk's calls are failing over their threshold (`docs/SNMP.md`
+    /// §2.4): over the window, `failed` of `calls`.
+    TrunkFailuresHigh {
+        trunk_id: String,
+        trunk_name: String,
+        #[serde(default)]
+        trunk_tenant_id: Option<String>,
+        calls: u64,
+        failed: u64,
+        failed_percent: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The trunk's failures are under the threshold again, or it carried
+    /// too few calls in the window to judge.
+    TrunkFailuresNormal {
+        trunk_id: String,
+        trunk_name: String,
+        #[serde(default)]
+        trunk_tenant_id: Option<String>,
+        calls: u64,
+        failed: u64,
+        failed_percent: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// The cluster's Redis uses over its threshold of `maxmemory`
+    /// (`docs/SNMP.md` §2.4).
+    RedisMemoryHigh {
+        used_bytes: u64,
+        max_bytes: u64,
+        used_percent: u64,
+        threshold: u64,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// Its memory is under the threshold less the hysteresis again.
+    RedisMemoryNormal {
+        used_bytes: u64,
+        max_bytes: u64,
+        used_percent: u64,
+        threshold: u64,
         #[serde(with = "system_time_serde")]
         timestamp: SystemTime,
     },
@@ -2269,6 +2383,19 @@ pub enum QueueEvent {
         timestamp: SystemTime,
     },
 
+    /// Service level back at or over the warning threshold after a
+    /// `ServiceLevelWarning` (`docs/SNMP.md` §2.4): said once per recovery.
+    ServiceLevelRecovered {
+        queue_name: String,
+        current_pct: f64,
+        threshold_pct: f64,
+        calls_offered: u64,
+        calls_within_sl: u64,
+        tenant_id: TenantId,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
     /// Callback failed permanently (max attempts exceeded or cancelled)
     CallbackFailed {
         queue_name: String,
@@ -2734,6 +2861,14 @@ impl PlatformEvent {
         "system.process_resource_normal",
         "system.certificate_expiring",
         "system.certificate_renewed",
+        "system.load_high",
+        "system.load_normal",
+        "system.registrations_dropped",
+        "system.registrations_recovered",
+        "system.trunk_failures_high",
+        "system.trunk_failures_normal",
+        "system.redis_memory_high",
+        "system.redis_memory_normal",
         "system.sip_source_blocked",
         "system.sip_source_denied",
         "system.settings_changed",
@@ -2825,6 +2960,7 @@ impl PlatformEvent {
         "queue.callback_completed",
         "queue.callback_failed",
         "queue.service_level_warning",
+        "queue.service_level_recovered",
         "queue.queue_draining",
         "queue.queue_drained",
         "queue.campaign_call_placed",
@@ -2844,6 +2980,7 @@ impl PlatformEvent {
         "billing.call_rated",
         "billing.balance_changed",
         "billing.balance_low",
+        "billing.balance_recovered",
         "billing.balance_depleted",
         "billing.call_rejected",
         "billing.call_cut_off",
@@ -2857,6 +2994,7 @@ impl PlatformEvent {
         "compliance.subject_request_completed",
         "speech.cap_near",
         "speech.cap_reached",
+        "speech.cap_cleared",
         "pstn.number_bought",
         "pstn.number_failed",
         "pstn.number_released",
@@ -2938,6 +3076,14 @@ impl PlatformEvent {
                 SystemEvent::ProcessResourceNormal { .. } => "system.process_resource_normal",
                 SystemEvent::CertificateExpiring { .. } => "system.certificate_expiring",
                 SystemEvent::CertificateRenewed { .. } => "system.certificate_renewed",
+                SystemEvent::LoadHigh { .. } => "system.load_high",
+                SystemEvent::LoadNormal { .. } => "system.load_normal",
+                SystemEvent::RegistrationsDropped { .. } => "system.registrations_dropped",
+                SystemEvent::RegistrationsRecovered { .. } => "system.registrations_recovered",
+                SystemEvent::TrunkFailuresHigh { .. } => "system.trunk_failures_high",
+                SystemEvent::TrunkFailuresNormal { .. } => "system.trunk_failures_normal",
+                SystemEvent::RedisMemoryHigh { .. } => "system.redis_memory_high",
+                SystemEvent::RedisMemoryNormal { .. } => "system.redis_memory_normal",
                 SystemEvent::SipSourceBlocked { .. } => "system.sip_source_blocked",
                 SystemEvent::SipSourceDenied { .. } => "system.sip_source_denied",
                 SystemEvent::SettingsChanged { .. } => "system.settings_changed",
@@ -3039,6 +3185,7 @@ impl PlatformEvent {
                 QueueEvent::CallbackCompleted { .. } => "queue.callback_completed",
                 QueueEvent::CallbackFailed { .. } => "queue.callback_failed",
                 QueueEvent::ServiceLevelWarning { .. } => "queue.service_level_warning",
+                QueueEvent::ServiceLevelRecovered { .. } => "queue.service_level_recovered",
                 QueueEvent::QueueDraining { .. } => "queue.queue_draining",
                 QueueEvent::QueueDrained { .. } => "queue.queue_drained",
                 QueueEvent::CampaignCallPlaced { .. } => "queue.campaign_call_placed",
@@ -3064,6 +3211,7 @@ impl PlatformEvent {
                 BillingEvent::CallRated { .. } => "billing.call_rated",
                 BillingEvent::BalanceChanged { .. } => "billing.balance_changed",
                 BillingEvent::BalanceLow { .. } => "billing.balance_low",
+                BillingEvent::BalanceRecovered { .. } => "billing.balance_recovered",
                 BillingEvent::BalanceDepleted { .. } => "billing.balance_depleted",
                 BillingEvent::CallRejected { .. } => "billing.call_rejected",
                 BillingEvent::CallCutOff { .. } => "billing.call_cut_off",
@@ -3075,6 +3223,7 @@ impl PlatformEvent {
             PlatformEvent::Speech(e) => match e {
                 SpeechEvent::CapNear { .. } => "speech.cap_near",
                 SpeechEvent::CapReached { .. } => "speech.cap_reached",
+                SpeechEvent::CapCleared { .. } => "speech.cap_cleared",
             },
             PlatformEvent::Pstn(e) => match e {
                 PstnEvent::NumberBought { .. } => "pstn.number_bought",
@@ -3208,6 +3357,7 @@ impl PlatformEvent {
                 | QueueEvent::CallbackCompleted { tenant_id, .. }
                 | QueueEvent::CallbackFailed { tenant_id, .. }
                 | QueueEvent::ServiceLevelWarning { tenant_id, .. }
+                | QueueEvent::ServiceLevelRecovered { tenant_id, .. }
                 | QueueEvent::QueueDraining { tenant_id, .. }
                 | QueueEvent::QueueDrained { tenant_id, .. }
                 | QueueEvent::CampaignCallPlaced { tenant_id, .. }
@@ -3256,6 +3406,14 @@ impl PlatformEvent {
                 | SystemEvent::ProcessResourceNormal { .. }
                 | SystemEvent::CertificateExpiring { .. }
                 | SystemEvent::CertificateRenewed { .. }
+                | SystemEvent::LoadHigh { .. }
+                | SystemEvent::LoadNormal { .. }
+                | SystemEvent::RegistrationsDropped { .. }
+                | SystemEvent::RegistrationsRecovered { .. }
+                | SystemEvent::TrunkFailuresHigh { .. }
+                | SystemEvent::TrunkFailuresNormal { .. }
+                | SystemEvent::RedisMemoryHigh { .. }
+                | SystemEvent::RedisMemoryNormal { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }
@@ -3552,6 +3710,14 @@ impl SystemEvent {
             | SystemEvent::ProcessResourceNormal { timestamp, .. }
             | SystemEvent::CertificateExpiring { timestamp, .. }
             | SystemEvent::CertificateRenewed { timestamp, .. }
+            | SystemEvent::LoadHigh { timestamp, .. }
+            | SystemEvent::LoadNormal { timestamp, .. }
+            | SystemEvent::RegistrationsDropped { timestamp, .. }
+            | SystemEvent::RegistrationsRecovered { timestamp, .. }
+            | SystemEvent::TrunkFailuresHigh { timestamp, .. }
+            | SystemEvent::TrunkFailuresNormal { timestamp, .. }
+            | SystemEvent::RedisMemoryHigh { timestamp, .. }
+            | SystemEvent::RedisMemoryNormal { timestamp, .. }
             | SystemEvent::SipSourceBlocked { timestamp, .. }
             | SystemEvent::SipSourceDenied { timestamp, .. }
             | SystemEvent::SettingsChanged { timestamp, .. }
@@ -3662,6 +3828,7 @@ impl QueueEvent {
             | QueueEvent::CallbackCompleted { timestamp, .. }
             | QueueEvent::CallbackFailed { timestamp, .. }
             | QueueEvent::ServiceLevelWarning { timestamp, .. }
+            | QueueEvent::ServiceLevelRecovered { timestamp, .. }
             | QueueEvent::QueueDraining { timestamp, .. }
             | QueueEvent::QueueDrained { timestamp, .. }
             | QueueEvent::CampaignCallPlaced { timestamp, .. }
@@ -3742,6 +3909,17 @@ pub enum BillingEvent {
 
     /// The balance crossed below the tenant's low-balance threshold.
     BalanceLow {
+        tenant_id: TenantId,
+        balance: fcp_core::billing::Decimal,
+        threshold: fcp_core::billing::Decimal,
+        currency: String,
+        #[serde(with = "system_time_serde")]
+        timestamp: SystemTime,
+    },
+
+    /// A credit brought the balance back to or over its low-balance
+    /// threshold after `BalanceLow` (`docs/SNMP.md` §2.4).
+    BalanceRecovered {
         tenant_id: TenantId,
         balance: fcp_core::billing::Decimal,
         threshold: fcp_core::billing::Decimal,
@@ -3849,6 +4027,7 @@ impl BillingEvent {
             BillingEvent::CallRated { tenant_id, .. }
             | BillingEvent::BalanceChanged { tenant_id, .. }
             | BillingEvent::BalanceLow { tenant_id, .. }
+            | BillingEvent::BalanceRecovered { tenant_id, .. }
             | BillingEvent::BalanceDepleted { tenant_id, .. }
             | BillingEvent::CallRejected { tenant_id, .. }
             | BillingEvent::CallCutOff { tenant_id, .. } => tenant_id,
@@ -3862,6 +4041,7 @@ impl BillingEvent {
             }
             BillingEvent::BalanceChanged { call_id, .. } => call_id.as_ref(),
             BillingEvent::BalanceLow { .. }
+            | BillingEvent::BalanceRecovered { .. }
             | BillingEvent::BalanceDepleted { .. }
             | BillingEvent::CallRejected { .. } => None,
         }
@@ -3872,6 +4052,7 @@ impl BillingEvent {
             BillingEvent::CallRated { timestamp, .. }
             | BillingEvent::BalanceChanged { timestamp, .. }
             | BillingEvent::BalanceLow { timestamp, .. }
+            | BillingEvent::BalanceRecovered { timestamp, .. }
             | BillingEvent::BalanceDepleted { timestamp, .. }
             | BillingEvent::CallRejected { timestamp, .. }
             | BillingEvent::CallCutOff { timestamp, .. } => *timestamp,

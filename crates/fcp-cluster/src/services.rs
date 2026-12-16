@@ -750,7 +750,13 @@ impl ServiceBeacon {
             public_url: i.public_url.clone(),
             state,
             checks: self.health.checks(),
-            load: self.health.load(),
+            // The kind's own numbers, and what its libraries keep
+            // (`fcp_core::service_health::gauges`).
+            load: {
+                let mut load = self.health.load();
+                load.extend(fcp_core::service_health::gauges());
+                load
+            },
             disks: self.disks.clone(),
             process: None,
             certificates: fcp_core::tls::certificates(),

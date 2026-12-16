@@ -5,7 +5,11 @@
 //!   at warning; renewed in place: `fcpCertificateRenewed`;
 //! - its threads over a threshold of one: `fcpProcessResourceHigh`; the
 //!   threshold turned off live: `fcpProcessResourceNormal`;
-//! - the process and the certificate on the Services list.
+//! - its read replica unreachable: `fcpLoadHigh` for `replica_unreachable`
+//!   (a gauge the storage library keeps, on the beacon with no code of the
+//!   registrar's own);
+//! - the process and the certificate on the Services list, and the events
+//!   server's stream gauges in its load.
 //!
 //! Skipped without `FCP_TEST_DATABASE_URL` and `FCP_TEST_REDIS_URL`.
 
@@ -105,6 +109,11 @@ queue_depth = 0
 threads = 1
 for_secs = 0
 
+[[alarms.load]]
+key = "replica_unreachable"
+above = 0
+for_secs = 0
+
 [logging]
 level = "info"
 format = "compact"
@@ -169,6 +178,7 @@ realm = "thresholds.example"
 [storage]
 database_url = "{db}"
 redis_url = "{redis}"
+read_replica_url = "postgresql://postgres@127.0.0.1:{replica}/nowhere"
 
 [http]
 bind_address = "127.0.0.1:{http}"
@@ -184,6 +194,7 @@ level = "info"
 format = "compact"
 "#,
         dir = smoke::toml_path(dir),
+        replica = free_port(),
     )
 }
 
@@ -286,6 +297,17 @@ async fn a_registrars_process_and_certificate_are_judged_and_trapped() {
         "no fcpProcessResourceHigh for threads"
     );
 
+    // Its replica, on a port nobody listens on.
+    assert!(
+        until(&manager, Duration::from_secs(30), |t| {
+            about_node(t, "fcpLoadHigh")
+                .iter()
+                .any(|h| h.object("fcpResourceName") == Some("replica_unreachable"))
+        })
+        .await,
+        "no fcpLoadHigh for replica_unreachable"
+    );
+
     // The Services list shows what was judged.
     let services: Value = http
         .get(loopback(admin_http, "/api/v1/system/services?limit=100"))
@@ -306,6 +328,16 @@ async fn a_registrars_process_and_certificate_are_judged_and_trapped() {
     assert!(mine["process"]["threads"].as_u64().unwrap() > 1, "{mine}");
     assert!(mine["process"]["rss_bytes"].as_u64().unwrap() > 0, "{mine}");
     assert_eq!(mine["certificates"][0]["name"], "sip", "{mine}");
+    assert_eq!(mine["load"]["replica_unreachable"], 1, "{mine}");
+    let events = services["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "thresholds-events")
+        .expect("the events server is listed")
+        .clone();
+    assert!(events["load"]["event_pending"].is_u64(), "{events}");
+    assert!(events["load"]["snmp_event_pending"].is_u64(), "{events}");
 
     // The threshold turned off, live: normal again.
     let saved = http

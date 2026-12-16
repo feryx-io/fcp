@@ -1986,7 +1986,9 @@ fn in_unit(unit: CapUnit, base: u64) -> u64 {
 }
 
 /// Raise `speech.cap_near` and `speech.cap_reached` for what passed 80 % or
-/// 100 % of a cap this month and was not yet said; what was raised.
+/// 100 % of a cap this month and was not yet said, and `speech.cap_cleared`
+/// for what was said and is no more (the month turned, or the cap was
+/// raised or removed); what was said.
 pub async fn sweep_caps(
     state: &ApiState,
     now: std::time::SystemTime,
@@ -2010,20 +2012,25 @@ pub async fn sweep_caps(
     let defaults = defaults(state).await;
     // Sites are told even when nothing is capped, so a removed cap goes.
     carry_to_sites(state, &caps, month, &defaults).await;
-    if caps.is_empty() {
-        return Vec::new();
-    }
-    let used = match store.used_since(month).await {
-        Ok(used) => used,
-        Err(e) => {
-            tracing::warn!(error = %e, "Speech cap sweep: usage could not be read");
-            return Vec::new();
+    let used = if caps.is_empty() {
+        Vec::new()
+    } else {
+        match store.used_since(month).await {
+            Ok(used) => used,
+            Err(e) => {
+                tracing::warn!(error = %e, "Speech cap sweep: usage could not be read");
+                return Vec::new();
+            }
         }
     };
-    let month_name = chrono::DateTime::<chrono::Utc>::from(month)
-        .format("%Y-%m")
-        .to_string();
+    let month_name = |month| {
+        chrono::DateTime::<chrono::Utc>::from(month)
+            .format("%Y-%m")
+            .to_string()
+    };
     let mut raised = Vec::new();
+    // What is over 80 % of its cap now; any other warning said is cleared.
+    let mut over = std::collections::HashSet::new();
     for (tenant, provider, unit, n) in used {
         if Some(provider.as_str()) == default_for(&defaults, unit) {
             continue;
@@ -2035,6 +2042,7 @@ pub async fn sweep_caps(
         if level == CapLevel::Ok {
             continue;
         }
+        over.insert((tenant, provider.clone(), unit));
         // Reached straight from below 80 %: near is noted too, so it is
         // never said after the cap.
         let mut fresh = false;
@@ -2062,7 +2070,7 @@ pub async fn sweep_caps(
                 unit: unit.as_str().into(),
                 cap,
                 used: in_unit(unit, n),
-                month: month_name.clone(),
+                month: month_name(month),
                 timestamp: now,
             },
             _ => fcp_events::SpeechEvent::CapNear {
@@ -2071,11 +2079,52 @@ pub async fn sweep_caps(
                 unit: unit.as_str().into(),
                 cap,
                 used: in_unit(unit, n),
-                month: month_name.clone(),
+                month: month_name(month),
                 timestamp: now,
             },
         };
         tracing::info!(tenant_id = %event.tenant_id(), event = ?event, "A tenant's speech cap passed a threshold");
+        state
+            .publish_event(fcp_events::PlatformEvent::Speech(event.clone()))
+            .await;
+        raised.push(event);
+    }
+    // Said, and no more so: the month turned, or the cap went up or away.
+    let open = match store.open_speech_cap_notices().await {
+        Ok(open) => open,
+        Err(e) => {
+            tracing::warn!(error = %e, "Speech cap sweep: warnings said could not be read");
+            Vec::new()
+        }
+    };
+    for (tenant, provider, unit, noticed) in open {
+        let reason = if noticed != month {
+            "month"
+        } else if over.contains(&(tenant, provider.clone(), unit)) {
+            continue;
+        } else {
+            "cap"
+        };
+        match store
+            .clear_speech_cap_notices(&tenant, &provider, unit, noticed)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                tracing::warn!(error = %e, "Speech cap sweep: a warning could not be cleared");
+                continue;
+            }
+        }
+        let event = fcp_events::SpeechEvent::CapCleared {
+            tenant_id: tenant,
+            provider,
+            unit: unit.as_str().into(),
+            month: month_name(noticed),
+            reason: reason.into(),
+            timestamp: now,
+        };
+        tracing::info!(tenant_id = %event.tenant_id(), event = ?event, "A tenant's speech cap warning cleared");
         state
             .publish_event(fcp_events::PlatformEvent::Speech(event.clone()))
             .await;

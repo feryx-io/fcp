@@ -287,6 +287,10 @@ pub struct ServiceRegistry {
     /// Since when each process resource has been over its threshold, not
     /// yet for long enough to be said (`docs/SNMP.md` §2.4).
     over: std::sync::Mutex<HashMap<String, SystemTime>>,
+    /// The platform's registrations as last counted, within the window.
+    registrations: std::sync::Mutex<std::collections::VecDeque<(SystemTime, u64)>>,
+    /// When trunks' calls were last counted.
+    trunks_at: std::sync::Mutex<SystemTime>,
 }
 
 impl ServiceRegistry {
@@ -298,6 +302,8 @@ impl ServiceRegistry {
             looking: tokio::sync::Mutex::new(()),
             traps: None,
             over: Default::default(),
+            registrations: Default::default(),
+            trunks_at: std::sync::Mutex::new(UNIX_EPOCH),
         }
     }
 
@@ -602,8 +608,20 @@ impl ServiceRegistry {
                         }
                         // Every process and certificate against the
                         // thresholds (docs/SNMP.md §2.4), sites' included.
-                        if let Err(e) = self.watch_thresholds(&alarms(), SystemTime::now()).await {
+                        let alarms = alarms();
+                        if let Err(e) = self.watch_thresholds(&alarms, SystemTime::now()).await {
                             warn!(error = %e, "Thresholds were not judged this round");
+                        }
+                        match redis_memory(s).await {
+                            Ok((used, max)) => {
+                                if let Err(e) = self
+                                    .judge_redis_memory(used, max, &alarms, SystemTime::now())
+                                    .await
+                                {
+                                    warn!(error = %e, "Redis's memory was not judged this round");
+                                }
+                            }
+                            Err(e) => warn!(error = %e, "Could not read Redis's memory"),
                         }
                         // A node asked to restart that is back lets its kind
                         // go, so the next may be restarted (C3b).
@@ -638,6 +656,26 @@ impl ServiceRegistry {
             }
         })
     }
+}
+
+/// `used_memory` and `maxmemory` from `INFO memory`.
+async fn redis_memory(storage: &fcp_storage_redis::RedisStorage) -> anyhow::Result<(u64, u64)> {
+    let mut conn = storage.connection();
+    let info: String = redis::cmd("INFO")
+        .arg("memory")
+        .query_async(&mut conn)
+        .await?;
+    Ok(parse_memory(&info))
+}
+
+fn parse_memory(info: &str) -> (u64, u64) {
+    let field = |name: &str| {
+        info.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(':'))
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    (field("used_memory"), field("maxmemory"))
 }
 
 /// Take or keep the sweep's lock; whether this admin holds it.
@@ -1868,6 +1906,13 @@ mod storage_tests {
             settings: None,
             restarting: false,
         }
+    }
+
+    #[test]
+    fn redis_memory_is_read_from_info() {
+        let info = "# Memory\r\nused_memory:1048576\r\nused_memory_human:1.00M\r\nmaxmemory:4194304\r\nmaxmemory_human:4.00M\r\n";
+        assert_eq!(super::parse_memory(info), (1_048_576, 4_194_304));
+        assert_eq!(super::parse_memory("used_memory:5\r\n"), (5, 0));
     }
 
     #[tokio::test]

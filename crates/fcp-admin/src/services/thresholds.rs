@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use fcp_core::service_health::{CertificateLevel, Resource, ServiceRecord};
+use fcp_core::service_health::{
+    CertificateLevel, LoadThreshold, Resource, ServiceRecord, TrunkOutcome,
+};
 use fcp_core::service_registry::ThresholdNotice;
 use fcp_events::{PlatformEvent, SystemEvent};
 use serde_json::json;
@@ -18,6 +20,11 @@ use crate::config::AlarmsConfig;
 
 /// A thing judged, by its key's parts.
 enum Judged<'a> {
+    Load {
+        site: &'a str,
+        service: &'a str,
+        key: &'a str,
+    },
     Process {
         site: &'a str,
         service: &'a str,
@@ -35,11 +42,31 @@ fn process_key(site: &str, service: &str, resource: &str) -> String {
     format!("process/{site}/{service}/{resource}")
 }
 
+fn load_key(site: &str, service: &str, key: &str) -> String {
+    format!("load/{site}/{service}/{key}")
+}
+
+/// The platform's registrations, Redis's memory, a trunk: not a service's.
+const REGISTRATIONS: &str = "registrations";
+const REDIS: &str = "redis";
+
+fn trunk_key(trunk: &str) -> String {
+    format!("trunk/{trunk}")
+}
+
 fn certificate_key(site: &str, service: &str, name: &str, path: &str) -> String {
     format!("certificate/{site}/{service}/{name}/{path}")
 }
 
 fn parse_key(key: &str) -> Option<Judged<'_>> {
+    if let Some(rest) = key.strip_prefix("load/") {
+        let mut p = rest.splitn(3, '/');
+        return Some(Judged::Load {
+            site: p.next()?,
+            service: p.next()?,
+            key: p.next()?,
+        });
+    }
     if let Some(rest) = key.strip_prefix("process/") {
         let mut p = rest.splitn(3, '/');
         return Some(Judged::Process {
@@ -57,6 +84,9 @@ fn parse_key(key: &str) -> Option<Judged<'_>> {
         path: p.next()?,
     })
 }
+
+/// How often trunks' calls are counted.
+const TRUNKS_EVERY: Duration = Duration::from_secs(60);
 
 fn unix(at: SystemTime) -> u64 {
     at.duration_since(UNIX_EPOCH)
@@ -93,13 +123,18 @@ impl ServiceRegistry {
                 .await?;
             self.judge_certificates(&site, &record, alarms, now, &mut notices)
                 .await?;
+            self.judge_load(&site, &record, alarms, now, &mut notices)
+                .await?;
         }
+        self.judge_registrations(alarms, now, &mut notices).await?;
+        self.judge_trunks(alarms, now, &mut notices).await?;
         // What was raised for a service no longer known (forgotten by an
         // operator) is cleared, so no manager keeps it.
         let gone: Vec<(String, ThresholdNotice)> = notices
             .iter()
             .filter(|(key, _)| match parse_key(key) {
                 Some(Judged::Process { site, service, .. })
+                | Some(Judged::Load { site, service, .. })
                 | Some(Judged::Certificate { site, service, .. }) => {
                     !known.contains(&(site.to_string(), service.to_string()))
                 }
@@ -249,6 +284,346 @@ impl ServiceRegistry {
         Ok(())
     }
 
+    async fn judge_load(
+        &self,
+        site: &str,
+        record: &ServiceRecord,
+        alarms: &AlarmsConfig,
+        now: SystemTime,
+        notices: &mut BTreeMap<String, ThresholdNotice>,
+    ) -> anyhow::Result<()> {
+        // What it reports now, and what was raised for keys it reports no
+        // more or whose rule went.
+        let prefix = format!("load/{site}/{}/", record.id);
+        let mut keys: Vec<String> = record.load.keys().cloned().collect();
+        for k in notices.range(prefix.clone()..).map(|(k, _)| k) {
+            let Some(key) = k.strip_prefix(&prefix) else {
+                break;
+            };
+            if !keys.iter().any(|x| x == key) {
+                keys.push(key.to_string());
+            }
+        }
+        for key in keys {
+            let nkey = load_key(site, &record.id, &key);
+            let told = notices.get(&nkey).cloned();
+            let rule = LoadThreshold::find(&alarms.load, &record.kind, &key);
+            let value = record.load.get(&key).copied();
+            match (told, rule, value) {
+                (None, Some(rule), Some(value)) if value > rule.above => {
+                    let since = *self.over.lock().unwrap().entry(nkey.clone()).or_insert(now);
+                    if now.duration_since(since).unwrap_or_default()
+                        < Duration::from_secs(rule.for_secs)
+                    {
+                        continue;
+                    }
+                    self.over.lock().unwrap().remove(&nkey);
+                    warn!(service_id = %record.id, key = %key, value, threshold = rule.above, "A service's load is over its threshold");
+                    let notice = ThresholdNotice {
+                        level: "high".into(),
+                        detail: json!({ "kind": record.kind, "host": record.host,
+                                        "threshold": rule.above }),
+                    };
+                    self.store.note_threshold(&nkey, Some(&notice)).await?;
+                    notices.insert(nkey, notice);
+                    let _ = self
+                        .events
+                        .publish(PlatformEvent::System(SystemEvent::LoadHigh {
+                            service_id: record.id.clone(),
+                            kind: record.kind.clone(),
+                            host: record.host.clone(),
+                            site_id: site_of(site),
+                            key,
+                            value,
+                            threshold: rule.above,
+                            timestamp: now,
+                        }))
+                        .await;
+                }
+                (None, _, _) => {
+                    self.over.lock().unwrap().remove(&nkey);
+                }
+                (Some(notice), Some(rule), Some(value)) => {
+                    if value == 0 || Resource::normal(value, rule.above, rule.hysteresis_percent) {
+                        self.clear(&nkey, &notice, Some(value), now).await?;
+                        notices.remove(&nkey);
+                    }
+                }
+                // Its rule went, or the service reports the key no more.
+                (Some(notice), _, value) => {
+                    self.clear(&nkey, &notice, value, now).await?;
+                    notices.remove(&nkey);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The platform's registrations against the most seen within the
+    /// window: a fall by more than `drop_percent` is said, and its end once
+    /// they are back within half of it.
+    async fn judge_registrations(
+        &self,
+        alarms: &AlarmsConfig,
+        now: SystemTime,
+        notices: &mut BTreeMap<String, ThresholdNotice>,
+    ) -> anyhow::Result<()> {
+        let t = alarms.registrations;
+        let told = notices.get(REGISTRATIONS).cloned();
+        if t.drop_percent == 0 {
+            self.registrations.lock().unwrap().clear();
+            if let Some(notice) = told {
+                self.clear_registrations(&notice, None, now).await?;
+                notices.remove(REGISTRATIONS);
+            }
+            return Ok(());
+        }
+        let Some(count) = self.store.registrations_now().await? else {
+            return Ok(());
+        };
+        let most = {
+            let mut seen = self.registrations.lock().unwrap();
+            seen.push_back((now, count));
+            let window = Duration::from_secs(t.window_secs.max(1));
+            while seen
+                .front()
+                .is_some_and(|(at, _)| now.duration_since(*at).unwrap_or_default() > window)
+            {
+                seen.pop_front();
+            }
+            seen.iter().map(|(_, n)| *n).max().unwrap_or(count)
+        };
+        match told {
+            None => {
+                if most < t.min_registrations.max(1) {
+                    return Ok(());
+                }
+                let lost = most.saturating_sub(count).saturating_mul(100) / most;
+                if lost <= t.drop_percent {
+                    return Ok(());
+                }
+                warn!(before = most, now = count, lost, "Registrations fell");
+                let notice = ThresholdNotice {
+                    level: "high".into(),
+                    detail: json!({ "before": most }),
+                };
+                self.store
+                    .note_threshold(REGISTRATIONS, Some(&notice))
+                    .await?;
+                notices.insert(REGISTRATIONS.into(), notice);
+                let _ = self
+                    .events
+                    .publish(PlatformEvent::System(SystemEvent::RegistrationsDropped {
+                        before: most,
+                        now: count,
+                        dropped_percent: lost,
+                        timestamp: now,
+                    }))
+                    .await;
+            }
+            Some(notice) => {
+                let before = notice
+                    .detail
+                    .get("before")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                // Back within half the threshold of what they were.
+                let back = before.saturating_mul(200 - t.drop_percent.min(100)) / 200;
+                if count >= back {
+                    self.clear_registrations(&notice, Some(count), now).await?;
+                    notices.remove(REGISTRATIONS);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn clear_registrations(
+        &self,
+        notice: &ThresholdNotice,
+        count: Option<u64>,
+        now: SystemTime,
+    ) -> anyhow::Result<()> {
+        self.store.note_threshold(REGISTRATIONS, None).await?;
+        info!(now = ?count, "Registrations are back");
+        let _ = self
+            .events
+            .publish(PlatformEvent::System(SystemEvent::RegistrationsRecovered {
+                before: notice
+                    .detail
+                    .get("before")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+                now: count.unwrap_or(0),
+                timestamp: now,
+            }))
+            .await;
+        Ok(())
+    }
+
+    /// Each trunk's failing calls over the window, once a minute.
+    async fn judge_trunks(
+        &self,
+        alarms: &AlarmsConfig,
+        now: SystemTime,
+        notices: &mut BTreeMap<String, ThresholdNotice>,
+    ) -> anyhow::Result<()> {
+        {
+            let mut last = self.trunks_at.lock().unwrap();
+            if now.duration_since(*last).unwrap_or(Duration::MAX) < TRUNKS_EVERY {
+                return Ok(());
+            }
+            *last = now;
+        }
+        let t = alarms.trunks;
+        let outcomes = if t.failure_percent == 0 {
+            Vec::new()
+        } else {
+            self.store
+                .trunk_outcomes(now - Duration::from_secs(t.window_secs), t.min_calls)
+                .await?
+        };
+        let mut seen: HashSet<String> = HashSet::new();
+        for o in &outcomes {
+            let key = trunk_key(&o.trunk_id);
+            seen.insert(key.clone());
+            let percent = o.failed.saturating_mul(100) / o.calls.max(1);
+            let told = notices.get(&key).cloned();
+            match told {
+                None if percent > t.failure_percent => {
+                    warn!(trunk = %o.trunk_name, calls = o.calls, failed = o.failed, "A trunk's calls are failing");
+                    let notice = ThresholdNotice {
+                        level: "high".into(),
+                        detail: json!({ "trunk_name": o.trunk_name,
+                                        "trunk_tenant_id": o.tenant_id,
+                                        "threshold": t.failure_percent }),
+                    };
+                    self.store.note_threshold(&key, Some(&notice)).await?;
+                    notices.insert(key, notice);
+                    let _ = self
+                        .events
+                        .publish(PlatformEvent::System(SystemEvent::TrunkFailuresHigh {
+                            trunk_id: o.trunk_id.clone(),
+                            trunk_name: o.trunk_name.clone(),
+                            trunk_tenant_id: o.tenant_id.clone(),
+                            calls: o.calls,
+                            failed: o.failed,
+                            failed_percent: percent,
+                            threshold: t.failure_percent,
+                            timestamp: now,
+                        }))
+                        .await;
+                }
+                Some(notice)
+                    if Resource::normal(percent, t.failure_percent, 20)
+                        || t.failure_percent == 0 =>
+                {
+                    self.clear_trunk(&key, &notice, Some(o), now).await?;
+                    notices.remove(&key);
+                }
+                _ => {}
+            }
+        }
+        // Raised and now with too few calls to judge, or off: over.
+        let quiet: Vec<(String, ThresholdNotice)> = notices
+            .range(String::from("trunk/")..)
+            .take_while(|(k, _)| k.starts_with("trunk/"))
+            .filter(|(k, _)| !seen.contains(*k))
+            .map(|(k, n)| (k.clone(), n.clone()))
+            .collect();
+        for (key, notice) in quiet {
+            self.clear_trunk(&key, &notice, None, now).await?;
+            notices.remove(&key);
+        }
+        Ok(())
+    }
+
+    async fn clear_trunk(
+        &self,
+        key: &str,
+        notice: &ThresholdNotice,
+        outcome: Option<&TrunkOutcome>,
+        now: SystemTime,
+    ) -> anyhow::Result<()> {
+        self.store.note_threshold(key, None).await?;
+        let d = |k: &str| {
+            notice
+                .detail
+                .get(k)
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        };
+        let (calls, failed) = outcome.map(|o| (o.calls, o.failed)).unwrap_or((0, 0));
+        let _ = self
+            .events
+            .publish(PlatformEvent::System(SystemEvent::TrunkFailuresNormal {
+                trunk_id: key.trim_start_matches("trunk/").to_string(),
+                trunk_name: d("trunk_name").unwrap_or_default(),
+                trunk_tenant_id: d("trunk_tenant_id"),
+                calls,
+                failed,
+                failed_percent: failed.saturating_mul(100) / calls.max(1),
+                threshold: notice
+                    .detail
+                    .get("threshold")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+                timestamp: now,
+            }))
+            .await;
+        Ok(())
+    }
+
+    /// The cluster's Redis against `redis_memory_percent` of its
+    /// `maxmemory`: `used` and `max` from `INFO memory`, `max` 0 when it has
+    /// none (not judged).
+    pub async fn judge_redis_memory(
+        &self,
+        used: u64,
+        max: u64,
+        alarms: &AlarmsConfig,
+        now: SystemTime,
+    ) -> anyhow::Result<()> {
+        let told = self.store.threshold_notices().await?.remove(REDIS);
+        let threshold = alarms.redis_memory_percent;
+        let percent = (max > 0).then(|| used.saturating_mul(100) / max);
+        let high = |p: u64| SystemEvent::RedisMemoryHigh {
+            used_bytes: used,
+            max_bytes: max,
+            used_percent: p,
+            threshold,
+            timestamp: now,
+        };
+        match (told, percent) {
+            (None, Some(p)) if threshold > 0 && p > threshold => {
+                warn!(used, max, "Redis's memory is over its threshold");
+                let notice = ThresholdNotice {
+                    level: "high".into(),
+                    detail: json!({ "threshold": threshold }),
+                };
+                self.store.note_threshold(REDIS, Some(&notice)).await?;
+                let _ = self.events.publish(PlatformEvent::System(high(p))).await;
+            }
+            (Some(_), p)
+                if threshold == 0 || p.is_none_or(|p| Resource::normal(p, threshold, 10)) =>
+            {
+                self.store.note_threshold(REDIS, None).await?;
+                let _ = self
+                    .events
+                    .publish(PlatformEvent::System(SystemEvent::RedisMemoryNormal {
+                        used_bytes: used,
+                        max_bytes: max,
+                        used_percent: p.unwrap_or(0),
+                        threshold,
+                        timestamp: now,
+                    }))
+                    .await;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Say a raised thing is over, and forget it. `value` is the resource's
     /// value now, or the new certificate's `notAfter`.
     async fn clear(
@@ -279,6 +654,20 @@ impl ServiceRegistry {
                 host: d("host"),
                 site_id: site_of(site),
                 resource: resource.into(),
+                value: value.unwrap_or(0),
+                threshold: notice
+                    .detail
+                    .get("threshold")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+                timestamp: now,
+            },
+            Some(Judged::Load { site, service, key }) => SystemEvent::LoadNormal {
+                service_id: service.into(),
+                kind: d("kind"),
+                host: d("host"),
+                site_id: site_of(site),
+                key: key.into(),
                 value: value.unwrap_or(0),
                 threshold: notice
                     .detail
@@ -323,6 +712,8 @@ mod tests {
     struct Mem {
         instances: Mutex<Vec<ServiceInstance>>,
         notices: Mutex<BTreeMap<String, ThresholdNotice>>,
+        registrations: Mutex<Option<u64>>,
+        trunks: Mutex<Vec<TrunkOutcome>>,
     }
 
     #[async_trait::async_trait]
@@ -342,6 +733,23 @@ mod tests {
         }
         async fn forget_service_instances_down_before(&self, _: SystemTime) -> anyhow::Result<u64> {
             Ok(0)
+        }
+        async fn registrations_now(&self) -> anyhow::Result<Option<u64>> {
+            Ok(*self.registrations.lock().unwrap())
+        }
+        async fn trunk_outcomes(
+            &self,
+            _: SystemTime,
+            min_calls: u64,
+        ) -> anyhow::Result<Vec<TrunkOutcome>> {
+            Ok(self
+                .trunks
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.calls >= min_calls)
+                .cloned()
+                .collect())
         }
         async fn threshold_notices(&self) -> anyhow::Result<BTreeMap<String, ThresholdNotice>> {
             Ok(self.notices.lock().unwrap().clone())
@@ -614,5 +1022,187 @@ mod tests {
         assert_eq!(said[0]["type"], "system.process_resource_normal");
         assert_eq!(said[0]["data"]["kind"], "call_manager");
         assert!(store.notices.lock().unwrap().is_empty());
+    }
+
+    fn with_load(load: &[(&str, u64)]) -> ServiceRecord {
+        let mut r = record(0, vec![]);
+        r.kind = "jobs".into();
+        r.load = load.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+        r
+    }
+
+    #[tokio::test]
+    async fn a_load_key_over_its_rule_is_said_once_and_normal_once() {
+        let (store, told, registry) = registry();
+        let mut alarms = AlarmsConfig::default();
+        alarms.process.cpu_percent = 0;
+        // jobs_queued over 10,000 for 120 s; any dead letter at once.
+        put(
+            &store,
+            None,
+            &with_load(&[("jobs_queued", 20_000), ("cdr_dead_letters", 0)]),
+            true,
+        );
+        registry.watch_thresholds(&alarms, at(0)).await.unwrap();
+        assert!(told.take().is_empty());
+        put(
+            &store,
+            None,
+            &with_load(&[("jobs_queued", 20_000), ("cdr_dead_letters", 3)]),
+            true,
+        );
+        registry.watch_thresholds(&alarms, at(60)).await.unwrap();
+        let said = told.take();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["type"], "system.load_high");
+        assert_eq!(said[0]["data"]["key"], "cdr_dead_letters");
+        assert_eq!(said[0]["data"]["threshold"], 0);
+        registry.watch_thresholds(&alarms, at(130)).await.unwrap();
+        let said = told.take();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["data"]["key"], "jobs_queued");
+        // The dead letters gone and the queue under 9,000: both normal.
+        put(
+            &store,
+            None,
+            &with_load(&[("jobs_queued", 8_000), ("cdr_dead_letters", 0)]),
+            true,
+        );
+        registry.watch_thresholds(&alarms, at(190)).await.unwrap();
+        let mut said = told.types();
+        said.sort();
+        assert_eq!(said, vec!["system.load_normal", "system.load_normal"]);
+        // A kind's own rule wins; a key with no rule is not judged; a key
+        // it reports no more is cleared.
+        alarms.load.push(LoadThreshold {
+            key: "jobs_queued".into(),
+            kind: Some("jobs".into()),
+            above: 100,
+            for_secs: 0,
+            hysteresis_percent: 10,
+        });
+        alarms
+            .load
+            .retain(|r| !(r.key == "jobs_queued" && r.above == 10_000));
+        put(
+            &store,
+            None,
+            &with_load(&[("jobs_queued", 500), ("unjudged", 9)]),
+            true,
+        );
+        registry.watch_thresholds(&alarms, at(250)).await.unwrap();
+        assert_eq!(told.types(), vec!["system.load_high"]);
+        put(&store, None, &with_load(&[]), true);
+        registry.watch_thresholds(&alarms, at(310)).await.unwrap();
+        assert_eq!(told.types(), vec!["system.load_normal"]);
+    }
+
+    #[tokio::test]
+    async fn registrations_falling_at_once_are_said_and_their_return() {
+        let (store, told, registry) = registry();
+        let mut alarms = AlarmsConfig::default();
+        alarms.process.cpu_percent = 0;
+        let count = |n| *store.registrations.lock().unwrap() = Some(n);
+        // Under the minimum: a fall is not said.
+        count(40);
+        registry.watch_thresholds(&alarms, at(0)).await.unwrap();
+        count(0);
+        registry.watch_thresholds(&alarms, at(5)).await.unwrap();
+        assert!(told.take().is_empty());
+        // 1,000 then 600 within the minute: 40% lost.
+        count(1_000);
+        registry.watch_thresholds(&alarms, at(100)).await.unwrap();
+        count(600);
+        registry.watch_thresholds(&alarms, at(130)).await.unwrap();
+        let said = told.take();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["type"], "system.registrations_dropped");
+        assert_eq!(said[0]["data"]["before"], 1_000);
+        assert_eq!(said[0]["data"]["dropped_percent"], 40);
+        // A slow climb to 800 is not back; 850 (within half of 30%) is.
+        count(800);
+        registry.watch_thresholds(&alarms, at(200)).await.unwrap();
+        assert!(told.take().is_empty());
+        count(850);
+        registry.watch_thresholds(&alarms, at(260)).await.unwrap();
+        assert_eq!(told.types(), vec!["system.registrations_recovered"]);
+        // A slow fall, each minute under the threshold, is not said.
+        for (i, n) in [800, 700, 600, 500].into_iter().enumerate() {
+            count(n);
+            registry
+                .watch_thresholds(&alarms, at(400 + 70 * i as u64))
+                .await
+                .unwrap();
+        }
+        assert!(told.take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_trunk_failing_is_said_once_a_minute_at_most() {
+        let (store, told, registry) = registry();
+        let mut alarms = AlarmsConfig::default();
+        alarms.process.cpu_percent = 0;
+        let outcome = |calls, failed| TrunkOutcome {
+            trunk_id: "trunk-7".into(),
+            trunk_name: "carrier-a".into(),
+            tenant_id: Some("t1".into()),
+            calls,
+            failed,
+        };
+        *store.trunks.lock().unwrap() = vec![outcome(40, 30)];
+        registry.watch_thresholds(&alarms, at(0)).await.unwrap();
+        let said = told.take();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["type"], "system.trunk_failures_high");
+        assert_eq!(said[0]["data"]["failed_percent"], 75);
+        assert_eq!(said[0]["data"]["trunk_name"], "carrier-a");
+        // Better within the minute: not looked at yet.
+        *store.trunks.lock().unwrap() = vec![outcome(40, 2)];
+        registry.watch_thresholds(&alarms, at(30)).await.unwrap();
+        assert!(told.take().is_empty());
+        registry.watch_thresholds(&alarms, at(61)).await.unwrap();
+        assert_eq!(told.types(), vec!["system.trunk_failures_normal"]);
+        // Raised, then too few calls to judge: over.
+        *store.trunks.lock().unwrap() = vec![outcome(40, 30)];
+        registry.watch_thresholds(&alarms, at(130)).await.unwrap();
+        *store.trunks.lock().unwrap() = vec![outcome(5, 5)];
+        registry.watch_thresholds(&alarms, at(200)).await.unwrap();
+        assert_eq!(
+            told.types(),
+            vec!["system.trunk_failures_high", "system.trunk_failures_normal"]
+        );
+    }
+
+    #[tokio::test]
+    async fn redis_memory_is_judged_against_its_maxmemory() {
+        let (_, told, registry) = registry();
+        let alarms = AlarmsConfig::default();
+        // No maxmemory: not judged.
+        registry
+            .judge_redis_memory(900, 0, &alarms, at(0))
+            .await
+            .unwrap();
+        registry
+            .judge_redis_memory(900, 1000, &alarms, at(5))
+            .await
+            .unwrap();
+        registry
+            .judge_redis_memory(950, 1000, &alarms, at(10))
+            .await
+            .unwrap();
+        let said = told.take();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["type"], "system.redis_memory_high");
+        assert_eq!(said[0]["data"]["used_percent"], 90);
+        registry
+            .judge_redis_memory(800, 1000, &alarms, at(15))
+            .await
+            .unwrap();
+        assert!(told.take().is_empty(), "80% is within the hysteresis");
+        registry
+            .judge_redis_memory(700, 1000, &alarms, at(20))
+            .await
+            .unwrap();
+        assert_eq!(told.types(), vec!["system.redis_memory_normal"]);
     }
 }

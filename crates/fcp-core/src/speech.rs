@@ -464,9 +464,29 @@ pub trait SpeechUsageStore: Send + Sync {
         anyhow::bail!("this store keeps no speech caps")
     }
 
+    /// The warnings said and not yet cleared: tenant, provider, unit and
+    /// the month (its first day) each was for.
+    async fn open_speech_cap_notices(
+        &self,
+    ) -> anyhow::Result<Vec<(TenantId, String, CapUnit, SystemTime)>> {
+        Ok(Vec::new())
+    }
+
+    /// Mark every warning for `tenant`'s cap on `provider` in `month`
+    /// cleared; whether any was open.
+    async fn clear_speech_cap_notices(
+        &self,
+        _tenant_id: &TenantId,
+        _provider: &str,
+        _unit: CapUnit,
+        _month: SystemTime,
+    ) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+
     /// Note that `tenant` passed `level` of its cap on `provider` in the
-    /// month starting `month`; whether this is the first time (so the
-    /// warning is raised once).
+    /// month starting `month`; whether this is the first time, or the first
+    /// since it was cleared (so the warning is raised once).
     async fn note_speech_cap(
         &self,
         _tenant_id: &TenantId,

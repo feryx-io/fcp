@@ -26,7 +26,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 69 | the store |
 | [tts](#tts) | `fcp-tts-server` | 26 | the store |
 | [presence](#presence) | `fcp-presence-server` | 55 | the store |
-| [admin](#admin) | `fcp-admin` | 119 | the store |
+| [admin](#admin) | `fcp-admin` | 123 | the store |
 | [events](#events) | `fcp-events-server` | 77 | the store |
 
 ## Shared keys
@@ -2331,8 +2331,12 @@ One platform setting each, stored under its first name and read by each service 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
 | `alarms.certificates` | table | `{"major_days":7,"warning_days":30}` | platform | live | When a certificate is said: a warning within `warning_days` of its end, major within `major_days`, critical once it has ended. |
+| `alarms.load` | list of table | (see the description) | platform | live | Numbers beacons report, judged by key (`key`, `kind`, `above`, `for_secs`, `hysteresis_percent`). By default: jobs queued over 10,000 and failed over 100, the CDR stream over 50,000 and any dead letter, a CDR spool's oldest record waiting over 300 seconds, the events server's stream (and SNMP's) over 5,000 behind, a replica over 30 seconds behind or unreachable. Every service also reports `log_errors_per_min`, which has no rule unless one is added. |
 | `alarms.process` | table | (see the description) | platform | live | Every process's thresholds: CPU, memory and open files in percent of what it may use, threads, Tokio's queue, the hysteresis in percent of a threshold and how long it must be over, in seconds. 0 is off. By default CPU 90, memory 90, open files 80, threads off, the queue 1,000, a hysteresis of 10 and 120 seconds. |
 | `alarms.process_by_kind` | table | `{}` | platform | live | A service kind's own thresholds in place of `process`'s, by kind (`call_manager`, `conference`, …). |
+| `alarms.redis_memory_percent` | integer | `85` | platform | live | The cluster's Redis using over this share of its `maxmemory`, in percent; 0 is off. A Redis without `maxmemory` is not judged. |
+| `alarms.registrations` | table | `{"drop_percent":30,"min_registrations":50,"window_secs":60}` | platform | live | The platform's registrations falling: by `drop_percent` of the most within `window_secs`, from at least `min_registrations`. |
+| `alarms.trunks` | table | `{"failure_percent":50,"min_calls":20,"window_secs":300}` | platform | live | A trunk's calls failing: over `failure_percent` of those that started within `window_secs`, of at least `min_calls`. |
 
 ### `[api]`
 

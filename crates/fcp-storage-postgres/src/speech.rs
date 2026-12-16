@@ -589,7 +589,10 @@ impl SpeechUsageStore for PostgresStorage {
         let done = sqlx::query(
             "INSERT INTO speech_cap_notices (tenant_id, provider, month, level, cap, used, unit)
              VALUES ($1, $2, ($3::timestamptz AT TIME ZONE 'UTC')::date, $4, $5, $6, $7)
-             ON CONFLICT DO NOTHING",
+             ON CONFLICT (tenant_id, provider, unit, month, level) DO UPDATE
+                SET cap = EXCLUDED.cap, used = EXCLUDED.used,
+                    noticed_at = NOW(), cleared_at = NULL
+              WHERE speech_cap_notices.cleared_at IS NOT NULL",
         )
         .bind(tenant_id.to_string())
         .bind(provider)
@@ -598,6 +601,48 @@ impl SpeechUsageStore for PostgresStorage {
         .bind(cap.min(i64::MAX as u64) as i64)
         .bind(used.min(i64::MAX as u64) as i64)
         .bind(unit.as_str())
+        .execute(self.writes())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn open_speech_cap_notices(
+        &self,
+    ) -> anyhow::Result<Vec<(TenantId, String, CapUnit, std::time::SystemTime)>> {
+        let rows: Vec<(String, String, String, chrono::NaiveDate)> = sqlx::query_as(
+            "SELECT DISTINCT tenant_id, provider, unit, month
+               FROM speech_cap_notices WHERE cleared_at IS NULL",
+        )
+        .fetch_all(self.writes())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(tenant, provider, unit, month)| {
+                let tenant = tenant.parse().ok()?;
+                let unit = CapUnit::parse(&unit)?;
+                let at = month.and_hms_opt(0, 0, 0)?.and_utc();
+                Some((tenant, provider, unit, at.into()))
+            })
+            .collect())
+    }
+
+    async fn clear_speech_cap_notices(
+        &self,
+        tenant_id: &TenantId,
+        provider: &str,
+        unit: CapUnit,
+        month: std::time::SystemTime,
+    ) -> anyhow::Result<bool> {
+        let done = sqlx::query(
+            "UPDATE speech_cap_notices SET cleared_at = NOW()
+              WHERE tenant_id = $1 AND provider = $2 AND unit = $3
+                AND month = ($4::timestamptz AT TIME ZONE 'UTC')::date
+                AND cleared_at IS NULL",
+        )
+        .bind(tenant_id.to_string())
+        .bind(provider)
+        .bind(unit.as_str())
+        .bind(system_time_to_datetime(month))
         .execute(self.writes())
         .await?;
         Ok(done.rows_affected() > 0)

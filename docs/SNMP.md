@@ -615,8 +615,62 @@ guide says so.
     of one, through the admin and the events server to a stand-in manager;
     the threshold turned off live and the certificate renewed in place.
 
-  N4b is the rest: the pipeline thresholds, the one-way events' clears and
-  the log error burst.
+  N4b done (v0.25.833): the pipeline thresholds.
+  - A library keeps a number on the beacon with
+    `fcp_core::service_health::set_gauge`, merged into the load each beat:
+    the CDR spool's `cdr_spool_bytes` and `cdr_spool_oldest_secs`, a read
+    replica's `replica_lag_ms` and `replica_unreachable`. Jobs add
+    `cdr_stream_length`, `cdr_stream_pending` and `cdr_dead_letters` to
+    `jobs_queued` and `jobs_failed`; the events server its consumer groups'
+    `event_lag`/`event_pending` and `snmp_event_lag`/`snmp_event_pending`
+    (`XINFO GROUPS`, every 5 s; the lag needs Redis 7).
+  - `[alarms] load`: rules by key, for a kind or every kind (a kind's own
+    wins), each with `above`, `for_secs` and a hysteresis. The defaults are
+    in `docs/SETTINGS.md`. `system.load_high`/`_normal`, mapped to
+    `fcpLoadHigh`/`Normal`; a key reported no more, or whose rule went, is
+    cleared.
+  - `[alarms] registrations`: the platform's live registrations (the
+    database's; a Redis registration store is not counted) against the most
+    seen within `window_secs` (60): a fall by more than `drop_percent` (30)
+    from at least `min_registrations` (50) is
+    `system.registrations_dropped`, and back within half of it
+    `system.registrations_recovered` (`fcpRegistrationsDropped`/
+    `Recovered`). A slow fall is not said.
+  - `[alarms] trunks`: once a minute, each trunk's calls that started within
+    `window_secs` (300) from the CDRs; over `failure_percent` (50) failed of
+    at least `min_calls` (20) is `system.trunk_failures_high`, and under it
+    less a fifth, or too few calls to judge, `_normal`
+    (`fcpTrunkFailuresHigh`/`Normal`).
+  - `[alarms] redis_memory_percent` (85): the cluster's Redis's
+    `used_memory` against its `maxmemory` (`INFO memory`, each sweep; none
+    set is not judged), `system.redis_memory_high`/`_normal`
+    (`fcpRedisMemoryHigh`/`Normal`).
+  - Proved by the judge's tests and `fcp-registrar/tests/snmp_thresholds.rs`
+    (a read replica on a closed port reaching the manager as `fcpLoadHigh`
+    for `replica_unreachable`; the events server's gauges on its record).
+
+  N4c done (v0.25.834): the one-way warnings cleared, and errors counted.
+  - `queue.service_level_recovered` once a queue that was warned is back at
+    its threshold (or its warning is turned off):
+    `fcpQueueServiceLevelRecovered`.
+  - `billing.balance_recovered` when a credit brings a balance back to its
+    low-balance threshold: `fcpBalanceRecovered`.
+  - `speech.cap_cleared` from the admin's cap sweep, when the month turns
+    (`reason` `month`) or the cap is raised or removed (`cap`): the
+    warning's notice is marked cleared (`speech_cap_notices.cleared_at`,
+    migration 203) and raised again if it is passed again. It clears
+    `fcpSpeechCapNear` and `fcpSpeechCapReached` for that month. A cap
+    raised from reached to near clears nothing until it is under 80 %.
+  - `media.quality_warning` is not cleared: no binary sends it.
+    `fcpMediaQualityPoor` and `fcpMediaQualityRecovered` stay in the MIB
+    for when one does.
+  - Every service counts its error lines by the minute as
+    `log_errors_per_min` in its beacon's load. It is judged only when the
+    platform gives it a rule, so it is off by default. For example:
+    `[[alarms.load]] key = "log_errors_per_min" above = 50` raises
+    `fcpLoadHigh` for a service logging over 50 errors a minute.
+
+  N4 is complete.
 - **N5, the agent.**
   - The read-only agent on each node: `system` group, its row and counters.
   - The admin's cluster `fcpNodeTable` and `fcpAlarmTable`.

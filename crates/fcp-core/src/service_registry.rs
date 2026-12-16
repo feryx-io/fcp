@@ -99,6 +99,21 @@ pub trait ServiceInstanceStore: Send + Sync {
         Ok(())
     }
 
+    /// The platform's live registrations now (`docs/SNMP.md` §2.4); `None`
+    /// where this store cannot tell.
+    async fn registrations_now(&self) -> anyhow::Result<Option<u64>> {
+        Ok(None)
+    }
+    /// Each trunk's calls that started since `since`, of those with at least
+    /// `min_calls`.
+    async fn trunk_outcomes(
+        &self,
+        _since: SystemTime,
+        _min_calls: u64,
+    ) -> anyhow::Result<Vec<crate::service_health::TrunkOutcome>> {
+        Ok(Vec::new())
+    }
+
     /// The database's size and its `largest` tables now (T2); `None` where
     /// this store cannot tell.
     async fn database_size(

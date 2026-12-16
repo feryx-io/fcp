@@ -1268,6 +1268,14 @@ fn process_event_for_state(
                 | SystemEvent::ProcessResourceNormal { .. }
                 | SystemEvent::CertificateExpiring { .. }
                 | SystemEvent::CertificateRenewed { .. }
+                | SystemEvent::LoadHigh { .. }
+                | SystemEvent::LoadNormal { .. }
+                | SystemEvent::RegistrationsDropped { .. }
+                | SystemEvent::RegistrationsRecovered { .. }
+                | SystemEvent::TrunkFailuresHigh { .. }
+                | SystemEvent::TrunkFailuresNormal { .. }
+                | SystemEvent::RedisMemoryHigh { .. }
+                | SystemEvent::RedisMemoryNormal { .. }
                 | SystemEvent::SipSourceBlocked { .. }
                 | SystemEvent::SipSourceDenied { .. }
                 | SystemEvent::SettingsChanged { .. }
@@ -2279,6 +2287,19 @@ impl Delivery {
         })
         .await
         .map_err(|e| format!("snmp: {e}"))?;
+        // Its lag on the beacon, read on the shared connection.
+        watch_stream_lag(
+            "snmp_event",
+            fcp_storage_redis::event_bus::RedisStreamConsumer::new(
+                redis.clone(),
+                format!("{}event_stream", config.event_bus.redis_key_prefix),
+                config.snmp.consumer_group.clone(),
+                config
+                    .event_bus
+                    .consumer(&config.service.node_id)
+                    .to_string(),
+            ),
+        );
         // Its reader blocks, as the main one does: a connection of its own.
         let reading = redis.detached().await.unwrap_or(redis);
         let consumer = fcp_storage_redis::event_bus::RedisStreamConsumer::new(
@@ -2372,6 +2393,17 @@ impl Delivery {
             .event_bus
             .consumer(&config.service.node_id)
             .to_string();
+        // Its lag on the beacon (docs/SNMP.md §2.4), read on the shared
+        // connection: XINFO does not block.
+        watch_stream_lag(
+            "event",
+            fcp_storage_redis::event_bus::RedisStreamConsumer::new(
+                redis_storage.clone(),
+                stream_key.clone(),
+                config.event_bus.consumer_group.clone(),
+                consumer_name.clone(),
+            ),
+        );
         let consumer = fcp_storage_redis::event_bus::RedisStreamConsumer::new(
             reading,
             stream_key,
@@ -2444,4 +2476,43 @@ impl Delivery {
         }
         result
     }
+}
+
+/// Keep `<name>_lag` (entries not yet delivered to the group) and
+/// `<name>_pending` (delivered, not acknowledged) on the service beacon,
+/// read every five seconds (`docs/SNMP.md` §2.4).
+#[cfg(feature = "storage-redis")]
+fn watch_stream_lag(
+    name: &'static str,
+    consumer: fcp_storage_redis::event_bus::RedisStreamConsumer,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // u64::MAX: not known (yet, or Redis older than 7).
+    let lag = Arc::new(AtomicU64::new(u64::MAX));
+    let pending = Arc::new(AtomicU64::new(u64::MAX));
+    for (key, value) in [("lag", &lag), ("pending", &pending)] {
+        let value = Arc::downgrade(value);
+        fcp_core::service_health::set_gauge(
+            &format!("{name}_{key}"),
+            Arc::new(move || {
+                value
+                    .upgrade()
+                    .map(|v| v.load(Ordering::Relaxed))
+                    .filter(|v| *v != u64::MAX)
+            }),
+        );
+    }
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            match consumer.lag().await {
+                Ok((l, p)) => {
+                    lag.store(l.unwrap_or(u64::MAX), Ordering::Relaxed);
+                    pending.store(p, Ordering::Relaxed);
+                }
+                Err(e) => debug!(error = %e, stream = name, "Could not read the stream's lag"),
+            }
+        }
+    });
 }

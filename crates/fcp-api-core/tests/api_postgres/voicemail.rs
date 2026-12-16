@@ -2252,6 +2252,17 @@ async fn speech_caps_warn_once_and_usage_is_priced() {
                 SpeechEvent::CapReached {
                     tenant_id, used, ..
                 } => (tenant_id.to_string(), "reached", *used),
+                SpeechEvent::CapCleared {
+                    tenant_id, reason, ..
+                } => (
+                    tenant_id.to_string(),
+                    if reason == "month" {
+                        "cleared: month"
+                    } else {
+                        "cleared: cap"
+                    },
+                    0,
+                ),
             })
             .collect()
     };
@@ -2298,6 +2309,44 @@ async fn speech_caps_warn_once_and_usage_is_priced() {
         .await
         .is_empty());
     assert!(fcp_events::PlatformEvent::EVENT_TYPES.contains(&"speech.cap_reached"));
+
+    // The other tenant's cap raised past its use: its warnings cleared,
+    // once; passing the new cap is said again.
+    app.storage
+        .put_speech_cap(&SpeechCap {
+            tenant_id: Some(other),
+            provider: "elevenlabs".into(),
+            kind: SpeechCapKind::Platform,
+            unit: fcp_core::speech::CapUnit::Characters,
+            monthly_characters: Some(1_000),
+        })
+        .await
+        .unwrap();
+    let raised = fcp_api_core::v1::speech::sweep_caps(&app.state, now).await;
+    assert_eq!(kinds(&raised), [(other.to_string(), "cleared: cap", 0)]);
+    assert!(fcp_api_core::v1::speech::sweep_caps(&app.state, now)
+        .await
+        .is_empty());
+    app.storage
+        .add_speech_usage(&[spoke(other, "elevenlabs", 700)])
+        .await
+        .unwrap();
+    let raised = fcp_api_core::v1::speech::sweep_caps(&app.state, now).await;
+    assert_eq!(kinds(&raised), [(other.to_string(), "near", 850)]);
+    // The month turns: every warning of the last one cleared.
+    let next = fcp_core::speech::month_of(now).1 + std::time::Duration::from_secs(3600);
+    let raised = fcp_api_core::v1::speech::sweep_caps(&app.state, next).await;
+    let mut got = kinds(&raised);
+    got.sort();
+    let mut want = vec![
+        (a.to_string(), "cleared: month", 0),
+        (other.to_string(), "cleared: month", 0),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    assert!(fcp_api_core::v1::speech::sweep_caps(&app.state, next)
+        .await
+        .is_empty());
 
     // Prices: the platform's on its provider, the tenant's on its account.
     let priced = app
