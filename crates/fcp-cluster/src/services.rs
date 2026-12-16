@@ -562,6 +562,8 @@ impl ServiceBeacon {
                 let process = self.process.measure();
                 let mut record = self.record(&host, started_at, state);
                 record.process = process;
+                // What this process's SNMP agent says of it (N5).
+                fcp_core::service_health::set_last_record(&record);
                 match tokio::time::timeout(CHECK_TIMEOUT, write(s, &record, self.ttl)).await {
                     Ok(Ok(())) => {
                         told_unreachable = false;

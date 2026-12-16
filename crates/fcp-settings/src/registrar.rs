@@ -55,6 +55,11 @@ pub struct RegistrarConfig {
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
 
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
+
     /// Push (`docs/PUSH.md` §2.1): which phone apps the call managers can
     /// wake, so their push bindings are accepted here; the same `[push]` as
     /// theirs. Unset, a push address is answered 555. Never written out:

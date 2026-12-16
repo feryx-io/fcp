@@ -58,6 +58,11 @@ pub struct JobsConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// Service configuration

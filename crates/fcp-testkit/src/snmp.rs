@@ -391,6 +391,27 @@ impl NetSnmp {
         command
     }
 
+    /// Run one of net-snmp's tools (`snmpwalk`, `snmpbulkwalk`, `snmpget`)
+    /// with `args`: whether it succeeded, and what it printed.
+    pub async fn run(&self, tool: &str, args: &[&str]) -> (bool, String) {
+        let home = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir_all(home.path().join("persist")).expect("persist directory");
+        let out = self
+            .command(&self.bin.join(tool), home.path())
+            .args(args)
+            .output()
+            .await
+            .unwrap_or_else(|e| panic!("run {tool}: {e}"));
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
     /// Start `snmptrapd` on a free UDP port of 127.0.0.1 with `config`
     /// (an `snmptrapd.conf`'s lines), logging every notification it takes
     /// by number.

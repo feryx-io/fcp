@@ -63,6 +63,10 @@ pub struct NodeTraps {
     raised: Mutex<HashMap<String, Severity>>,
     started: AtomicBool,
     seq: AtomicU32,
+    /// Traps sent, and not sent, since it started (`fcpTrapsSent`,
+    /// `fcpTrapsFailed`).
+    sent: AtomicU32,
+    failed: AtomicU32,
     v4: tokio::sync::Mutex<Option<Arc<TrapSender>>>,
     v6: tokio::sync::Mutex<Option<Arc<TrapSender>>>,
     wires: Mutex<HashMap<String, (SnmpDestination, Destination, Instant)>>,
@@ -98,6 +102,8 @@ impl NodeTraps {
             raised: Mutex::new(HashMap::new()),
             started: AtomicBool::new(false),
             seq: AtomicU32::new(1),
+            sent: AtomicU32::new(0),
+            failed: AtomicU32::new(0),
             v4: tokio::sync::Mutex::new(None),
             v6: tokio::sync::Mutex::new(None),
             wires: Mutex::new(HashMap::new()),
@@ -105,6 +111,14 @@ impl NodeTraps {
     }
 
     /// The process's engine: every trap it sends names it.
+    /// Traps this process sent, and failed to send, since it started.
+    pub fn counts(&self) -> (u32, u32) {
+        (
+            self.sent.load(Ordering::Relaxed),
+            self.failed.load(Ordering::Relaxed),
+        )
+    }
+
     pub fn engine(&self) -> Arc<LocalEngine> {
         Arc::clone(&self.engine)
     }
@@ -447,6 +461,7 @@ impl NodeTraps {
         let wire = match self.wire(d).await {
             Ok(w) => w,
             Err(e) => {
+                self.failed.fetch_add(1, Ordering::Relaxed);
                 warn!(destination = %d.name, error = %e, trap = item.trap.name, "SNMP: the node's trap could not be sent");
                 return;
             }
@@ -454,6 +469,7 @@ impl NodeTraps {
         let sender = match self.sender(wire.address).await {
             Ok(s) => s,
             Err(e) => {
+                self.failed.fetch_add(1, Ordering::Relaxed);
                 warn!(destination = %d.name, error = %e, "SNMP: no socket to send from");
                 return;
             }
@@ -472,9 +488,11 @@ impl NodeTraps {
         );
         match sender.send(&wire, &notification).await {
             Ok(Outcome::Sent) | Ok(Outcome::Acknowledged { .. }) => {
+                self.sent.fetch_add(1, Ordering::Relaxed);
                 debug!(destination = %d.name, trap = item.trap.name, "SNMP: the node's trap sent");
             }
             Err(e) => {
+                self.failed.fetch_add(1, Ordering::Relaxed);
                 warn!(destination = %d.name, error = %e, trap = item.trap.name, "SNMP: the node's trap was not answered");
             }
         }

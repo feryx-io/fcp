@@ -341,6 +341,21 @@ struct Snmp {
     path: PathBuf,
     /// Ask now rather than at the next poll.
     wake: Notify,
+    /// `[snmp_agent]` as last applied: the agent's task follows it.
+    agent: watch::Sender<crate::snmp_agent::SnmpAgentSection>,
+    /// What the agent serves, when the process gives more than its own
+    /// row (the admin, the whole cluster).
+    mib: Mutex<Option<fcp_snmp::MibSource>>,
+    /// Bumped when `mib` changes, so the agent takes it.
+    mib_changed: Arc<Notify>,
+}
+
+/// `[snmp_agent]` in a composed configuration; its defaults (off) where it
+/// is not.
+fn agent_section(config: &Value) -> crate::snmp_agent::SnmpAgentSection {
+    delivery::get_at(config, "snmp_agent")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// A delivery taken: what it composed to, and the delivery itself.
@@ -572,9 +587,14 @@ where
             .is_some_and(|d| imports_pending(&options, d));
         let (tx, _) = watch::channel(Arc::new(config));
         let snmp = if mode == Mode::Delivered {
-            Some(Arc::new(
-                Snmp::start(&options, &cache, source.as_ref()).await,
-            ))
+            let snmp = Arc::new(Snmp::start(&options, &cache, source.as_ref()).await);
+            snmp.agent.send_replace(agent_section(&composed.config));
+            tokio::spawn(run_agent(
+                Arc::downgrade(&snmp),
+                options.kind,
+                options.node.clone(),
+            ));
+            Some(snmp)
         } else {
             None
         };
@@ -761,6 +781,15 @@ where
         }
     }
 
+    /// What this process's SNMP agent serves beside the agent's own
+    /// objects, in place of its own row: the admin gives the cluster's.
+    pub fn set_snmp_mib(&self, source: fcp_snmp::MibSource) {
+        if let Some(s) = &self.inner.snmp {
+            *s.mib.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+            s.mib_changed.notify_one();
+        }
+    }
+
     /// The SNMP destinations as now held.
     pub fn snmp_destinations(&self) -> Arc<Vec<SnmpDestination>> {
         self.inner
@@ -894,6 +923,9 @@ impl Snmp {
             version: Mutex::new(version),
             path,
             wake: Notify::new(),
+            agent: watch::channel(Default::default()).0,
+            mib: Mutex::new(None),
+            mib_changed: Arc::new(Notify::new()),
         }
     }
 
@@ -917,6 +949,121 @@ impl Snmp {
             }
             Ok(None) => {}
             Err(e) => debug!(error = %e, "SNMP: the destinations not asked for this round"),
+        }
+    }
+}
+
+/// The process's own row and counters: what a node's agent serves.
+fn own_mib(traps: &Arc<NodeTraps>) -> fcp_snmp::Mib {
+    use fcp_snmp::tables;
+    let mut mib = fcp_snmp::Mib::new();
+    if let Some(record) = fcp_core::service_health::last_record() {
+        tables::put_nodes(&mut mib, &[tables::NodeRow::live(record)]);
+    }
+    let (sent, failed) = traps.counts();
+    tables::put_counts(
+        &mut mib,
+        &tables::Counts {
+            traps_sent: sent,
+            traps_failed: failed,
+            nodes_up: 1,
+            ..Default::default()
+        },
+    );
+    mib
+}
+
+/// What `system` says, and who may read, from `[snmp_agent]`.
+fn agent_config(
+    section: &crate::snmp_agent::SnmpAgentSection,
+    kind: &str,
+    node: &str,
+) -> fcp_snmp::AgentConfig {
+    let users = match section.usm_user() {
+        Ok(user) => user.into_iter().collect(),
+        Err(e) => {
+            warn!(error = %e, "SNMP agent: the v3 user is not taken");
+            Vec::new()
+        }
+    };
+    fcp_snmp::AgentConfig {
+        community: section.community.clone().filter(|c| !c.is_empty()),
+        users,
+        system: fcp_snmp::SystemInfo {
+            descr: format!("FCP {kind} {}", env!("CARGO_PKG_VERSION")),
+            object_id: fcp_snmp::tables::agent_oid(kind),
+            name: node.to_string(),
+            contact: section.contact.clone(),
+            location: section.location.clone(),
+        },
+    }
+}
+
+/// Run the agent as `[snmp_agent]` says, while the client lives: started,
+/// moved to a new address, told new users, or stopped.
+async fn run_agent(snmp: std::sync::Weak<Snmp>, kind: &'static str, node: String) {
+    let Some(strong) = snmp.upgrade() else { return };
+    let mut sections = strong.agent.subscribe();
+    drop(strong);
+    let mut running: Option<(std::net::SocketAddr, fcp_snmp::Agent)> = None;
+    loop {
+        let Some(snmp) = snmp.upgrade() else { return };
+        let section = sections.borrow_and_update().clone();
+        let source = || -> fcp_snmp::MibSource {
+            match snmp.mib.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                Some(s) => s,
+                None => {
+                    let traps = Arc::clone(&snmp.traps);
+                    Arc::new(move || own_mib(&traps))
+                }
+            }
+        };
+        let wanted = if section.enabled {
+            match section.check().and_then(|_| section.bind_address()) {
+                Ok(addr) => Some(addr),
+                Err(e) => {
+                    warn!(error = %e, "SNMP agent: not started");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        match (wanted, running.as_ref()) {
+            (None, Some(_)) => {
+                info!("SNMP agent: stopped");
+                running = None;
+            }
+            (Some(addr), Some((at, agent))) if *at == addr => {
+                agent.configure(agent_config(&section, kind, &node));
+                agent.set_source(source());
+            }
+            (Some(addr), _) => {
+                // A new address: the old socket goes first, so the same
+                // port can be taken again with other settings.
+                running = None;
+                match fcp_snmp::Agent::bind(
+                    addr,
+                    snmp.traps.engine(),
+                    agent_config(&section, kind, &node),
+                    source(),
+                )
+                .await
+                {
+                    Ok(agent) => {
+                        info!(address = %agent.local_addr(), "SNMP agent: listening");
+                        running = Some((addr, agent));
+                    }
+                    Err(e) => warn!(error = %e, %addr, "SNMP agent: cannot listen"),
+                }
+            }
+            (None, None) => {}
+        }
+        let mib_changed = Arc::clone(&snmp.mib_changed);
+        drop(snmp);
+        tokio::select! {
+            r = sections.changed() => if r.is_err() { return },
+            _ = mib_changed.notified() => {}
         }
     }
 }
@@ -1299,7 +1446,17 @@ where
     s.moved = d.moved.clone();
     s.degraded = import_error.is_some();
     s.status.error = import_error;
+    let section = agent_section(&s.applied);
     drop(s);
+    if let Some(snmp) = &inner.snmp {
+        snmp.agent.send_if_modified(|held| {
+            let differs = *held != section;
+            if differs {
+                *held = section;
+            }
+            differs
+        });
+    }
     if changed {
         inner.tx.send_replace(Arc::new(config));
     }

@@ -48,6 +48,11 @@ pub struct TtsServerConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// Where tenants' speech settings are read.
@@ -451,6 +456,7 @@ pub fn load_config(path: Option<&str>) -> anyhow::Result<TtsServerConfig> {
             cluster: ClusterSection::default(),
             storage: StorageSection::default(),
             settings: Default::default(),
+            snmp_agent: Default::default(),
         }),
     }
 }
@@ -496,6 +502,7 @@ mod tests {
     fn test_config() -> TtsServerConfig {
         TtsServerConfig {
             settings: Default::default(),
+            snmp_agent: Default::default(),
             service: ServiceSection::default(),
             http: HttpSection::default(),
             auth: AuthSection::default(),

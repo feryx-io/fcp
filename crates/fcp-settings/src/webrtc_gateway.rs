@@ -91,6 +91,11 @@ pub struct GatewayConfig {
     #[setting(section)]
     #[serde(default)]
     pub settings: crate::delivery::NodeSettingsSection,
+
+    /// The read-only SNMP agent (`docs/SNMP.md` §2.7).
+    #[setting(section)]
+    #[serde(default)]
+    pub snmp_agent: crate::snmp_agent::SnmpAgentSection,
 }
 
 /// Emergency numbers dialled from a browser (`docs/WEBRTC.md`,
