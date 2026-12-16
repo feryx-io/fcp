@@ -1,6 +1,7 @@
 import type { components } from '@/api/schema'
 import { apiClient, ApiRequestError } from './client'
 import type {
+  SnmpDestination, SnmpDestinationInput, SnmpTestResult, SnmpAlarm, SnmpDelivery, SnmpCatalog,
   DialPlansView, TenantDialPlanView, LocationDialPlanView, DialPlanPreview,
   DiskView, DatabaseView, TenantStorageView, OwnStorageView, StorageLevels, SiteDatabaseView,
   SignInSecuritySettings, SipBlockView, SourceRuleView, SourceRuleRequest, LockedAccount,
@@ -1871,6 +1872,42 @@ async function saveExport(path: string, name: string) {
 // Sign-in security (docs/SIGN_IN_SECURITY.md): the platform's limits, the SIP
 // sources blocked across the cluster, their history, allow/deny rules, and
 // locked web accounts.
+/** SNMP (docs/SNMP.md §3): destinations, alarms, traps sent, the catalog and the MIB. */
+export const snmp = {
+  destinations: () => apiClient.getAll<SnmpDestination>('/system/snmp/destinations'),
+  create: (body: SnmpDestinationInput) => apiClient.post<SnmpDestination>('/system/snmp/destinations', body),
+  update: (id: string, body: SnmpDestinationInput) =>
+    apiClient.put<SnmpDestination>(`/system/snmp/destinations/${encodeURIComponent(id)}`, body),
+  remove: (id: string) => apiClient.delete<void>(`/system/snmp/destinations/${encodeURIComponent(id)}`),
+  /** A test trap from this admin, or from a node when one is named. */
+  test: (id: string, node?: string) => {
+    const q = node ? `?node=${encodeURIComponent(node)}` : ''
+    return apiClient.post<SnmpTestResult>(`/system/snmp/destinations/${encodeURIComponent(id)}/test${q}`)
+  },
+  deliveries: (id: string, cursor?: string, limit = 25) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<SnmpDelivery>(`/system/snmp/destinations/${encodeURIComponent(id)}/deliveries?${q}`)
+  },
+  recent: (cursor?: string, limit = 25) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<SnmpDelivery>(`/system/snmp/deliveries?${q}`)
+  },
+  alarms: (all: boolean, cursor?: string, limit = 25) => {
+    const q = new URLSearchParams({ limit: String(limit) })
+    if (all) q.set('all', 'true')
+    if (cursor) q.set('cursor', cursor)
+    return apiClient.getPage<SnmpAlarm>(`/system/snmp/alarms?${q}`)
+  },
+  acknowledge: (id: number, note: string) =>
+    apiClient.post<void>(`/system/snmp/alarms/${id}/acknowledge`, { note }),
+  unacknowledge: (id: number) => apiClient.delete<void>(`/system/snmp/alarms/${id}/acknowledge`),
+  catalog: () => apiClient.get<SnmpCatalog>('/system/snmp/catalog'),
+  /** Save FCP-MIB.txt. */
+  mib: () => saveExport('/system/snmp/mib', 'FCP-MIB.txt'),
+}
+
 export const signInSecurity = {
   get: () => apiClient.get<SignInSecuritySettings>('/system/sign-in-security'),
   put: (body: SignInSecuritySettings) => apiClient.put<SignInSecuritySettings>('/system/sign-in-security', body),

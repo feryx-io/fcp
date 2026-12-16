@@ -6286,6 +6286,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/snmp/alarms/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /system/snmp/alarms/{id}/acknowledge — acknowledge an active
+         *     alarm. A note for the page: no trap is sent.
+         */
+        post: operations["snmp_acknowledge_alarm"];
+        /**
+         * DELETE /system/snmp/alarms/{id}/acknowledge — take an acknowledgement
+         *     away.
+         */
+        delete: operations["snmp_unacknowledge_alarm"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/snmp/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /system/snmp/deliveries — the last traps sent to any destination
+         *     (up to 1,000), newest first, each with its destination.
+         */
+        get: operations["snmp_recent_deliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/snmp/catalog": {
         parameters: {
             query?: never;
@@ -16999,6 +17043,13 @@ export interface components {
                 /** @description Raised and cleared too often: held raised until it stays clear. */
                 flapping: boolean;
                 clear_pending_since?: string | null;
+                /**
+                 * @description Acknowledged on the page: a note, never a trap. A raise at another
+                 *     severity takes it away.
+                 */
+                acknowledged_at?: string | null;
+                acknowledged_by?: string | null;
+                acknowledged_note: string;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -17022,6 +17073,9 @@ export interface components {
                 error?: string | null;
                 /** @description The events server that sent it. */
                 sender: string;
+                /** @description The destination it went to (only on the list across destinations). */
+                destination_id?: string | null;
+                destination?: string | null;
             }[];
             /** @description The cursor for the next page; null on the last. */
             next_cursor?: string | null;
@@ -20479,6 +20533,11 @@ export interface components {
             /** @description The volumes the files hold. */
             volumes: string[];
         };
+        /** @description An acknowledgement. */
+        SnmpAcknowledgeInput: {
+            /** @description What was done, or who is on it. */
+            note?: string | null;
+        };
         /** @description An alarm in the table (`docs/SNMP.md` §2.1). */
         SnmpAlarmView: {
             /** Format: int64 */
@@ -20500,6 +20559,13 @@ export interface components {
             /** @description Raised and cleared too often: held raised until it stays clear. */
             flapping: boolean;
             clear_pending_since?: string | null;
+            /**
+             * @description Acknowledged on the page: a note, never a trap. A raise at another
+             *     severity takes it away.
+             */
+            acknowledged_at?: string | null;
+            acknowledged_by?: string | null;
+            acknowledged_note: string;
         };
         /**
          * @description How a v3 user's messages are authenticated. MD5 is not offered
@@ -20536,6 +20602,9 @@ export interface components {
             error?: string | null;
             /** @description The events server that sent it. */
             sender: string;
+            /** @description The destination it went to (only on the list across destinations). */
+            destination_id?: string | null;
+            destination?: string | null;
         };
         /** @description A destination to keep. Secrets absent or null keep the ones there are. */
         SnmpDestinationInput: {
@@ -37709,6 +37778,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page_SnmpAlarmView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_acknowledge_alarm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The alarm's row id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SnmpAcknowledgeInput"];
+            };
+        };
+        responses: {
+            /** @description Acknowledged */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_unacknowledge_alarm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The alarm's row id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer acknowledged */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    snmp_recent_deliveries: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SnmpDeliveryView"];
                 };
             };
             /** @description An error */

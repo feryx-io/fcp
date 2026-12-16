@@ -14,7 +14,8 @@ use std::time::{Duration, SystemTime};
 use crate::PostgresStorage;
 
 const ALARM_COLUMNS: &str = "id, alarm_id, trap, severity, text, node_id, service_kind, host,
-     region, site_id, tenant_id, raised_at, changed_at, cleared_at, flapping, clear_pending_since";
+     region, site_id, tenant_id, raised_at, changed_at, cleared_at, flapping, clear_pending_since,
+     acknowledged_at, acknowledged_by, acknowledged_note";
 
 fn time(at: DateTime<Utc>) -> SystemTime {
     at.into()
@@ -42,6 +43,11 @@ fn alarm_from_row(row: &PgRow) -> anyhow::Result<SnmpAlarm> {
         clear_pending_since: row
             .try_get::<Option<DateTime<Utc>>, _>("clear_pending_since")?
             .map(time),
+        acknowledged_at: row
+            .try_get::<Option<DateTime<Utc>>, _>("acknowledged_at")?
+            .map(time),
+        acknowledged_by: row.try_get("acknowledged_by")?,
+        acknowledged_note: row.try_get("acknowledged_note")?,
     })
 }
 
@@ -315,7 +321,10 @@ impl SnmpStore for PostgresStorage {
         if changed || held {
             sqlx::query(
                 "UPDATE snmp_alarms SET severity = $2, text = $3, clear_pending_since = NULL,
-                        changed_at = CASE WHEN severity <> $2 THEN now() ELSE changed_at END
+                        changed_at = CASE WHEN severity <> $2 THEN now() ELSE changed_at END,
+                        acknowledged_at = CASE WHEN severity <> $2 THEN NULL ELSE acknowledged_at END,
+                        acknowledged_by = CASE WHEN severity <> $2 THEN NULL ELSE acknowledged_by END,
+                        acknowledged_note = CASE WHEN severity <> $2 THEN '' ELSE acknowledged_note END
                  WHERE alarm_id = $1 AND cleared_at IS NULL",
             )
             .bind(&a.alarm_id)
@@ -406,6 +415,29 @@ impl SnmpStore for PostgresStorage {
         rows.iter().map(alarm_from_row).collect()
     }
 
+    async fn acknowledge_snmp_alarm(
+        &self,
+        id: i64,
+        acknowledgement: Option<(&str, &str)>,
+    ) -> anyhow::Result<bool> {
+        let (by, note) = match acknowledgement {
+            Some((by, note)) => (Some(by), note),
+            None => (None, ""),
+        };
+        let done = sqlx::query(
+            "UPDATE snmp_alarms
+             SET acknowledged_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+                 acknowledged_by = $2, acknowledged_note = $3
+             WHERE id = $1 AND cleared_at IS NULL",
+        )
+        .bind(id)
+        .bind(by)
+        .bind(note)
+        .execute(self.writes())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     async fn prune_snmp_alarms(&self, older_than: Duration) -> anyhow::Result<u64> {
         let done = sqlx::query(
             "DELETE FROM snmp_alarms
@@ -451,6 +483,18 @@ impl SnmpStore for PostgresStorage {
              FROM snmp_deliveries WHERE destination_id = $1 ORDER BY id DESC LIMIT $2",
         )
         .bind(destination_id)
+        .bind(i64::from(limit))
+        .fetch_all(self.writes())
+        .await?;
+        rows.iter().map(delivery_from_row).collect()
+    }
+
+    async fn list_recent_snmp_deliveries(&self, limit: u32) -> anyhow::Result<Vec<SnmpDelivery>> {
+        let rows = sqlx::query(
+            "SELECT destination_id, at, trap, event_type, alarm_id, outcome, attempts, error,
+                    sender
+             FROM snmp_deliveries ORDER BY id DESC LIMIT $1",
+        )
         .bind(i64::from(limit))
         .fetch_all(self.writes())
         .await?;

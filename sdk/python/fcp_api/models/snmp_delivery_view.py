@@ -33,6 +33,8 @@ class SnmpDeliveryView:
             event_type (None | str | Unset):
             alarm_id (None | str | Unset):
             error (None | str | Unset):
+            destination_id (None | str | Unset): The destination it went to (only on the list across destinations).
+            destination (None | str | Unset):
      """
 
     at: str
@@ -43,6 +45,8 @@ class SnmpDeliveryView:
     event_type: None | str | Unset = UNSET
     alarm_id: None | str | Unset = UNSET
     error: None | str | Unset = UNSET
+    destination_id: None | str | Unset = UNSET
+    destination: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -78,6 +82,18 @@ class SnmpDeliveryView:
         else:
             error = self.error
 
+        destination_id: None | str | Unset
+        if isinstance(self.destination_id, Unset):
+            destination_id = UNSET
+        else:
+            destination_id = self.destination_id
+
+        destination: None | str | Unset
+        if isinstance(self.destination, Unset):
+            destination = UNSET
+        else:
+            destination = self.destination
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -94,6 +110,10 @@ class SnmpDeliveryView:
             field_dict["alarm_id"] = alarm_id
         if error is not UNSET:
             field_dict["error"] = error
+        if destination_id is not UNSET:
+            field_dict["destination_id"] = destination_id
+        if destination is not UNSET:
+            field_dict["destination"] = destination
 
         return field_dict
 
@@ -142,6 +162,26 @@ class SnmpDeliveryView:
         error = _parse_error(d.pop("error", UNSET))
 
 
+        def _parse_destination_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        destination_id = _parse_destination_id(d.pop("destination_id", UNSET))
+
+
+        def _parse_destination(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        destination = _parse_destination(d.pop("destination", UNSET))
+
+
         snmp_delivery_view = cls(
             at=at,
             trap=trap,
@@ -151,6 +191,8 @@ class SnmpDeliveryView:
             event_type=event_type,
             alarm_id=alarm_id,
             error=error,
+            destination_id=destination_id,
+            destination=destination,
         )
 
 

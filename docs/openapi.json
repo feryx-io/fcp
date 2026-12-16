@@ -20023,6 +20023,136 @@
         }
       }
     },
+    "/api/v1/system/snmp/alarms/{id}/acknowledge": {
+      "post": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "POST /system/snmp/alarms/{id}/acknowledge — acknowledge an active\nalarm. A note for the page: no trap is sent.",
+        "operationId": "snmp_acknowledge_alarm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The alarm's row id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnmpAcknowledgeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Acknowledged"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "DELETE /system/snmp/alarms/{id}/acknowledge — take an acknowledgement\naway.",
+        "operationId": "snmp_unacknowledge_alarm",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The alarm's row id",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No longer acknowledged"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/snmp/deliveries": {
+      "get": {
+        "tags": [
+          "snmp"
+        ],
+        "summary": "GET /system/snmp/deliveries — the last traps sent to any destination\n(up to 1,000), newest first, each with its destination.",
+        "operationId": "snmp_recent_deliveries",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_SnmpDeliveryView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/snmp/catalog": {
       "get": {
         "tags": [
@@ -53954,7 +54084,8 @@
                 "site_id",
                 "raised_at",
                 "changed_at",
-                "flapping"
+                "flapping",
+                "acknowledged_note"
               ],
               "properties": {
                 "id": {
@@ -54016,6 +54147,22 @@
                     "string",
                     "null"
                   ]
+                },
+                "acknowledged_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Acknowledged on the page: a note, never a trap. A raise at another\nseverity takes it away."
+                },
+                "acknowledged_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "acknowledged_note": {
+                  "type": "string"
                 }
               }
             }
@@ -54094,6 +54241,19 @@
                 "sender": {
                   "type": "string",
                   "description": "The events server that sent it."
+                },
+                "destination_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The destination it went to (only on the list across destinations)."
+                },
+                "destination": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -63432,6 +63592,19 @@
           }
         }
       },
+      "SnmpAcknowledgeInput": {
+        "type": "object",
+        "description": "An acknowledgement.",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What was done, or who is on it."
+          }
+        }
+      },
       "SnmpAlarmView": {
         "type": "object",
         "description": "An alarm in the table (`docs/SNMP.md` §2.1).",
@@ -63448,7 +63621,8 @@
           "site_id",
           "raised_at",
           "changed_at",
-          "flapping"
+          "flapping",
+          "acknowledged_note"
         ],
         "properties": {
           "id": {
@@ -63510,6 +63684,22 @@
               "string",
               "null"
             ]
+          },
+          "acknowledged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Acknowledged on the page: a note, never a trap. A raise at another\nseverity takes it away."
+          },
+          "acknowledged_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "acknowledged_note": {
+            "type": "string"
           }
         }
       },
@@ -63609,6 +63799,19 @@
           "sender": {
             "type": "string",
             "description": "The events server that sent it."
+          },
+          "destination_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The destination it went to (only on the list across destinations)."
+          },
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

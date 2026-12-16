@@ -633,6 +633,11 @@ pub fn router() -> Router<ApiState> {
             get(snmp::list_deliveries),
         )
         .route("/system/snmp/alarms", get(snmp::list_alarms))
+        .route(
+            "/system/snmp/alarms/:id/acknowledge",
+            post(snmp::acknowledge_alarm).delete(snmp::unacknowledge_alarm),
+        )
+        .route("/system/snmp/deliveries", get(snmp::list_recent_deliveries))
         .route("/system/snmp/catalog", get(snmp::get_catalog))
         .route("/system/snmp/mib", get(snmp::get_mib))
         .route(

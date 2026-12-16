@@ -751,6 +751,7 @@ from .site_with_token_response import SiteWithTokenResponse
 from .sitting_response import SittingResponse
 from .skipped_view import SkippedView
 from .snapshot_point import SnapshotPoint
+from .snmp_acknowledge_input import SnmpAcknowledgeInput
 from .snmp_alarm_view import SnmpAlarmView
 from .snmp_auth import SnmpAuth
 from .snmp_catalog import SnmpCatalog
@@ -1681,6 +1682,7 @@ __all__ = (
     "SittingResponse",
     "SkippedView",
     "SnapshotPoint",
+    "SnmpAcknowledgeInput",
     "SnmpAlarmView",
     "SnmpAuth",
     "SnmpCatalog",

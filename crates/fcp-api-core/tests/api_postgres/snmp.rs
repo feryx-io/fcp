@@ -360,4 +360,111 @@ async fn the_alarm_table_and_deliveries_are_read() {
         )
         .await;
     assert_eq!(none.status, StatusCode::NOT_FOUND, "{}", none.text);
+
+    // Across every destination, each with its name.
+    let recent = app
+        .admin(Method::GET, "/api/v1/system/snmp/deliveries", None)
+        .await;
+    assert_eq!(recent.status, StatusCode::OK, "{}", recent.text);
+    let row = recent
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["destination_id"] == id.as_str())
+        .unwrap_or_else(|| panic!("{}", recent.text));
+    assert_eq!(row["destination"], "Audit");
+    assert_eq!(row["trap"], "fcpTrunkDown");
+
+    // Acknowledged with a note, by whom; taken away again.
+    let alarm = all
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["alarm_id"] == "fcpTrunkDown/t-2@sbc-1")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let ack = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/alarms/{alarm}/acknowledge"),
+            Some(json!({ "note": "carrier ticket 4471" })),
+        )
+        .await;
+    assert_eq!(ack.status, StatusCode::NO_CONTENT, "{}", ack.text);
+    let acked = |listed: &serde_json::Value| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == alarm)
+            .cloned()
+            .unwrap()
+    };
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/snmp/alarms", None)
+        .await;
+    let a = acked(&listed.json);
+    assert_eq!(a["acknowledged_note"], "carrier ticket 4471", "{a}");
+    assert!(a["acknowledged_at"].is_string(), "{a}");
+    assert!(a["acknowledged_by"].is_string(), "{a}");
+
+    // A raise at another severity takes the acknowledgement away.
+    app.storage
+        .raise_snmp_alarm(&NewAlarm {
+            alarm_id: "fcpTrunkDown/t-2@sbc-1".into(),
+            trap: "fcpTrunkDown".into(),
+            severity: "critical".into(),
+            text: "Trunk 2 is down".into(),
+            node_id: "sbc-1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/snmp/alarms", None)
+        .await;
+    assert!(acked(&listed.json)["acknowledged_at"].is_null());
+
+    let ack = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/alarms/{alarm}/acknowledge"),
+            None,
+        )
+        .await;
+    assert_eq!(ack.status, StatusCode::NO_CONTENT, "{}", ack.text);
+    let gone = app
+        .admin(
+            Method::DELETE,
+            &format!("/api/v1/system/snmp/alarms/{alarm}/acknowledge"),
+            None,
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text);
+    let listed = app
+        .admin(Method::GET, "/api/v1/system/snmp/alarms", None)
+        .await;
+    assert!(acked(&listed.json)["acknowledged_at"].is_null());
+
+    // A cleared alarm is not acknowledged.
+    let cleared = all
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["alarm_id"] == "fcpTrunkDown/t-1@sbc-1")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let refused = app
+        .admin(
+            Method::POST,
+            &format!("/api/v1/system/snmp/alarms/{cleared}/acknowledge"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text);
 }
