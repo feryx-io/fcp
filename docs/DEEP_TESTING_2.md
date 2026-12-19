@@ -472,3 +472,33 @@ This is for you to say.
 | The binary compiled `api`, `config` and `output` a second time as its own modules, beside the library's. | — | v0.25.840: the binary uses the library's. |
 | The TUI acts as a super administrator whoever signs in (`App::new`: "Temporary: Use SuperAdmin"), so it offers every action and the API refuses what the token may not do. | S3 | Left for D7's role work (Q8), which gives the UI the permission table. |
 | `fcp call list` reads calls from the events server, so with none configured it lists nothing while calls are up. `call show` and `call hangup` reach the node holding the call. | — | As designed; the test takes the call's id from the node. |
+
+Coverage with CI's tools (run 50541045360, this branch): 80.2% of
+270,377 lines, from 78.3% without them. `fcp-cli` went from 3.9% to
+44.7%. `fcp-backup` only went from 16% to 21.9%: its suites need what a
+restore needs (Docker, the stack's volumes), which the coverage job does
+not have, so D5 covers it. The twenty largest files under 50%, with
+the phase that reads each:
+
+| File | Lines | Covered | Phase |
+|---|---|---|---|
+| `fcp-conference-server/src/health.rs` | 4,380 | 41.4% | D3 (its routes) |
+| `fcp-call-manager/src/queue_handler.rs` | 3,100 | 34.1% | D4 (queues with transfer, hold, park) |
+| `fcp-cli/src/tui/views/users.rs` | 1,303 | 45.0% | D7 (forms by role) |
+| `fcp-cli/src/tui/views/devices.rs` | 913 | 28.3% | D7 |
+| `fcp-cli/src/tui/views/phone_numbers.rs` | 758 | 18.9% | D7 |
+| `fcp-backup/src/api.rs` | 680 | 7.2% | D5 |
+| `fcp-cli/src/tui/views/tenants.rs` | 659 | 30.5% | D7 |
+| `fcp-cli/src/tui/views/debug.rs` | 538 | 31.0% | D7 |
+| `fcp-backup/src/restore_system.rs` | 536 | 28.5% | D5 |
+| `fcp-queue/src/events.rs` | 485 | 45.8% | D4 |
+| `fcp-voicemail-server/src/health.rs` | 476 | 29.8% | D3 |
+| `fcp-call-manager/src/queue_audio.rs` | 373 | 21.4% | D4 |
+| `fcp-presence-server/src/http_api.rs` | 362 | 32.6% | D3 |
+| `fcp-cli/src/tui/views/calls.rs` | 350 | 38.0% | D7 |
+| `fcp-presence-server/src/xcap_server.rs` | 348 | 4.6% | D2 (XCAP from a client) |
+| `fcp-cli/src/tui/views/line_bindings.rs` | 272 | 40.4% | D7 |
+| `fcp-jobs/src/worker.rs` | 263 | 29.3% | D5 (a worker killed mid-job) |
+| `fcp-storage-redis/src/registration.rs` | 259 | 41.7% | D5 (Redis lost) |
+| `fcp-backup/src/restic.rs` | 228 | 8.3% | D5 |
+| `fcp-backup/src/runner.rs` | 222 | 1.4% | D5 |
