@@ -15,8 +15,13 @@ set -euo pipefail
 LABEL="nightly-failure"
 TITLE="Scheduled run failing: ${WORKFLOW}"
 
+# Anything but success or skipped is a failure: a job that ran out of its
+# `timeout-minutes` (the soak's four hours) or was cancelled read as passing
+# before, and would have closed an open issue (docs/DEEP_TESTING_2.md D0).
+# A job skipped because one it needs failed is reported by that one.
 failed=$(python3 -c 'import json, sys
-print(",".join(k for k, v in json.loads(sys.argv[1]).items() if v.get("result") == "failure"))' "$NEEDS")
+print(",".join(k for k, v in json.loads(sys.argv[1]).items()
+               if v.get("result") not in ("success", "skipped")))' "$NEEDS")
 
 gh_do() {
     if [ -n "${DRY_RUN:-}" ]; then

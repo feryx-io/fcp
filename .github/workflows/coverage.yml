@@ -71,6 +71,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+      # CI's test tools and features (docs/DEEP_TESTING_2.md D0, Q3), and
+      # the admin UI with Chromium: without them every suite needing one
+      # skipped here, and the code it reaches read as unreached.
+      - uses: ./.github/actions/test-tools
+        with:
+          ui: 'true'
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@v2
         with:
@@ -83,7 +89,7 @@ jobs:
         run: |
           set +e
           cargo llvm-cov --no-report --no-fail-fast --workspace --all-targets \
-            --features fcp-api-core/saml 2>&1 | tee "$RUNNER_TEMP/tests.log"
+            --features "$FCP_TEST_FEATURES" 2>&1 | tee "$RUNNER_TEMP/tests.log"
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
       - name: The report
         run: |
