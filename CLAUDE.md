@@ -662,6 +662,7 @@ cargo run -p siphond -- --mode registrar
 ### Key Documents
 
 - **ARCHITECTURE-v0.2.md**: Complete architecture vision and roadmap
+- **docs/DEEP_TESTING_2.md**: Deep testing, second pass (agreed 2026-12-19 on every recommendation; Q10's accounts open) — what the first pass's suites still cover (the route gate and the tenant/role probes keep up; SIPp, interactions, faults, soak and the UI's forms do not), coverage under-reported by a job without CI's tools, isolation outside the API (events, logs, SNMP) and secrets in responses as generated probes, D0–D8 run again with D8 split into an automated suite against the D8 server and a hand session; ten questions
 - **docs/E911.md**: Emergency calling — location precedence, call flow, admin API, tenant checklist
 - **docs/E911_BLOCK_2.md**: Emergency calling block 2 design — the defects in block 1's paths, location by value (PIDF-LO), network and declared locations, validation providers, notification delivery, six phases
 - **docs/COMPLIANCE.md**: Retention policy and sweep, recording consent, admin audit log, CDR export
