@@ -118,7 +118,10 @@ pub struct UserResponse {
 #[derive(Debug, Serialize)]
 pub struct CreateUserRequest {
     pub username: String,
-    pub password: String,
+    /// Left out, the API makes a random one: the user signs in another way
+    /// (single sign-on, an administrator setting it later).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -6,11 +6,11 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
-mod api;
+// The library's modules, compiled once: `crate::api` and the rest resolve to
+// them for the commands below.
+use fcp_cli::{api, config, output, tui};
+
 mod commands;
-mod config;
-mod output;
-mod tui;
 
 #[derive(Parser)]
 #[command(name = "fcp")]
@@ -141,24 +141,6 @@ enum UserCommands {
         /// Department (for department_admin role)
         #[arg(long)]
         department: Option<String>,
-    },
-
-    /// Grant a specific permission to a user
-    Grant {
-        /// Username
-        username: String,
-
-        /// Permission to grant (e.g., phone_number_create, device_delete)
-        permission: String,
-    },
-
-    /// Revoke a specific permission from a user
-    Revoke {
-        /// Username
-        username: String,
-
-        /// Permission to revoke
-        permission: String,
     },
 
     /// List all permissions for a user
@@ -365,19 +347,6 @@ enum CallCommands {
         /// Skip confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
-    },
-
-    /// Originate a new call (future feature)
-    Originate {
-        /// From URI
-        from: String,
-
-        /// To URI
-        to: String,
-
-        /// Display name for caller
-        #[arg(long)]
-        from_display_name: Option<String>,
     },
 }
 

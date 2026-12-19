@@ -159,10 +159,12 @@ pub async fn handle(
                 .await
                 .context("Failed to create device")?;
 
-            println!("✓ Device created: {}", device.id);
-            println!("  Type: {}", device.device_type);
-            if let Some(mac) = device.mac_address {
-                println!("  MAC Address: {}", mac);
+            if !super::structured(&output_format, &device) {
+                println!("✓ Device created: {}", device.id);
+                println!("  Type: {}", device.device_type);
+                if let Some(mac) = device.mac_address {
+                    println!("  MAC Address: {}", mac);
+                }
             }
         }
 
@@ -213,7 +215,9 @@ pub async fn handle(
                 .await
                 .context(format!("Failed to update device '{}'", id))?;
 
-            println!("✓ Device updated: {}", device.id);
+            if !super::structured(&output_format, &device) {
+                println!("✓ Device updated: {}", device.id);
+            }
         }
 
         DeviceCommands::Delete { id, force } => {
@@ -235,7 +239,9 @@ pub async fn handle(
                 .await
                 .context(format!("Failed to delete device '{}'", id))?;
 
-            println!("✓ Device deleted: {}", id);
+            if !super::structured(&output_format, &serde_json::json!({ "deleted": id })) {
+                println!("✓ Device deleted: {}", id);
+            }
         }
     }
 

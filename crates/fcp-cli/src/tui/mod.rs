@@ -359,3 +359,81 @@ async fn check_and_load_tab_data(app: &mut App) {
         refresh_active_tab(app).await;
     }
 }
+
+/// The TUI without a terminal, for tests (`tests/commands.rs`,
+/// docs/DEEP_TESTING_2.md D1): keys go through the same handlers a
+/// terminal's do, and the screen is drawn on ratatui's test backend.
+#[doc(hidden)]
+pub mod driver {
+    use super::*;
+    pub use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::backend::TestBackend;
+
+    pub struct Driver {
+        app: App,
+    }
+
+    impl Driver {
+        pub fn new(context: ResolvedContext) -> Result<Self> {
+            Ok(Self {
+                app: App::new(context)?,
+            })
+        }
+
+        /// The tabs' titles, in the order their number keys pick them.
+        pub fn tabs() -> Vec<&'static str> {
+            Tab::all().iter().map(Tab::title).collect()
+        }
+
+        pub fn tab(&self) -> &'static str {
+            self.app.active_tab.title()
+        }
+
+        pub async fn press(&mut self, code: KeyCode) -> Result<()> {
+            self.press_with(code, KeyModifiers::NONE).await
+        }
+
+        pub async fn press_with(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Result<()> {
+            handle_event(&mut self.app, Event::Key(KeyEvent::new(code, modifiers))).await
+        }
+
+        /// Each character typed as a key.
+        pub async fn type_text(&mut self, text: &str) -> Result<()> {
+            for c in text.chars() {
+                self.press(KeyCode::Char(c)).await?;
+            }
+            Ok(())
+        }
+
+        /// The active tab's data fetched again, as its refresh would.
+        pub async fn refresh(&mut self) {
+            refresh_active_tab(&mut self.app).await;
+        }
+
+        /// The error the app shows, if any.
+        pub fn error(&self) -> Option<&str> {
+            self.app.error.as_deref()
+        }
+
+        pub fn quit_asked(&self) -> bool {
+            self.app.should_quit
+        }
+
+        /// The screen as text, one line per row.
+        pub fn screen(&mut self, width: u16, height: u16) -> String {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal
+                .draw(|f| render_ui(f, &mut self.app))
+                .expect("draw");
+            let buffer = terminal.backend().buffer();
+            let mut out = String::new();
+            for y in 0..buffer.area.height {
+                for x in 0..buffer.area.width {
+                    out.push_str(buffer[(x, y)].symbol());
+                }
+                out.push('\n');
+            }
+            out
+        }
+    }
+}

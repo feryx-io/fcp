@@ -3041,6 +3041,7 @@ dependencies = [
  "crossterm",
  "directories",
  "fcp-core",
+ "fcp-testkit",
  "humantime",
  "indicatif",
  "mockito",

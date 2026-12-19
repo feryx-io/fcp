@@ -59,6 +59,8 @@ colored = "2"
 indicatif = "0.18"
 
 [dev-dependencies]
+# The admin, a call manager and phones for tests/commands.rs.
+fcp-testkit = { path = "../fcp-testkit" }
 mockito = "1"
 tempfile = "3"
 tokio-test = "0.4"

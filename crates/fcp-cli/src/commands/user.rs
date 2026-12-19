@@ -5,7 +5,7 @@ use crate::config::ResolvedContext;
 use crate::{OutputFormat, UserCommands};
 use anyhow::{Context as _, Result};
 use comfy_table::{presets::UTF8_FULL, ContentArrangement, Table};
-use fcp_core::{DeploymentMode, Permission, UserRole};
+use fcp_core::{DeploymentMode, UserRole};
 use std::io::{self, Write};
 
 /// Handle user commands
@@ -130,7 +130,7 @@ pub async fn handle(
 
             let req = CreateUserRequest {
                 username: username.clone(),
-                password,
+                password: Some(password),
                 display_name,
                 tenant_id,
                 enabled: Some(enabled),
@@ -331,7 +331,10 @@ pub async fn handle(
             // Create user with role
             let create_request = CreateUserRequest {
                 username: username.clone(),
-                password: "changeme".to_string(), // Default password
+                // No password of the CLI's own: `user create` once gave every
+                // user `changeme`. The API makes a random one; `user password`
+                // or `user add --password` sets a known one.
+                password: None,
                 display_name: display_name.clone(),
                 tenant_id,
                 enabled: Some(true),
@@ -430,38 +433,6 @@ pub async fn handle(
             }
         }
 
-        UserCommands::Grant {
-            username,
-            permission,
-        } => {
-            let perm = parse_permission(&permission)?;
-            println!(
-                "Would grant permission '{}' to user '{}'",
-                perm.name(),
-                username
-            );
-            println!(
-                "Note: Permission grant/revoke requires storing per-user permissions overrides"
-            );
-            println!("      This feature is not yet implemented in the storage layer");
-        }
-
-        UserCommands::Revoke {
-            username,
-            permission,
-        } => {
-            let perm = parse_permission(&permission)?;
-            println!(
-                "Would revoke permission '{}' from user '{}'",
-                perm.name(),
-                username
-            );
-            println!(
-                "Note: Permission grant/revoke requires storing per-user permissions overrides"
-            );
-            println!("      This feature is not yet implemented in the storage layer");
-        }
-
         UserCommands::ListPermissions { username } => {
             let user = client
                 .get_user(&username)
@@ -513,16 +484,6 @@ fn parse_role(role_str: &str) -> Result<UserRole> {
             role_str
         ),
     }
-}
-
-/// Parse a permission string to Permission enum
-fn parse_permission(perm_str: &str) -> Result<Permission> {
-    perm_str.to_lowercase().parse::<Permission>().map_err(|_| {
-        anyhow::anyhow!(
-            "Invalid permission '{}'. See 'fcp users list-permissions <username>' for valid permissions",
-            perm_str
-        )
-    })
 }
 
 /// Prompt for password from stdin

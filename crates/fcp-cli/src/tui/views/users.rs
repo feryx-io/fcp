@@ -1705,7 +1705,7 @@ async fn create_user(api_client: &crate::api::ApiClient, state: &mut UsersViewSt
 
     let request = CreateUserRequest {
         username,
-        password,
+        password: optional(&password),
         display_name: optional(&display_name),
         tenant_id: None,
         enabled: Some(state.input_enabled),

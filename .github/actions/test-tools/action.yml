@@ -9,6 +9,9 @@
 # features every test run builds with.
 #
 # The job must have the `postgres:18` service container on 5432.
+#
+# Each step runs as a step with no `shell:` would (`bash -e`, no pipefail):
+# `sipp -v` exits 99 after printing its version, and `| head` would fail it.
 name: Test tools
 description: SIPp, baresip, net-snmp, restic, Postgres server tools, Node and uv for the workspace's tests
 
@@ -26,7 +29,7 @@ runs:
     # service container takes no command, so the setting is made and the
     # server restarted here.
     - name: Postgres with room for the binary tests
-      shell: bash
+      shell: bash -e {0}
       run: |
         id=$(docker ps -qf ancestor=postgres:18)
         docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_connections = 400"
@@ -34,10 +37,10 @@ runs:
         for _ in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 1; done
         docker exec "$id" psql -U postgres -Atc "SHOW max_connections"
     - name: Package lists
-      shell: bash
+      shell: bash -e {0}
       run: sudo apt-get update
     - name: Postgres client tools for the restore test
-      shell: bash
+      shell: bash -e {0}
       run: |
         command -v pg_dump >/dev/null || sudo apt-get install -y postgresql-client
         pg_dump --version
@@ -46,7 +49,7 @@ runs:
     # servers of its own (fcp_testkit::pg_pair): the runner image ships
     # the server, unstarted, under /usr/lib/postgresql/<major>/bin.
     - name: Postgres server binaries for the failover test
-      shell: bash
+      shell: bash -e {0}
       run: |
         ls /usr/lib/postgresql/*/bin/pg_basebackup 2>/dev/null || sudo apt-get install -y postgresql
         ls /usr/lib/postgresql/*/bin/initdb
@@ -62,7 +65,7 @@ runs:
           sdk/typescript/package-lock.json
           crates/fcp-admin-ui/ui/package-lock.json
     - name: The TypeScript SDK's dependencies
-      shell: bash
+      shell: bash -e {0}
       working-directory: sdk/typescript
       run: npm ci
     - uses: astral-sh/setup-uv@v6
@@ -72,7 +75,7 @@ runs:
     # real media, for crates/fcp-call-manager/tests/baresip.rs and the
     # conference room in rooms.rs (D2d).
     - name: SIPp and baresip
-      shell: bash
+      shell: bash -e {0}
       run: |
         sudo apt-get install -y sip-tester baresip-core
         sipp -v | head -2
@@ -87,7 +90,7 @@ runs:
     # for crates/fcp-testkit/tests/snmp_mib.rs (N1): FCP-MIB clean at level
     # 6 and every trap named by snmptrapd as the MIB names it.
     - name: net-snmp and libsmi
-      shell: bash
+      shell: bash -e {0}
       run: |
         sudo apt-get install -y snmptrapd snmp smitools
         /usr/sbin/snmptrapd --version | head -2
@@ -107,7 +110,7 @@ runs:
     # (docs/SCHEDULED_BACKUPS.md B1): the test runs its own sshd as a
     # stand-in SFTP server.
     - name: restic and sshd for the backup test
-      shell: bash
+      shell: bash -e {0}
       run: |
         # The image's restic (Dockerfile.backup): restore's --overwrite and
         # --delete, and the REST server's credentials, are 0.17's; the
@@ -132,7 +135,7 @@ runs:
     # embeds crates/fcp-admin-ui/ui/dist when it is built before cargo runs.
     - name: The admin UI and Chromium
       if: ${{ inputs.ui == 'true' }}
-      shell: bash
+      shell: bash -e {0}
       working-directory: crates/fcp-admin-ui/ui
       run: |
         npm ci
@@ -143,7 +146,7 @@ runs:
     # find its tool fails rather than skips. And the features every run of
     # the workspace's tests builds with.
     - name: Required, and the test features
-      shell: bash
+      shell: bash -e {0}
       run: |
         {
           echo "FCP_PG_PAIR_TESTS=required"
