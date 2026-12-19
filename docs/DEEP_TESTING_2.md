@@ -1,0 +1,437 @@
+# Deep testing, second pass
+
+*Drafted 2026-12-19, after SNMP (v0.25.838). Not yet agreed: §8's questions are open.*
+
+The first pass (`docs/DEEP_TESTING.md`, agreed 2026-10-13) ran D0 to D8
+between 2026-10-13 and 2026-11-25. Since it was written, about thirty
+projects have landed. The API went from 412 operations to 719. Two
+binaries (`fcp-backup`, `fcp-link`'s site work) and most of the
+platform's administration (settings, keys, backups, SNMP, providers)
+are new.
+
+This pass has two parts, done together:
+- **Review.** What the first pass left behind, and whether it still
+  tests what it did.
+- **New tests, then the whole run.** Tests for what came after,
+  written into the suites the first pass made. Then D0 to D8 run again
+  from the start, with each phase's checklist automated wherever a
+  stand-in or a harness can do it.
+
+## 1. What the first pass left behind
+
+Some of the first pass's suites are generated from the code, so they
+grow on their own. The others test only what someone wrote into them.
+
+| Phase | What it left | Does it keep up? |
+|---|---|---|
+| D0 | A failed scheduled run opens or comments on a `nightly-failure` issue, in all four scheduled workflows | Yes. No issue is open. The images and the stack test have passed every night this week. The soak failed on 12-05 and 12-12 (log streams, fixed in v0.25.815) and passed on 12-19. |
+| D1 | `scripts/check-routes-called.py`: a route no test calls fails CI | **Yes.** `routes-uncalled.txt` is still empty at 719 operations. |
+| D1 | The weekly `cargo llvm-cov` report | It runs, but under-reports (§2.2). |
+| D2 | 44 SIPp scenarios against the call manager and the SBC. baresip for media (codecs, DTMF, SRTP, TLS, hold, rooms) | **No.** Only what was written in October. |
+| D3a | The cross-tenant probe and the role matrix over `ROUTES` | **Yes.** A route whose ids are not seeded for tenant B fails the probe. Every new route has been seeded or excused with a reason. |
+| D3b | A test for each uncalled route | Kept up by D1's gate. A new route is called at least once. Nothing checks how deeply. |
+| D4 | `interactions.rs`: 40 rows over the enterprise calling features | **No.** None of parking lots, device lines, dial plans by location, presence DND, record on demand, video or the transfer check is in a row. |
+| D5 | Faults at the call manager, the conference node, the events server and `fcp-jobs`, replica failover. The images' upgrade leg from the previous good nightly | Partly. New failure modes were proved alone where they were built (an admin away, a KMS key unreachable, a link cut). None is proved under calls the way D5 does. |
+| D6 | `fcp-soak` weekly for four hours, plus one 24-hour run | Partly. It starts 12 of the compose stack's services: not `fcp-backup`, `fcp-tts` or the registrar. Its load is calls, rooms and an API round, nothing added since October. |
+| D7 | Playwright opens every page in the navigation as a super admin and an end user. CRUD for ten objects, and a spec for each page added since (parking, dial plan, backups, SNMP, providers…) | Mostly. Every page is opened. About twelve pages' forms are never filled in (§2.4). |
+| D8 | Three sessions on the D8 server, 86 findings | By hand. Several of its items now have stand-ins (§2.5). |
+
+## 2. What the review found
+
+### 2.1 What came after the plan
+
+What landed after 2026-10-13, and the phases each needs:
+
+| Project | Calls (D2, D4) | Faults (D5) | Soak (D6) | UI (D7) | By hand (D8) |
+|---|---|---|---|---|---|
+| NAT and TLS (`NAT_AND_TLS.md`) | ✓ | | | | ✓ |
+| Record on demand, contacts | ✓ | | | | |
+| Presence a person sets | ✓ | | ✓ | | |
+| Services and beacons | | ✓ | | | |
+| Parking lots | ✓ | ✓ | | | ✓ |
+| Lines on a device | ✓ | | | | ✓ |
+| Call diagnostics, captures | ✓ | | | ✓ | |
+| Every tenant its own system | ✓ | | | ✓ | |
+| Softphone video, forwarding rooms, transport-cc | ✓ | ✓ | ✓ | | ✓ |
+| Webinars, HLS, RTMP | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Logs in the admin | | ✓ | ✓ | | |
+| Speech per tenant, caps, recognition | ✓ | ✓ | ✓ | | ✓ |
+| Scheduled backups | | ✓ | ✓ | ✓ | ✓ |
+| Sign-in security | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Storage monitoring | | | ✓ | | |
+| Dial plans by location | ✓ | | | ✓ | |
+| Voicemail PINs and email | ✓ | ✓ | ✓ | | ✓ |
+| Cloud PSTN providers | ✓ | ✓ | | | ✓ |
+| Key management | | ✓ | | | ✓ |
+| Configuration in the database, live settings | ✓ | ✓ | ✓ | ✓ | |
+| The settings audit (Max-Forwards, 423, the transfer check, Refer-Sub) | ✓ | | | | |
+| SNMP | | ✓ | ✓ | | ✓ |
+
+### 2.2 Coverage under-reports the binaries
+
+The weekly report says 78.3% of lines. Its low numbers are partly real
+and partly the job's environment:
+
+- **The job installs none of CI's tools:** SIPp, baresip, restic, the
+  REST server, rclone, net-snmp or Chromium. Every suite needing one
+  skips there, so the code those suites reach counts as unreached.
+  - `fcp-backup` reads 16%. Its whole-system restore reads 5.1%, its
+    API 7.2%.
+  - `fcp-call-manager` reads 58% and `fcp-conference-server` 68%.
+- **Real gaps the report shows anyway:**
+  - `fcp-cli` at 3.9%: the TUI's views are untested;
+  - the queue's audio at 21% and its handler at 34%;
+  - the presence server's XCAP at 4.6% and its HTTP API at 33%;
+  - the conference server's `health.rs` at 37% of 4,380 lines.
+
+### 2.3 Isolation outside the API
+
+D3a probes the API, but tenant data now leaves FCP by more ways than the
+API:
+- tenant webhooks and `/me/events`;
+- the log viewer's records;
+- SNMP traps, whose filter can include sites;
+- a site's records shipped up its link.
+
+Each was tested for its own tenant where it was built. Nothing sends
+tenant B an event of every type and checks that tenant A hears none.
+
+Secrets are the same story: sealed in a dozen places, each tested where
+it was written:
+- settings marked secret;
+- provider credentials;
+- the email relay's password;
+- SNMP communities and v3 keys;
+- backup targets;
+- identity provider secrets;
+- RTMP keys.
+
+Nothing seeds every one and reads every response for them.
+
+### 2.4 Forms no test fills in
+
+`pages.spec.ts` opens every page, but these pages' create and edit
+forms are never used by a test:
+- groups;
+- classes of service;
+- extensions;
+- hunt and pickup groups;
+- account codes;
+- header rules;
+- least-cost routes;
+- SIPREC;
+- push apps;
+- capture allows;
+- hoteling;
+- phone templates.
+
+The first pass's unfixed S3 also remains: the UI shows every button to
+every role.
+
+### 2.5 By hand, then and now
+
+What D8 tested by hand, or wanted to, that a stand-in can now do:
+- the providers' APIs (`fcp_testkit::pstn`);
+- Cloud KMS and AWS KMS (`key_managers`);
+- Yealink RPS and Poly ZTP (`redirection`);
+- OIDC and SAML (`oidc`);
+- APNs and FCM (`push`);
+- an SNMP manager (net-snmp);
+- an S3 bucket (Garage, `s3`);
+- SMTP (`sinks`).
+
+These were run by their own feature's tests, not as D8's checklist run
+end to end.
+
+What only the real thing can show:
+- the Poly phone;
+- Twilio's network and a real number bought through its API;
+- a real push to a sleeping phone;
+- Safari;
+- a manager such as Zabbix or LibreNMS reading the MIB;
+- a real bucket;
+- mail reaching an inbox rather than spam;
+- YouTube or another RTMP ingest;
+- the cloud speech providers.
+
+A real deployment also has what no stand-in has: a NAT at the provider's
+edge, a public certificate, real latency.
+
+## 3. Goals and non-goals
+
+The first pass's goals and non-goals stand (`DEEP_TESTING.md` §3).
+Added:
+- **Every new suite generated where it can be,** like D1's gate and
+  D3a's probes, so the next feature is tested by default and this
+  review is not needed a third time.
+- **D8's checklist run by a program where a stand-in exists,** and
+  against the D8 server itself where only the real network will do.
+
+## 4. How the session runs
+
+As in the first pass (`DEEP_TESTING.md` §4):
+- each phase writes its tests, then fixes what they find;
+- a failing test comes first, then the fix;
+- a bug too large for the phase becomes an issue labelled
+  `deep-testing`;
+- severities S1 to S3 are as defined there.
+
+Findings go in §9 of this document.
+
+## 5. Phases
+
+The phases keep the first pass's names, each run again from its start.
+
+**D0 again. The nightly.**
+- Confirm all four scheduled workflows are green and that their failure
+  reports work. Fail one on purpose on a branch.
+- Give the coverage job CI's tools (Q3), so its numbers mean what they
+  say.
+
+**D1 again. Measure.**
+- The route gate stands.
+- Re-run coverage with the tools, then list the twenty largest files
+  under 50%. Each later phase reads that list for its area.
+- Decide about `fcp-cli` (Q2).
+
+**D2 again. Clients that are not ours.** New SIPp scenarios, each
+against the binary that serves it:
+- **INFO packages** (`fcp-view`, `fcp-qa`, `fcp-chat`, `fcp-content`):
+  - an unknown package (469);
+  - a body that is not JSON, or oversized;
+  - chat and hand floods;
+  - INFO outside a call.
+- **Subscriptions:**
+  - the conference roster (RFC 4575), outside the call and with another
+    call's `Target-Dialog` (403);
+  - shared-line `call-info` and `line-seize`;
+  - park slots as presentities;
+  - message summary after a restart (the VVX's stale-nonce storm, D8
+    finding 39).
+- **The settings audit's protocol answers:**
+  - `Max-Forwards` 0 and 1 (483);
+  - a short `Expires` (423 with `Min-Expires`);
+  - `Refer-Sub: false`, direct and relayed.
+- **Push and location:**
+  - a REGISTER with RFC 8599 parameters (555 when push is off);
+  - a multipart INVITE with a PIDF-LO, well-formed and malformed.
+- **Hostile traffic against sign-in security:**
+  - wrong passwords to a block, the doubling and a deny rule;
+  - unanswered challenges;
+  - the SBC's `no_trunk`;
+  - all of it with two sources sharing one address.
+- **TLS and NAT:**
+  - SIPp over TLS through a flow, with keepalives;
+  - two clients behind one address (NAT_AND_TLS's failure, by an
+    independent client).
+- **BFCP:** a malformed and an out-of-order BFCP stream at
+  `[conference] bfcp_bind`.
+
+baresip:
+- a video call through the anchored relay, if the runner's baresip
+  carries a video source (Q4);
+- a G.722 call recorded and checked at 16 kHz;
+- a transcoded G.711 to Opus call whose timestamps are checked on the
+  receiver's clock;
+- telephone-event at another payload type than 101.
+
+**D3 again. Every route, tenant and role, and beyond the API.** Three
+new generated probes (§2.3):
+- **Every event, every tenant.**
+  - Raise one event of each type in `PlatformEvent::EVENT_TYPES` for
+    tenant B.
+  - Tenant A's webhook, `/me/events` socket, log view and a tenant-scoped
+    SNMP destination hear none of them, and B's hear what B's filter
+    names.
+  - A new event type is covered the day it is added.
+- **Every secret, every response.**
+  - Seed a recognisable value into each sealed place: settings marked
+    secret in the catalog, and each table with sealed columns.
+  - Read every GET route as each role and every export, and fail when
+    a value appears.
+  - The secret list comes from the settings catalog and from the
+    storage layer's sealed columns, not from a hand list.
+- **Every synced route at a site.** For each resource the journal
+  carries, the site's admin refuses a write (`managed_by`), generated
+  from the journal's table list.
+
+**D4 again. Feature interactions.** New rows in `interactions.rs`,
+chosen pairwise as before. Each row's outcome is written from its
+design document before it is run:
+- parking lots by location, with transfer to a slot, a park timeout's
+  fallback and a suspended parker;
+- device lines (own, shared, on behalf) with DND, forwards and find-me;
+- dial plans by location: site codes through forwards, transfers and
+  find-me, and `served_by`;
+- presence DND set by the person, against queues and hunt groups;
+- record on demand through hold, transfer, park and a room;
+- a video call through hold, park, transfer, find-me and a forward on
+  no answer;
+- the transfer class check with find-me and a forwarded referrer;
+- a provider number's owned caller ID with forwards (`keep_to_owned`);
+- emergency calls from a hoteling guest, from a suspended user and with
+  DND on;
+- a voicemail PIN lockout beside a hoteling PIN;
+- a speech cap reached during a flow.
+
+**D5 again. Faults, with calls up.** Each of these is taken away and
+brought back while calls, registrations and their records flow, as the
+first pass did:
+- the admin, with nodes on their last-known-good settings, including a
+  node restarted while it is away;
+- a live setting changed mid-call: the RTP range, a TLS identity
+  reloaded, a listener moved;
+- the KMS key unreachable at start and mid-run, and a secret manager
+  reference unreachable;
+- `fcp-backup` killed mid-backup, and mid whole-system restore at each
+  step: drained, database swapped, volumes restored;
+- an SNMP manager unreachable, then the events server down while a
+  threshold crosses;
+- the email relay down while voicemail is left;
+- a provider's API down or throttling (429) during a purchase and the
+  order sweep;
+- the TTS or recognition provider down: the default steps in;
+- a webinar's stage node killed with edges up, and an HLS-writing node
+  killed;
+- an RTMP ingest dropped, resumed from a keyframe;
+- the push provider down while an app is woken.
+
+**Upgrade with data:**
+- The images' upgrade leg now starts from the last good nightly. Add
+  legs from the last release tag and from an older one (Q5): the
+  v0.25.810 promoted-keys bug was only caught because a nightly was old
+  enough.
+- The upgrade leg runs with SNMP, backups, a provider account and a
+  site configured, not an empty stack.
+
+**D6 again. Soak.**
+- Add `fcp-backup` (a backup every 15 minutes to a directory) and the
+  registrar to the soak's services.
+- Add loads:
+  - a forwarding video room (the testkit's `VideoLeg`);
+  - a webinar with an audience, chat and questions;
+  - a live setting changed every few minutes;
+  - an SNMP destination with a listener;
+  - wrong passwords from a few sources;
+  - voicemail with email to a sink;
+  - presence changes.
+- Judge the growth of the tables these write, each with its retention
+  or a reason it grows.
+- One 24-hour run on a VM, as before (Q6).
+
+**D7 again. The UI.**
+- CRUD for §2.4's twelve pages, checked through the API.
+- `pages.spec.ts` as a tenant administrator too, not only the super
+  admin and the end user.
+- The join page in Firefox as well as Chromium, with fake media (Q7).
+- The role finding: hide what the role may not do, using the permission
+  table the API already enforces (Q8).
+
+**D8 again. The real world.** Two parts:
+- **D8a, automated against the D8 server.** A suite in `fcp-testkit`
+  aimed at a deployed stack by its public name (Q9). It:
+  - registers testkit phones over TLS from outside;
+  - calls between them, to voicemail, a flow and a room;
+  - checks audio both ways through the provider's NAT;
+  - runs the admin's API round;
+  - sends an SNMP test trap to a listener it runs.
+
+  It runs after every D8 upgrade and leaves nothing behind. It replaces
+  the hand smoke test done after each upgrade.
+- **D8b, by hand.** A fourth session with what only the real thing can
+  show (§2.5), for the features built since session 3:
+  - video between two Anvils and with browsers;
+  - screen share;
+  - a webinar watched by HLS;
+  - Poly with lines, shared appearances and park slots on its keys;
+  - a number bought from Twilio through FCP;
+  - backups to a real bucket;
+  - SNMP into a real manager;
+  - voicemail by email to a real inbox.
+
+## 6. Order
+
+1. **D0 and D1** first, in one PR: the coverage job's tools and the
+   list they produce.
+2. **D3's three probes:** generated, cheap, and the most likely to find
+   an S1.
+3. **D2.**
+4. **D4.**
+5. **D5,** including the upgrade legs.
+6. **D6,** then its 24-hour run.
+7. **D7.**
+8. **D8a** whenever the D8 server is up. **D8b** when you are at hand.
+
+Each phase is one PR, or two where it is large (D2 and D5 likely split
+in two).
+
+## 7. What this costs
+
+- **Actions time:** the coverage job gains the CI tools (about five
+  minutes).
+- **The upgrade legs:** each adds about 15 minutes to the nightly.
+- **The 24-hour soak:** one e2-standard-4 VM for a day.
+- **D8a:** makes test calls on the D8 server after each upgrade, all
+  between its own phones (no PSTN).
+
+## 8. Questions
+
+**Q1. Scope.** All of it, in §6's order?
+*Recommendation:* yes.
+
+**Q2. `fcp-cli`.** The TUI is at 3.9% coverage and nothing in CI
+starts it. Test it, or declare it unsupported and stop shipping it?
+*Recommendation:* test its API client against a live admin (the
+commands), and leave the TUI views to a render test of each view with a
+recorded model. A tool for operators that silently breaks is worse than
+none.
+
+**Q3. Coverage job tools.** Install SIPp, baresip, restic, the REST
+server, rclone, net-snmp and Chromium in the weekly coverage job?
+*Recommendation:* yes, the same steps as CI's test job, shared rather
+than copied.
+
+**Q4. baresip video.** If Ubuntu's baresip lacks a test video source,
+build one into the harness, or leave video to the testkit's `VideoLeg`
+and Anvil?
+*Recommendation:* use baresip's `fakevideo` if the package has it,
+otherwise leave video to `VideoLeg` and D8b. Not worth a baresip build.
+
+**Q5. Upgrade legs.** From which releases?
+*Recommendation:* the last release tag and the release before it, each
+night. A release that no longer starts against today's schema is a
+finding, not a skip.
+
+**Q6. The 24-hour soak.** Run it again on a VM once D6 is extended?
+*Recommendation:* yes, as before, removed after.
+
+**Q7. Firefox.** Add Firefox to the Playwright run for the WebRTC join
+page only?
+*Recommendation:* yes. Playwright's WebKit is not Safari, so Safari stays
+in D8b.
+
+**Q8. The UI by role.** Fix the first pass's open S3 (every button for
+every role) in D7, or leave it?
+*Recommendation:* fix it. The API's permission table
+(`route_permissions::ROUTES`) can be served to the UI, so the UI asks
+the same table the API enforces.
+
+**Q9. D8a.** Run an automated suite against the D8 server after each
+upgrade, with test users of its own in a tenant of its own?
+*Recommendation:* yes, in a `d8-smoke` tenant made by the suite and
+left for the next run.
+
+**Q10. Real-world accounts for D8b.** Which of these exist or can be
+made:
+- a Twilio number to buy (it costs money);
+- a bucket (GCS through its S3-compatible API);
+- an SMTP relay that is not spam-flagged;
+- an RTMP ingest (YouTube Live);
+- a Deepgram or OpenAI key;
+- an SNMP manager on the VM?
+
+This is for you to say.
+
+## 9. Findings
+
+None yet.
