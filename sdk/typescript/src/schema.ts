@@ -20622,11 +20622,6 @@ export interface components {
              * @description The enterprise number every OID sits under.
              */
             enterprise_number: number;
-            /**
-             * @description The enterprise number is RFC 5612's documentation number, until
-             *     Feryx's own is assigned.
-             */
-            enterprise_number_is_placeholder: boolean;
             generic_oid: string;
             traps: components["schemas"]["SnmpTrapView"][];
             events: components["schemas"]["SnmpEventView"][];

@@ -6,13 +6,9 @@ use std::time::Instant;
 
 use crate::SnmpError;
 
-/// The enterprise number every FCP OID sits under. Feryx has applied to
-/// IANA for its own; until it is assigned this is 32473, which RFC 5612
-/// reserves for documentation and examples (`docs/SNMP.md` §6 Q1).
-pub const PEN: u32 = 32473;
-
-/// True while [`PEN`] is the documentation placeholder.
-pub const PEN_IS_PLACEHOLDER: bool = PEN == 32473;
+/// The enterprise number every FCP OID sits under: Feryx's, assigned by
+/// IANA on 2026-12-18 (`docs/SNMP.md` §6 Q1).
+pub const PEN: u32 = 68132;
 
 /// An RFC 3411 engine ID in the text format: the enterprise number with
 /// its top bit set, format 4, then up to 27 bytes of `text`.

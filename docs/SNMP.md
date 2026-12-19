@@ -3,9 +3,9 @@
 Designed 2026-12-15 and agreed the same day on every recommendation (§6).
 Asked for: SNMP set up so every node, every service in the cluster, and the
 system as a whole send traps for monitoring, with just about everything a
-trap. Feryx holds no IANA Private Enterprise Number yet: one is being applied
-for, and until it is assigned the OIDs use PEN 32473, which RFC 5612 reserves
-for documentation and examples (§6 Q1).
+trap. The OIDs sit under Feryx's IANA Private Enterprise Number, 68132,
+assigned 2026-12-18; until then they used 32473, which RFC 5612 reserves for
+documentation and examples (§6 Q1).
 
 ## 1. What there is
 
@@ -824,6 +824,8 @@ guide says so.
      it is a placeholder. No release notes call the MIB stable before the
      real number replaces it. A manager loading the placeholder MIB would
      need it loaded again after the swap.
+   - **Assigned 2026-12-18:** IANA gave Feryx 68132. v0.25.838 moved every
+     OID, and every engine ID, under it.
 2. **Versions.**
    - **Recommended:** v2c and v3, with v3 the default for a new destination.
      No v1, no TLS/DTLS transport.

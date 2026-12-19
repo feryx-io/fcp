@@ -63931,7 +63931,6 @@
         "description": "The catalog.",
         "required": [
           "enterprise_number",
-          "enterprise_number_is_placeholder",
           "generic_oid",
           "traps",
           "events"
@@ -63942,10 +63941,6 @@
             "format": "int32",
             "description": "The enterprise number every OID sits under.",
             "minimum": 0
-          },
-          "enterprise_number_is_placeholder": {
-            "type": "boolean",
-            "description": "The enterprise number is RFC 5612's documentation number, until\nFeryx's own is assigned."
           },
           "generic_oid": {
             "type": "string"

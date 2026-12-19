@@ -22,7 +22,7 @@ pub mod tables;
 pub mod usm;
 
 pub use agent::{Agent, AgentConfig, Mib, MibSource, SystemInfo};
-pub use engine::{engine_id_text, LocalEngine, PEN, PEN_IS_PLACEHOLDER};
+pub use engine::{engine_id_text, LocalEngine, PEN};
 pub use message::{Pdu, PduKind, Received, Value, Varbind};
 pub use node::NodeTraps;
 pub use sender::{Destination, Notification, Outcome, Security, TrapSender};

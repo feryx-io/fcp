@@ -614,9 +614,6 @@ pub struct SnmpEventView {
 pub struct SnmpCatalog {
     /// The enterprise number every OID sits under.
     pub enterprise_number: u32,
-    /// The enterprise number is RFC 5612's documentation number, until
-    /// Feryx's own is assigned.
-    pub enterprise_number_is_placeholder: bool,
     pub generic_oid: String,
     pub traps: Vec<SnmpTrapView>,
     pub events: Vec<SnmpEventView>,
@@ -726,7 +723,6 @@ pub async fn get_catalog(
         .collect();
     Ok(Json(SnmpCatalog {
         enterprise_number: fcp_snmp::PEN,
-        enterprise_number_is_placeholder: fcp_snmp::PEN_IS_PLACEHOLDER,
         generic_oid: dotted(&catalog::generic_oid()),
         traps,
         events,
