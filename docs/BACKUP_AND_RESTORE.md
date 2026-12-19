@@ -946,6 +946,15 @@ Changes that need something of a configuration the operator keeps:
   a different one is a conflict on System › Configuration). Upgrade from
   v0.25.809 or earlier straight to v0.25.813; a deployment already on
   v0.25.810–812 gets its values back at the upgrade.
+- **v0.25.838: SNMP moves under Feryx's enterprise number, 68132**
+  (`docs/SNMP_GUIDE.md`). Every OID FCP sends or answers for moves from
+  `1.3.6.1.4.1.32473`, RFC 5612's number for documentation, to
+  `1.3.6.1.4.1.68132`, and so does every node's SNMPv3 engine ID, which
+  carries the number. After the upgrade, load the new FCP-MIB (System ›
+  SNMP › Download FCP-MIB) in each manager, change any rule keyed by OID,
+  and make each v3 trap user again for the new engine IDs (System › SNMP ›
+  Engines). Informs need nothing: FCP learns the manager's engine. Each
+  engine starts counting boots again from 1 under its new ID.
 
 ### 5.5 Proved
 

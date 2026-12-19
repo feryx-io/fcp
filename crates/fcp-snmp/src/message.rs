@@ -636,11 +636,11 @@ mod tests {
                 Varbind::new(&[1, 3, 6, 1, 2, 1, 1, 3, 0], Value::TimeTicks(42)),
                 Varbind::new(
                     &[1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0],
-                    Value::Oid(vec![1, 3, 6, 1, 4, 1, 32473, 1, 0, 1]),
+                    Value::Oid(vec![1, 3, 6, 1, 4, 1, 68132, 1, 0, 1]),
                 ),
-                Varbind::new(&[1, 3, 6, 1, 4, 1, 32473, 1, 1, 1, 1], Value::text("hello")),
+                Varbind::new(&[1, 3, 6, 1, 4, 1, 68132, 1, 1, 1, 1], Value::text("hello")),
                 Varbind::new(
-                    &[1, 3, 6, 1, 4, 1, 32473, 1, 1, 1, 2],
+                    &[1, 3, 6, 1, 4, 1, 68132, 1, 1, 1, 2],
                     Value::Counter64(1 << 40),
                 ),
             ],

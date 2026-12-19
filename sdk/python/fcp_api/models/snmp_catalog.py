@@ -28,15 +28,12 @@ class SnmpCatalog:
 
         Attributes:
             enterprise_number (int): The enterprise number every OID sits under.
-            enterprise_number_is_placeholder (bool): The enterprise number is RFC 5612's documentation number, until
-                Feryx's own is assigned.
             generic_oid (str):
             traps (list[SnmpTrapView]):
             events (list[SnmpEventView]):
      """
 
     enterprise_number: int
-    enterprise_number_is_placeholder: bool
     generic_oid: str
     traps: list[SnmpTrapView]
     events: list[SnmpEventView]
@@ -50,8 +47,6 @@ class SnmpCatalog:
         from ..models.snmp_event_view import SnmpEventView # noqa: PLC0415
         from ..models.snmp_trap_view import SnmpTrapView # noqa: PLC0415
         enterprise_number = self.enterprise_number
-
-        enterprise_number_is_placeholder = self.enterprise_number_is_placeholder
 
         generic_oid = self.generic_oid
 
@@ -74,7 +69,6 @@ class SnmpCatalog:
         field_dict.update(self.additional_properties)
         field_dict.update({
             "enterprise_number": enterprise_number,
-            "enterprise_number_is_placeholder": enterprise_number_is_placeholder,
             "generic_oid": generic_oid,
             "traps": traps,
             "events": events,
@@ -90,8 +84,6 @@ class SnmpCatalog:
         from ..models.snmp_trap_view import SnmpTrapView # noqa: PLC0415
         d = dict(src_dict)
         enterprise_number = d.pop("enterprise_number")
-
-        enterprise_number_is_placeholder = d.pop("enterprise_number_is_placeholder")
 
         generic_oid = d.pop("generic_oid")
 
@@ -117,7 +109,6 @@ class SnmpCatalog:
 
         snmp_catalog = cls(
             enterprise_number=enterprise_number,
-            enterprise_number_is_placeholder=enterprise_number_is_placeholder,
             generic_oid=generic_oid,
             traps=traps,
             events=events,

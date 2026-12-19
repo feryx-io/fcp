@@ -42,12 +42,11 @@ also kept in the repository at
 the manager needs those too. net-snmp ships all but the last; it is RFC
 3877's and most managers carry it.
 
-**The enterprise number.** Until IANA assigns Feryx its private enterprise
-number, FCP's OIDs sit under `1.3.6.1.4.1.32473`. RFC 5612 reserves that
-number for documentation. The page's header says so while it is the
-placeholder. When the real number lands, a release moves every OID, and a
-manager loads the new MIB. Rules keyed by trap name, not by OID, survive
-the move.
+**The enterprise number.** FCP's OIDs sit under `1.3.6.1.4.1.68132`,
+Feryx's IANA private enterprise number. Releases before v0.25.838 used
+`1.3.6.1.4.1.32473`, RFC 5612's number for documentation: a manager that
+loaded that MIB loads the new one, and its v3 users are made again for the
+new engine IDs (§4). Rules keyed by trap name, not by OID, survive the move.
 
 The tree:
 

@@ -632,11 +632,11 @@ mod tests {
         Arc::new(|| {
             let mut mib = Mib::new();
             mib.insert(
-                vec![1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 1],
+                vec![1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 1],
                 Value::text("a"),
             );
             mib.insert(
-                vec![1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 2],
+                vec![1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 2],
                 Value::text("b"),
             );
             mib
@@ -655,7 +655,7 @@ mod tests {
             .unwrap()],
             system: SystemInfo {
                 descr: "FCP test".into(),
-                object_id: vec![1, 3, 6, 1, 4, 1, 32473, 1, 3, 1],
+                object_id: vec![1, 3, 6, 1, 4, 1, 68132, 1, 3, 1],
                 name: "node-1".into(),
                 contact: "ops@example.com".into(),
                 location: "rack 4".into(),
@@ -690,7 +690,7 @@ mod tests {
             PduKind::GetNext,
             2,
             vec![Varbind::new(
-                &[1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 1],
+                &[1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 1],
                 Value::Null,
             )],
         );
@@ -700,7 +700,7 @@ mod tests {
             PduKind::GetNext,
             3,
             vec![Varbind::new(
-                &[1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 2],
+                &[1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 2],
                 Value::Null,
             )],
         );
@@ -722,7 +722,7 @@ mod tests {
             vec![
                 Varbind::new(&[1, 3, 6, 1, 2, 1, 1], Value::Null),
                 Varbind::new(&[1, 3, 6, 1, 2, 1, 1, 3], Value::Null),
-                Varbind::new(&[1, 3, 6, 1, 4, 1, 32473, 1, 1, 2], Value::Null),
+                Varbind::new(&[1, 3, 6, 1, 4, 1, 68132, 1, 1, 2], Value::Null),
             ],
         );
         bulk.error_status = 1;
@@ -731,9 +731,9 @@ mod tests {
         let oids: Vec<&[u32]> = got.varbinds.iter().map(|v| v.oid.as_slice()).collect();
         assert_eq!(oids[0], &[1, 3, 6, 1, 2, 1, 1, 1, 0]);
         assert_eq!(oids[1], &[1, 3, 6, 1, 2, 1, 1, 3, 0]);
-        assert_eq!(oids[2], &[1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 1]);
+        assert_eq!(oids[2], &[1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 1]);
         assert_eq!(oids[3], &[1, 3, 6, 1, 2, 1, 1, 4, 0]);
-        assert_eq!(oids[4], &[1, 3, 6, 1, 4, 1, 32473, 1, 1, 2, 1, 2, 2]);
+        assert_eq!(oids[4], &[1, 3, 6, 1, 4, 1, 68132, 1, 1, 2, 1, 2, 2]);
         assert_eq!(oids[6], under(&SNMP_ENGINE, &[1, 0]).as_slice());
         assert_eq!(got.varbinds.len(), 7);
 
@@ -851,7 +851,7 @@ mod tests {
             (0..500u32)
                 .map(|i| {
                     (
-                        vec![1, 3, 6, 1, 4, 1, 32473, 9, i],
+                        vec![1, 3, 6, 1, 4, 1, 68132, 9, i],
                         Value::text("x".repeat(100)),
                     )
                 })
@@ -861,7 +861,7 @@ mod tests {
         let mut bulk = Pdu::new(
             PduKind::GetBulk,
             1,
-            vec![Varbind::new(&[1, 3, 6, 1, 4, 1, 32473, 9], Value::Null)],
+            vec![Varbind::new(&[1, 3, 6, 1, 4, 1, 68132, 9], Value::Null)],
         );
         bulk.error_index = 500;
         let got = v2c(&inner, "public-ro", &bulk).unwrap();

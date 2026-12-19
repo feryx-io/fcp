@@ -64,8 +64,7 @@ export function SnmpPage() {
           <p className="text-muted-foreground">
             Traps to your managers, the alarms they pair, and what each sender is
             {catalog.data && (
-              <> · enterprise {catalog.data.enterprise_number}
-                {catalog.data.enterprise_number_is_placeholder && ' (a placeholder until Feryx’s own is assigned)'}</>
+              <> · enterprise {catalog.data.enterprise_number}</>
             )}
           </p>
         </div>

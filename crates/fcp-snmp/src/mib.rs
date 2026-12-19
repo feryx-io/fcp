@@ -16,6 +16,10 @@ use crate::catalog::{
 /// Add one whenever the MIB changes after it is published.
 pub const REVISIONS: &[(&str, &str)] = &[
     (
+        "202612190000Z",
+        "Every OID moved under Feryx's own enterprise number, 68132, from RFC 5612's documentation number 32473.",
+    ),
+    (
         "202612160000Z",
         "The agent's objects: fcpNodeTable, fcpNodeLoadTable, fcpAlarmTable, fcpCounters, and fcpAgents for sysObjectID.",
     ),
@@ -101,16 +105,6 @@ pub fn render() -> String {
     )
     .unwrap();
     writeln!(m, "-- FCP_WRITE_MIB=1 cargo test -p fcp-snmp rewrites it.").unwrap();
-    if crate::PEN_IS_PLACEHOLDER {
-        writeln!(m, "--").unwrap();
-        writeln!(
-            m,
-            "-- The enterprise number {} is RFC 5612's, for documentation: Feryx's own\n\
-             -- is applied for. Every OID here moves under it when it is assigned.",
-            crate::PEN
-        )
-        .unwrap();
-    }
     writeln!(m, "\nIMPORTS").unwrap();
     writeln!(m, "    {}\n        FROM SNMPv2-SMI", smi.join(", ")).unwrap();
     writeln!(m, "    {}\n        FROM SNMPv2-TC", tc.join(", ")).unwrap();

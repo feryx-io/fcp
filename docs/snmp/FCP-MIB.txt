@@ -2,9 +2,6 @@ FCP-MIB DEFINITIONS ::= BEGIN
 
 -- Generated from crates/fcp-snmp/src/catalog.rs: do not edit by hand.
 -- FCP_WRITE_MIB=1 cargo test -p fcp-snmp rewrites it.
---
--- The enterprise number 32473 is RFC 5612's, for documentation: Feryx's own
--- is applied for. Every OID here moves under it when it is assigned.
 
 IMPORTS
     MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE, Unsigned32, Gauge32, Counter32, enterprises
@@ -17,7 +14,7 @@ IMPORTS
         FROM SNMP-FRAMEWORK-MIB;
 
 fcpMIB MODULE-IDENTITY
-    LAST-UPDATED "202612160000Z"
+    LAST-UPDATED "202612190000Z"
     ORGANIZATION "Feryx"
     CONTACT-INFO
         "Feryx. https://github.com/feryx-io/fcp"
@@ -29,6 +26,10 @@ fcpMIB MODULE-IDENTITY
          carries its severity, its instance and its probable cause, so a
          raise and its clear pair. Events without a typed notification
          are sent as fcpEventNotification."
+    REVISION "202612190000Z"
+    DESCRIPTION
+        "Every OID moved under Feryx's own enterprise number, 68132,
+         from RFC 5612's documentation number 32473."
     REVISION "202612160000Z"
     DESCRIPTION
         "The agent's objects: fcpNodeTable, fcpNodeLoadTable,
@@ -39,7 +40,7 @@ fcpMIB MODULE-IDENTITY
          generic event notification, and the objects they carry."
     ::= { feryx 1 }
 
-feryx OBJECT IDENTIFIER ::= { enterprises 32473 }
+feryx OBJECT IDENTIFIER ::= { enterprises 68132 }
 
 FcpAlarmSeverity ::= TEXTUAL-CONVENTION
     STATUS current
