@@ -1,6 +1,6 @@
 # Deep testing, second pass
 
-*Drafted 2026-12-19, after SNMP (v0.25.838). Not yet agreed: §8's questions are open.*
+*Drafted 2026-12-19, after SNMP (v0.25.838). Agreed 2026-12-19: every question on its recommendation. Q10, which real-world accounts exist, is still open; only D8b needs it.*
 
 The first pass (`docs/DEEP_TESTING.md`, agreed 2026-10-13) ran D0 to D8
 between 2026-10-13 and 2026-11-25. Since it was written, about thirty
