@@ -3,6 +3,7 @@
 pub mod api;
 pub mod config;
 pub mod output;
+pub mod tui;
 
 // Re-export commonly used types
 pub use api::ApiClient;

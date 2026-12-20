@@ -130,12 +130,14 @@ pub async fn handle(
                 .await
                 .context("Failed to create phone number")?;
 
-            println!("✓ Phone number created: {} ({})", phone.e164, phone.id);
-            println!("  State: {}", phone.state);
-            println!(
-                "  Note: Use 'fcp phone activate {}' to activate after configuring E911",
-                phone.id
-            );
+            if !super::structured(&output_format, &phone) {
+                println!("✓ Phone number created: {} ({})", phone.e164, phone.id);
+                println!("  State: {}", phone.state);
+                println!(
+                    "  Note: Use 'fcp phone activate {}' to activate after configuring E911",
+                    phone.id
+                );
+            }
         }
 
         PhoneCommands::Update {
@@ -166,6 +168,10 @@ pub async fn handle(
 
             #[derive(serde::Serialize)]
             struct E911AddressRequest {
+                // The API's name for the street line; `street` was refused
+                // (422), so no number could be given an address, or
+                // activated, from the CLI.
+                #[serde(rename = "address1")]
                 street: String,
                 city: String,
                 state: String,
@@ -212,7 +218,9 @@ pub async fn handle(
                 .await
                 .context(format!("Failed to update phone number '{}'", id))?;
 
-            println!("✓ Phone number updated: {} ({})", phone.e164, phone.id);
+            if !super::structured(&output_format, &phone) {
+                println!("✓ Phone number updated: {} ({})", phone.e164, phone.id);
+            }
         }
 
         PhoneCommands::Delete { id, force } => {
@@ -237,7 +245,9 @@ pub async fn handle(
                 .await
                 .context(format!("Failed to delete phone number '{}'", id))?;
 
-            println!("✓ Phone number deleted: {}", id);
+            if !super::structured(&output_format, &serde_json::json!({ "deleted": id })) {
+                println!("✓ Phone number deleted: {}", id);
+            }
         }
 
         PhoneCommands::Activate { id } => {
@@ -246,8 +256,10 @@ pub async fn handle(
                 .await
                 .context(format!("Failed to activate phone number '{}'", id))?;
 
-            println!("✓ Phone number activated: {} ({})", phone.e164, phone.id);
-            println!("  State: {}", phone.state);
+            if !super::structured(&output_format, &phone) {
+                println!("✓ Phone number activated: {} ({})", phone.e164, phone.id);
+                println!("  State: {}", phone.state);
+            }
         }
     }
 

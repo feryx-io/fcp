@@ -151,21 +151,6 @@ pub async fn handle(
                 }
             }
         }
-
-        CallCommands::Originate {
-            from,
-            to,
-            from_display_name,
-        } => {
-            // This is a placeholder - call origination not yet implemented in server
-            return Err(anyhow::anyhow!(
-                "Call origination not yet implemented in fcp-server.\n\
-                 Planned parameters: from={}, to={}, display_name={:?}",
-                from,
-                to,
-                from_display_name
-            ));
-        }
     }
 
     Ok(())

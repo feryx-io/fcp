@@ -434,4 +434,71 @@ This is for you to say.
 
 ## 9. Findings
 
-None yet.
+### D0. The nightly
+
+- All four scheduled workflows have opened and closed `nightly-failure`
+  issues for real: CI #355, Images #347/#380/#433, Soak #372/#487,
+  Coverage #348. The reporting works, so no run was failed on purpose.
+- **The coverage job runs CI's tools now.**
+  `.github/actions/test-tools` holds the tools and the test features in
+  one place, used by CI's test job and the coverage job, with the admin
+  UI and Chromium in the coverage job too. Each step runs under
+  `bash -e` without `pipefail`, as a step with no shell did: `sipp -v`
+  exits 99.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| The coverage job installed none of CI's tools and built none of its test features, so every suite needing SIPp, baresip, restic, net-snmp, the Postgres pair, the SDK toolchains or Chromium skipped there. The code those suites reach read as unreached (`fcp-backup` 16%). | S3 (a report that misleads) | Fixed in v0.25.840: the shared action. |
+| A scheduled job that was cancelled, or ran out of its `timeout-minutes`, read as passing in `scheduled-run-report.sh`, which counted only `failure`. It would have closed an open issue. The soak's four hours make a timeout likely. | S3 | Fixed in v0.25.840: anything but success or skipped is a failure. |
+
+### D1. Measure
+
+`fcp-cli` (Q2) is tested now by `crates/fcp-cli/tests/commands.rs`:
+- An admin and a call manager on a database of their own, with two
+  phones registered and a call up.
+- Every command runs as the built binary with `--output json`, and its
+  effect is read back through the API.
+- The TUI moved into the library, with a driver
+  (`fcp_cli::tui::driver`). Each tab is opened by its number key and
+  drawn on ratatui's test backend. A user is made through the Users form,
+  and a save the API refuses must show its error.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| `fcp user create` gave every user it made the password `changeme`. Today's password policy refuses it, so the command failed. Under an older or weaker policy it made accounts with a known password. | S2 (a known password; a command that cannot work) | Fixed in v0.25.840: no password is sent, so the API makes a random one. `user password` or `user add --password` sets a known one. |
+| `fcp phone update` sent the E911 street as `street`; the API's field is `address1`, so every update with an address was refused (422). No number could be given an address, and so activated, from the CLI. | S2 | Fixed in v0.25.840. |
+| The phone and device write commands (`add`, `update`, `delete`, `activate`) printed a sentence whatever `--output` said, so a script could not read the id of what it made. | S3 | Fixed in v0.25.840: JSON or YAML when asked (`commands::structured`). |
+| `fcp user grant` and `fcp user revoke` printed "Would grant…" and "not yet implemented", and exited 0. `fcp call originate` always failed with "not yet implemented". | S3 (commands that do nothing) | Removed in v0.25.840. |
+| The binary compiled `api`, `config` and `output` a second time as its own modules, beside the library's. | — | v0.25.840: the binary uses the library's. |
+| The TUI acts as a super administrator whoever signs in (`App::new`: "Temporary: Use SuperAdmin"), so it offers every action and the API refuses what the token may not do. | S3 | Left for D7's role work (Q8), which gives the UI the permission table. |
+| `fcp call list` reads calls from the events server, so with none configured it lists nothing while calls are up. `call show` and `call hangup` reach the node holding the call. | — | As designed; the test takes the call's id from the node. |
+
+Coverage with CI's tools (run 50541045360, this branch): 80.2% of
+270,377 lines, from 78.3% without them. `fcp-cli` went from 3.9% to
+44.7%. `fcp-backup` only went from 16% to 21.9%: its suites need what a
+restore needs (Docker, the stack's volumes), which the coverage job does
+not have, so D5 covers it. The twenty largest files under 50%, with
+the phase that reads each:
+
+| File | Lines | Covered | Phase |
+|---|---|---|---|
+| `fcp-conference-server/src/health.rs` | 4,380 | 41.4% | D3 (its routes) |
+| `fcp-call-manager/src/queue_handler.rs` | 3,100 | 34.1% | D4 (queues with transfer, hold, park) |
+| `fcp-cli/src/tui/views/users.rs` | 1,303 | 45.0% | D7 (forms by role) |
+| `fcp-cli/src/tui/views/devices.rs` | 913 | 28.3% | D7 |
+| `fcp-cli/src/tui/views/phone_numbers.rs` | 758 | 18.9% | D7 |
+| `fcp-backup/src/api.rs` | 680 | 7.2% | D5 |
+| `fcp-cli/src/tui/views/tenants.rs` | 659 | 30.5% | D7 |
+| `fcp-cli/src/tui/views/debug.rs` | 538 | 31.0% | D7 |
+| `fcp-backup/src/restore_system.rs` | 536 | 28.5% | D5 |
+| `fcp-queue/src/events.rs` | 485 | 45.8% | D4 |
+| `fcp-voicemail-server/src/health.rs` | 476 | 29.8% | D3 |
+| `fcp-call-manager/src/queue_audio.rs` | 373 | 21.4% | D4 |
+| `fcp-presence-server/src/http_api.rs` | 362 | 32.6% | D3 |
+| `fcp-cli/src/tui/views/calls.rs` | 350 | 38.0% | D7 |
+| `fcp-presence-server/src/xcap_server.rs` | 348 | 4.6% | D2 (XCAP from a client) |
+| `fcp-cli/src/tui/views/line_bindings.rs` | 272 | 40.4% | D7 |
+| `fcp-jobs/src/worker.rs` | 263 | 29.3% | D5 (a worker killed mid-job) |
+| `fcp-storage-redis/src/registration.rs` | 259 | 41.7% | D5 (Redis lost) |
+| `fcp-backup/src/restic.rs` | 228 | 8.3% | D5 |
+| `fcp-backup/src/runner.rs` | 222 | 1.4% | D5 |

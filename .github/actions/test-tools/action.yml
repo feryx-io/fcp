@@ -1,0 +1,162 @@
+# The tools the workspace's tests need beyond Rust, for every job that runs
+# them: CI's test job and the weekly coverage job (docs/DEEP_TESTING_2.md D0,
+# Q3). The coverage job used to install none of them, so every suite that
+# needs one skipped there and the code it reaches read as unreached.
+#
+# Each tool's suite skips when the tool is missing, unless its
+# FCP_*_TESTS=required is set, which makes the absence a failure. This action
+# sets those for everything it installs, and FCP_TEST_FEATURES, the cargo
+# features every test run builds with.
+#
+# The job must have the `postgres:18` service container on 5432.
+#
+# Each step runs as a step with no `shell:` would (`bash -e`, no pipefail):
+# `sipp -v` exits 99 after printing its version, and `| head` would fail it.
+name: Test tools
+description: SIPp, baresip, net-snmp, restic, Postgres server tools, Node and uv for the workspace's tests
+
+inputs:
+  ui:
+    description: Also build the admin UI and install Chromium, for crates/fcp-admin/tests/ui.rs
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # Every binary test starts several binaries, each with a pool, beside
+    # the API suites' throwaway databases: 100 connections run out, and a
+    # binary that cannot get one fails its migrations with a pool timeout. A
+    # service container takes no command, so the setting is made and the
+    # server restarted here.
+    - name: Postgres with room for the binary tests
+      shell: bash -e {0}
+      run: |
+        id=$(docker ps -qf ancestor=postgres:18)
+        docker exec "$id" psql -U postgres -c "ALTER SYSTEM SET max_connections = 400"
+        docker restart "$id"
+        for _ in $(seq 1 30); do docker exec "$id" pg_isready -U postgres && break; sleep 1; done
+        docker exec "$id" psql -U postgres -Atc "SHOW max_connections"
+    - name: Package lists
+      shell: bash -e {0}
+      run: sudo apt-get update
+    - name: Postgres client tools for the restore test
+      shell: bash -e {0}
+      run: |
+        command -v pg_dump >/dev/null || sudo apt-get install -y postgresql-client
+        pg_dump --version
+    # The primary failed over to its standby (crates/fcp-call-manager/
+    # tests/faults.rs, docs/DEEP_TESTING.md D5c) runs a pair of Postgres
+    # servers of its own (fcp_testkit::pg_pair): the runner image ships
+    # the server, unstarted, under /usr/lib/postgresql/<major>/bin.
+    - name: Postgres server binaries for the failover test
+      shell: bash -e {0}
+      run: |
+        ls /usr/lib/postgresql/*/bin/pg_basebackup 2>/dev/null || sudo apt-get install -y postgresql
+        ls /usr/lib/postgresql/*/bin/initdb
+    # The SDKs' own suites run against a live admin from
+    # crates/fcp-admin/tests/sdks.rs (docs/DEVELOPER_SURFACE.md §3,
+    # phase 4): Node and the TypeScript SDK's dependencies, and uv for
+    # the Python SDK.
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: |
+          sdk/typescript/package-lock.json
+          crates/fcp-admin-ui/ui/package-lock.json
+    - name: The TypeScript SDK's dependencies
+      shell: bash -e {0}
+      working-directory: sdk/typescript
+      run: npm ci
+    - uses: astral-sh/setup-uv@v6
+    # SIPp, a SIP implementation that is not ours, for
+    # crates/fcp-call-manager/tests/sipp.rs and crates/fcp-sbc/tests/sipp.rs
+    # (docs/DEEP_TESTING.md D2). baresip, a softphone that is not ours with
+    # real media, for crates/fcp-call-manager/tests/baresip.rs and the
+    # conference room in rooms.rs (D2d).
+    - name: SIPp and baresip
+      shell: bash -e {0}
+      run: |
+        sudo apt-get install -y sip-tester baresip-core
+        sipp -v | head -2
+        baresip -h 2>&1 | head -1
+        ls /usr/lib/baresip/modules | tr '\n' ' '
+        echo "FCP_BARESIP_MODULES=/usr/lib/baresip/modules" >> "$GITHUB_ENV"
+    # net-snmp, an SNMP implementation that is not ours, for
+    # crates/fcp-testkit/tests/snmp.rs (docs/SNMP.md N0): snmptrapd takes
+    # our traps and informs, snmptrap and snmpinform send to the stand-in
+    # manager. libsmi's smilint and the IETF base MIBs (which Ubuntu's
+    # packages leave out; taken from net-snmp's source at its v5.9.4 tag)
+    # for crates/fcp-testkit/tests/snmp_mib.rs (N1): FCP-MIB clean at level
+    # 6 and every trap named by snmptrapd as the MIB names it.
+    - name: net-snmp and libsmi
+      shell: bash -e {0}
+      run: |
+        sudo apt-get install -y snmptrapd snmp smitools
+        /usr/sbin/snmptrapd --version | head -2
+        mkdir -p /tmp/fcp-mibs
+        for m in SNMPv2-SMI SNMPv2-TC SNMPv2-CONF SNMP-FRAMEWORK-MIB; do
+          curl -fsSL -o /tmp/fcp-mibs/$m.txt https://raw.githubusercontent.com/net-snmp/net-snmp/v5.9.4/mibs/$m.txt
+        done
+        (cd /tmp/fcp-mibs && sha256sum -c - <<'SUMS'
+        0b61ecae73be7eb8e7983f16ab8387f19574b671b9d53967e4058fb73ef7bcbb  SNMP-FRAMEWORK-MIB.txt
+        b3e90ba682e10c76f6de90e65a0013143f0ec531b0ed546b2b8aa5ad5c0001eb  SNMPv2-CONF.txt
+        ece2355fc8b6140af702f86d77bd3f7398d80375fc6278c3e30ff3a31b53e0b7  SNMPv2-SMI.txt
+        c1379575e6a0ad25b2d7da68294153c1fd79750827376f2aa6323d072d73f0b8  SNMPv2-TC.txt
+        SUMS
+        )
+        echo "FCP_MIB_DIR=/tmp/fcp-mibs" >> "$GITHUB_ENV"
+    # restic and an OpenSSH server for crates/fcp-backup/tests/backup.rs
+    # (docs/SCHEDULED_BACKUPS.md B1): the test runs its own sshd as a
+    # stand-in SFTP server.
+    - name: restic and sshd for the backup test
+      shell: bash -e {0}
+      run: |
+        # The image's restic (Dockerfile.backup): restore's --overwrite and
+        # --delete, and the REST server's credentials, are 0.17's; the
+        # runner's apt has 0.16.
+        curl -fsSL -o /tmp/restic.bz2 https://github.com/restic/restic/releases/download/v0.17.3/restic_0.17.3_linux_amd64.bz2
+        echo "5097faeda6aa13167aae6e36efdba636637f8741fed89bbf015678334632d4d3  /tmp/restic.bz2" | sha256sum -c -
+        bunzip2 -f /tmp/restic.bz2 && sudo install -m 0755 /tmp/restic /usr/local/bin/restic
+        restic version
+        # B4's destinations: a REST server to back up to, and rclone (the
+        # image's version) for an rclone remote.
+        curl -fsSL -o /tmp/rest.tgz https://github.com/restic/rest-server/releases/download/v0.13.0/rest-server_0.13.0_linux_amd64.tar.gz
+        echo "b7f357628a2cf9bdbce56a44b0ae7125de79b72af55b232a5c1aec3f732f3a49  /tmp/rest.tgz" | sha256sum -c -
+        tar -xzf /tmp/rest.tgz -C /tmp && sudo install -m 0755 /tmp/rest-server_0.13.0_linux_amd64/rest-server /usr/local/bin/rest-server
+        curl -fsSL -o /tmp/rclone.zip https://github.com/rclone/rclone/releases/download/v1.68.2/rclone-v1.68.2-linux-amd64.zip
+        echo "0e6fa18051e67fc600d803a2dcb10ddedb092247fc6eee61be97f64ec080a13c  /tmp/rclone.zip" | sha256sum -c -
+        unzip -o -q /tmp/rclone.zip -d /tmp && sudo install -m 0755 /tmp/rclone-v1.68.2-linux-amd64/rclone /usr/local/bin/rclone
+        rest-server --version && rclone version | head -n 1
+        ls /usr/sbin/sshd >/dev/null 2>&1 || sudo apt-get install -y openssh-server
+        ls /usr/lib/openssh/sftp-server
+    # The admin UI embedded in the admin, and Chromium, for
+    # crates/fcp-admin/tests/ui.rs (docs/DEEP_TESTING.md D7). The binary
+    # embeds crates/fcp-admin-ui/ui/dist when it is built before cargo runs.
+    - name: The admin UI and Chromium
+      if: ${{ inputs.ui == 'true' }}
+      shell: bash -e {0}
+      working-directory: crates/fcp-admin-ui/ui
+      run: |
+        npm ci
+        npm run build
+        npx playwright install --with-deps chromium
+        echo "FCP_UI_TESTS=required" >> "$GITHUB_ENV"
+    # Everything installed above is required from here: a suite that cannot
+    # find its tool fails rather than skips. And the features every run of
+    # the workspace's tests builds with.
+    - name: Required, and the test features
+      shell: bash -e {0}
+      run: |
+        {
+          echo "FCP_PG_PAIR_TESTS=required"
+          echo "FCP_SDK_TESTS=required"
+          echo "FCP_SIPP_TESTS=required"
+          echo "FCP_BARESIP_TESTS=required"
+          echo "FCP_BACKUP_TESTS=required"
+          echo "FCP_SNMP_TESTS=required"
+          # The full restore's Docker path, against a compose project of two
+          # containers (crates/fcp-backup/src/restore_system.rs).
+          echo "FCP_DOCKER_TESTS=1"
+          echo "FCP_TEST_FEATURES=fcp-conference-server/recording-webm,fcp-conference-server/recording-mp4,fcp-conference-server/rtmp,fcp-conference-server/video-openh264,fcp-api-core/saml"
+        } >> "$GITHUB_ENV"
