@@ -23,7 +23,17 @@ impl PostgresStorage {
         let sealed: String = row.try_get("credentials")?;
         let opened = self.open_opt(Some(sealed)).await?.unwrap_or_default();
         let credentials: PstnCredentials = serde_json::from_str(&opened)
-            .map_err(|e| anyhow::anyhow!("an account's credentials cannot be read: {e}"))?;
+            // Where and what kind, never serde's message: it quotes the
+            // value it could not read, which is the secret
+            // (docs/DEEP_TESTING_2.md §9, D3).
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "an account's credentials cannot be read: {:?} error at line {} column {}",
+                    e.classify(),
+                    e.line(),
+                    e.column()
+                )
+            })?;
         let settings: serde_json::Value = row.try_get("settings")?;
         let status: String = row.try_get("status")?;
         let checked_at: Option<DateTime<Utc>> = row.try_get("checked_at")?;

@@ -13462,7 +13462,13 @@ export interface components {
             tenant_id: string;
             room_number: string;
             name: string;
+            /**
+             * @description Shown only to a caller who may manage meetings (`conference_manage`),
+             *     as are `host_pin` and `panelist_pin`: a reader of meetings is not
+             *     given the way into one, let alone its host's.
+             */
             guest_pin?: string | null;
+            /** @description Shown only to a caller with `conference_manage`. */
             host_pin?: string | null;
             require_guest_pin: boolean;
             max_participants: number;
@@ -13510,7 +13516,7 @@ export interface components {
             video_mode: string;
             /** @description `meeting` or `webinar` (`docs/WEBINARS.md` §2.1). */
             kind: string;
-            /** @description A webinar's PIN for panelists. */
+            /** @description A webinar's PIN for panelists; shown only with `conference_manage`. */
             panelist_pin?: string | null;
             /** @description A webinar's panelists, users by id. */
             panelists: string[];
@@ -15535,7 +15541,13 @@ export interface components {
                 tenant_id: string;
                 room_number: string;
                 name: string;
+                /**
+                 * @description Shown only to a caller who may manage meetings (`conference_manage`),
+                 *     as are `host_pin` and `panelist_pin`: a reader of meetings is not
+                 *     given the way into one, let alone its host's.
+                 */
                 guest_pin?: string | null;
+                /** @description Shown only to a caller with `conference_manage`. */
                 host_pin?: string | null;
                 require_guest_pin: boolean;
                 max_participants: number;
@@ -15583,7 +15595,7 @@ export interface components {
                 video_mode: string;
                 /** @description `meeting` or `webinar` (`docs/WEBINARS.md` §2.1). */
                 kind: string;
-                /** @description A webinar's PIN for panelists. */
+                /** @description A webinar's PIN for panelists; shown only with `conference_manage`. */
                 panelist_pin?: string | null;
                 /** @description A webinar's panelists, users by id. */
                 panelists: string[];

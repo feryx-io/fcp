@@ -27,7 +27,10 @@ pub const SYNCED_RESOURCES: &[&str] = &[
     "extensions",
     "line-bindings",
     "phone-numbers",
-    "routing-rules",
+    // The rules are at `/routing/rules`; this said `routing-rules`, which no
+    // route is, so a site's admin took edits the link then overwrote
+    // (docs/DEEP_TESTING_2.md §9, D3).
+    "routing/rules",
     "lcr-routes",
     "trunks",
     "queue-configs",
@@ -142,6 +145,21 @@ pub async fn refuse_synced_writes(
 mod tests {
     use super::synced_resource;
 
+    /// A resource that names no route refuses nothing: every one is the
+    /// first segments of a route the API has.
+    #[test]
+    fn every_synced_resource_is_a_route() {
+        for resource in super::SYNCED_RESOURCES {
+            let prefix = format!("/{resource}");
+            assert!(
+                crate::route_permissions::ROUTES.iter().any(|(_, path, _)| {
+                    *path == prefix || path.starts_with(&format!("{prefix}/"))
+                }),
+                "SYNCED_RESOURCES names `{resource}`, which no route is"
+            );
+        }
+    }
+
     #[test]
     fn synced_resources_are_matched_by_prefix_and_runtime_actions_pass() {
         assert_eq!(synced_resource("/users"), Some("users"));
@@ -178,6 +196,10 @@ mod tests {
             Some("classes-of-service")
         );
         assert_eq!(synced_resource("schedules"), Some("schedules"));
+        assert_eq!(
+            synced_resource("routing/rules/rule-1"),
+            Some("routing/rules")
+        );
         // A site's lots are the cloud's; the calls parked in them its own.
         assert_eq!(synced_resource("parking/lots/lot-1"), Some("parking/lots"));
         assert_eq!(synced_resource("dial-plan"), Some("dial-plan"));

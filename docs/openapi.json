@@ -43355,13 +43355,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Shown only to a caller who may manage meetings (`conference_manage`),\nas are `host_pin` and `panelist_pin`: a reader of meetings is not\ngiven the way into one, let alone its host's."
           },
           "host_pin": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Shown only to a caller with `conference_manage`."
           },
           "require_guest_pin": {
             "type": "boolean"
@@ -43498,7 +43500,7 @@
               "string",
               "null"
             ],
-            "description": "A webinar's PIN for panelists."
+            "description": "A webinar's PIN for panelists; shown only with `conference_manage`."
           },
           "panelists": {
             "type": "array",
@@ -49553,13 +49555,15 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Shown only to a caller who may manage meetings (`conference_manage`),\nas are `host_pin` and `panelist_pin`: a reader of meetings is not\ngiven the way into one, let alone its host's."
                 },
                 "host_pin": {
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "Shown only to a caller with `conference_manage`."
                 },
                 "require_guest_pin": {
                   "type": "boolean"
@@ -49696,7 +49700,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "A webinar's PIN for panelists."
+                  "description": "A webinar's PIN for panelists; shown only with `conference_manage`."
                 },
                 "panelists": {
                   "type": "array",
