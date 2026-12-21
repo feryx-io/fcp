@@ -3391,3 +3391,36 @@ async fn snmp_alarms_pair_and_damp_and_deliveries_are_pruned() {
     );
     assert_eq!(s.list_snmp_deliveries("b", 10).await.unwrap().len(), 2);
 }
+
+/// Presence history is swept (`docs/DEEP_TESTING_2.md` D6: it was kept for
+/// ever): changes from before the cutoff go, later ones stay.
+#[tokio::test]
+async fn presence_history_is_pruned_before_a_cutoff() {
+    use fcp_core::storage::{PresenceHistoryStore, StoredPresenceChange};
+    let db = require_db!();
+    let s = &db.storage;
+    let t = tenant("history");
+    s.put_tenant(t.clone()).await.unwrap();
+    for (id, at) in [("old", 1_000u64), ("new", 2_000u64)] {
+        s.record_change(StoredPresenceChange {
+            id: id.to_string(),
+            aor: "alice@example.com".into(),
+            old_state: "available".into(),
+            new_state: "away".into(),
+            tenant_id: t.id,
+            timestamp_epoch: at,
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(s.prune_history_before(1_500).await.unwrap(), 1);
+    let left = s
+        .query_history(&t.id, "alice@example.com", None, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        left.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["new"]
+    );
+    db.finish().await;
+}

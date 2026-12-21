@@ -21,11 +21,11 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [call-manager](#call-manager) | `fcp-call-manager` | 232 | the store |
 | [conference](#conference) | `fcp-conference-server` | 187 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 90 | the store |
-| [voicemail](#voicemail) | `fcp-voicemail-server` | 94 | the store |
+| [voicemail](#voicemail) | `fcp-voicemail-server` | 95 | the store |
 | [media](#media) | `fcp-media-server` | 44 | the store |
 | [webrtc-gateway](#webrtc-gateway) | `fcp-webrtc-gateway` | 79 | the store |
 | [tts](#tts) | `fcp-tts-server` | 36 | the store |
-| [presence](#presence) | `fcp-presence-server` | 65 | the store |
+| [presence](#presence) | `fcp-presence-server` | 66 | the store |
 | [admin](#admin) | `fcp-admin` | 133 | the store |
 | [events](#events) | `fcp-events-server` | 87 | the store |
 
@@ -1975,6 +1975,7 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS certificate (PEM). |
 | `sip.tls_key_path` | string or none (path) |  | node | live, for new connections | The secure listeners' TLS private key (PEM). |
+| `sip.trusted_edges` | list of string | `["127.0.0.0/8","::1/128"]` | service | live | Addresses and CIDR ranges whose INVITEs may say whose call they carry (`X-FCP-Caller-Tenant` and `X-FCP-Caller-User`, `docs/EDGE_SECURITY.md` §2.3): the call managers that forward calls here. A forward is addressed to this server, which names no tenant, so with more than one tenant a call manager not listed here is refused. From any other peer the headers are ignored. Loopback by default, for a call manager on the same host. |
 | `sip.trusted_sources` | list of string | `[]` | service | live | Addresses and CIDR ranges exempt from `max_messages_per_source`: the nodes and edges in front of this one that the cluster does not list (an SBC, a load balancer, the containers of one host). |
 | `sip.udp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over UDP: where it listens. |
 | `sip.ws_bind` | string or none (address) |  | node | restart (socket): the socket is bound at startup | SIP over WebSocket: where it listens; unset, it does not. |
@@ -2444,6 +2445,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `presence.cleanup_interval_secs` | integer | `60` | service | live | Seconds between sweeps of expired watchers and publications. Default: 60. |
 | `presence.default_subscription_expiry_secs` | integer | `3600` | service | live | Seconds a subscription lasts when the SUBSCRIBE names no expiry. Default: 3600. |
+| `presence.history_days` | integer | `30` | service | live | Days a presence change is kept in the history (`presence_history`, read by `/history` and the summary); older ones are deleted once an hour. Zero keeps them for ever. Default: 30 (before `docs/DEEP_TESTING_2.md` D6, kept for ever). |
 | `presence.max_presentities` | integer | `10000` | service | live | Presentities the node tracks at once; past it a new one is refused. Default: 10000 (before C6, 0 when the whole `[presence]` table was left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4). |
 | `presence.max_subscriptions` | integer | `0` | service | live | Subscriptions the node holds at most, every presentity's together: past it a new one is answered 503 with Retry-After. Zero is no limit. Default: 0. |
 

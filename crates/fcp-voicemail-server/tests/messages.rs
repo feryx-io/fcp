@@ -184,6 +184,93 @@ async fn a_mailbox_with_no_line_answers_its_id_and_its_owners_extension() {
     db.drop_db().await;
 }
 
+/// A call manager forwards a call to voicemail at an address, which names
+/// no tenant. With one tenant the server falls back to it; with two it
+/// cannot, and every forward was refused 403 (`docs/DEEP_TESTING_2.md`
+/// D6). The forward says whose call it is, and the server believes it from
+/// its trusted edges (loopback unless set), and from nobody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_forward_names_its_tenant_where_there_are_two() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let acme = seed.tenant("acme", "acme.example").await;
+    seed.user_in(acme, "carol", "Carol-pw-2026!", "3003").await;
+    let storage = seed.storage();
+    let carol = storage
+        .get_user_in_tenant("carol", &acme)
+        .await
+        .unwrap()
+        .unwrap();
+    let mailbox =
+        fcp_core::VoicemailMailbox::new(acme, carol.id, None, "carol".into(), "1234".into());
+    let mailbox_id = mailbox.id.to_string();
+    storage.put_mailbox(mailbox).await.unwrap();
+
+    let dir = smoke::temp_dir();
+    let (sip, http) = (free_port(), free_port());
+    let first = config(db.url(), dir.path(), sip, http, "");
+    let server = Service::start("voicemail", BIN, &first, &loopback(http, "/health")).await;
+    let caller = Phone::new(
+        "caller",
+        "x",
+        REALM,
+        SocketAddr::from(([127, 0, 0, 1], sip)),
+    )
+    .await
+    .expect("caller binds");
+    let target = format!("sip:{mailbox_id}@127.0.0.1:{sip};reason=no-answer");
+
+    // Naming no tenant: refused, as every forward was.
+    let call = caller.call(&target).await.expect("INVITE sent");
+    let refused = call.answered(SOON).await.expect_err("no tenant, no answer");
+    assert!(refused.to_string().contains("403"), "{refused}");
+
+    // Naming it, from loopback: answered.
+    let tenant = acme.to_string();
+    let call = caller
+        .call_with_headers(
+            &target,
+            &[
+                (fcp_core::CALLER_TENANT_HEADER, tenant.as_str()),
+                (fcp_core::CALLER_USER_HEADER, "+15125550199"),
+            ],
+        )
+        .await
+        .expect("INVITE sent");
+    if call.answered(SOON).await.is_err() {
+        let logs = server.kill().await;
+        db.drop_db().await;
+        panic!("the forward naming its tenant was not answered\n{logs}");
+    }
+    call.hangup().await.expect("BYE");
+    server.stop().await;
+
+    // A server that trusts no edge believes no header.
+    let (sip, http) = (free_port(), free_port());
+    let untrusting = config(db.url(), dir.path(), sip, http, "")
+        .replace("[sip]\n", "[sip]\ntrusted_edges = []\n");
+    let server = Service::start("voicemail", BIN, &untrusting, &loopback(http, "/health")).await;
+    let call = caller
+        .call_with_headers(
+            &format!("sip:{mailbox_id}@127.0.0.1:{sip};reason=no-answer"),
+            &[
+                (fcp_core::CALLER_TENANT_HEADER, tenant.as_str()),
+                (fcp_core::CALLER_USER_HEADER, "+15125550199"),
+            ],
+        )
+        .await
+        .expect("INVITE sent");
+    assert!(
+        call.answered(SOON).await.is_err(),
+        "headers from an untrusted peer were believed"
+    );
+    server.stop().await;
+    db.drop_db().await;
+}
+
 /// A voicemail server's configuration: `extra` is added to `[voicemail]`.
 fn config(db: &str, dir: &std::path::Path, sip: u16, http: u16, extra: &str) -> String {
     format!(

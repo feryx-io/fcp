@@ -15,7 +15,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use fcp_loadgen::soak::stack::{self, MetricsSource, Process, StackProbe};
-use fcp_loadgen::soak::{self, admin::Admin, Room, SoakOptions};
+use fcp_loadgen::soak::{self, admin::Admin, extras::Extras, Room, SoakOptions};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -95,6 +95,19 @@ struct Cli {
     /// Write the full report, every sample included, here as JSON.
     #[arg(long)]
     report: Option<PathBuf>,
+
+    /// The second soak's loads (`docs/DEEP_TESTING_2.md` D6): a live
+    /// setting every five minutes, an SNMP destination and its manager,
+    /// wrong passwords from 127.0.0.2–4, phones on the registrar profile's
+    /// registrar, a message every three minutes mailed to a sink, and a
+    /// backup every fifteen minutes into fcp-backup's volume. The SNMP
+    /// manager and the mail sink are named by the project's `HOST_IP`.
+    #[arg(long)]
+    extras: bool,
+
+    /// The registrar the extras register with.
+    #[arg(long, default_value = "127.0.0.1:5062")]
+    registrar: SocketAddr,
 }
 
 fn parse_pair(s: &str) -> Result<(String, String), String> {
@@ -189,6 +202,27 @@ async fn main() -> Result<()> {
         call_secs: cli.call_seconds,
         rooms: default_rooms(),
         api_every: Duration::from_secs(cli.api_seconds.max(1)),
+        extras: if cli.extras {
+            Extras {
+                setting_every: Some(Duration::from_secs(300)),
+                snmp: true,
+                wrong_passwords: vec!["127.0.0.2".into(), "127.0.0.3".into(), "127.0.0.4".into()],
+                wrong_password_every: Duration::from_secs(20),
+                registrar: Some(cli.registrar),
+                voicemail_every: Some(Duration::from_secs(180)),
+                backup: Some((
+                    "/var/lib/fcp-backup/soak-repo".into(),
+                    "*/15 * * * *".into(),
+                )),
+                host: Some(
+                    get("HOST_IP")?
+                        .parse()
+                        .context("the project's HOST_IP is an address")?,
+                ),
+            }
+        } else {
+            Extras::default()
+        },
     };
 
     let report = soak::run(options, probe).await?;

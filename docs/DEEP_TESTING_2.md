@@ -770,3 +770,71 @@ The nightly's own leg, from the last good nightly, is unchanged.
 
 Not yet in a leg: a site configured before the upgrade. The site stack
 runs only after the cloud's upgrade, in the `stack` job.
+
+### D6a. The soak's new loads (v0.25.849)
+
+D6 is split three ways. D6a covers the services and the loads that need
+no media of their own. D6b adds the video forwarding room and the
+webinar. D6c is the 24-hour run on a VM (Q6).
+
+What D6a adds to the soak:
+
+- **Services:** the registrar and `fcp-backup` now run in the soak
+  (`ComposeStack::start_local_services`; `fcp-backup` only where restic
+  is).
+- **Loads** (`fcp_loadgen::soak::extras`, and `fcp-soak --extras`
+  against the compose stack):
+  - a live setting (`snmp_agent.contact`) changed every five minutes;
+  - an SNMP destination sent every call and registration event, with a
+    manager listening;
+  - wrong passwords from 127.0.0.2–4;
+  - three phones kept on the registrar;
+  - a message every three minutes, for a mailbox that mails it to a sink
+    and deletes it once sent;
+  - a backup every fifteen minutes, and one at the start;
+  - each person's presence set and set back in every API round.
+
+  Each load counts in the soak's API outcomes: a 5xx or no answer fails
+  the run. The report gives what reached each sink, and the first errors.
+  The 90-second run in CI checks that each load did its work.
+- **Table growth:** every table the new loads write is judged. A table
+  that grows by design is named with its reason.
+
+Findings:
+
+- **S2, fixed: every forward to voicemail was refused once a deployment
+  had a second tenant.** The call manager forwards to the voicemail
+  server by address (`127.0.0.1:5072` in the compose and single-node
+  files). The handler leaves loopback and private addresses out of tenant
+  derivation, and its default-tenant fallback gives nothing once there
+  are two tenants. So the voicemail server answered 403 "no tenant
+  context", and every caller to an absent user heard a failure.
+  - A forward to the voicemail server now names the call's tenant, caller
+    and id, as a call into a conference room does
+    (`create_outbound_call_for`).
+  - The voicemail server believes those headers from a new
+    `[sip] trusted_edges`: live, loopback by default, so a call manager
+    on the same host works without a change.
+  - Test: `fcp-voicemail-server/tests/messages.rs`
+    `a_forward_names_its_tenant_where_there_are_two`.
+- **S3, fixed: `presence_history` was never deleted.** It gets a row per
+  presence change, from every call and every status a person sets. The
+  soak's own list of allowed growth said it was swept by retention, but
+  no retention setting or sweep reached it.
+  - The presence server now deletes changes older than
+    `[presence] history_days` once an hour: 30 days by default, and 0
+    keeps them.
+  - Test: `fcp-storage-postgres/tests/integration.rs`
+    `presence_history_is_pruned_before_a_cutoff`.
+- **Kept, with a question: `backup_runs` and `settings_history` are never
+  deleted.** Both grow slowly in use: a few backup runs a day, and a row
+  per setting an administrator changes. Both are history someone reads.
+  The soak lists them as growing by design.
+- **Seen, to judge in D6c:** in the 90-second run, Postgres connections
+  rose from 85 to 92 and the admin's resident memory climbed. The run is
+  too short to tell a pool filling from a leak.
+
+Owner question (D6a): should backup runs and the settings history be
+kept for ever, or swept after a time? *Recommendation:* sweep backup runs
+after a year, keeping each destination's last good run. Keep the settings
+history, as the audit log is kept.

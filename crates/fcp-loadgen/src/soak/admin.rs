@@ -48,7 +48,7 @@ impl Admin {
     }
 
     /// As [`Admin::call`], wanting one of `ok`.
-    async fn want(
+    pub(crate) async fn want(
         &self,
         method: &str,
         path: &str,
@@ -177,7 +177,7 @@ pub struct ApiCounts {
 }
 
 impl ApiCounts {
-    fn record(&self, op: &str, code: u16) {
+    pub(crate) fn record(&self, op: &str, code: u16) {
         let mut counts = self.counts.lock().unwrap();
         *counts
             .entry(op.to_string())
@@ -317,6 +317,22 @@ pub async fn api_round(
                 .call("GET", "/api/v1/me/profile", None, Some(token), None)
                 .await,
         );
+        // Their presence, set and set back: `presence.user_changed` to
+        // every watcher, a row of history each time.
+        for status in ["away", "available"] {
+            note(
+                "set presence",
+                admin
+                    .call(
+                        "PUT",
+                        "/api/v1/me/presence",
+                        None,
+                        Some(token),
+                        Some(&json!({ "status": status, "note": format!("soak {round}") })),
+                    )
+                    .await,
+            );
+        }
         note(
             "sign out",
             admin

@@ -20351,6 +20351,34 @@ impl SipMessageHandler {
         }) // end Box::pin(async move { ... })
     }
 
+    /// Whether `target_uri` is at the voicemail server this node forwards
+    /// to: the same host and port.
+    fn is_voicemail_server(&self, target_uri: &str) -> bool {
+        let server = self
+            .voicemail_server_uri_override
+            .read()
+            .ok()
+            .and_then(|o| o.clone())
+            .or_else(|| self.b2bua().voicemail_server_uri.clone());
+        let host_port = |uri: &str| -> Option<String> {
+            let rest = uri
+                .trim_start_matches("sips:")
+                .trim_start_matches("sip:")
+                .rsplit('@')
+                .next()?;
+            Some(
+                rest.split([';', '?', '>'])
+                    .next()
+                    .unwrap_or(rest)
+                    .to_ascii_lowercase(),
+            )
+        };
+        match (server.as_deref().and_then(host_port), host_port(target_uri)) {
+            (Some(server), Some(target)) => server == target,
+            _ => false,
+        }
+    }
+
     /// Create an outbound call to a target URI via the UAC.
     ///
     /// Extracts SDP from the A-leg request (if present) and sends INVITE to the
@@ -20482,6 +20510,27 @@ impl SipMessageHandler {
                     SmolStr::new(FORWARDED_FOR_HEADER),
                     SmolStr::new(call_id.to_string()),
                 );
+            }
+            // A forward to the voicemail server says whose call it is, as a
+            // call into a conference room does: the server is reached at an
+            // address, which names no tenant, and believes the tenant and
+            // caller from its trusted edges (`docs/EDGE_SECURITY.md` §2.3).
+            // Without them a deployment of more than one tenant has its
+            // forwards refused (`docs/DEEP_TESTING_2.md` D6).
+            if self.is_voicemail_server(target_uri) {
+                let caller = extract_from_uri(request)
+                    .ok()
+                    .and_then(|u| u.user().map(str::to_string))
+                    .filter(|u| !u.is_empty());
+                if let (Some(call), Some(caller)) = (self.call_manager.get_call(&call_id), caller) {
+                    for (name, value) in [
+                        (fcp_core::CALL_ID_HEADER, call_id.to_string()),
+                        (fcp_core::CALLER_TENANT_HEADER, call.tenant_id.to_string()),
+                        (fcp_core::CALLER_USER_HEADER, caller),
+                    ] {
+                        let _ = extra_headers.push(SmolStr::new(name), SmolStr::new(value));
+                    }
+                }
             }
         }
         let call = if extra_headers.iter().next().is_some() {

@@ -239,6 +239,7 @@ impl ComposeStack {
             text.replace("fcp-events-server:", "127.0.0.1:")
                 .replace("fcp-admin:", "127.0.0.1:")
                 .replace("fcp-jobs:", "127.0.0.1:")
+                .replace("fcp-backup:", "127.0.0.1:")
                 .replace("host.docker.internal:", "127.0.0.1:")
                 .replace("@postgres:", "@127.0.0.1:")
                 // With the closing quote, so a test Redis on a port that
@@ -306,6 +307,7 @@ impl ComposeStack {
                         v.replace("fcp-events-server:", "127.0.0.1:")
                             .replace("fcp-admin:", "127.0.0.1:")
                             .replace("fcp-jobs:", "127.0.0.1:")
+                            .replace("fcp-backup:", "127.0.0.1:")
                             .replace("host.docker.internal:", "127.0.0.1:")
                             .replace("/var/lib/fcp", &format!("{d}/var-lib-fcp")),
                     )
@@ -355,7 +357,12 @@ impl LocalStack {
         for (name, service) in self.services.into_iter().rev() {
             let log = service.stop().await;
             let lines: Vec<&str> = log.lines().collect();
-            let tail = &lines[lines.len().saturating_sub(60)..];
+            // `FCP_FAIL_LOG_LINES` shows more of each.
+            let keep = std::env::var("FCP_FAIL_LOG_LINES")
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(60);
+            let tail = &lines[lines.len().saturating_sub(keep)..];
             eprintln!("---- last lines of {name}'s log ----\n{}", tail.join("\n"));
         }
         panic!("{why}");
@@ -371,6 +378,21 @@ impl ComposeStack {
     /// service's configuration and environment before it starts.
     pub async fn start_local(
         &self,
+        database_url: &str,
+        redis_url: &str,
+        edit: impl Fn(&str, &mut String, &mut Vec<(String, String)>),
+    ) -> LocalStack {
+        self.start_local_services(&DEFAULT_SERVICES, database_url, redis_url, edit)
+            .await
+    }
+
+    /// As [`Self::start_local`], with these services in this order: the
+    /// default ones and others the compose file has (`fcp-registrar`,
+    /// `fcp-backup`), whose own paths `edit` puts somewhere this process
+    /// can write.
+    pub async fn start_local_services(
+        &self,
+        names: &[&str],
         database_url: &str,
         redis_url: &str,
         edit: impl Fn(&str, &mut String, &mut Vec<(String, String)>),
@@ -408,7 +430,7 @@ impl ComposeStack {
         .expect("master key");
 
         let mut services = Vec::new();
-        for name in DEFAULT_SERVICES {
+        for &name in names {
             let svc = self.service(name);
             let mut config = self.config_for(name, dir.path(), redis_url);
             let mut env = self.env_for(name, database_url, dir.path());
