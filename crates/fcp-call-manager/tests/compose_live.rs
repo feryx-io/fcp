@@ -23,6 +23,13 @@
 //! made after it, the whole system restored from the admin to that point —
 //! the user gone, the old database kept, every service healthy again, the
 //! prompt still opened, and a call carried.
+//! `populate` and `populated` (`docs/DEEP_TESTING_2.md` D5c) bracket an
+//! upgrade from a release tag: on the old release, what it has of an SNMP
+//! destination, a backup destination with a backup, and a provider
+//! account, each with a secret sealed by it; after the upgrade, each is
+//! still there and its secret still opens — a test trap reaches a manager
+//! with the community, the backup's point is listed and another backup
+//! runs, the account checks against the provider with its key.
 //! Skipped, with a notice, when
 //! `FCP_LIVE_STACK` is unset, so `cargo test --all-targets` never waits
 //! on a stack.
@@ -312,11 +319,13 @@ async fn the_shipped_stack_carries_a_call() {
         Ok("fresh") => Mode::Fresh,
         Ok("upgraded") => Mode::Upgraded,
         Ok("restored") => Mode::Restored,
-        // The whole-system restore below has its own test.
-        Ok("system") => return,
-        Ok(other) => {
-            panic!("FCP_LIVE_STACK is {other:?}; it is `fresh`, `upgraded`, `restored` or `system`")
-        }
+        // The whole-system restore and the configuration kept across an
+        // upgrade have their own tests below.
+        Ok("system" | "populate" | "populated") => return,
+        Ok(other) => panic!(
+            "FCP_LIVE_STACK is {other:?}; it is `fresh`, `upgraded`, `restored`, `system`, \
+             `populate` or `populated`"
+        ),
         Err(_) => {
             eprintln!("FCP_LIVE_STACK not set; skipping the live stack test");
             return;
@@ -441,8 +450,10 @@ async fn the_shipped_stack_carries_a_call() {
     let status: serde_json::Value = serde_json::from_str(&text).expect("status is JSON");
     assert_eq!(status["cluster_versions"]["skew"], false, "{status}");
     // Upgraded, the call manager runs this release: the images were built
-    // from this checkout.
-    if mode == Mode::Upgraded {
+    // from this checkout. Not on a run given other images to upgrade to
+    // (`FCP_LIVE_VERSION=any`: a dispatch naming `image_tag`).
+    let any_version = std::env::var("FCP_LIVE_VERSION").as_deref() == Ok("any");
+    if mode == Mode::Upgraded && !any_version {
         assert_eq!(
             version,
             env!("CARGO_PKG_VERSION"),
@@ -729,4 +740,297 @@ async fn has_user(admin: &Admin, tenant: &str, username: &str) -> bool {
     listed["data"]
         .as_array()
         .is_some_and(|l| l.iter().any(|u| u["username"] == username))
+}
+
+/// What `populate` made, for `populated` to find (`FCP_LIVE_STATE`).
+fn state_file() -> std::path::PathBuf {
+    std::env::var("FCP_LIVE_STATE")
+        .map(Into::into)
+        .unwrap_or_else(|_| std::env::temp_dir().join("fcp-live-populated.json"))
+}
+
+const SNMP_COMMUNITY: &str = "upgrade-noc-community";
+const TELNYX_KEY: &str = "KEYupgrade-live-telnyx";
+
+/// Saves one platform setting through the admin.
+async fn platform_setting(admin: &Admin, key: &str, value: serde_json::Value) {
+    let body = serde_json::json!({
+        "changes": [{ "layer": "platform", "key": key, "value": value }]
+    });
+    let (code, said) = admin
+        .call(
+            "PUT",
+            "/api/v1/system/settings",
+            None,
+            Some(&body.to_string()),
+        )
+        .await;
+    assert_eq!(code, 200, "saving {key}: {said}");
+    // Live, but applied on each node's next beacon tick: until every
+    // admin says it runs on the store's version now.
+    let (code, store) = admin
+        .call("GET", "/api/v1/system/settings", None, None)
+        .await;
+    assert_eq!(code, 200, "{store}");
+    let version = store["version"].as_i64().expect("the store's version");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (code, listed) = admin
+            .call("GET", "/api/v1/system/services", None, None)
+            .await;
+        assert_eq!(code, 200, "{listed}");
+        let services = listed["data"]
+            .as_array()
+            .or_else(|| listed.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let admins: Vec<&serde_json::Value> =
+            services.iter().filter(|s| s["kind"] == "admin").collect();
+        if !admins.is_empty()
+            && admins
+                .iter()
+                .all(|s| s["settings"]["version"].as_i64() >= Some(version))
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the admin never applied {key} (version {version}): {listed}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Runs a backup to `dest` through the admin and waits for it to succeed;
+/// the run's id.
+async fn backup_now(admin: &Admin, dest: &str) -> String {
+    let (code, run) = admin
+        .call(
+            "POST",
+            &format!("/api/v1/system/backups/destinations/{dest}/run"),
+            None,
+            None,
+        )
+        .await;
+    assert!(code == 200 || code == 202, "{run}");
+    let run = run["id"].as_str().expect("the run's id").to_string();
+    let deadline = std::time::Instant::now() + Duration::from_secs(600);
+    loop {
+        let (code, now) = admin
+            .call(
+                "GET",
+                &format!("/api/v1/system/backups/runs/{run}"),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{now}");
+        match now["state"].as_str() {
+            Some("succeeded") => return run,
+            Some("failed") => panic!("the backup failed: {now}"),
+            _ if std::time::Instant::now() > deadline => panic!("the backup never finished: {now}"),
+            _ => tokio::time::sleep(Duration::from_secs(5)).await,
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_configured_survives_the_upgrade() {
+    let populate = match std::env::var("FCP_LIVE_STACK").as_deref() {
+        Ok("populate") => true,
+        Ok("populated") => false,
+        _ => {
+            eprintln!("FCP_LIVE_STACK is not `populate` or `populated`; skipping");
+            return;
+        }
+    };
+    let stack = ComposeStack::load();
+    let admin = Admin {
+        token: stack.dotenv("FCP_ADMIN_AUTH_TOKEN"),
+    };
+    // The admin and the events server are on the compose network: a
+    // stand-in is on every interface of this host, and they reach it by
+    // its address.
+    let host_ip = stack.dotenv("HOST_IP");
+    let host: std::net::IpAddr = host_ip.parse().expect("HOST_IP is an address");
+    if populate {
+        let mut made = serde_json::Map::new();
+        // An SNMP destination with a sealed community, where the release
+        // has them (v0.25.828 on).
+        let (code, listed) = admin
+            .call("GET", "/api/v1/system/snmp/destinations", None, None)
+            .await;
+        if code == 200 {
+            let body = serde_json::json!({
+                "name": "Upgrade NOC",
+                "host": "127.0.0.1",
+                "port": 9,
+                "version": "v2c",
+                "community": SNMP_COMMUNITY,
+                "notify": "trap",
+            });
+            let (code, dest) = admin
+                .call(
+                    "POST",
+                    "/api/v1/system/snmp/destinations",
+                    None,
+                    Some(&body.to_string()),
+                )
+                .await;
+            assert_eq!(code, 201, "{dest}");
+            made.insert("snmp".into(), dest["id"].clone());
+        } else {
+            eprintln!("::notice::this release has no SNMP destinations ({code} {listed})");
+        }
+        // A backup destination, its repository password sealed, and a
+        // backup to it.
+        let body = serde_json::json!({
+            "name": "Upgrade",
+            "target": { "type": "directory", "path": "/var/lib/fcp-backup/upgrade-repo" },
+            "keep": { "daily": 7, "weekly": 0, "monthly": 0 },
+            "enabled": true,
+        });
+        let (code, dest) = admin
+            .call(
+                "POST",
+                "/api/v1/system/backups/destinations",
+                None,
+                Some(&body.to_string()),
+            )
+            .await;
+        assert_eq!(code, 201, "{dest}");
+        let dest = dest["id"]
+            .as_str()
+            .expect("the destination's id")
+            .to_string();
+        let run = backup_now(&admin, &dest).await;
+        made.insert(
+            "backup".into(),
+            serde_json::json!({ "destination": dest, "run": run }),
+        );
+        // A provider account, its key sealed, checked against a stand-in
+        // Telnyx.
+        let telnyx = fcp_testkit::pstn::StandInTelnyx::start_on(Some(&host_ip), TELNYX_KEY)
+            .await
+            .unwrap();
+        platform_setting(
+            &admin,
+            "pstn.providers.telnyx_api_url",
+            serde_json::json!(telnyx.url()),
+        )
+        .await;
+        let body = serde_json::json!({
+            "provider": "telnyx",
+            "name": "Upgrade Telnyx",
+            "credentials": { "api_key": TELNYX_KEY },
+        });
+        let (code, account) = admin
+            .call(
+                "POST",
+                "/api/v1/system/pstn/accounts",
+                None,
+                Some(&body.to_string()),
+            )
+            .await;
+        assert_eq!(code, 201, "{account}");
+        made.insert("pstn".into(), account["id"].clone());
+        std::fs::write(state_file(), serde_json::Value::Object(made).to_string()).unwrap();
+        return;
+    }
+
+    let made: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(state_file()).expect("what `populate` made"))
+            .unwrap();
+    // The SNMP destination's community opens: a test trap carries it.
+    if let Some(id) = made["snmp"].as_str() {
+        let manager =
+            fcp_testkit::snmp::StandInManager::start_on(Some(host), &[SNMP_COMMUNITY], Vec::new())
+                .await;
+        let (code, dest) = admin
+            .call(
+                "GET",
+                &format!("/api/v1/system/snmp/destinations/{id}"),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "the destination is still there: {dest}");
+        let body = serde_json::json!({
+            "name": dest["name"],
+            "host": host_ip,
+            "port": manager.addr().port(),
+            "version": "v2c",
+            "notify": "trap",
+        });
+        let (code, said) = admin
+            .call(
+                "PUT",
+                &format!("/api/v1/system/snmp/destinations/{id}"),
+                None,
+                Some(&body.to_string()),
+            )
+            .await;
+        assert_eq!(code, 200, "moved, its community kept: {said}");
+        let (code, test) = admin
+            .call(
+                "POST",
+                &format!("/api/v1/system/snmp/destinations/{id}/test"),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(code, 200, "{test}");
+        assert!(
+            manager
+                .expect(Duration::from_secs(10), |_| true)
+                .await
+                .is_some(),
+            "the test trap (the only thing sent here), under the community sealed before the upgrade: {test}"
+        );
+    }
+    // The backup's point is listed, and another backup runs: the
+    // repository's password opens.
+    let dest = made["backup"]["destination"].as_str().unwrap();
+    let run = made["backup"]["run"].as_str().unwrap();
+    let (code, points) = admin
+        .call(
+            "GET",
+            &format!("/api/v1/system/backups/destinations/{dest}/snapshots"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(code, 200, "{points}");
+    assert!(
+        points["data"]
+            .as_array()
+            .or_else(|| points.as_array())
+            .is_some_and(|l| l.iter().any(|p| p["run"] == run)),
+        "the point from before the upgrade: {points}"
+    );
+    backup_now(&admin, dest).await;
+    // The provider account's key opens: it checks against the provider.
+    let id = made["pstn"].as_str().unwrap();
+    let telnyx = fcp_testkit::pstn::StandInTelnyx::start_on(Some(&host_ip), TELNYX_KEY)
+        .await
+        .unwrap();
+    platform_setting(
+        &admin,
+        "pstn.providers.telnyx_api_url",
+        serde_json::json!(telnyx.url()),
+    )
+    .await;
+    let (code, checked) = admin
+        .call(
+            "POST",
+            &format!("/api/v1/system/pstn/accounts/{id}/check"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(code, 200, "{checked}");
+    assert_eq!(
+        checked["account"]["status"], "ok",
+        "the key sealed before: {checked}"
+    );
 }

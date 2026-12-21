@@ -109,10 +109,27 @@ impl Drop for StandInManager {
 impl StandInManager {
     /// A manager on 127.0.0.1 taking these communities and users.
     pub async fn start(communities: &[&str], users: Vec<UsmUser>) -> Self {
-        let socket = UdpSocket::bind("127.0.0.1:0")
-            .await
-            .expect("bind the stand-in manager");
-        let addr = socket.local_addr().expect("its address");
+        Self::start_on(None, communities, users).await
+    }
+
+    /// As [`Self::start`], on every interface and addressed by `host`
+    /// when given: for a sender in a container.
+    pub async fn start_on(
+        host: Option<std::net::IpAddr>,
+        communities: &[&str],
+        users: Vec<UsmUser>,
+    ) -> Self {
+        let socket = UdpSocket::bind(if host.is_some() {
+            "0.0.0.0:0"
+        } else {
+            "127.0.0.1:0"
+        })
+        .await
+        .expect("bind the stand-in manager");
+        let mut addr = socket.local_addr().expect("its address");
+        if let Some(host) = host {
+            addr.set_ip(host);
+        }
         let state = Arc::new(State {
             communities: communities.iter().map(|c| c.to_string()).collect(),
             users,

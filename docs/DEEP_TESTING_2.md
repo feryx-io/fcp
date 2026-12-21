@@ -746,3 +746,27 @@ The upgrade legs from release tags are D5c.
 | A backup cut short stayed `running` for ever on the Backups page. | S3 | Fixed in v0.25.847: at start, `fcp-backup` fails its runs still marked `running` and announces each with `system.backup_failed`. |
 | A stream cut short by its node dying was closed off in the database at restart, but its playlist never got `EXT-X-ENDLIST`. A player on the replay link treated it as live and waited for a live edge that would never come. | S3 | Fixed in v0.25.847: closing off a stream's row ends its playlist. |
 | A webinar host moved off a dead stage is asked for the PIN again, as any caller moved off a dead node is (`DEEP_TESTING.md` D5b). Until they give it, nobody holds the stage and the audience hears silence. | — | Owner question: should a moved host keep their role without the PIN? The call manager knows nothing of roles, so this would need the node to keep each participant's role where another node can read it. |
+### D5c. Upgrades from releases (v0.25.848)
+
+The images workflow's `upgrade` job runs two legs each night, as Q5
+agreed: from the last release tag, and from the one before it. Each leg
+starts the stack on that release's images and compose project. It then
+uses the stack: the `fresh` call, then `populate`, which configures what
+the release has of the following, each with a secret it seals:
+
+- an SNMP destination with a community (releases from v0.25.828);
+- a backup destination, with a backup run to it;
+- a provider account, checked against a stand-in Telnyx.
+
+Then the leg upgrades the stack in place to the night's images and runs
+`upgraded` and `populated`. After the upgrade:
+
+- a test trap reaches a manager under the community sealed before;
+- the backup's point is listed and another backup runs;
+- the account checks against the provider with its sealed key.
+
+A release that no longer starts or upgrades fails its leg, as Q5 asks.
+The nightly's own leg, from the last good nightly, is unchanged.
+
+Not yet in a leg: a site configured before the upgrade. The site stack
+runs only after the cloud's upgrade, in the `stack` job.

@@ -419,12 +419,133 @@ jobs:
           if [ -f site/cloud-ca.crt ]; then (cd site && docker compose down -v) || true; fi
           docker compose down -v
 
+  # Upgrades from releases (docs/DEEP_TESTING_2.md D5c, Q5): the last
+  # release tag and the one before it, each night. Each leg starts the
+  # stack on that release's images and compose project, uses it (a call,
+  # then what the release has of an SNMP destination, a backup destination
+  # with a backup and a provider account, each with a sealed secret), then
+  # upgrades it in place to this run's images and checks that every one is
+  # still there and opens. A release that no longer starts or upgrades is a
+  # finding, not a skip: the leg fails.
+  upgrade:
+    name: Upgrade from ${{ matrix.from }}
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [last release, release before]
+    permissions:
+      contents: read
+      packages: read
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    defaults:
+      run:
+        working-directory: deploy/docker-compose
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - name: Install toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Restore cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: images-stack
+      - name: Log in to the registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The release: its tag's commit, whose images a nightly pushed under
+      # its sha, and its compose project put in place of this one's.
+      - name: The release to start on
+        id: release
+        env:
+          FROM: ${{ matrix.from }}
+        run: |
+          n=1; [ "$FROM" = "release before" ] && n=2
+          tag=$(git tag -l 'v*' --sort=-v:refname --no-contains "$GITHUB_SHA" | sed -n "${n}p")
+          [ -n "$tag" ] || { echo "::error::no $FROM tag"; exit 1; }
+          sha=$(git rev-list -n1 "$tag")
+          for image in admin call-manager; do
+            docker manifest inspect "$REGISTRY/$OWNER/fcp-$image:$sha" >/dev/null \
+              || { echo "::error::$tag ($sha) has no fcp-$image image"; exit 1; }
+          done
+          git restore --source="$sha" --staged --worktree -- .
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "::notice::starting on $tag ($sha)"
+      - name: The release's stack
+        env:
+          START_TAG: ${{ steps.release.outputs.sha }}
+        run: |
+          ip=$(hostname -I | awk '{print $1}')
+          sed -i "s/^HOST_IP=.*/HOST_IP=$ip/; s/^FCP_IMAGE_TAG=.*/FCP_IMAGE_TAG=$START_TAG/" .env
+          docker compose config --quiet
+          docker compose pull --quiet
+          docker compose up -d --no-build
+          scripts/wait-healthy.sh 300
+          docker run --rm -v docker-compose_fcp-certs:/certs:ro alpine:3.20 cat /certs/ca.crt > "$RUNNER_TEMP/ca.crt"
+      # This run's tests, against the release's stack (the test is a client:
+      # it is the checkout of this run, restored before it builds).
+      - name: Used on the release
+        working-directory: .
+        env:
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+          FCP_LIVE_STATE: ${{ runner.temp }}/populated.json
+        run: |
+          git restore --source="$GITHUB_SHA" --staged --worktree -- crates Cargo.toml Cargo.lock
+          FCP_LIVE_STACK=fresh cargo test -p fcp-call-manager --test compose_live -- --nocapture
+          FCP_LIVE_STACK=populate cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      - name: Upgrade to this release
+        run: |
+          scripts/backup.sh "$RUNNER_TEMP/before-upgrade"
+          git restore --source="$GITHUB_SHA" --staged --worktree -- .
+          ip=$(hostname -I | awk '{print $1}')
+          sed -i "s/^HOST_IP=.*/HOST_IP=$ip/; s/^FCP_IMAGE_TAG=.*/FCP_IMAGE_TAG=$IMAGE_TAG/" .env
+          docker compose config --quiet
+          docker compose pull --quiet
+          docker compose up -d --no-build --remove-orphans
+          scripts/wait-healthy.sh 300
+      - name: The upgraded stack
+        working-directory: .
+        env:
+          FCP_LIVE_CA: ${{ runner.temp }}/ca.crt
+          FCP_LIVE_STATE: ${{ runner.temp }}/populated.json
+          # Images named by a dispatch are not this checkout's build.
+          FCP_LIVE_VERSION: ${{ inputs.image_tag != '' && 'any' || '' }}
+        run: |
+          FCP_LIVE_STACK=upgraded cargo test -p fcp-call-manager --test compose_live -- --nocapture
+          FCP_LIVE_STACK=populated cargo test -p fcp-call-manager --test compose_live -- --nocapture
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color --tail 300 > "$RUNNER_TEMP/compose.log" 2>&1 || true
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-${{ strategy.job-index }}-logs
+          path: ${{ runner.temp }}/compose.log
+          if-no-files-found: ignore
+      - name: Down
+        if: always()
+        run: docker compose down -v
+
   # A failed scheduled run opens an issue, or comments on the one open, and
   # a passing one closes it (docs/DEEP_TESTING.md D0, Q8): the live stack failed
   # for nights before anyone looked.
   report:
     name: Report the scheduled run
-    needs: [build, stack]
+    needs: [build, stack, upgrade]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
