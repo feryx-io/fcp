@@ -181,4 +181,15 @@ mod tests {
         assert_eq!(parts[0].body, b"hello");
         assert_eq!(parse_multipart("application/sdp", SDP.as_bytes()), None);
     }
+
+    /// A body whose sender left off the closing delimiter (RFC 2046 requires
+    /// it, and some phones do not send it): its SDP is still the call's
+    /// offer, so the call has its audio. The last part is dropped by
+    /// siphon-rs's parser as possibly cut short (docs/DEEP_TESTING_2.md D2).
+    #[test]
+    fn a_body_without_its_closing_delimiter_keeps_its_sdp() {
+        let body = located_body().replace("--boundary1--\r\n", "");
+        let headers = headers(Some("multipart/mixed;boundary=boundary1"));
+        assert_eq!(sdp_of(&headers, body.as_bytes()).as_deref(), Some(SDP));
+    }
 }

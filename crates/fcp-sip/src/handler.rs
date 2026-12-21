@@ -4265,7 +4265,10 @@ impl SipMessageHandler {
             // credentials to check one against. Admission is by source
             // address, as it was before (`docs/TENANT_TRUNKS.md` §7).
             crate::registrar::InviteAuth::NotRequired => {
-                if self.storage.is_some() {
+                // Whatever the node keeps its trunks in: an SBC on its file
+                // alone has no storage, and skipping the check there let any
+                // address call into the core (docs/DEEP_TESTING_2.md §9, D2).
+                {
                     let local_ip: std::net::IpAddr = self
                         .local_addr()
                         .parse()

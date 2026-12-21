@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<!DOCTYPE scenario SYSTEM "sipp.dtd">
+<!-- Push addresses (RFC 8599) to a node that sends no pushes: a
+     complete one refused 555 Push Notification Service Not Supported, an
+     incomplete one (no pn-prid) 400; nothing is bound. Keys: user, domain,
+     contact, expires. -->
+<scenario name="register_push">
+  <send retrans="500">
+    <![CDATA[
+      REGISTER sip:[domain] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      To: <sip:[user]@[domain]>
+      Call-ID: [call_id]
+      CSeq: 1 REGISTER
+      Contact: <sip:[user]@[contact];pn-provider=apns;pn-param=ABCD1234.com.example.app.voip;pn-prid=00fc13adff78512>
+      Max-Forwards: 70
+      Expires: [expires]
+      User-Agent: SIPp
+      Content-Length: 0
+
+    ]]>
+  </send>
+  <recv response="100" optional="true"/>
+  <recv response="401" auth="true"/>
+  <send retrans="500">
+    <![CDATA[
+      REGISTER sip:[domain] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      To: <sip:[user]@[domain]>
+      Call-ID: [call_id]
+      CSeq: 2 REGISTER
+      Contact: <sip:[user]@[contact];pn-provider=apns;pn-param=ABCD1234.com.example.app.voip;pn-prid=00fc13adff78512>
+      [authentication]
+      Max-Forwards: 70
+      Expires: [expires]
+      User-Agent: SIPp
+      Content-Length: 0
+
+    ]]>
+  </send>
+  <recv response="100" optional="true"/>
+  <recv response="555"/>
+  <send retrans="500">
+    <![CDATA[
+      REGISTER sip:[domain] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      To: <sip:[user]@[domain]>
+      Call-ID: [call_id]
+      CSeq: 3 REGISTER
+      Contact: <sip:[user]@[contact];pn-provider=fcm;pn-param=example-project>
+      Max-Forwards: 70
+      Expires: [expires]
+      User-Agent: SIPp
+      Content-Length: 0
+
+    ]]>
+  </send>
+  <recv response="100" optional="true"/>
+  <recv response="401" auth="true"/>
+  <send retrans="500">
+    <![CDATA[
+      REGISTER sip:[domain] SIP/2.0
+      Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      To: <sip:[user]@[domain]>
+      Call-ID: [call_id]
+      CSeq: 4 REGISTER
+      Contact: <sip:[user]@[contact];pn-provider=fcm;pn-param=example-project>
+      [authentication]
+      Max-Forwards: 70
+      Expires: [expires]
+      User-Agent: SIPp
+      Content-Length: 0
+
+    ]]>
+  </send>
+  <recv response="100" optional="true"/>
+  <recv response="400"/>
+</scenario>

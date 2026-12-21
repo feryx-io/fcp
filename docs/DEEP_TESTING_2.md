@@ -565,3 +565,33 @@ handlers do is left to D4's feature interactions and D6's soak.
 | A site user's own calling settings (`PUT /me/calling`), profile and avatar are written at the site and never reach the cloud, and the cloud's next change to that user reverts them. | S2 | #623. The fix is shipping them up as contacts and presence are, which needs a decision on whose copy wins. The probe lists the three routes as known and fails when one stops writing. |
 | `system.site_link_changed` carries the site's tenant, but `PlatformEvent::tenant_id` said it had none. So the tenant's webhooks never heard its own site go down, and an SNMP destination filtered to another tenant passed it. | S3 | Fixed in v0.25.842. |
 | The runbook's route table says a binary has no routes but the ones listed, and it left out the TTS server, backup, the link and the media server. Its gateway row also missed that `/join` and `/ready` are always open and that browsers hold session tokens. | S4 | Fixed in v0.25.842. The link's `/status` is open, like jobs', on `127.0.0.1:8096`. |
+
+### D2a. Clients that are not ours: protocol answers, location, sign-in
+
+D2 is landing in parts rather than two:
+- **D2a, this part:** the call manager and SBC against SIPp, covering the settings audit's protocol answers, push addresses, a location by value, and sign-in security.
+- **D2b:** the conference server's INFO packages, roster subscriptions and BFCP.
+- **D2c:** the other subscriptions, and TLS and NAT.
+- **D2d:** baresip.
+
+New scenarios in `fcp-call-manager/tests/sipp/`, from `scenarios.py` or written by hand:
+
+| Test | What a client that is not ours sends, and what must come back |
+|---|---|
+| `sipp.rs` `max_forwards_is_counted_across_the_node` | `Max-Forwards: 0`: 483 before any challenge. `Max-Forwards: 1`: answered, and the callee's leg arrives with 0. |
+| `fcp-sbc` `sipp.rs` `max_forwards_is_counted_across_the_sbc` | The same through the SBC from a carrier. |
+| `a_brief_registration_is_told_the_minimum` | `Expires: 30`: 423 with `Min-Expires: 60`, then registered for 60. |
+| `a_push_address_this_node_cannot_use_is_refused` | RFC 8599 parameters to a node without `[push]`: 555, and 400 when `pn-prid` is missing. Nothing is bound. |
+| `a_transfer_without_a_subscription_sends_no_notify` | `REFER` with `Refer-Sub: false`, run by the node: the 202 says `Refer-Sub: false` and no NOTIFY follows. |
+| `a_relayed_transfer_keeps_refer_sub_false` | The same with `execute = false`: the far end is asked without a subscription, and its 202 comes back saying so. |
+| `emergency.rs` `a_location_written_by_another_stack_is_read_and_never_stops_the_call` | 911 from a trusted device with its own multipart body, the PIDF-LO part typed `Application/PIDF+XML; charset=UTF-8`. The device's location goes out. With a PIDF-LO that isn't XML, or a body with no closing delimiter, the call still reaches the trunk with its audio, on the site's location. |
+| `a_guessing_source_is_blocked_longer_each_time_it_returns` | Wrong passwords from one address: blocked at the limit and told nothing. The next block, after it comes back, is twice as long (`repeat=1`). Others are not affected. |
+| `unanswered_challenges_block_an_address_where_no_one_signs_in` | Challenges never answered: a neighbour signing in from the same address resets the count, and past the limit the address is blocked with everyone behind it (the trade-off §2.2 agreed). |
+| `fcp-sbc` `sipp.rs` `a_scanner_no_trunk_names_is_blocked` | INVITEs from an address no trunk names, sent from the host's own address because a loopback source counts as the node's own: 403 thirty times, then blocked and told nothing, while the carrier's calls go on. |
+
+The deny rule a source earns after repeated blocks is made by the admin. It is proved at the API (`api_postgres/platform.rs`). The whole path, a node's block reaching the admin and the rule coming back to every node, needs the admin, Redis and a node together, so it is left to D5.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| An SBC running on its file alone (`[core.storage] enabled = false`, the default) admitted an INVITE from any address and carried it to the core, where it was answered. The trunk-source check ran only on a node with storage. Anyone who could reach the SBC could call into the core, and out to a carrier wherever the core routes such a call onward. | S1 | Fixed in v0.25.843: the check runs on every node, taking the node's trunk set when there is no database. Every other binary passes storage, so only such an SBC changes. |
+| A multipart body without its closing delimiter loses its last part: siphon-rs's parser drops it as possibly cut short, though a SIP body is complete by its `Content-Length`. A trusted phone's own 911 location is lost, and the site's goes out. The SDP comes first, so the call keeps its audio. | S3 | #625 (a siphon-rs change). The test pins today's behaviour and names the issue. |

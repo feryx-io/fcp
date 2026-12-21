@@ -955,6 +955,18 @@ Changes that need something of a configuration the operator keeps:
   and make each v3 trap user again for the new engine IDs (System › SNMP ›
   Engines). Informs need nothing: FCP learns the manager's engine. Each
   engine starts counting boots again from 1 under its new ID.
+- **v0.25.843: an SBC without a database refuses INVITEs from addresses
+  no trunk names** (`docs/DEEP_TESTING_2.md` §9, D2a). An SBC running on
+  its file alone (`[core.storage] enabled = false`, the default) used to
+  admit an INVITE from any address and carry it to the core. It now
+  answers 403 "no trunk configured for source" unless a trunk names the
+  address (its `inbound_sources`, or its `hosts` when it lists none),
+  as an SBC with a
+  database always did, and an address that keeps trying is blocked
+  (`docs/SIGN_IN_SECURITY.md` §2.3). Before upgrading such an SBC, look
+  in its log for INVITEs from addresses its trunks do not name, and add
+  each carrier's to its trunk. Loopback sources are the node's own and are
+  still admitted.
 
 ### 5.5 Proved
 

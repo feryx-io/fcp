@@ -1215,3 +1215,376 @@ async fn a_session_nobody_refreshes_is_ended() {
     stack.both_passed(&uac, &uas, "call").await;
     stack.no_calls_up("expired").await;
 }
+
+// ---------------------------------------------------------------------------
+// docs/DEEP_TESTING_2.md D2: the settings audit's protocol answers, push
+// addresses, and sign-in security, from a client that is not ours.
+
+/// An INVITE with no hops left is refused 483 before it is challenged;
+/// one with a hop left reaches its callee with none (RFC 3261 §16.6 step 3,
+/// `docs/SETTINGS_AUDIT.md` §2.2).
+#[tokio::test]
+async fn max_forwards_is_counted_across_the_node() {
+    let Some((sipp, stack)) = setup().await else {
+        return;
+    };
+    let (alice, bob) = (&stack.alice, &stack.bob);
+    let out = sipp
+        .run(
+            &scenario("uac_no_hops"),
+            stack.sip,
+            &[
+                ("user", &alice.username),
+                ("domain", REALM),
+                ("callee", &bob.extension),
+            ],
+            &[],
+        )
+        .await;
+    stack.passed(&out, "no hops left").await;
+
+    let uas = sipp.start(&scenario("uas_answer_with_no_hops_left"), None, &[], &[]);
+    stack
+        .register(&sipp, &bob.username, &bob.password, uas.addr())
+        .await;
+    let uac = sipp
+        .run(
+            &scenario("uac_one_hop"),
+            stack.sip,
+            &[
+                ("user", &alice.username),
+                ("domain", REALM),
+                ("callee", &bob.extension),
+            ],
+            &["-au", &alice.username, "-ap", &alice.password],
+        )
+        .await;
+    let uas = uas.wait(Duration::from_secs(10)).await;
+    stack.both_passed(&uac, &uas, "one hop left").await;
+    stack.no_calls_up("one hop left").await;
+}
+
+/// An expiry under `[registrar] min_expires` (60) is refused 423 naming
+/// the minimum, and the minimum is then taken (RFC 3261 §10.3 step 7).
+#[tokio::test]
+async fn a_brief_registration_is_told_the_minimum() {
+    let Some((sipp, stack)) = setup().await else {
+        return;
+    };
+    let out = sipp
+        .run(
+            &scenario("register_brief"),
+            stack.sip,
+            &[
+                ("user", "alice"),
+                ("domain", REALM),
+                ("contact", "127.0.0.1:5999"),
+                ("expires", "30"),
+            ],
+            &["-au", "alice", "-ap", "alice-pw"],
+        )
+        .await;
+    stack.passed(&out, "brief").await;
+    assert!(out.messages.contains("Min-Expires: 60"), "{}", out.messages);
+    assert_eq!(stack.registrations("alice").await.len(), 1);
+}
+
+/// A push address the node cannot use is refused 555, an incomplete one
+/// 400, and neither binds (RFC 8599 §5.2, `docs/PUSH.md` §2.1).
+#[tokio::test]
+async fn a_push_address_this_node_cannot_use_is_refused() {
+    let Some((sipp, stack)) = setup().await else {
+        return;
+    };
+    let out = sipp
+        .run(
+            &scenario("register_push"),
+            stack.sip,
+            &[
+                ("user", "alice"),
+                ("domain", REALM),
+                ("contact", "127.0.0.1:5999"),
+                ("expires", "300"),
+            ],
+            &["-au", "alice", "-ap", "alice-pw"],
+        )
+        .await;
+    stack.passed(&out, "push").await;
+    assert!(stack.registrations("alice").await.is_empty());
+}
+
+/// `Refer-Sub: false` (RFC 4488) on a transfer the node runs: the 202
+/// says so and no NOTIFY follows, only the node's BYE.
+#[tokio::test]
+async fn a_transfer_without_a_subscription_sends_no_notify() {
+    let Some((sipp, stack)) = setup().await else {
+        return;
+    };
+    let (alice, bob, carol) = (&stack.alice, &stack.bob, &stack.carol);
+    let target = sipp.start(&scenario("uas_answer_then_bye"), None, &[], &[]);
+    stack
+        .register(&sipp, &carol.username, &carol.password, target.addr())
+        .await;
+    let uas = sipp.start(&scenario("uas_until_bye"), None, &[], &[]);
+    stack
+        .register(&sipp, &bob.username, &bob.password, uas.addr())
+        .await;
+    let uac = sipp
+        .run(
+            &scenario("uac_refer_unsubscribed"),
+            stack.sip,
+            &[
+                ("user", &alice.username),
+                ("domain", REALM),
+                ("callee", &bob.extension),
+                ("target", &carol.extension),
+            ],
+            &["-au", &alice.username, "-ap", &alice.password],
+        )
+        .await;
+    stack.passed(&uac, "referrer").await;
+    assert!(!uac.received_request("NOTIFY"), "{}", uac.messages);
+    let target = target.wait(Duration::from_secs(10)).await;
+    stack.passed(&target, "target").await;
+    let uas = uas.wait(Duration::from_secs(10)).await;
+    stack.passed(&uas, "transferred").await;
+    stack.no_calls_up("transfer").await;
+}
+
+/// The same REFER to a node that relays transfers (`[b2bua.transfer]
+/// execute = false`): the far end is asked with `Refer-Sub: false` too, and
+/// its 202 comes back saying so.
+#[tokio::test]
+async fn a_relayed_transfer_keeps_refer_sub_false() {
+    let Some(sipp) = Sipp::find() else {
+        return;
+    };
+    let Some(stack) = Stack::start_with("[b2bua.transfer]\nexecute = false\n").await else {
+        return;
+    };
+    let (alice, bob, carol) = (&stack.alice, &stack.bob, &stack.carol);
+    let uas = sipp.start(&scenario("uas_refer_unsubscribed"), None, &[], &[]);
+    stack
+        .register(&sipp, &bob.username, &bob.password, uas.addr())
+        .await;
+    let uac = sipp
+        .run(
+            &scenario("uac_refer_unsubscribed_relayed"),
+            stack.sip,
+            &[
+                ("user", &alice.username),
+                ("domain", REALM),
+                ("callee", &bob.extension),
+                ("target", &carol.extension),
+            ],
+            &["-au", &alice.username, "-ap", &alice.password],
+        )
+        .await;
+    let uas = uas.wait(Duration::from_secs(10)).await;
+    stack.both_passed(&uac, &uas, "relayed REFER").await;
+    assert!(!uac.received_request("NOTIFY"), "{}", uac.messages);
+    stack.no_calls_up("relayed transfer").await;
+}
+
+impl Stack {
+    /// The sources this node blocks now, with the seconds left on each.
+    async fn blocked(&self) -> Vec<(String, u64)> {
+        let status = self.get("/status").await;
+        status["auth_block"]["blocked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|b| {
+                (
+                    b["source"].as_str().unwrap_or_default().to_string(),
+                    b["secs_left"].as_u64().unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    /// Once `source` is no longer blocked (or panic after `within`).
+    async fn unblocked(&self, source: &str, within: Duration) {
+        let deadline = tokio::time::Instant::now() + within;
+        while self.blocked().await.iter().any(|(s, _)| s == source) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{source} still blocked after {within:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// The node's log, the node stopped, without its terminal colours.
+    async fn log(&self) -> String {
+        let log = match self.service.lock().await.take() {
+            Some(service) => service.kill().await,
+            None => String::new(),
+        };
+        let mut plain = String::with_capacity(log.len());
+        let mut chars = log.chars();
+        while let Some(c) = chars.next() {
+            if c == '\u{1b}' {
+                // An escape sequence: `ESC [ … letter`.
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                plain.push(c);
+            }
+        }
+        plain
+    }
+}
+
+/// `calls` runs of `name` from `from`, a call at a time, each given 3 s.
+async fn from_source(
+    sipp: &Sipp,
+    stack: &Stack,
+    from: Ipv4Addr,
+    name: &str,
+    calls: u32,
+    password: &str,
+) -> SippOutcome {
+    let calls = calls.to_string();
+    sipp.start_at(
+        from,
+        &scenario(name),
+        Some(stack.sip),
+        &[
+            ("user", "alice"),
+            ("domain", REALM),
+            ("contact", "127.0.0.1:5999"),
+            ("expires", "300"),
+        ],
+        &[
+            "-au",
+            "alice",
+            "-ap",
+            password,
+            "-m",
+            &calls,
+            "-l",
+            "1",
+            "-timeout",
+            "60s",
+            "-recv_timeout",
+            "3000",
+        ],
+    )
+    .wait(Duration::from_secs(70))
+    .await
+}
+
+/// A source guessing passwords is blocked at the limit, and blocked twice
+/// as long when it comes back (`docs/SIGN_IN_SECURITY.md` §2.1); everyone
+/// else carries on.
+#[tokio::test]
+async fn a_guessing_source_is_blocked_longer_each_time_it_returns() {
+    let Some(sipp) = Sipp::find() else {
+        return;
+    };
+    let Some(stack) =
+        Stack::start_configured("max_auth_failures_per_source = 3\nauth_block_secs = 3", "").await
+    else {
+        return;
+    };
+    let scanner = Ipv4Addr::new(127, 0, 0, 5);
+    from_source(&sipp, &stack, scanner, "register_guess", 3, "guess").await;
+    let blocked = stack.blocked().await;
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert_eq!(blocked[0].0, "127.0.0.5");
+    assert!(blocked[0].1 <= 3, "a first block lasts 3 s: {blocked:?}");
+
+    // Blocked: a guess is not answered at all.
+    let silent = from_source(&sipp, &stack, scanner, "register_guess", 1, "guess").await;
+    assert!(
+        !silent.messages.contains("SIP/2.0 401"),
+        "a blocked source was answered\n{}",
+        silent.messages
+    );
+
+    // Back after the block: three more guesses, and a block twice as long.
+    stack.unblocked("127.0.0.5", Duration::from_secs(6)).await;
+    from_source(&sipp, &stack, scanner, "register_guess", 3, "guess").await;
+    let blocked = stack.blocked().await;
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert!(blocked[0].1 >= 4, "a second block lasts 6 s: {blocked:?}");
+
+    // Alice, elsewhere, is not blocked.
+    stack
+        .register(
+            &sipp,
+            "alice",
+            "alice-pw",
+            "127.0.0.1:5999".parse().unwrap(),
+        )
+        .await;
+
+    let log = stack.log().await;
+    assert!(
+        log.contains("repeat=1") && log.contains("block_secs=6"),
+        "the second block is logged as a repeat:\n{log}"
+    );
+}
+
+/// Challenges a source never answers block it at `max_unanswered` (30)
+/// unless something at the address signs in, which an office behind one
+/// NAT address does all day (`docs/SIGN_IN_SECURITY.md` §2.2). Once the
+/// address is blocked, everyone behind it is: the trade-off the design
+/// agreed, which an allow rule settles.
+#[tokio::test]
+async fn unanswered_challenges_block_an_address_where_no_one_signs_in() {
+    let Some(sipp) = Sipp::find() else {
+        return;
+    };
+    let Some(stack) = Stack::start_configured(
+        "max_auth_failures_per_source = 20\nauth_block_secs = 60",
+        "",
+    )
+    .await
+    else {
+        return;
+    };
+    let office = Ipv4Addr::new(127, 0, 0, 6);
+    from_source(&sipp, &stack, office, "register_unanswered", 20, "x").await;
+    // Alice signs in from the same address: the count starts again.
+    stack
+        .register_from(
+            &sipp,
+            office,
+            "alice",
+            "alice-pw",
+            "127.0.0.6:5999".parse().unwrap(),
+        )
+        .await;
+    from_source(&sipp, &stack, office, "register_unanswered", 20, "x").await;
+    assert!(
+        stack.blocked().await.is_empty(),
+        "20 after a sign-in is under the limit"
+    );
+    from_source(&sipp, &stack, office, "register_unanswered", 12, "x").await;
+    let blocked = stack.blocked().await;
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert_eq!(blocked[0].0, "127.0.0.6");
+
+    // Alice at that address is blocked with it; from elsewhere she is not.
+    let behind = from_source(&sipp, &stack, office, "register", 1, "alice-pw").await;
+    assert_ne!(behind.code, Some(0), "a blocked address was answered");
+    stack
+        .register(
+            &sipp,
+            "alice",
+            "alice-pw",
+            "127.0.0.1:5999".parse().unwrap(),
+        )
+        .await;
+
+    let log = stack.log().await;
+    assert!(
+        log.contains("never signed in"),
+        "the block is for unanswered challenges:\n{log}"
+    );
+}
