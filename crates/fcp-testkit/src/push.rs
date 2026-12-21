@@ -61,6 +61,8 @@ struct Shared {
     gone: Mutex<HashSet<String>>,
     refused: Mutex<Vec<String>>,
     access: Mutex<HashSet<String>>,
+    /// Every push answered with this status: the service down.
+    outage: Mutex<Option<u16>>,
     tx: Option<tokio::sync::broadcast::Sender<Pushed>>,
 }
 
@@ -125,6 +127,12 @@ macro_rules! recorded {
             self.shared.gone.lock().unwrap().insert(token.to_string());
         }
 
+        /// The service down: every push answered `status` (a 5xx or 429)
+        /// until `None`.
+        pub fn outage(&self, status: Option<u16>) {
+            *self.shared.outage.lock().unwrap() = status;
+        }
+
         /// Requests refused, and why: a test that expects none asserts it.
         pub fn refused(&self) -> Vec<String> {
             self.shared.refused.lock().unwrap().clone()
@@ -155,6 +163,15 @@ async fn serve(router: Router) -> String {
     format!("http://{addr}")
 }
 
+/// The status every push is answered with while the service is down.
+fn down(shared: &Shared) -> Option<StatusCode> {
+    shared
+        .outage
+        .lock()
+        .unwrap()
+        .and_then(|s| StatusCode::from_u16(s).ok())
+}
+
 // ===== APNs =====
 
 /// An APNs-shaped service for team `APNS_TEAM`, topic `APNS_TOPIC`.
@@ -175,6 +192,9 @@ async fn apns_push(
         shared.refuse(reason);
         (code, Json(json!({"reason": reason})))
     };
+    if let Some(status) = down(&shared) {
+        return (status, Json(json!({"reason": "ServiceUnavailable"})));
+    }
     let h = lowered(&headers);
     let Some(bearer) = h.get("authorization").and_then(|a| {
         a.strip_prefix("bearer ")
@@ -319,6 +339,12 @@ async fn fcm_send(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    if let Some(status) = down(&shared) {
+        return (
+            status,
+            Json(json!({"error": {"code": status.as_u16(), "status": "UNAVAILABLE"}})),
+        );
+    }
     let h = lowered(&headers);
     let bearer = h
         .get("authorization")

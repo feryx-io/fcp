@@ -431,3 +431,46 @@ async fn a_mailbox_can_delete_what_it_emails() {
     );
     assert_eq!(mail.received().len(), 1);
 }
+
+/// The relay down while voicemail is left (`docs/DEEP_TESTING_2.md` D5),
+/// for a mailbox that deletes what it emails: the message is kept while
+/// the email waits, and when the relay is back the next try delivers it,
+/// and only then is it deleted.
+#[tokio::test]
+async fn a_relay_back_between_tries_delivers_and_only_then_deletes() {
+    let db = require_db!();
+    let mail = SmtpSink::start().await;
+    let mut f = fixture(db.url(), &mail).await;
+    f.mailbox.delete_after_email = true;
+    f.storage.put_mailbox(f.mailbox.clone()).await.unwrap();
+    // Nothing listens on port 1.
+    f.storage
+        .put_email_relay(None, &relay_to("127.0.0.1".into(), 1), None)
+        .await
+        .unwrap();
+    let message = f.leave(b"RIFF").await;
+    f.mailer.on_event(&f.recorded(&message)).await.unwrap();
+    assert_eq!(f.mailer.run_due(10).await, 1);
+    let rows = f.deliveries().await;
+    assert_eq!(rows[0].status, DeliveryStatus::Retrying, "{rows:?}");
+    assert!(
+        f.storage.get_message(&message.id).await.unwrap().is_some(),
+        "deleted though its email never went"
+    );
+
+    // The relay is back.
+    f.storage
+        .put_email_relay(None, &relay_to(mail.host(), mail.port()), None)
+        .await
+        .unwrap();
+    f.due_now().await;
+    assert_eq!(f.mailer.run_due(10).await, 1);
+    mail.wait_for(1, SOON).await;
+    let rows = f.deliveries().await;
+    assert_eq!(rows[0].status, DeliveryStatus::Sent, "{rows:?}");
+    assert_eq!(rows[0].attempts, 2);
+    assert!(
+        f.storage.get_message(&message.id).await.unwrap().is_none(),
+        "deleted once emailed"
+    );
+}

@@ -301,14 +301,26 @@ pub async fn buy_numbers(
             return Err(ApiError::BadRequest(format!("{key} is named twice")));
         }
     }
+    // A purchase of the tenant's on this account that failed (the provider
+    // down, or refusing) is tried again in its place rather than standing
+    // in the way (`docs/DEEP_TESTING_2.md` D5).
+    let mut retried: BTreeMap<String, PhoneNumber> = BTreeMap::new();
     for n in wanted.keys() {
-        if storage
+        if let Some(existing) = storage
             .get_phone_number_by_e164(n)
             .await
             .map_err(internal)?
-            .is_some()
         {
-            return Err(ApiError::Conflict(format!("{n} is in FCP already")));
+            let failed_here = existing.tenant_id == tenant
+                && existing.pstn_account_id.as_deref() == Some(account.id.as_str())
+                && matches!(
+                    existing.provider.as_ref().map(|p| &p.state),
+                    Some(ProviderState::Failed { .. })
+                );
+            if !failed_here {
+                return Err(ApiError::Conflict(format!("{n} is in FCP already")));
+            }
+            retried.insert(n.clone(), existing);
         }
     }
 
@@ -370,6 +382,9 @@ pub async fn buy_numbers(
         let shown = wanted.get(&phone_number);
         let mut number = PhoneNumber::new(phone_number.clone(), tenant)
             .map_err(|e| ApiError::Internal(format!("{phone_number}: {e}")))?;
+        if let Some(before) = retried.get(&phone_number) {
+            number.id = before.id;
+        }
         number.carrier = Some(account.provider.display_name().to_string());
         number.pstn_account_id = Some(account.id.clone());
         let (provider_number_id, provider_state, line_state) = match bought {

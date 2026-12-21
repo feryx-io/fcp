@@ -156,10 +156,31 @@ pub async fn synthesize(
         .or(tenant_voice)
         .or(state.config.tts.default_voice.as_deref());
 
-    match service
+    let mut result = service
         .synthesize_counted(&req.text, Some(&language), voice, None)
-        .await
-    {
+        .await;
+    // The tenant's choice failed as it spoke (its service down, its key
+    // refused): the default speaks, so a call is never silent
+    // (`docs/TENANT_SPEECH.md` S3, `docs/DEEP_TESTING_2.md` D5). A request
+    // that named the provider is told it failed.
+    if let Err(e) = &result {
+        if req.provider.is_none() && spoken_by != state.default_provider {
+            if let Some(default) = state.default_service() {
+                warn!(provider = %spoken_by, error = %e,
+                    "The tenant's speech provider failed; the default speaks");
+                spoken_by = state.default_provider.clone();
+                result = default
+                    .synthesize_counted(
+                        &req.text,
+                        Some(&language),
+                        state.config.tts.default_voice.as_deref(),
+                        None,
+                    )
+                    .await;
+            }
+        }
+    }
+    match result {
         Ok((path, synthesized)) => {
             let chars = req.text.len();
             if let (Some(usage), Some(tenant)) = (&state.usage, req.tenant_id.as_deref()) {
@@ -169,7 +190,7 @@ pub async fn synthesize(
                 text_len = chars,
                 language = %language,
                 voice = ?voice,
-                provider = provider_name.unwrap_or(&state.default_provider),
+                provider = %spoken_by,
                 tenant_id = ?req.tenant_id,
                 cached_path = %path.display(),
                 "Synthesis complete"
