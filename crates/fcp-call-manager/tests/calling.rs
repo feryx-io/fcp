@@ -4942,6 +4942,46 @@ async fn video_follows_a_forward_on_no_answer() {
     stack.finish().await;
 }
 
+/// A find-me step offers the phone it rings the caller's video, as a
+/// forward on no answer does (`docs/SOFTPHONE_VIDEO.md` F1b,
+/// `docs/DEEP_TESTING_2.md` D4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn video_follows_a_find_me_step() {
+    let stack = stack_or_skip!();
+    let [(_, alice), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    for phone in [&alice, &bob_phone, &carol_phone] {
+        phone.enable_video(VideoMode::Plain);
+    }
+    let steps =
+        serde_json::json!([{ "targets": [format!("ext:{}", carol.extension)], "ring_secs": 10 }]);
+    stack
+        .calling(&bob, |s| {
+            s.no_answer_secs = Some(5);
+            s.find_me = Some(find_me(steps));
+        })
+        .await;
+    let call = alice.call(&bob.extension).await.unwrap();
+    let Some(at_bob) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice).await;
+    };
+    let _ringing = at_bob.leave_ringing();
+    let Some(at_carol) = carol_phone.incoming(RING_OUT).await else {
+        stack
+            .fail("the find-me step did not ring Carol", &alice)
+            .await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    call.answered(SOON).await.expect("Alice reaches Carol");
+    let carol_video = carol_call
+        .video()
+        .unwrap_or_else(|| panic!("Carol was offered no video"));
+    if let Err(why) = video_flows(call.video().unwrap(), carol_video).await {
+        stack.fail(&why, &alice).await;
+    }
+    carol_call.hangup().await.unwrap();
+    stack.finish().await;
+}
+
 /// Whether an SDP carries a live camera.
 fn has_live_video(sdp: &str) -> bool {
     sdp.lines()
@@ -5289,5 +5329,232 @@ async fn a_shared_line_answers_a_client_that_is_not_ours() {
     );
     // And a watcher is shown the line.
     assert_eq!(s(desk_b, "call-info", "X-D2: 1".into(), 60).await, 200);
+    stack.finish().await;
+}
+
+/// A party's own recording (`docs/RECORD_AND_CONTACTS.md` §2) through what
+/// the call does next (`docs/DEEP_TESTING_2.md` D4): it goes on through a
+/// hold and a resume, and ends when the party who started it transfers
+/// themselves out, so the two left are not recorded by someone gone, who
+/// could no longer stop it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_partys_own_recording_survives_a_hold_and_ends_when_they_transfer_away() {
+    use fcp_core::recording::CallRecordingStore;
+    let Some(stack) = Stack::start_with("[b2bua.media_anchoring]\nmode = \"Always\"\n").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(alice, alice_phone), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let _ = alice;
+    let (alice_call, bob_call) = answered(&stack, &alice_phone, &bob, &bob_phone).await;
+    let call_id = stack.calls().await[0]["call_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bob_id = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        stack.seed.storage(),
+        "bob",
+        &stack.seed.tenant_id,
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    let post = |path: String, body: String| {
+        let http = stack.http;
+        async move {
+            fcp_testkit::smoke::http_post(&loopback(http, &path), &body)
+                .await
+                .unwrap()
+        }
+    };
+    let as_bob = format!(r#"{{"for_user": "{bob_id}"}}"#);
+    let started = post(format!("/calls/{call_id}/recording/start"), as_bob.clone()).await;
+    assert_eq!(started.0, 200, "{}", started.1);
+    let rows = || async {
+        fcp_storage_postgres::recording::PostgresRecordingStore::new(
+            stack.seed.storage().pool().clone(),
+        )
+        .call_recordings_for(&format!("call-{call_id}"))
+        .await
+        .unwrap()
+    };
+
+    // Held and resumed: still recording.
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(bob_call.reinvite("sendrecv").await.unwrap(), 200);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let now = rows().await;
+    assert_eq!(now.len(), 1, "{now:?}");
+    assert!(now[0].ended_at.is_none(), "a hold ended it: {now:?}");
+
+    // Bob transfers Alice to Carol and is gone: his recording ends.
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&refer_to).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack.fail("Carol's phone did not ring", &bob_phone).await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    let deadline = Instant::now() + SOON;
+    let mut now = rows().await;
+    while now.iter().any(|r| r.ended_at.is_none()) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        now = rows().await;
+    }
+    let stop = post(format!("/calls/{call_id}/recording/stop"), as_bob).await;
+    if now.iter().any(|r| r.ended_at.is_none()) {
+        stack
+            .fail(
+                &format!(
+                    "Bob's recording outlived him on Alice and Carol's call \
+                     (his stop now answers {} {}): {now:?}",
+                    stop.0, stop.1
+                ),
+                &bob_phone,
+            )
+            .await;
+    }
+    alice_call.hangup().await.unwrap();
+    assert!(carol_call.ended(SOON).await);
+    stack.finish().await;
+}
+
+/// The other side of the test above: Alice's own recording goes on when
+/// Bob transfers her to Carol, and is still hers to stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_partys_own_recording_goes_on_when_the_other_party_transfers_them() {
+    use fcp_core::recording::CallRecordingStore;
+    let Some(stack) = Stack::start_with("[b2bua.media_anchoring]\nmode = \"Always\"\n").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(_, alice_phone), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice_phone, &bob, &bob_phone).await;
+    let call_id = stack.calls().await[0]["call_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let alice_id = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        stack.seed.storage(),
+        "alice",
+        &stack.seed.tenant_id,
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    let as_alice = format!(r#"{{"for_user": "{alice_id}"}}"#);
+    let (code, body) = fcp_testkit::smoke::http_post(
+        &loopback(stack.http, &format!("/calls/{call_id}/recording/start")),
+        &as_alice,
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 200, "{body}");
+
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&refer_to).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack.fail("Carol's phone did not ring", &bob_phone).await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let rows = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    )
+    .call_recordings_for(&format!("call-{call_id}"))
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].ended_at.is_none(),
+        "Alice's recording ended: {rows:?}"
+    );
+    let (code, body) = fcp_testkit::smoke::http_post(
+        &loopback(stack.http, &format!("/calls/{call_id}/recording/stop")),
+        &as_alice,
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 200, "Alice could not stop her recording: {body}");
+    alice_call.hangup().await.unwrap();
+    assert!(carol_call.ended(SOON).await);
+    stack.finish().await;
+}
+
+/// A park is the party leaving too: Bob's own recording ends when he parks
+/// Alice, before anyone takes her from the lot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_partys_own_recording_ends_when_they_park_the_call() {
+    use fcp_core::recording::CallRecordingStore;
+    let Some(stack) = Stack::start_with("[b2bua.media_anchoring]\nmode = \"Always\"\n").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let [(_, alice_phone), (bob, bob_phone), _] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice_phone, &bob, &bob_phone).await;
+    let call_id = stack.calls().await[0]["call_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bob_id = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        stack.seed.storage(),
+        "bob",
+        &stack.seed.tenant_id,
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    let (code, body) = fcp_testkit::smoke::http_post(
+        &loopback(stack.http, &format!("/calls/{call_id}/recording/start")),
+        &format!(r#"{{"for_user": "{bob_id}"}}"#),
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 200, "{body}");
+
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+    assert_eq!(
+        bob_call
+            .refer(&format!("sip:*70@{}", stack.sip))
+            .await
+            .unwrap(),
+        202
+    );
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    let store = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    );
+    let deadline = Instant::now() + SOON;
+    let mut rows = store
+        .call_recordings_for(&format!("call-{call_id}"))
+        .await
+        .unwrap();
+    while rows.iter().any(|r| r.ended_at.is_none()) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        rows = store
+            .call_recordings_for(&format!("call-{call_id}"))
+            .await
+            .unwrap();
+    }
+    if rows.is_empty() || rows.iter().any(|r| r.ended_at.is_none()) {
+        let calls = stack.calls().await;
+        stack
+            .fail(
+                &format!("Bob's recording outlived his park: {rows:?} {calls:#?}"),
+                &bob_phone,
+            )
+            .await;
+    }
+    alice_call.hangup().await.unwrap();
     stack.finish().await;
 }

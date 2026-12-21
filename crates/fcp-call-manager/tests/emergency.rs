@@ -2352,3 +2352,122 @@ async fn a_location_written_by_another_stack_is_read_and_never_stops_the_call() 
     }
     stack.finish().await;
 }
+
+/// Emergency calls beside hoteling and do not disturb
+/// (`docs/DEEP_TESTING_2.md` D4). Bob, in do not disturb, is logged in on
+/// a host phone at the branch. 911 from the host goes out as the branch,
+/// where the phone is (the device's site before the user's, `E911.md`),
+/// and is recorded as Bob's, the host's effective user
+/// (`ENTERPRISE_CALLING.md` §3.8). 911 from Bob's own phone goes out as
+/// his own site: do not disturb is about calls to him, never from him.
+/// So does 911 from a desk phone of his that has credentials of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hoteling_guest_in_dnd_reaches_911_from_where_the_phone_is() {
+    use fcp_core::storage::{CredentialStore, DeviceStore};
+    use fcp_core::CallingStore;
+    let carrier = Carrier::new("psap-primary", 1).await;
+    let mut stack = stack_or_skip!(&[&carrier], &[]);
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    stack.seed.user("branch", "branch-pw", "1099").await;
+    stack.seed.site_for("bob", BOB_ELIN).await;
+    let branch = stack.seed.site_for("branch", BRANCH_ELIN).await;
+    let storage = stack.seed.storage();
+    let tenant = stack.seed.tenant_id;
+    let bob_id = storage
+        .get_user_in_tenant("bob", &tenant)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let mut settings = fcp_core::CallingSettings::defaults(tenant, bob_id);
+    settings.dnd = true;
+    storage.put_calling_settings(settings).await.unwrap();
+
+    let mut host = fcp_core::Device::new(
+        "lobby phone".into(),
+        fcp_core::DeviceType::DeskPhone,
+        tenant,
+    );
+    host.sip_uri = Some(format!("sip:lobby@{REALM}"));
+    host.sip_username = Some("lobby".into());
+    host.sip_ha1_hash = Some(fcp_core::storage::password::compute_ha1(
+        "lobby", REALM, "lobby-pw",
+    ));
+    host.hoteling_host = true;
+    host.location_id = Some(branch);
+    storage.put_device(host.clone()).await.unwrap();
+    fcp_core::HotelingStore::start_hoteling_session(
+        storage,
+        fcp_core::HotelingSession::start(tenant, host.id, bob_id, Duration::from_secs(3600)),
+    )
+    .await
+    .unwrap();
+    let lobby = Phone::new("lobby", "lobby-pw", REALM, stack.sip)
+        .await
+        .unwrap();
+    assert_eq!(lobby.register().await.unwrap(), 200);
+    let bob_phone = stack.phone(&bob).await;
+    // A desk phone of Bob's with credentials of its own, at no site: his.
+    let mut desk =
+        fcp_core::Device::new("Bob's desk".into(), fcp_core::DeviceType::DeskPhone, tenant);
+    desk.sip_uri = Some(format!("sip:desk-9@{REALM}"));
+    desk.sip_username = Some("desk-9".into());
+    desk.sip_ha1_hash = Some(fcp_core::storage::password::compute_ha1(
+        "desk-9", REALM, "desk-pw",
+    ));
+    desk.owner_user_id = Some(bob_id);
+    storage.put_device(desk).await.unwrap();
+    let desk_phone = Phone::new("desk-9", "desk-pw", REALM, stack.sip)
+        .await
+        .unwrap();
+    assert_eq!(desk_phone.register().await.unwrap(), 200);
+
+    for (phone, elin, from) in [
+        (&lobby, BRANCH_ELIN, "the host"),
+        (&bob_phone, BOB_ELIN, "Bob's own phone"),
+        (&desk_phone, BOB_ELIN, "Bob's desk phone"),
+    ] {
+        let call = phone.call("911").await.unwrap();
+        let Some(incoming) = carrier.phone.incoming(SOON).await else {
+            let why = format!(
+                "911 from {from} never reached the trunk: {:?}",
+                call.phase()
+            );
+            stack.fail(&why).await;
+        };
+        assert!(
+            incoming.from.contains(elin),
+            "911 from {from} went out as {}, not {elin}",
+            incoming.from
+        );
+        assert_eq!(incoming.header("Priority").as_deref(), Some("emergency"));
+        let leg = incoming.answer().await.unwrap();
+        call.answered(SOON).await.unwrap();
+        assert_eq!(call.hangup().await.unwrap(), 200);
+        assert!(leg.ended(SOON).await);
+    }
+    let records = stack
+        .seed
+        .emergency_calls(3, SOON, |r| r.ended_at.is_some())
+        .await;
+    for r in &records {
+        assert_eq!(
+            r.caller_username.as_deref(),
+            Some("bob"),
+            "each 911 is Bob's: {r:#?}"
+        );
+    }
+    let mut callbacks: Vec<_> = records
+        .iter()
+        .filter_map(|r| r.callback_number.clone())
+        .collect();
+    callbacks.sort();
+    let mut want = vec![
+        BOB_ELIN.to_string(),
+        BOB_ELIN.to_string(),
+        BRANCH_ELIN.to_string(),
+    ];
+    want.sort();
+    assert_eq!(callbacks, want);
+    stack.finish().await;
+}

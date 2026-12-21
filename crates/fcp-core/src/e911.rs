@@ -925,6 +925,28 @@ struct CallerRecords {
 /// The caller's [`CallerRecords`]: their devices (preferring the one
 /// registered as `prefer_device_aor`, then any with an E911 override or a
 /// site), the sites those point at and the DID bound to them.
+/// The hoteling host named `name` when `user` is its guest now.
+async fn hosted_device(
+    storage: &crate::DynStorage,
+    user: &crate::storage::User,
+    name: &str,
+) -> Option<Device> {
+    use crate::hoteling::HotelingStore;
+    use crate::storage::DeviceStore;
+    let device = storage
+        .get_device_by_sip_name(&user.tenant_id, name)
+        .await
+        .ok()
+        .flatten()
+        .filter(|d| d.hoteling_host)?;
+    let session = storage
+        .hoteling_session_for_device(&device.id)
+        .await
+        .ok()
+        .flatten()?;
+    (session.user_id == user.id).then_some(device)
+}
+
 async fn caller_records(
     storage: &crate::DynStorage,
     user: &crate::storage::User,
@@ -937,7 +959,7 @@ async fn caller_records(
         .await
         .unwrap_or_default();
     let wanted = prefer_device_aor.map(|a| a.trim_start_matches("sip:").to_ascii_lowercase());
-    let device = devices
+    let mut device = devices
         .iter()
         .find(|d| {
             d.sip_uri.as_deref().is_some_and(|s| {
@@ -945,13 +967,21 @@ async fn caller_records(
                     == Some(s.trim_start_matches("sip:").to_ascii_lowercase().as_str())
             })
         })
-        .or_else(|| {
-            devices
-                .iter()
-                .find(|d| d.e911_override.is_some() || d.location_id.is_some())
-        })
-        .or_else(|| devices.first())
         .cloned();
+    // A hoteling host the user is logged in on is not theirs, and is where
+    // they are calling from (`docs/DEEP_TESTING_2.md` D4).
+    if device.is_none() {
+        if let Some(name) = wanted.as_deref().and_then(|w| w.split('@').next()) {
+            device = hosted_device(storage, user, name).await;
+        }
+    }
+    let device = device.or_else(|| {
+        devices
+            .iter()
+            .find(|d| d.e911_override.is_some() || d.location_id.is_some())
+            .or_else(|| devices.first())
+            .cloned()
+    });
 
     let device_site = match device.as_ref().and_then(|d| d.location_id) {
         Some(id) => storage.get_location(&id).await.ok().flatten(),

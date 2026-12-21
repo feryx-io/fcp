@@ -3195,6 +3195,30 @@ async fn a_provider_connections_trunk_carries_calls_both_ways() {
     incoming.reject(486, "Busy Here").await.unwrap();
     let _ = call.failed(SOON).await;
 
+    // A stranger's call from the provider to Bob's number, forwarded back
+    // out (`docs/DEEP_TESTING_2.md` D4): the stranger's number is not one
+    // the account holds, so it goes under Bob's, with his Diversion.
+    let stranger = Phone::new("+12065550123", "x", "sip.twilio.com", stack.sip)
+        .await
+        .expect("stranger binds");
+    let call = stranger.call("+15125550811").await.unwrap();
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        let why = format!(
+            "the stranger's forwarded call never left; it is {:?}",
+            call.phase()
+        );
+        stack.fail(&why).await;
+    };
+    let from = incoming.header("From").unwrap_or_default();
+    assert!(from.contains("+15125550811@"), "From: {from}");
+    let diversion = incoming.header("Diversion").unwrap_or_default();
+    assert!(
+        diversion.contains("+15125550811@") && diversion.contains("reason=unconditional"),
+        "Diversion: {diversion:?}"
+    );
+    incoming.reject(486, "Busy Here").await.unwrap();
+    let _ = call.failed(SOON).await;
+
     // In: a call from the provider's range to Acme's number is taken, on
     // the platform's trunk, as Acme's.
     let from_provider = Phone::new("twilio-origination", "x", "sip.twilio.com", stack.sip)

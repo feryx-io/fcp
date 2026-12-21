@@ -51,6 +51,10 @@ const CLOSED_NUMBER: &str = "+15125550811";
 /// A number running a flow that answers and dials Bob.
 const FLOW_NUMBER: &str = "+15125550700";
 const DESK_PASSWORD: &str = "desk-phone-pw";
+const LINE_DESK_PASSWORD: &str = "line-desk-pw";
+/// How long a call waits in a row's parking lot.
+const LOT_SECS: u32 = 2;
+const HUNT: &str = "7800";
 const HOST_PASSWORD: &str = "lobby-phone-pw";
 
 // ─── The table's words ──────────────────────────────────────────────────
@@ -103,6 +107,9 @@ enum Ph {
     DeskB,
     /// The voicemail server.
     Voicemail,
+    /// The assistant's desk, carrying the executive's line on behalf
+    /// (`docs/DEVICE_LINES.md`).
+    LineDesk,
 }
 
 /// Where a forward or a find-me step goes.
@@ -111,6 +118,9 @@ enum To {
     Ext(Who),
     /// A number abroad: international, which `ClassInternal` refuses.
     London,
+    /// Digits as the user stores them, read where the user is
+    /// (`docs/LOCATION_DIAL_PLANS.md` L3).
+    Digits(&'static str),
 }
 
 impl To {
@@ -118,6 +128,7 @@ impl To {
         match self {
             To::Ext(who) => CallTarget::Extension(who.extension().into()),
             To::London => CallTarget::Number(LONDON.into()),
+            To::Digits(d) => CallTarget::Extension(d.into()),
         }
     }
 
@@ -125,6 +136,7 @@ impl To {
         match self {
             To::Ext(who) => format!("ext:{}", who.extension()),
             To::London => LONDON.into(),
+            To::Digits(d) => format!("ext:{d}"),
         }
     }
 }
@@ -165,6 +177,24 @@ enum Given {
     Unregistered(Who),
     /// The user has a mailbox.
     Mailbox(Who),
+    /// A parking lot of the tenant's, 4320–4321, whose calls wait
+    /// [`LOT_SECS`] and then go to this fallback when the parker does not
+    /// take them.
+    Lot(Option<To>),
+    /// The user's extension is at the branch, whose own lot, 4330–4331,
+    /// falls back to this.
+    BranchLot(Who, To),
+    /// The second is the first's assistant (not screening), with a desk
+    /// carrying the first's line on behalf (`Ph::LineDesk`).
+    OnBehalfLine(Who, Who),
+    /// Numbering by location: Alice, Carol and Dave at head office (site
+    /// code 23), Bob and Erin at the branch (4), behind site prefix 8;
+    /// Carol is head office's 101 and Erin the branch's.
+    Locations,
+    /// Hunt group 7800 ringing the two at once, skipping the busy.
+    HuntAll(Who, Who),
+    /// Hunt group 7800 ringing the two in turn, skipping the busy.
+    HuntInTurn(Who, Who),
 }
 
 /// What Alice dials.
@@ -175,6 +205,10 @@ enum Dial {
     ClosedNumber,
     /// The number whose flow answers and dials Bob.
     Flow,
+    /// The user from head office: site prefix, site code, extension.
+    Across(Who),
+    /// Hunt group 7800.
+    Hunt,
 }
 
 /// The event.
@@ -197,6 +231,11 @@ enum When {
     /// The user calls Alice, parks her and is suspended; nobody takes
     /// her from the orbit.
     ParkedThenSuspended(Who),
+    /// The user calls Alice and parks her; nobody takes her back.
+    ParkedAndLeft(Who),
+    /// Alice dials; the user's phone rings (through whatever the
+    /// callee's plan does), answers and transfers her to the target.
+    TransfersOn(Dial, Who, To),
 }
 
 /// How Alice's call ends up.
@@ -208,6 +247,8 @@ enum Outcome {
     Refused(Option<u16>),
     /// Alice's call goes on as it was (a transfer that failed).
     Kept,
+    /// The transfer is answered this code, and Alice's call goes on.
+    TransferRefused(u16),
     /// Alice's call is ended by the node.
     Ended,
 }
@@ -483,6 +524,148 @@ rows! {
         then: Then { first: &[], outcome: Outcome::Ended, silent: &[Ph::User(Bob)] },
         why: "§3.2.1: an orbit that times out is a transfer to the parker through their plan, and the call ends if it fails; USERS.md §2: a suspended user's phones are gone",
     };
+
+    // Parking lots (`docs/DEEP_TESTING_2.md` D4): a timed-out call rings
+    // its parker through the node, so the parker's plan applies, and the
+    // lot's fallback when that fails (`docs/PARKING.md` phase 2).
+    a_parked_call_rings_its_parker_through_their_forward: Row {
+        given: &[Given::Lot(Some(To::Ext(Carol))), Given::ForwardAll(Bob, To::Ext(Dave))],
+        when: When::ParkedAndLeft(Bob),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Dave)), silent: &[Ph::User(Bob), Ph::User(Carol)] },
+        why: "PARKING.md phase 2: the parker is rung through the node so their plan applies; a forward that answers is not a failure",
+    };
+    a_parker_in_dnd_sends_the_call_to_the_lots_fallback: Row {
+        given: &[Given::Lot(Some(To::Ext(Carol))), Given::Dnd(Bob)],
+        when: When::ParkedAndLeft(Bob),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob)] },
+        why: "PARKING.md phase 2: the parker's plan refuses (dnd, §3.1), so the lot's fallback is rung",
+    };
+    a_parker_in_dnd_with_a_mailbox_leaves_the_call_in_voicemail: Row {
+        given: &[Given::Lot(Some(To::Ext(Carol))), Given::Dnd(Bob), Given::Mailbox(Bob)],
+        when: When::ParkedAndLeft(Bob),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::Voicemail), silent: &[Ph::User(Bob), Ph::User(Carol)] },
+        why: "§3.1: dnd with a mailbox is voicemail, which answers; PARKING.md: the fallback is only for a parker ring that fails",
+    };
+    a_suspended_parkers_call_goes_to_the_lots_fallback: Row {
+        given: &[Given::Lot(Some(To::Ext(Carol)))],
+        when: When::ParkedThenSuspended(Bob),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob)] },
+        why: "USERS.md §2: a suspended user's phones are gone, so the parker ring fails; PARKING.md: the lot's fallback is rung",
+    };
+    a_branch_parkers_call_falls_back_in_the_branch_lot: Row {
+        given: &[Given::Lot(Some(To::Ext(Dave))), Given::BranchLot(Bob, To::Ext(Carol)), Given::Dnd(Bob)],
+        when: When::ParkedAndLeft(Bob),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob), Ph::User(Dave)] },
+        why: "PARKING.md: *70 parks in the lot of the parker's location (TENANT_SCOPE.md §3.5), and that lot's fallback takes the call",
+    };
+
+    // Lines on a device (`docs/DEVICE_LINES.md`): the executive's line on
+    // the assistant's desk rings as the executive's plan says.
+    an_executives_dnd_keeps_their_line_quiet_on_the_assistants_desk: Row {
+        given: &[Given::OnBehalfLine(Bob, Carol), Given::Dnd(Bob)],
+        when: When::Call(Dial::Ext(Bob)),
+        then: Then { first: &[], outcome: Outcome::Refused(Some(486)), silent: &[Ph::User(Bob), Ph::LineDesk, Ph::User(Carol)] },
+        why: "§3.1: dnd is no steps; DEVICE_LINES §3: a call to a line rings the devices that have it, which a plan of no steps rings none of",
+    };
+    an_executives_forward_takes_their_line_off_the_assistants_desk: Row {
+        given: &[Given::OnBehalfLine(Bob, Carol), Given::ForwardAll(Bob, To::Ext(Dave))],
+        when: When::Call(Dial::Ext(Bob)),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Dave)), silent: &[Ph::User(Bob), Ph::LineDesk] },
+        why: "§3.1: forward_all is no steps, first of every rule",
+    };
+    find_me_follows_an_executives_line_on_the_assistants_desk: Row {
+        given: &[Given::OnBehalfLine(Bob, Carol), Given::FindMe(Bob, To::Ext(Erin))],
+        when: When::NoAnswer(Dial::Ext(Bob)),
+        then: Then { first: &[Ph::User(Bob), Ph::LineDesk], outcome: Outcome::AnsweredBy(Ph::User(Erin)), silent: &[] },
+        why: "§3.6.1: the user's own phones ring first, the desk carrying their line among them, then the steps",
+    };
+    an_assistant_in_dnd_still_takes_the_executives_line: Row {
+        given: &[Given::OnBehalfLine(Bob, Carol), Given::Dnd(Carol)],
+        when: When::Call(Dial::Ext(Bob)),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::LineDesk), silent: &[Ph::User(Carol)] },
+        why: "DEVICE_LINES §3: the line is Bob's and rings by his plan; Carol's dnd is for calls to Carol",
+    };
+
+    // Dial plans by location (`docs/LOCATION_DIAL_PLANS.md` L3): a number
+    // a user stored is read where they are.
+    find_me_reads_its_number_where_the_user_is: Row {
+        given: &[Given::Locations, Given::FindMe(Bob, To::Digits("101"))],
+        when: When::NoAnswer(Dial::Across(Bob)),
+        then: Then { first: &[Ph::User(Bob)], outcome: Outcome::AnsweredBy(Ph::User(Erin)), silent: &[Ph::User(Carol)] },
+        why: "L3: find-me is read from the owner's location; Bob is at the branch, whose 101 is Erin",
+    };
+    a_forward_by_site_code_reaches_the_other_location: Row {
+        given: &[Given::Locations, Given::ForwardAll(Bob, To::Digits("823101"))],
+        when: When::Call(Dial::Across(Bob)),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob), Ph::User(Erin)] },
+        why: "§2 rule 2: site prefix 8, site code 23, extension 101 is head office's 101, from anywhere",
+    };
+    another_locations_number_alone_is_not_dialable: Row {
+        given: &[Given::Locations],
+        when: When::Call(Dial::Ext(Bob)),
+        then: Then { first: &[], outcome: Outcome::Refused(Some(404)), silent: &[Ph::User(Bob)] },
+        why: "L2: in location mode another location's number alone is refused 404",
+    };
+    an_executive_at_the_branch_rings_an_assistant_at_head_office: Row {
+        given: &[Given::Locations, Given::Executive(Bob, Carol)],
+        when: When::Call(Dial::Across(Bob)),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob)] },
+        why: "§3.10.1: assistants are users, not numbers; where they are does not matter",
+    };
+    a_transfer_by_site_code_reaches_the_other_location: Row {
+        given: &[Given::Locations],
+        when: When::TransfersOn(Dial::Across(Erin), Erin, To::Digits("823101")),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[] },
+        why: "L3: a REFER is read from the referrer's location; the site code form names head office's 101",
+    };
+
+    // Hunt groups (`docs/PRESENCE.md` phase 2, §3.1): a member in dnd or
+    // on a call is passed over, each member of a sequential group rings
+    // for its time, and a member's forwards are not the group's.
+    a_hunt_group_skips_a_member_in_dnd: Row {
+        given: &[Given::HuntAll(Bob, Carol), Given::Dnd(Bob)],
+        when: When::Call(Dial::Hunt),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob)] },
+        why: "PRESENCE.md: queues and hunt groups skip a member in dnd",
+    };
+    a_hunt_group_in_turn_skips_a_member_on_a_call: Row {
+        given: &[Given::HuntInTurn(Bob, Carol)],
+        when: When::OnACall(Bob, Dial::Hunt),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[Ph::User(Bob)] },
+        why: "PRESENCE.md: queues and hunt groups skip a member on a call, call waiting or not",
+    };
+    a_hunt_group_rings_a_forwarding_member_at_their_own_phone: Row {
+        given: &[Given::HuntInTurn(Bob, Carol), Given::ForwardAll(Bob, To::Ext(Dave))],
+        when: When::Call(Dial::Hunt),
+        then: Then { first: &[], outcome: Outcome::AnsweredBy(Ph::User(Bob)), silent: &[Ph::User(Dave), Ph::User(Carol)] },
+        why: "§3.1: hunt group members that are users get dnd and busy honoured, not their forwards: the call is the group's",
+    };
+    a_hunt_group_in_turn_moves_on_when_a_member_does_not_answer: Row {
+        given: &[Given::HuntInTurn(Bob, Carol)],
+        when: When::NoAnswer(Dial::Hunt),
+        then: Then { first: &[Ph::User(Bob)], outcome: Outcome::AnsweredBy(Ph::User(Carol)), silent: &[] },
+        why: "a sequential group rings each member for its ring time, then the next",
+    };
+
+    // The transfer class check (`docs/SETTINGS_AUDIT.md` §2.1).
+    a_forwarded_referrers_class_refuses_a_transfer_abroad: Row {
+        given: &[Given::ClassInternal(Erin), Given::ForwardAll(Bob, To::Ext(Erin))],
+        when: When::TransfersOn(Dial::Ext(Bob), Erin, To::London),
+        then: Then { first: &[], outcome: Outcome::TransferRefused(403), silent: &[Ph::User(Bob)] },
+        why: "SETTINGS_AUDIT §2.1: a node-run transfer is checked against the referrer's class, here Erin's, reached by Bob's forward",
+    };
+    a_transfer_to_a_user_whose_forward_their_class_refuses_is_kept: Row {
+        given: &[Given::ClassInternal(Carol), Given::ForwardAll(Carol, To::London)],
+        when: When::TransferredTo(Carol),
+        then: Then { first: &[], outcome: Outcome::Kept, silent: &[Ph::User(Carol)] },
+        why: "§3.7.1: Carol's forward is checked against her class and not followed; §3.2.1: the failed transfer leaves the referrer the call",
+    };
+    a_referrers_class_does_not_reach_the_targets_find_me: Row {
+        given: &[Given::ClassInternal(Erin), Given::FindMe(Carol, To::Ext(Dave))],
+        when: When::TransferredTo(Carol),
+        then: Then { first: &[Ph::User(Carol)], outcome: Outcome::AnsweredBy(Ph::User(Dave)), silent: &[] },
+        why: "SETTINGS_AUDIT §2.1 checks the transfer's target (internal); the find-me is Carol's plan, under her class",
+    };
 }
 
 // ─── The stack ──────────────────────────────────────────────────────────
@@ -550,6 +733,9 @@ voicemail_server_uri = "sip:voicemail@127.0.0.1:{voicemail}"
 [b2bua.forking]
 timeout = 10
 
+[pbx]
+groups_sync_secs = 1
+
 [pbx.parking]
 enabled = true
 timeout_seconds = 6
@@ -613,6 +799,8 @@ struct World {
     phones: HashMap<Ph, Arc<Phone>>,
     /// Calls the event set up, kept up until the row ends.
     kept: Vec<Call>,
+    /// What the event's transfer was answered.
+    refer_code: Option<u16>,
 }
 
 impl World {
@@ -632,6 +820,7 @@ impl World {
             users,
             phones: HashMap::new(),
             kept: Vec::new(),
+            refer_code: None,
         };
         world.apply(given).await;
         Some(world)
@@ -681,6 +870,8 @@ impl World {
         let mut host_owner = None;
         let mut guest = None;
         let mut shared = None;
+        let mut line_desk = None;
+        let mut hunt = false;
         for g in given {
             match *g {
                 Given::Dnd(who) => settings.get_mut(&who).unwrap().dnd = true,
@@ -748,6 +939,38 @@ impl World {
                 Given::App(who) => apps.push(who),
                 Given::Unregistered(who) => unregistered.push(who),
                 Given::Mailbox(who) => self.mailbox(who).await,
+                Given::Lot(fallback) => {
+                    self.lot("4320", "4321", None, fallback.map(To::target))
+                        .await
+                }
+                Given::BranchLot(who, fallback) => {
+                    let branch = self.location("Branch", None).await;
+                    self.place(who, branch).await;
+                    self.lot("4330", "4331", Some(branch), Some(fallback.target()))
+                        .await;
+                }
+                Given::OnBehalfLine(executive, assistant) => {
+                    let id = self.user_id(assistant).await;
+                    settings.get_mut(&executive).unwrap().executive = Some(fcp_core::Executive {
+                        enabled: false,
+                        filter: fcp_core::ExecutiveFilter::All,
+                        alert: fcp_core::ExecutiveAlert::Assistants,
+                        assistants: vec![fcp_core::Assistant {
+                            user_id: id,
+                            opted_in: true,
+                        }],
+                    });
+                    line_desk = Some((executive, assistant));
+                }
+                Given::Locations => self.locations().await,
+                Given::HuntAll(a, b) => {
+                    self.hunt_group("simultaneous", a, b).await;
+                    hunt = true;
+                }
+                Given::HuntInTurn(a, b) => {
+                    self.hunt_group("sequential", a, b).await;
+                    hunt = true;
+                }
             }
         }
         for (_, s) in settings {
@@ -782,6 +1005,13 @@ impl World {
         }
         if let Some(owner) = shared {
             self.shared_line(owner).await;
+        }
+        if let Some((executive, assistant)) = line_desk {
+            self.line_desk(executive, assistant).await;
+        }
+        if hunt {
+            // The node reads its hunt groups every second.
+            tokio::time::sleep(Duration::from_millis(2500)).await;
         }
         let voicemail = Phone::bound_to(
             &self.stack.voicemail.to_string(),
@@ -873,6 +1103,168 @@ impl World {
         storage.put_phone_number(number).await.expect("number");
         storage.put_line_binding(binding).await.expect("binding");
         storage.put_mailbox(mailbox).await.expect("mailbox");
+    }
+
+    /// A location of the tenant's, with a site code when given.
+    async fn location(&self, name: &str, site_code: Option<&str>) -> fcp_core::LocationId {
+        use fcp_core::dial_plan::{DialPlanStore, LocationDialPlan};
+        use fcp_core::storage::SiteLocationStore;
+        let storage = self.stack.seed.storage();
+        let tenant = self.stack.seed.tenant_id;
+        let loc = fcp_core::SiteLocation::new(name.to_string(), tenant);
+        storage.put_location(loc.clone()).await.expect("location");
+        if let Some(code) = site_code {
+            storage
+                .put_location_dial_plan(
+                    &tenant,
+                    &loc.id,
+                    &LocationDialPlan {
+                        site_code: Some(code.into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("location's dial plan");
+        }
+        loc.id
+    }
+
+    /// Put `who`'s extension at `place`; give `place` the extension
+    /// `also` for them too.
+    async fn place_with(&self, who: Who, place: fcp_core::LocationId, also: Option<&str>) {
+        use fcp_core::storage::ExtensionStore;
+        let storage = self.stack.seed.storage();
+        let tenant = self.stack.seed.tenant_id;
+        let mut ext = storage
+            .get_extension_by_number(&tenant, who.extension())
+            .await
+            .expect("read extension")
+            .expect("seeded extension");
+        ext.location_id = Some(place);
+        storage.put_extension(ext.clone()).await.expect("place");
+        if let Some(number) = also {
+            let mut other =
+                fcp_core::Extension::new(number.into(), ext.target, tenant).expect("extension");
+            other.location_id = Some(place);
+            assert!(storage.insert_extension(other).await.expect("insert"));
+        }
+    }
+
+    async fn place(&self, who: Who, place: fcp_core::LocationId) {
+        self.place_with(who, place, None).await
+    }
+
+    /// `Given::Locations`.
+    async fn locations(&self) {
+        use fcp_core::dial_plan::{DialPlanStore, Numbering, TenantDialPlan};
+        let hq = self.location("Head office", Some("23")).await;
+        let branch = self.location("Branch", Some("4")).await;
+        self.place(Alice, hq).await;
+        self.place_with(Carol, hq, Some("101")).await;
+        self.place(Dave, hq).await;
+        self.place(Bob, branch).await;
+        self.place_with(Erin, branch, Some("101")).await;
+        self.stack
+            .seed
+            .storage()
+            .put_tenant_dial_plan(
+                &self.stack.seed.tenant_id,
+                &TenantDialPlan {
+                    numbering: Numbering::Location,
+                    site_prefix: Some("8".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .expect("tenant's dial plan");
+    }
+
+    /// A parking lot, waiting [`LOT_SECS`].
+    async fn lot(
+        &self,
+        first: &str,
+        last: &str,
+        at: Option<fcp_core::LocationId>,
+        fallback: Option<CallTarget>,
+    ) {
+        let mut lot = fcp_core::parking::ParkingLot::new(
+            self.stack.seed.tenant_id,
+            if at.is_some() { "Branch" } else { "Front desk" },
+            first,
+            last,
+        );
+        lot.timeout_secs = LOT_SECS;
+        lot.fallback = fallback;
+        lot.location_id = at.map(|l| l.to_string());
+        fcp_core::parking::ParkingLotStore::put_parking_lot(self.stack.seed.storage(), &lot)
+            .await
+            .expect("lot");
+    }
+
+    /// Hunt group [`HUNT`] over `a` and `b`, skipping the busy.
+    async fn hunt_group(&self, strategy: &str, a: Who, b: Who) {
+        let mut group =
+            fcp_core::pbx_groups::HuntGroupRecord::new(self.stack.seed.tenant_id, HUNT, "Sales");
+        group.strategy = strategy.to_string();
+        group.members = vec![a.extension().to_string(), b.extension().to_string()];
+        group.ring_timeout_secs = STEP_SECS;
+        group.total_timeout_secs = 3 * STEP_SECS;
+        group.skip_busy = true;
+        group.validate().expect("valid hunt group");
+        fcp_core::pbx_groups::PbxGroupStore::put_hunt_group(self.stack.seed.storage(), &group)
+            .await
+            .expect("hunt group");
+    }
+
+    /// `assistant`'s desk, with credentials of its own, carrying their own
+    /// line and `executive`'s on behalf; registered as the executive's.
+    async fn line_desk(&mut self, executive: Who, assistant: Who) {
+        use fcp_core::device::{DeviceLine, LineKind};
+        let storage = self.stack.seed.storage();
+        let tenant = self.stack.seed.tenant_id;
+        let mut device = fcp_core::Device::new(
+            "assistant's desk".into(),
+            fcp_core::DeviceType::DeskPhone,
+            tenant,
+        );
+        device.sip_uri = Some(format!("sip:line-desk@{REALM}"));
+        device.sip_username = Some("line-desk".into());
+        device.sip_ha1_hash = Some(fcp_core::storage::password::compute_ha1(
+            "line-desk",
+            REALM,
+            LINE_DESK_PASSWORD,
+        ));
+        device.owner_user_id = Some(self.user_id(assistant).await);
+        device.lines = vec![
+            DeviceLine {
+                kind: LineKind::Own,
+                value: String::new(),
+                label: None,
+                ring: true,
+            },
+            DeviceLine {
+                kind: LineKind::OnBehalf,
+                value: executive.name().to_string(),
+                label: None,
+                ring: true,
+            },
+        ];
+        storage.put_device(device).await.expect("line desk");
+        let phone = Phone::with_credentials(
+            executive.name(),
+            "line-desk",
+            LINE_DESK_PASSWORD,
+            REALM,
+            self.stack.udp,
+        )
+        .await
+        .expect("line desk binds");
+        assert_eq!(
+            phone.register().await.unwrap(),
+            200,
+            "the assistant's desk registers {executive:?}'s line"
+        );
+        self.phones.insert(Ph::LineDesk, Arc::new(phone));
     }
 
     /// The hoteling host, owned by `owner`, with `guest` logged in on it.
@@ -1002,6 +1394,11 @@ impl World {
             Dial::Line => LINE.to_string(),
             Dial::ClosedNumber => CLOSED_NUMBER.to_string(),
             Dial::Flow => FLOW_NUMBER.to_string(),
+            Dial::Across(who) => {
+                let code = if matches!(who, Bob | Erin) { "4" } else { "23" };
+                format!("8{code}{}", who.extension())
+            }
+            Dial::Hunt => HUNT.to_string(),
         }
     }
 
@@ -1070,7 +1467,10 @@ impl World {
     async fn when(&mut self, when: When) -> (Call, bool) {
         let call = self.event(when).await;
         let up = match when {
-            When::TransferredTo(_) | When::ParkedThenSuspended(_) => true,
+            When::TransferredTo(_)
+            | When::ParkedThenSuspended(_)
+            | When::ParkedAndLeft(_)
+            | When::TransfersOn(..) => true,
             When::Call(Dial::Flow)
             | When::Busy(Dial::Flow)
             | When::NoAnswer(Dial::Flow)
@@ -1150,6 +1550,49 @@ impl World {
                 self.suspend(who).await;
                 alices
             }
+            When::ParkedAndLeft(who) => {
+                let call = self
+                    .phone(Ph::User(who))
+                    .call(Alice.extension())
+                    .await
+                    .unwrap();
+                let Some(at_alice) = alice.incoming(SOON).await else {
+                    self.fail(&format!("{who:?}'s call did not ring Alice"))
+                        .await;
+                };
+                let alices = at_alice.answer().await.unwrap();
+                if let Err(e) = call.answered(SOON).await {
+                    self.fail(&format!("Alice's answer did not reach {who:?}: {e}"))
+                        .await;
+                }
+                self.park(&call).await;
+                alices
+            }
+            When::TransfersOn(dial, by, to) => {
+                let call = alice.call(&self.dial(dial)).await.unwrap();
+                let Some(at) = self.phone(Ph::User(by)).incoming(RING_OUT).await else {
+                    self.fail(&format!("Alice's call did not ring {by:?}"))
+                        .await;
+                };
+                let leg = at.answer().await.unwrap();
+                if let Err(e) = call.answered(SOON).await {
+                    self.fail(&format!("{by:?}'s answer did not reach Alice: {e}"))
+                        .await;
+                }
+                assert_eq!(leg.hold().await.unwrap(), 200, "{}: hold", self.row);
+                let target = match to {
+                    To::Ext(who) => who.extension().to_string(),
+                    To::London => LONDON.to_string(),
+                    To::Digits(d) => d.to_string(),
+                };
+                let code = leg
+                    .refer(&format!("sip:{target}@{}", self.stack.udp))
+                    .await
+                    .unwrap();
+                self.refer_code = Some(code);
+                self.kept.push(leg);
+                call
+            }
         }
     }
 
@@ -1198,6 +1641,19 @@ impl World {
             Outcome::Kept => {
                 if call.ended(QUIET + QUIET).await {
                     self.fail("Alice's call was ended by a failed transfer")
+                        .await;
+                }
+            }
+            Outcome::TransferRefused(code) => {
+                if self.refer_code != Some(code) {
+                    self.fail(&format!(
+                        "the transfer was answered {:?}, not {code}",
+                        self.refer_code
+                    ))
+                    .await;
+                }
+                if call.ended(QUIET + QUIET).await {
+                    self.fail("Alice's call was ended by a refused transfer")
                         .await;
                 }
             }

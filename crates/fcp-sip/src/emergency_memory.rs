@@ -404,6 +404,7 @@ impl EmergencyMemory {
             delivered: Vec::new(),
             geolocation_error: None,
             read_back: false,
+            caller: None,
         })
     }
 }
