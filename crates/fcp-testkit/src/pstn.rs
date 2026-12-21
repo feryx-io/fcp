@@ -60,8 +60,20 @@ fn truthy(v: Option<&String>) -> bool {
 }
 
 async fn serve(app: Router) -> anyhow::Result<String> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("http://{}", listener.local_addr()?);
+    serve_on(app, None).await
+}
+
+/// On 127.0.0.1, or on every interface named by `host` (an address a
+/// container can reach, as `HOST_IP`).
+async fn serve_on(app: Router, host: Option<&str>) -> anyhow::Result<String> {
+    let bind = if host.is_some() {
+        "0.0.0.0:0"
+    } else {
+        "127.0.0.1:0"
+    };
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let port = listener.local_addr()?.port();
+    let url = format!("http://{}:{port}", host.unwrap_or("127.0.0.1"));
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
@@ -1211,6 +1223,12 @@ fn merge(into: &mut Value, patch: &Value) {
 impl StandInTelnyx {
     /// A Telnyx account that accepts the API key `api_key`.
     pub async fn start(api_key: &str) -> anyhow::Result<Self> {
+        Self::start_on(None, api_key).await
+    }
+
+    /// As [`Self::start`], on every interface and addressed by `host`
+    /// when given: for a service in a container.
+    pub async fn start_on(host: Option<&str>, api_key: &str) -> anyhow::Result<Self> {
         let state = Arc::new(TelnyxState {
             api_key: api_key.to_string(),
             data: Mutex::new(TelnyxData::default()),
@@ -1218,7 +1236,7 @@ impl StandInTelnyx {
         let app = Router::new()
             .fallback(telnyx_route)
             .with_state(Arc::clone(&state));
-        let url = serve(app).await?;
+        let url = serve_on(app, host).await?;
         Ok(Self { url, state })
     }
 
