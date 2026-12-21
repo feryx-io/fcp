@@ -395,3 +395,115 @@ format = "compact"
     server.take().expect("running").stop().await;
     db.drop_db().await;
 }
+
+/// A threshold crossed while the events server is down
+/// (`docs/DEEP_TESTING_2.md` D5): the admin's event waits on the stream,
+/// and once the server is back the manager is sent the alarm, once.
+#[tokio::test]
+async fn a_threshold_crossed_while_the_events_server_is_down_is_trapped_when_it_returns() {
+    use fcp_events::SystemEvent;
+    let (Some(redis_url), Some(db)) = (private_redis_url(), TestDatabase::create().await) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), "snmp.local").await;
+    let noc = StandInManager::start(&["public-noc"], Vec::new()).await;
+    seed.storage()
+        .put_snmp_destination(&destination("snmp-noc", "NOC", &noc), None)
+        .await
+        .unwrap();
+    let redis = RedisStorage::new(RedisConfig {
+        url: redis_url.clone(),
+        key_prefix: "fcp:".to_string(),
+    })
+    .await
+    .expect("Redis");
+    let bus = RedisEventBus::new(redis, "fcp-admin".to_string());
+    let http = free_port();
+    let config = format!(
+        r#"[service]
+node_id = "snmp-events-down"
+
+[auth]
+token = "snmp-token"
+
+[websocket]
+bind_address = "127.0.0.1:{http}"
+
+[event_bus]
+bus_type = "redis"
+redis_url = "{redis_url}"
+claim_idle_secs = 3
+
+[webhook]
+enabled = true
+database_url = "{db}"
+
+[snmp]
+refresh_secs = 1
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+        db = db.url(),
+    );
+    let health = loopback(http, "/health");
+    let start = || Service::start("events-server", BIN, &config, &health);
+    let high = |value: u64| {
+        PlatformEvent::System(SystemEvent::ProcessResourceHigh {
+            service_id: "cm-01".into(),
+            kind: "call_manager".into(),
+            host: "node-a".into(),
+            site_id: None,
+            resource: "memory".into(),
+            value,
+            threshold: 90,
+            timestamp: SystemTime::now(),
+        })
+    };
+
+    // A first run makes the emitter's group, as a deployment's has long
+    // since; a trunk alarm shows it is reading.
+    let mut server = Some(start().await);
+    let mut reading = false;
+    for _ in 0..60 {
+        bus.publish(trunk("down", "healthy")).await.unwrap();
+        if until(&noc, Duration::from_millis(500), |t| {
+            count(t, "fcpTrunkDown") > 0
+        })
+        .await
+        {
+            reading = true;
+            break;
+        }
+    }
+    ensure!(server, reading, "the emitter never sent the trunk alarm");
+    server.take().unwrap().stop().await;
+
+    // Down: the admin's judgement lands on the stream and waits.
+    bus.publish(high(97)).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(count(&noc.taken(), "fcpProcessResourceHigh"), 0);
+
+    // Back: the alarm is sent, once.
+    server = Some(start().await);
+    ensure!(
+        server,
+        until(&noc, Duration::from_secs(20), |t| {
+            count(t, "fcpProcessResourceHigh") > 0
+        })
+        .await,
+        "the threshold crossed while the server was down never became a trap: {:?}",
+        noc.taken()
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    ensure!(
+        server,
+        count(&noc.taken(), "fcpProcessResourceHigh") == 1,
+        "sent more than once: {:?}",
+        noc.taken()
+    );
+    server.take().unwrap().stop().await;
+    db.drop_db().await;
+}

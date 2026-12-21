@@ -549,6 +549,84 @@ async fn an_app_that_cannot_be_woken_is_unreachable_at_once() {
     assert!(rows.iter().all(|r| r.push.is_none()), "{rows:?}");
 }
 
+/// The push service down while a call comes in (`docs/DEEP_TESTING_2.md`
+/// D5): Bob's desk phone rings and answers as if nothing were wrong; with
+/// only his sleeping app, the caller is told at once that he cannot be
+/// reached, and the app keeps its push address, since the service failed
+/// and not the token. Back up, the app is woken again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_push_service_outage_leaves_desk_phones_ringing_and_apps_unreachable() {
+    let Some(stack) = push_stack("e2e-push-down", 30).await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = stack.seed.user("alice", "Alice-pw-2026!", "2001").await;
+    let bob = stack.seed.user("bob", "Bob-pw-2026!", "2002").await;
+    let app = Arc::new(sleeping_app(&stack, &bob, "a1b2c3d4e5f6a7b8c9d0").await);
+    let desk = Phone::new(&bob.username, &bob.password, REALM, stack.udp)
+        .await
+        .unwrap();
+    assert_eq!(desk.register().await.unwrap(), 200);
+    let caller = Phone::new(&alice.username, &alice.password, REALM, stack.udp)
+        .await
+        .unwrap();
+    assert_eq!(caller.register().await.unwrap(), 200);
+    stack.apns.outage(Some(503));
+
+    // The desk phone rings and answers.
+    let call = caller.call(&bob.extension).await.unwrap();
+    let Some(at_desk) = desk.incoming(Duration::from_secs(5)).await else {
+        let logs = stack.service.kill().await;
+        panic!("the desk phone did not ring with APNs down\n{logs}");
+    };
+    let answered = at_desk.answer().await.unwrap();
+    call.answered(RING).await.expect("the desk phone's answer");
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    assert!(answered.ended(Duration::from_secs(5)).await);
+
+    // Only the app: unreachable at once, not a ring that times out.
+    assert_eq!(desk.register_for(0).await.unwrap(), 200);
+    let started = std::time::Instant::now();
+    let call = caller.call(&bob.extension).await.unwrap();
+    let code = call.failed(Duration::from_secs(15)).await;
+    if code != Some(480) || started.elapsed() > Duration::from_secs(10) {
+        let logs = stack.service.kill().await;
+        panic!(
+            "with APNs down and only an app: {code:?} after {:?}\n{logs}",
+            started.elapsed()
+        );
+    }
+    let rows = stack
+        .seed
+        .storage()
+        .get_registrations_in_tenant(&stack.seed.tenant_id, &format!("sip:bob@{REALM}"))
+        .await
+        .unwrap();
+    assert!(
+        rows.iter().any(|r| r.push.is_some()),
+        "a failing service took the app's push address: {rows:?}"
+    );
+
+    // Back up: the app is woken and answers.
+    stack.apns.outage(None);
+    let mut pushes = stack.apns.subscribe();
+    let woken = {
+        let app = Arc::clone(&app);
+        tokio::spawn(async move {
+            StandInApns::next_push(&mut pushes, 15).await?;
+            assert_eq!(app.register().await.ok()?, 200);
+            app.incoming(RING).await?.answer().await.ok()
+        })
+    };
+    let call = caller.call(&bob.extension).await.unwrap();
+    if let Err(e) = call.answered(RING).await {
+        let logs = stack.service.kill().await;
+        panic!("the app was not woken once APNs was back: {e}\n{logs}");
+    }
+    woken.await.unwrap().expect("the woken app answered");
+    assert_eq!(call.hangup().await.unwrap(), 200);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_app_that_never_comes_back_is_no_answer_and_is_told_so() {
     let Some(stack) = push_stack("e2e-push-noanswer", 3).await else {

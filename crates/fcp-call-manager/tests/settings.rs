@@ -1756,7 +1756,9 @@ async fn the_call_managers_tls_identity_reloads() {
     })
     .await
     .unwrap();
-    let _seed = Seed::new(db.url(), REALM).await;
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
 
     let dir = smoke::temp_dir();
     let certs = dir.path().join("certs");
@@ -1813,6 +1815,19 @@ async fn the_call_managers_tls_identity_reloads() {
         .await
         .expect("the SIPS listener answers with the first certificate");
 
+    // A call over TLS, kept up through the renewal and the move
+    // (`docs/DEEP_TESTING_2.md` D5).
+    let alice_phone = Phone::new_tls(&alice.username, &alice.password, REALM, addr, &ca.ca_path)
+        .await
+        .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    let bob_phone = Phone::new_tls(&bob.username, &bob.password, REALM, addr, &ca.ca_path)
+        .await
+        .unwrap();
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    let (call, at_bob) = connect_to(&alice_phone, &bob_phone, "1002").await;
+    both_ways(&call, &at_bob, "over TLS").await;
+
     // Renewed in place, as certbot or cert-manager does: same paths.
     ca.node("cm-tls");
     until_true("the renewed certificate is presented", || async {
@@ -1825,6 +1840,7 @@ async fn the_call_managers_tls_identity_reloads() {
         "a connection made before keeps its certificate"
     );
     let renewed = presented("cm-tls").await.unwrap();
+    both_ways(&call, &at_bob, "after the renewal").await;
 
     // The paths moved in the admin: taken without a restart.
     let other = ca.node("cm-tls-moved");
@@ -1848,6 +1864,13 @@ async fn the_call_managers_tls_identity_reloads() {
         "nothing waits for a restart: {b}"
     );
     assert_eq!(tls_check(&redis).await.map(|c| c.0), Some(true));
+    both_ways(&call, &at_bob, "after the move").await;
+    // Its BYE goes over the connection opened before either.
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    assert!(
+        at_bob.ended(SOON).await,
+        "the BYE did not reach Bob over TLS"
+    );
 
     // A certificate that will not load: the identity in use is kept, and
     // the beacon says why until the file is good again.
@@ -2238,6 +2261,20 @@ async fn a_new_rtp_range_is_taken_by_the_next_call() {
     let port = anchored_on().await.unwrap();
     assert!((first..first + 40).contains(&port), "{port} in {first}..");
 
+    // A call kept up across the change (`docs/DEEP_TESTING_2.md` D5).
+    let carol = seed.user("carol", "carol-secret", "1003").await;
+    let dave = seed.user("dave", "dave-secret", "1004").await;
+    let carol_phone = Phone::new(&carol.username, &carol.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(carol_phone.register().await.unwrap(), 200);
+    let dave_phone = Phone::new(&dave.username, &dave.password, REALM, sip_addr)
+        .await
+        .unwrap();
+    assert_eq!(dave_phone.register().await.unwrap(), 200);
+    let (kept, kept_at_dave) = connect_to(&carol_phone, &dave_phone, "1004").await;
+    both_ways(&kept, &kept_at_dave, "before the move").await;
+
     let moved = allocate_rtp_range(40);
     save(
         admin_http,
@@ -2258,6 +2295,180 @@ async fn a_new_rtp_range_is_taken_by_the_next_call() {
         }
     })
     .await;
+    both_ways(&kept, &kept_at_dave, "after the range moved").await;
+
+    // The HTTP listener moved with the call up: the new port knows it.
+    let moved_http = free_port();
+    save(
+        admin_http,
+        json!([{"layer": "node", "service": "call-manager", "target": NODE,
+                "key": "http.bind_address", "value": format!("127.0.0.1:{moved_http}")}]),
+    )
+    .await;
+    eventually("the moved listener lists the call", || async {
+        let (code, body) = smoke::http_request(
+            "GET",
+            &loopback(moved_http, "/calls"),
+            &[("Authorization", "Bearer file-token")],
+            None,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        let calls: Value =
+            serde_json::from_str(&body).map_err(|e| format!("{code} {body}: {e}"))?;
+        match calls["calls"].as_array() {
+            Some(c) if !c.is_empty() => Ok(()),
+            _ => Err(format!("{code} {body}")),
+        }
+    })
+    .await;
+    both_ways(&kept, &kept_at_dave, "after the listener moved").await;
+    kept.hangup().await.unwrap();
+    assert!(kept_at_dave.ended(SOON).await);
+    cm.stop().await;
+    admin.stop().await;
+    db.drop_db().await;
+}
+
+/// `a` calls `target`, which `b` answers.
+async fn connect_to(a: &Phone, b: &Phone, target: &str) -> (fcp_testkit::Call, fcp_testkit::Call) {
+    let call = a.call(target).await.unwrap();
+    let Some(incoming) = b.incoming(SOON).await else {
+        panic!("{target} did not ring");
+    };
+    let answered = incoming.answer().await.unwrap();
+    call.answered(SOON).await.expect("the call is answered");
+    (call, answered)
+}
+
+/// Caller and callee hear each other.
+async fn both_ways(a: &fcp_testkit::Call, b: &fcp_testkit::Call, when: &str) {
+    a.media().play_tone(440.0, 2000);
+    assert!(
+        b.media().heard(440, SOON).await,
+        "{when}: Bob does not hear Alice"
+    );
+    b.media().play_tone(880.0, 2000);
+    assert!(
+        a.media().heard(880, SOON).await,
+        "{when}: Alice does not hear Bob"
+    );
+}
+
+/// The admin taken away with calls up (`docs/DEEP_TESTING_2.md` D5): the
+/// call goes on, new calls are placed, the node restarted while the admin
+/// is still away comes up on its last-known-good settings and carries
+/// calls, and once the admin is back a live change reaches it without a
+/// restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calls_ride_out_the_admin_going_away_and_a_restart_without_it() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis_url) = private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let redis = fcp_storage_redis::RedisStorage::new(fcp_storage_redis::RedisConfig {
+        url: redis_url.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let seed = Seed::new(db.url(), REALM).await;
+    let alice = seed.user("alice", "alice-secret", "1001").await;
+    let bob = seed.user("bob", "bob-secret", "1002").await;
+    let dir = smoke::temp_dir();
+    let admin_http = free_port();
+    let admin_conf = admin_config(admin_http, dir.path(), db.url(), &redis_url);
+    let admin_health = loopback(admin_http, "/api/v1/health");
+    let start_admin = || {
+        Service::start_with(
+            "admin",
+            fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+            &admin_conf,
+            &admin_health,
+            ENV,
+        )
+    };
+    let admin = start_admin().await;
+    let (sip, http) = (free_port(), free_port());
+    let cache = dir.path().join("cm.settings.json");
+    let conf = call_manager_config(
+        sip,
+        http,
+        db.url(),
+        &redis_url,
+        admin_http,
+        dir.path(),
+        &cache,
+        allocate_rtp_range(40),
+    );
+    let health = loopback(http, "/health");
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    until_beacon(&redis, "on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+
+    let sip_addr = SocketAddr::from(([127, 0, 0, 1], sip));
+    let phones = || async {
+        let a = Phone::new(&alice.username, &alice.password, REALM, sip_addr)
+            .await
+            .unwrap();
+        assert_eq!(a.register().await.unwrap(), 200);
+        let b = Phone::new(&bob.username, &bob.password, REALM, sip_addr)
+            .await
+            .unwrap();
+        assert_eq!(b.register().await.unwrap(), 200);
+        (a, b)
+    };
+    let (alice_phone, bob_phone) = phones().await;
+    let (up, up_at_bob) = connect_to(&alice_phone, &bob_phone, "1002").await;
+    both_ways(&up, &up_at_bob, "before").await;
+
+    // The admin is killed: the call goes on through several beacon ticks,
+    // and a second call is placed.
+    let _ = admin.kill().await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    both_ways(&up, &up_at_bob, "with the admin away").await;
+    up.hangup().await.unwrap();
+    assert!(up_at_bob.ended(SOON).await);
+    let (second, second_at_bob) = connect_to(&alice_phone, &bob_phone, "1002").await;
+    both_ways(&second, &second_at_bob, "a call placed with the admin away").await;
+    second.hangup().await.unwrap();
+    drop((alice_phone, bob_phone));
+
+    // The node restarted with the admin still away: its last-known-good
+    // settings, and calls.
+    cm.stop().await;
+    let cm = Service::start("call-manager", BIN, &conf, &health).await;
+    until_beacon(&redis, "on its last-known-good settings", |s| {
+        s["source"] == "last_known_good"
+    })
+    .await;
+    let (alice_phone, bob_phone) = phones().await;
+    let (third, third_at_bob) = connect_to(&alice_phone, &bob_phone, "1002").await;
+    both_ways(&third, &third_at_bob, "after a restart without the admin").await;
+
+    // The admin back: the node takes the admin's settings again, and a
+    // live change reaches it with the call still up.
+    let admin = start_admin().await;
+    until_beacon(&redis, "back on the admin's settings", |s| {
+        s["source"] == "admin"
+    })
+    .await;
+    platform(admin_http, "registrar.realm", json!("back.example")).await;
+    eventually("the challenge in the new realm", || async {
+        match challenge_realm(sip).await {
+            Some(r) if r == "back.example" => Ok(()),
+            other => Err(format!("{other:?}")),
+        }
+    })
+    .await;
+    both_ways(&third, &third_at_bob, "after the admin came back").await;
+    third.hangup().await.unwrap();
     cm.stop().await;
     admin.stop().await;
     db.drop_db().await;

@@ -687,3 +687,37 @@ on demand does not reach one.
 | A node whose `[tts]` remote names a provider was answered 429 once the tenant reached its cap on that provider. The request counted as one that named the provider, so the call's prompt was silent. `SPEECH_CAPS.md` says the default speaks. | S3 | Fixed in v0.25.845: the node's own choice is asked again without the provider. A provider the caller named is still refused. |
 | A suspended user's phones are refused at sign-in, so a suspended user cannot dial 911 from them. `USERS.md` makes no emergency exception. Kari's Law asks that any phone able to call out reach 911. | — | Owner question: should suspension leave 911? |
 | A call transferred into a recorded call (Carol, above, joining Alice's recording) hears no announcement: consent plays once, when recording starts. The same holds for record-all and API recordings. | — | Owner question: should a party joining a recorded call be told? |
+
+### D5a. Faults with calls up (v0.25.846)
+
+Each fault was taken away and brought back while a call was up, with
+tones played both ways to show that media still flowed, not just that
+the dialog lasted. Where a fault had been proved alone before, it is now
+proved under a call:
+
+| Test | Fault | What came back |
+|---|---|---|
+| `settings.rs` `calls_ride_out_the_admin_going_away_and_a_restart_without_it` | The admin killed with a call up; the call manager restarted while it is away; the admin back | The call carries on and a new call is placed. Restarted, the node runs on its last-known-good settings and carries calls. Once the admin is back, the beacon's source is `admin` again and a live `registrar.realm` change applies with a call up. |
+| `a_new_rtp_range_is_taken_by_the_next_call` | The RTP range moved and `http.bind_address` moved with a call up | The call stays up both ways, the next call takes the new range, and `/calls` on the new port lists the call. |
+| `the_call_managers_tls_identity_reloads` | The TLS identity renewed and the listener moved with a TLS call up | The call stays up, and its BYE goes over the connection made before the renewal. |
+| `trunks.rs` `calls_go_out_a_sealed_trunk_while_kms_is_away` | Cloud KMS unavailable mid-run, then the node restarted while it is still away | Calls go out authenticated with the sealed trunk password the node already opened. Restarted, the node waits, starts once KMS is back, and a phone registers and calls out. |
+| `push.rs` `a_push_service_outage_leaves_desk_phones_ringing_and_apps_unreachable` | APNs answering 503 | A desk phone still rings. An app alone gets 480 within 10 s and keeps its push address. Once APNs is back, the app is woken and answers. |
+| `fcp-tts-server` `fallback.rs` (two tests) | A tenant's TTS provider and its recognizer down when asked | The server's default speaks and hears. A request that names the provider is told it failed. |
+| `fcp-events-server` `snmp.rs` `a_threshold_crossed_while_the_events_server_is_down_is_trapped_when_it_returns` | The events server stopped while the admin raises `system.process_resource_high` | The event waits on the stream. Once the server is back, the manager gets `fcpProcessResourceHigh` once. |
+| `api_postgres` `pstn.rs` `a_purchase_and_its_order_ride_out_the_provider_failing` | Telnyx down (503) during a purchase; throttled (429) on the retry and during the order sweep | The failed purchase is kept with the provider's reason, and buying again retries it in place. Throttling is waited out. A sweep that cannot read the order leaves it on order, and the next sweep settles it. |
+| `fcp-notify` `voicemail_email.rs` `a_relay_back_between_tries_delivers_and_only_then_deletes` | The email relay down while voicemail is left, for a mailbox that deletes what it emails | The message is kept while the email waits. Once the relay is back, the next try delivers it, and only then is the message deleted. |
+
+Already covered elsewhere: Postgres and Redis away, a killed node and
+failover (`faults.rs`); the events server down or killed
+(`fcp-events-server` `faults.rs`); a killed CDR processor (`fcp-jobs`);
+the relay down until `email.failed` (`voicemail_email.rs`); an SNMP
+manager that stops answering informs (`snmp.rs`); a secret manager
+unavailable at start, waited out or given up on
+(`fcp-storage-postgres` `secret_references.rs`). References are read
+once at start, so a manager lost mid-run changes nothing.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| A tenant's speech provider that failed when asked to speak (its service down, its key refused) answered 500, so every prompt of that tenant's calls was silent. The default stepped in only when the provider's service could not be built, or at a cap. D5 expected the default to step in, as it does at a cap (`SPEECH_CAPS.md`). | S2 | Fixed in v0.25.846: a provider the request did not name is followed by the default when it fails. |
+| The same for recognition. A tenant's recognizer that failed when asked to hear answered 502, so a Gather by speech went deaf. `TENANT_RECOGNITION.md` says the default hears when the tenant's recognizer cannot, a refused key included. | S2 | Fixed in v0.25.846 for `/v1/transcribe`. A stream already running stays with its recognizer. |
+| A purchase that failed because the provider was down was kept as failed, and buying the same number again was refused 409 "is in FCP already" until someone dismissed the failed row. | S3 | Fixed in v0.25.846: the tenant's own failed purchase on the same account is retried in place. |

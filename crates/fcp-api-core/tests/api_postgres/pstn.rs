@@ -1605,3 +1605,134 @@ async fn a_providers_number_has_its_emergency_address_registered_before_it_activ
         .await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
 }
+
+/// A provider down or throttling while a number is bought and while its
+/// order is followed (`docs/DEEP_TESTING_2.md` D5): throttling is waited
+/// out; a provider that fails leaves no number behind, so the purchase can
+/// be tried again; an order the sweep cannot read stays on order, and is
+/// settled by the next sweep once the provider answers.
+#[tokio::test]
+async fn a_purchase_and_its_order_ride_out_the_provider_failing() {
+    use fcp_core::storage::PhoneNumberStore;
+    use fcp_testkit::pstn::TelnyxAvailable;
+    let app = require_app!();
+    let twilio = StandInTwilio::start(SID, TOKEN).await.unwrap();
+    let telnyx = StandInTelnyx::start(TELNYX_KEY).await.unwrap();
+    let config = pstn_config(&twilio, &telnyx);
+    let app = app.with_pstn_config(config.clone());
+    let sweeper = app.state.clone().with_pstn_config(config);
+    app.create_user_with_role("pstnfaults", "tenant_admin")
+        .await;
+    let ta = app.login("pstnfaults", PASSWORD).await.json["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let own = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/accounts",
+            Some(json!({ "provider": "telnyx", "name": "Faulty Telnyx",
+                         "credentials": { "api_key": TELNYX_KEY } })),
+        )
+        .await;
+    assert_eq!(own.status, StatusCode::CREATED, "{}", own.text);
+    let own_id = own.json["id"].as_str().unwrap().to_string();
+    let made = app
+        .send_as(
+            &ta,
+            Method::POST,
+            &format!("/api/v1/pstn/accounts/{own_id}/connection"),
+            None,
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text);
+    telnyx.offer([
+        TelnyxAvailable::us_local("+15125550301", "Austin", "TX"),
+        TelnyxAvailable::us_local("+15125550302", "Austin", "TX"),
+    ]);
+    let order = |n: &str| json!({ "account_id": own_id, "numbers": [{ "phone_number": n, "monthly_cost": "1.00" }] });
+
+    // Down: the purchase is kept as failed with the provider's reason, as
+    // a refused one is (`docs/CLOUD_PSTN_PROVIDERS.md` P3), and buying it
+    // again tries again in its place.
+    telnyx.refuse_next(503, "10007", "Service temporarily unavailable");
+    let failed = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(order("+15125550301")),
+        )
+        .await;
+    assert_eq!(failed.status, StatusCode::CREATED, "{}", failed.text);
+    assert_eq!(
+        failed.json["numbers"][0]["provider"]["state"], "failed",
+        "{}",
+        failed.text
+    );
+    assert!(
+        failed.json["numbers"][0]["provider"]["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("unavailable")),
+        "{}",
+        failed.text
+    );
+
+    // Tried again while throttled: waited out, and ordered.
+    telnyx.throttle(2);
+    let ordered = app
+        .send_as(
+            &ta,
+            Method::POST,
+            "/api/v1/pstn/numbers",
+            Some(order("+15125550301")),
+        )
+        .await;
+    assert_eq!(ordered.status, StatusCode::CREATED, "{}", ordered.text);
+    assert_eq!(ordered.json["numbers"][0]["provider"]["state"], "ordering");
+    assert_eq!(
+        ordered.json["numbers"][0]["id"], failed.json["numbers"][0]["id"],
+        "the failed row, tried again"
+    );
+
+    // The sweep while the provider throttles everything: nothing settled,
+    // still on order.
+    telnyx.settle();
+    telnyx.throttle(1000);
+    assert_eq!(
+        fcp_api_core::v1::pstn_numbers::sweep_orders(&sweeper).await,
+        0
+    );
+    let held = app
+        .storage
+        .get_phone_number_by_e164("+15125550301")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            held.provider.as_ref().map(|p| &p.state),
+            Some(fcp_core::phone_number::ProviderState::Ordering { .. })
+        ),
+        "a sweep that could not read the order changed it: {:?}",
+        held.provider
+    );
+
+    // Answering again: the next sweep settles it.
+    telnyx.throttle(0);
+    assert_eq!(
+        fcp_api_core::v1::pstn_numbers::sweep_orders(&sweeper).await,
+        1
+    );
+    let delivered = app
+        .storage
+        .get_phone_number_by_e164("+15125550301")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        delivered.provider.unwrap().state,
+        fcp_core::phone_number::ProviderState::Active
+    );
+}

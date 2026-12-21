@@ -213,6 +213,18 @@ async fn spawn_node(
     platform: &[&Carrier],
     extra: &str,
 ) -> (Service, SocketAddr, u16, tempfile::TempDir) {
+    spawn_node_with_env(db_url, node_id, redis, platform, extra, &[]).await
+}
+
+/// As [`spawn_node`], with environment variables for the process.
+async fn spawn_node_with_env(
+    db_url: &str,
+    node_id: &str,
+    redis: Option<&str>,
+    platform: &[&Carrier],
+    extra: &str,
+    env: &[(&str, &str)],
+) -> (Service, SocketAddr, u16, tempfile::TempDir) {
     let sip_port = free_port();
     let http = free_port();
     let rtp_start = allocate_rtp_range(60);
@@ -344,7 +356,14 @@ value = "sip:+1$1@"
         dir = dir.path().display(),
         key_path = key_path.display(),
     );
-    let service = Service::start("call-manager", BIN, &config, &loopback(http, "/health")).await;
+    let service = Service::start_with(
+        "call-manager",
+        BIN,
+        &config,
+        &loopback(http, "/health"),
+        env,
+    )
+    .await;
     (
         service,
         SocketAddr::from(([127, 0, 0, 1], sip_port)),
@@ -3427,5 +3446,189 @@ async fn a_call_the_policy_names_is_placed_only_with_its_codes() {
         "a call with no code was placed"
     );
 
+    stack.finish().await;
+}
+
+/// A call to a number out the tenant's trunk, answered and hung up.
+async fn goes_out(phone: &Phone, caller: &Caller, carrier: &Carrier) -> Result<(), String> {
+    let call = phone
+        .call_with_headers("+15125550100", &caller.headers())
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(incoming) = carrier.phone.incoming(SOON).await else {
+        return Err(format!(
+            "the carrier never rang; the call is {:?}",
+            call.phase()
+        ));
+    };
+    let leg = incoming.answer().await.map_err(|e| e.to_string())?;
+    call.answered(SOON).await.map_err(|e| e.to_string())?;
+    let _ = call.hangup().await;
+    let _ = leg.ended(SOON).await;
+    Ok(())
+}
+
+/// The master key in Cloud KMS, taken away with calls going out a trunk
+/// whose password is sealed under it (`docs/DEEP_TESTING_2.md` D5,
+/// `docs/KEY_MANAGEMENT.md`). The node reads its trunks again every
+/// second; with KMS answering 503 its calls still authenticate with the
+/// carrier. Started while KMS is still away, it waits for it and then
+/// carries calls.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calls_go_out_a_sealed_trunk_while_kms_is_away() {
+    use fcp_core::storage::TrunkStore;
+    use fcp_testkit::key_managers::{KeyOp, StandInGcp};
+    const USERNAME: &str = "acme-sealed";
+    const PASSWORD: &str = "Sealed7Trunk9Password";
+    if let Some(home) = std::env::var_os("HOME") {
+        let adc =
+            std::path::Path::new(&home).join(".config/gcloud/application_default_credentials.json");
+        if adc.exists() {
+            eprintln!(
+                "{} would be used before the metadata server; skipping",
+                adc.display()
+            );
+            return;
+        }
+    }
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let gcp = std::sync::Arc::new(StandInGcp::start().await.unwrap());
+    let key = gcp.create_key("proj-a", "us-central1", "fcp", "kek");
+    let sa = "fcp-node@proj-a.iam.gserviceaccount.com";
+    gcp.grant(sa, &key, &[KeyOp::Encrypt, KeyOp::Decrypt]);
+    gcp.set_default_account(sa, true);
+    // This process opens the store under the key to seal the password, as
+    // the admin would; the metadata server is the stand-in's.
+    std::env::remove_var("GOOGLE_APPLICATION_CREDENTIALS");
+    std::env::set_var("GCE_METADATA_HOST", gcp.metadata_host());
+
+    let seed = Seed::new(db.url(), REALM).await;
+    let carrier = Carrier::new("sealed-carrier").await;
+    carrier
+        .phone
+        .challenge_invites("carrier.example", USERNAME, PASSWORD);
+    let acme = seed.tenant_id;
+    let alice = seed.user("alice", "alice-pw", "1001").await;
+    let trunk_id = seed
+        .trunk_with(acme, "sealed-carrier", carrier.port(), |t| {
+            t.credentials = Some(fcp_core::trunk::TrunkCredentials {
+                username: USERNAME.into(),
+                password: PASSWORD.into(),
+                realm: None,
+            });
+        })
+        .await;
+    let sealed = fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig {
+        connection_string: db.url().to_string(),
+        max_connections: 2,
+        encryption: Some(fcp_crypto::EncryptionSettings::GcpKms {
+            key: key.clone(),
+            endpoint: Some(gcp.url().to_string()),
+        }),
+        ..Default::default()
+    })
+    .await
+    .expect("the store opens under Cloud KMS");
+    let trunk = sealed.get_trunk(&trunk_id).await.unwrap().unwrap();
+    sealed.put_trunk(trunk).await.unwrap();
+    // A store without the key cannot read it: the password is sealed.
+    let unsealed = seed.storage().get_trunk(&trunk_id).await;
+    assert!(
+        unsealed
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains("encrypted")),
+        "the password is not sealed: {:?}",
+        unsealed.map(|t| t.and_then(|t| t.credentials).map(|c| c.password))
+    );
+    drop(sealed);
+
+    let endpoint = gcp.url().to_string();
+    let metadata = gcp.metadata_host().to_string();
+    let env = [
+        ("FCP_ENCRYPTION_PROVIDER", "gcp-kms"),
+        ("FCP_GCP_KMS_KEY", key.as_str()),
+        ("FCP_GCP_KMS_ENDPOINT", endpoint.as_str()),
+        ("GCE_METADATA_HOST", metadata.as_str()),
+    ];
+    let mut stack = {
+        let (service, sip, http, dir) =
+            spawn_node_with_env(db.url(), "e2e-kms", None, &[], "", &env).await;
+        Stack {
+            service: Some(service),
+            db: Some(db),
+            seed,
+            sip,
+            http,
+            _dir: dir,
+        }
+    };
+    let caller = Caller::new(acme, "alice");
+    let alice_phone = stack.phone(&alice).await;
+    if let Err(why) = goes_out(&alice_phone, &caller, &carrier).await {
+        stack.fail(&format!("with KMS up: {why}")).await;
+    }
+
+    // KMS answers 503 to everything: the node's trunks are read again
+    // every second, and calls still go out with the password.
+    gcp.unavailable(u32::MAX);
+    tokio::time::sleep(REFRESHED).await;
+    for n in 0..2 {
+        if let Err(why) = goes_out(&alice_phone, &caller, &carrier).await {
+            stack.fail(&format!("call {n} with KMS away: {why}")).await;
+        }
+    }
+
+    // Started again while KMS is still away: it waits, KMS returns, and it
+    // carries calls.
+    let service = stack.service.take().unwrap();
+    service.stop().await;
+    let back = std::sync::Arc::clone(&gcp);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        back.unavailable(0);
+    });
+    let db_url = stack.db.as_ref().unwrap().url().to_string();
+    let (service, sip, http, dir) =
+        spawn_node_with_env(&db_url, "e2e-kms", None, &[], "", &env).await;
+    stack.service = Some(service);
+    stack.sip = sip;
+    stack.http = http;
+    stack._dir = dir;
+    // It started without its database while KMS was away, and reaches it
+    // once KMS is back: Alice registers within a minute.
+    let alice_phone = stack.edge_phone(&alice).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        match alice_phone.register().await {
+            Ok(200) => break,
+            other if std::time::Instant::now() > deadline => {
+                stack
+                    .fail(&format!(
+                        "a minute after KMS came back, Alice's REGISTER gets {other:?}"
+                    ))
+                    .await;
+            }
+            _ => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
+    let mut waited = 0;
+    loop {
+        match goes_out(&alice_phone, &caller, &carrier).await {
+            Ok(()) => break,
+            Err(why) if waited >= 20 => {
+                stack
+                    .fail(&format!("after a start that waited for KMS: {why}"))
+                    .await;
+            }
+            Err(_) => {
+                waited += 1;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+    std::env::remove_var("GCE_METADATA_HOST");
     stack.finish().await;
 }

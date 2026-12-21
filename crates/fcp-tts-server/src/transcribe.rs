@@ -236,7 +236,31 @@ pub async fn transcribe(
     };
     let seconds = pcm.len() as f32 / stt::STT_SAMPLE_RATE as f32;
     let options = query.resolved(tenant.as_ref(), &service);
-    match service.transcribe_pcm(&pcm, &options).await {
+    let (mut service, mut by) = (service, by);
+    let mut result = service.transcribe_pcm(&pcm, &options).await;
+    // The tenant's choice failed as it heard: the default hears, so a
+    // Gather is never deaf (`docs/TENANT_RECOGNITION.md`,
+    // `docs/DEEP_TESTING_2.md` D5). A request that named the recognizer is
+    // told it failed. A stream already running is not moved.
+    if let Err(e) = &result {
+        let default_name = state.stt_default.clone().or_else(|| {
+            (state.stt.len() == 1)
+                .then(|| state.stt.keys().next().cloned())
+                .flatten()
+        });
+        let named = query.provider.as_deref().is_some_and(|p| !p.is_empty());
+        if let (false, Some(default), Some(name)) = (named, state.stt_service(None), default_name) {
+            if name != by {
+                warn!(provider = %by, error = %e,
+                    "The tenant's recognizer failed; the default hears");
+                service = Arc::clone(default);
+                by = name;
+                let options = query.resolved(tenant.as_ref(), &service);
+                result = service.transcribe_pcm(&pcm, &options).await;
+            }
+        }
+    }
+    match result {
         Ok(transcript) => {
             drop(Tally {
                 usage: state.usage.clone(),
