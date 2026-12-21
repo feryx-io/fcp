@@ -551,6 +551,21 @@ async fn a_parking_slots_lamp_lights_while_a_call_waits_in_it() {
     };
     let (carol_phone, bob_phone, alice_phone) =
         (phone(&carol).await, phone(&bob).await, phone(&alice).await);
+    // Another tenant with the same number and no lot: its phone watching
+    // 4320 in its own domain must never see globex's slot.
+    const ACME: &str = "acme.e2e.local";
+    let acme = seed.tenant("acme", ACME).await;
+    let mallory = seed
+        .user_in(acme, "mallory-acme", "mallory-pw", "3101")
+        .await;
+    let mallory_phone = Phone::new(&mallory.username, &mallory.password, ACME, sip)
+        .await
+        .unwrap();
+    assert_eq!(mallory_phone.register().await.unwrap(), 200);
+    let acme_sub = mallory_phone
+        .subscribe(&format!("sip:4320@{ACME}"), "dialog", 600, None)
+        .await
+        .unwrap();
 
     let slot = format!("sip:4320@{GLOBEX}");
     let sub = carol_phone
@@ -592,6 +607,15 @@ async fn a_parking_slots_lamp_lights_while_a_call_waits_in_it() {
         panic!("the slot's lamp did not light\n{logs}");
     };
     assert!(lit.contains("4320"), "{lit}");
+    // Acme's own 4320 is watched (an extension no lot holds there), and
+    // stays dark while globex's call waits in globex's slot.
+    assert_eq!(acme_sub.code, 200, "acme's 4320 was not watched");
+    while let Some(body) = lamp(&mallory_phone).await {
+        assert!(
+            !body.contains("<state>confirmed"),
+            "acme's 4320 lit for globex's parked call: {body}"
+        );
+    }
 
     // Bob dials 4320 and takes her back: the lamp goes out.
     let retrieve = bob_phone.call("4320").await.unwrap();
@@ -722,5 +746,127 @@ format = "compact"
     assert_eq!(sub.code, 200, "alice watches bob");
 
     service.stop().await;
+    db.drop_db().await;
+}
+
+/// One SUBSCRIBE from SIPp, a client that is not ours, to `user@domain` as
+/// `auth`: its first final answer (`tests/sipp/subscribe_once.xml`).
+async fn sipp_subscribe(
+    sipp: &fcp_testkit::sipp::Sipp,
+    sip: SocketAddr,
+    user: &str,
+    domain: &str,
+    auth: (&str, &str),
+    event: &str,
+) -> u16 {
+    let scenario = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sipp/subscribe_once.xml");
+    let out = sipp
+        .start(
+            std::path::Path::new(scenario),
+            Some(sip),
+            &[
+                ("user", user),
+                ("from", auth.0),
+                ("domain", domain),
+                ("event", event),
+                ("extra", "Accept: application/dialog-info+xml"),
+                ("expires", "600"),
+            ],
+            &[
+                "-au",
+                auth.0,
+                "-ap",
+                auth.1,
+                "-auth_uri",
+                &format!("{user}@{domain}"),
+                "-aa",
+            ],
+        )
+        .wait(Duration::from_secs(40))
+        .await;
+    assert_eq!(
+        out.code,
+        Some(0),
+        "SIPp failed\n{}\n{}",
+        out.errors,
+        out.messages
+    );
+    // The answer after the first challenge, or the first if none.
+    let codes: Vec<u16> = out
+        .messages
+        .lines()
+        .filter_map(|l| l.strip_prefix("SIP/2.0 "))
+        .filter_map(|l| l.get(..3)?.parse::<u16>().ok())
+        .filter(|c| *c >= 200)
+        .collect();
+    match codes.as_slice() {
+        [401, then, ..] => *then,
+        [first, ..] => *first,
+        [] => panic!("no final answer\n{}", out.messages),
+    }
+}
+
+/// A parking slot asked for by a client that is not ours
+/// (`docs/DEEP_TESTING_2.md` D2, `docs/PARKING.md` §3): its own tenant's
+/// phone may watch it; another tenant's credentials are not known in the
+/// slot's tenant and are challenged again, as a wrong password is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_parking_slot_is_watched_only_from_its_own_tenant() {
+    let Some(sipp) = fcp_testkit::sipp::Sipp::find() else {
+        return;
+    };
+    let (Some(db), Some(redis)) = (TestDatabase::create().await, private_redis_url()) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    const ACME: &str = "acme.e2e.local";
+    let seed = Seed::new(db.url(), REALM).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (service, sip) = node_on_redis(
+        db.url(),
+        &redis,
+        dir.path(),
+        "\n[pbx.parking]\nenabled = true\n",
+    )
+    .await;
+    let globex = seed.tenant("globex", GLOBEX).await;
+    let acme = seed.tenant("acme", ACME).await;
+    let lot = fcp_core::parking::ParkingLot::new(globex, "Lobby", "4320", "4321");
+    fcp_core::parking::ParkingLotStore::put_parking_lot(seed.storage(), &lot)
+        .await
+        .unwrap();
+    let carol = seed
+        .user_in(globex, "carol-globex", "carol-pw", "2101")
+        .await;
+    let mallory = seed
+        .user_in(acme, "mallory-acme", "mallory-pw", "3101")
+        .await;
+    let carol_auth = (carol.username.as_str(), carol.password.as_str());
+    let mallory_auth = (mallory.username.as_str(), mallory.password.as_str());
+
+    let answers = [
+        (
+            "globex's own phone",
+            sipp_subscribe(&sipp, sip, "4320", GLOBEX, carol_auth, "dialog").await,
+            200,
+        ),
+        (
+            "acme's phone at globex's slot",
+            sipp_subscribe(&sipp, sip, "4320", GLOBEX, mallory_auth, "dialog").await,
+            401,
+        ),
+        (
+            "wrong credentials",
+            sipp_subscribe(&sipp, sip, "4320", GLOBEX, (carol_auth.0, "nope"), "dialog").await,
+            401,
+        ),
+    ];
+    // Acme has no lot: by its own domain, 4320 is nothing of globex's.
+    let own_domain = sipp_subscribe(&sipp, sip, "4320", ACME, mallory_auth, "dialog").await;
+    let logs = service.stop().await;
+    for (what, got, want) in answers {
+        assert_eq!(got, want, "{what}\n{logs}");
+    }
+    eprintln!("acme's phone at 4320@{ACME}: {own_domain}");
     db.drop_db().await;
 }

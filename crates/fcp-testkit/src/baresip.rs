@@ -61,6 +61,13 @@ pub struct PhoneSetup {
     /// Register at `registrar`; off, the phone only sends its requests
     /// there (a conference server, which takes calls unregistered).
     pub register: bool,
+    /// The rate its microphone and speaker run at: 8000 unless set, 16000
+    /// for a wideband phone whose tone may lie above 4 kHz.
+    pub sample_rate: u32,
+    /// Offer and answer VP8 video, from baresip's `fakevideo` camera (a
+    /// test pattern) to its `fakevideo` display. The `rtcpsummary` module
+    /// logs each stream's packets when the call ends.
+    pub video: bool,
 }
 
 impl PhoneSetup {
@@ -83,6 +90,8 @@ impl PhoneSetup {
             auto_answer: false,
             tls_ca: None,
             register: true,
+            sample_rate: 8000,
+            video: false,
         }
     }
 }
@@ -147,7 +156,12 @@ impl Baresip {
         let dir = tempfile::Builder::new().prefix("fcp-baresip-").tempdir()?;
         let sip_port = free_sip_port();
         let ctrl_port = crate::smoke::free_port();
-        crate::wav::write_tone(&dir.path().join("tone.wav"), setup.tone_hz, 120_000)?;
+        crate::wav::write_tone_at(
+            &dir.path().join("tone.wav"),
+            setup.tone_hz,
+            120_000,
+            setup.sample_rate,
+        )?;
 
         // What the phone hears: decoded audio is dumped by the `sndfile`
         // filter, and decoding happens only as a player pulls it, so the
@@ -169,6 +183,9 @@ impl Baresip {
         if setup.media_encryption.is_some() {
             modules.push("srtp.so");
         }
+        if setup.video {
+            modules.extend(["fakevideo.so", "vp8.so", "rtcpsummary.so"]);
+        }
         let path = |name: &str| dir.path().join(name).display().to_string();
         let mut config = format!(
             "poll_method\tepoll\n\
@@ -179,13 +196,14 @@ impl Baresip {
              audio_source\taufile,{tone}\n\
              audio_alert\talsa,null\n\
              snd_path\t{dir}\n\
-             ausrc_srate\t8000\n\
-             auplay_srate\t8000\n\
+             ausrc_srate\t{rate}\n\
+             auplay_srate\t{rate}\n\
              ausrc_channels\t1\n\
              auplay_channels\t1\n\
              module_path\t{modules}\n\
              ctrl_tcp_listen\t127.0.0.1:{ctrl_port}\n",
             tone = path("tone.wav"),
+            rate = setup.sample_rate,
             dir = dir.path().display(),
             modules = self.modules.display(),
         );
@@ -200,6 +218,15 @@ impl Baresip {
         config.push_str("module_app\tctrl_tcp.so\n");
         if let Some(ca) = &setup.tls_ca {
             config.push_str(&format!("sip_cafile\t{}\n", ca.display()));
+        }
+        if setup.video {
+            config.push_str(
+                "video_source\tfakevideo,nil\n\
+                 video_display\tfakevideo,nil\n\
+                 video_size\t320x240\n\
+                 video_bitrate\t300000\n\
+                 video_fps\t15\n",
+            );
         }
         std::fs::write(dir.path().join("config"), config)?;
 
@@ -322,6 +349,17 @@ impl Baresip {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
+        // A codec asked for that baresip could not load (its module, or a
+        // library the module needs, is missing) is dropped from the
+        // account and the call goes out on what is left: a G.722 test
+        // passed on PCMU (`docs/DEEP_TESTING_2.md` D2). Refused here.
+        let log = phone.log();
+        if let Some(line) = log
+            .lines()
+            .find(|l| l.contains("audio codec not found") || l.contains(": No such file"))
+        {
+            bail!("{}: {line}\n{log}", phone.user);
+        }
         Ok(phone)
     }
 }
@@ -413,7 +451,31 @@ impl BaresipPhone {
     /// The 8 kHz samples the phone has heard on its latest call, from the
     /// `sndfile` filter's dump of what it decoded.
     pub fn heard(&self) -> Vec<i16> {
-        let latest = std::fs::read_dir(self.dir.path())
+        // Written at the decoder's rate: 48 kHz stereo for Opus.
+        self.latest_dump()
+            .and_then(|p| crate::wav::read_as_8k_mono(&p).ok())
+            .unwrap_or_default()
+    }
+
+    /// What the phone heard on its latest call at the decoder's own rate,
+    /// mono: 16 kHz for G.722, where a tone above 4 kHz survives.
+    pub fn heard_native(&self) -> (u32, Vec<i16>) {
+        self.latest_dump()
+            .and_then(|p| crate::wav::read_mono(&p).ok())
+            .unwrap_or_default()
+    }
+
+    /// Whether the phone heard `hz` at the decoder's own rate in the last
+    /// `ms` it played.
+    pub fn heard_tone_native(&self, hz: u32, ms: usize) -> bool {
+        let (rate, samples) = self.heard_native();
+        let tail = samples.len().saturating_sub(ms * rate as usize / 1000);
+        crate::wav::contains_tone_at(&samples[tail..], hz, rate)
+    }
+
+    /// The `sndfile` filter's latest dump of what the phone decoded.
+    fn latest_dump(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.dir.path())
             .into_iter()
             .flatten()
             .flatten()
@@ -423,11 +485,7 @@ impl BaresipPhone {
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.starts_with("dump-") && n.ends_with("-dec.wav"))
             })
-            .max_by_key(|p| p.metadata().and_then(|m| m.created().or(m.modified())).ok());
-        // Written at the decoder's rate: 48 kHz stereo for Opus.
-        latest
-            .and_then(|p| crate::wav::read_as_8k_mono(&p).ok())
-            .unwrap_or_default()
+            .max_by_key(|p| p.metadata().and_then(|m| m.created().or(m.modified())).ok())
     }
 
     /// Whether the phone heard `hz` in the last `ms` it played.

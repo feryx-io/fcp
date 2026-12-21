@@ -194,6 +194,9 @@ struct Inner {
     /// The codec it offers first and, offered it, answers with
     /// ([`Phone::prefer_codec`]).
     codec: std::sync::Mutex<crate::media::Codec>,
+    /// The payload type it offers telephone-event on
+    /// ([`Phone::set_telephone_event_pt`]).
+    telephone_event_pt: std::sync::atomic::AtomicU8,
     /// Whether it offers and answers video, and how keyed
     /// ([`Phone::enable_video`]).
     video: std::sync::Mutex<Option<crate::video::VideoMode>>,
@@ -300,6 +303,10 @@ impl Inner {
         let codec = *self.codec.lock().unwrap();
         let media =
             Arc::new(MediaLeg::open_preferring(self.media_ip, self.advertised, codec).await?);
+        media.set_telephone_event_pt(
+            self.telephone_event_pt
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         let video_mode = *self.video.lock().unwrap();
         let video_codec = *self.video_codec.lock().unwrap();
         let video = match video_mode {
@@ -773,6 +780,14 @@ impl Phone {
         *self.inner.codec.lock().unwrap() = codec;
     }
 
+    /// The payload type this phone offers telephone-event on, for calls
+    /// from now on: 101 unless set, as most phones do, and some do not.
+    pub fn set_telephone_event_pt(&self, pt: u8) {
+        self.inner
+            .telephone_event_pt
+            .store(pt, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Offer video on calls this phone places, and answer it on calls it
     /// takes: one camera section, keyed as `mode` says
     /// ([`crate::video::VideoLeg`]).
@@ -1013,6 +1028,7 @@ impl Phone {
             media_ip: local_addr.ip(),
             advertised: advertised.unwrap_or(local_addr.ip()),
             codec: std::sync::Mutex::new(crate::media::Codec::Pcmu),
+            telephone_event_pt: std::sync::atomic::AtomicU8::new(crate::media::TELEPHONE_EVENT_PT),
             video: std::sync::Mutex::new(None),
             video_codec: std::sync::Mutex::new(crate::video::VideoCodec::H264),
             video_simulcast: std::sync::Mutex::new(Vec::new()),
@@ -2082,6 +2098,11 @@ impl UasRequestHandler for Handler {
         let codec = *self.0.codec.lock().unwrap();
         let media =
             Arc::new(MediaLeg::open_preferring(self.0.media_ip, self.0.advertised, codec).await?);
+        media.set_telephone_event_pt(
+            self.0
+                .telephone_event_pt
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
         if !offer.is_empty() {
             if let Err(e) = media.set_remote(&offer).await {
                 warn!(error = %e, "offer SDP unusable");

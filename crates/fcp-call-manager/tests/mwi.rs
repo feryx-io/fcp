@@ -20,8 +20,19 @@ const SOON: Duration = Duration::from_secs(5);
 
 /// A call manager on Redis's event bus, as the compose stack runs one.
 async fn node(db: &str, redis: &str, dir: &std::path::Path) -> (Service, SocketAddr) {
+    node_on(db, redis, dir, free_port(), free_port(), "").await
+}
+
+/// [`node`] on the ports given: the same node again after a restart.
+async fn node_on(
+    db: &str,
+    redis: &str,
+    dir: &std::path::Path,
+    sip_port: u16,
+    http: u16,
+    registrar_extra: &str,
+) -> (Service, SocketAddr) {
     std::fs::create_dir_all(dir.join("voicemail")).unwrap();
-    let (sip_port, http) = (free_port(), free_port());
     let rtp_start = allocate_rtp_range(20);
     let config = format!(
         r#"
@@ -36,6 +47,7 @@ local_ip = "127.0.0.1"
 [registrar]
 auth_enabled = true
 realm = "{REALM}"
+{registrar_extra}
 
 [storage]
 database_url = "{db}"
@@ -702,5 +714,119 @@ async fn the_voicemail_menu_records_a_name_and_chooses_the_greeting() {
     }
     let _ = call.hangup().await;
     service.stop().await;
+    db.drop_db().await;
+}
+
+/// SIPp signs every digest for `sip:<host>:<port>`, not the Request-URI.
+const SIPP_DIGESTS: &str = "digest_uri_check = false";
+
+/// A message-summary subscription from SIPp, a client that is not ours,
+/// across a real restart of the node (`docs/DEEP_TESTING_2.md` D2, D8
+/// finding 39): the phone refreshes in its old dialog with its old nonce,
+/// as a VVX does, and is subscribed again — taken up, or challenged once —
+/// with no storm of refreshes, and told its counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_subscription_from_another_stack_survives_a_restart() {
+    let Some(sipp) = fcp_testkit::sipp::Sipp::find() else {
+        return;
+    };
+    let (Some(db), Some(redis)) = (TestDatabase::create().await, private_redis_url()) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (sip_port, http) = (free_port(), free_port());
+    let (service, sip) = node_on(db.url(), &redis, dir.path(), sip_port, http, SIPP_DIGESTS).await;
+
+    seed.user("alice", "Alice-pw-2026!", "2001").await;
+    let storage = seed.storage();
+    let row = storage
+        .get_user_in_tenant("alice", &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let number = fcp_core::PhoneNumber::new("+15125550401".into(), seed.tenant_id).unwrap();
+    let binding = fcp_core::LineBinding::new(
+        number.id,
+        Some(row.id),
+        fcp_core::BindingType::User,
+        seed.tenant_id,
+    );
+    let mailbox = fcp_core::VoicemailMailbox::new(
+        seed.tenant_id,
+        row.id,
+        binding.id,
+        "2001".into(),
+        "1234".into(),
+    );
+    storage.put_phone_number(number).await.unwrap();
+    storage.put_line_binding(binding).await.unwrap();
+    storage.put_mailbox(mailbox).await.unwrap();
+
+    let scenario = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/sipp/mwi_across_restart.xml"
+    );
+    let run = sipp.start(
+        std::path::Path::new(scenario),
+        Some(sip),
+        &[("user", "alice"), ("domain", REALM)],
+        &[
+            "-au",
+            "alice",
+            "-ap",
+            "Alice-pw-2026!",
+            "-aa",
+            "-timeout",
+            "60s",
+        ],
+    );
+    // Subscribed, then the node goes and comes back on the same ports
+    // while SIPp waits.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    service.stop().await;
+    let (service, _) = node_on(db.url(), &redis, dir.path(), sip_port, http, SIPP_DIGESTS).await;
+    let out = run.wait(Duration::from_secs(60)).await;
+    let log = service.stop().await;
+    if out.code != Some(0) {
+        panic!(
+            "SIPp failed ({:?})\n--- errors ---\n{}\n--- messages ---\n{}\n--- node ---\n{log}",
+            out.code, out.errors, out.messages
+        );
+    }
+    // The refresh after the restart: challenged at most once.
+    let after: Vec<&str> = out.messages.split("CSeq: 5 SUBSCRIBE").skip(1).collect();
+    let challenges = out.messages.matches("SIP/2.0 401").count();
+    assert!(
+        challenges <= 3,
+        "two challenges before the restart, at most one after: {challenges}\n{}",
+        out.messages
+    );
+    assert!(!after.is_empty(), "the refresh was sent\n{}", out.messages);
+    assert!(
+        log.contains("taken up") || out.messages.contains("SIP/2.0 481"),
+        "the refresh is taken up or ended, not left to loop\n{log}"
+    );
+    eprintln!(
+        "after the restart: {} challenge(s), {}",
+        challenges.saturating_sub(2),
+        if log.contains("taken up") {
+            "taken up"
+        } else {
+            "481"
+        }
+    );
+    // Told its counts again once subscribed anew.
+    let tail = out
+        .messages
+        .rsplit("CSeq: 5 SUBSCRIBE")
+        .next()
+        .unwrap_or("");
+    assert!(
+        tail.contains("NOTIFY sip:") && tail.contains("Messages-Waiting"),
+        "a NOTIFY with the counts after the refresh\n{}",
+        out.messages
+    );
     db.drop_db().await;
 }

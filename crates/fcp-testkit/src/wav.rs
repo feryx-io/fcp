@@ -16,6 +16,57 @@ pub fn write_tone(path: &Path, hz: f32, ms: u64) -> std::io::Result<()> {
     write_pcm(path, 8000, &samples)
 }
 
+/// Write `ms` of a sine at `hz` as a 16-bit mono WAV file at `rate`: a
+/// tone above 4 kHz for a wideband phone.
+pub fn write_tone_at(path: &Path, hz: f32, ms: u64, rate: u32) -> std::io::Result<()> {
+    let n = (rate as u64 * ms / 1000) as usize;
+    let step = 2.0 * std::f64::consts::PI * hz as f64 / rate as f64;
+    let samples: Vec<i16> = (0..n)
+        .map(|i| ((i as f64 * step).sin() * 8000.0) as i16)
+        .collect();
+    write_pcm(path, rate, &samples)
+}
+
+/// A 16-bit WAV file of any channel count as mono at its own rate: the
+/// rate and the channels averaged.
+pub fn read_mono(path: &Path) -> std::io::Result<(u32, Vec<i16>)> {
+    let (rate, channels, samples) = read_interleaved(path)?;
+    if channels == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "no channels",
+        ));
+    }
+    let step = channels as usize;
+    Ok((
+        rate,
+        samples
+            .chunks_exact(step)
+            .map(|frame| (frame.iter().map(|&s| s as i32).sum::<i32>() / step as i32) as i16)
+            .collect(),
+    ))
+}
+
+/// Whether `hz` sounds in mono `samples` at `rate`: three 20 ms frames in a
+/// row with most of their energy there.
+pub fn contains_tone_at(samples: &[i16], hz: u32, rate: u32) -> bool {
+    let frame = (rate / 50) as usize;
+    let mut run = 0;
+    for chunk in samples.chunks_exact(frame.max(1)) {
+        let energy: f64 = chunk.iter().map(|&s| (s as f64) * (s as f64)).sum();
+        let rms = (energy / chunk.len() as f64).sqrt();
+        if rms > 200.0 && crate::media::goertzel_ratio_at(chunk, hz, rate) > 0.5 {
+            run += 1;
+            if run >= 3 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
 /// Write `samples` as a 16-bit mono WAV file at `rate`.
 pub fn write_pcm(path: &Path, rate: u32, samples: &[i16]) -> std::io::Result<()> {
     let data_len = (samples.len() * 2) as u32;

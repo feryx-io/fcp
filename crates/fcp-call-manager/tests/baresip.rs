@@ -230,8 +230,11 @@ async fn a_call_carries_sound_both_ways() {
 /// G.722 at both ends: wideband, carried as it is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_g722_call_carries_sound_both_ways() {
-    let Some((stack, alice, bob)) =
-        phones(|s| codecs(s, &["G722"]), |s| codecs(s, &["G722"])).await
+    let Some((stack, alice, bob)) = phones(
+        |s| codecs(s, &["G722/16000/1"]),
+        |s| codecs(s, &["G722/16000/1"]),
+    )
+    .await
     else {
         return;
     };
@@ -355,6 +358,239 @@ async fn a_held_party_hears_music_until_resumed() {
         stack
             .fail("Bob does not hear Alice after she resumes", &both)
             .await;
+    }
+    stack.hang_up(&alice, &bob).await;
+}
+
+/// Telephone-event on another payload type than 101
+/// (`docs/DEEP_TESTING_2.md` D2): our phone offers it on 96, baresip on
+/// its own. Digits cross both ways, each arriving on the number its
+/// receiver offered (RFC 4733 §2.1, RFC 3264 §6.1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn digits_cross_between_telephone_event_payload_types() {
+    let Some(baresip) = Baresip::find() else {
+        return;
+    };
+    let Some(stack) = Stack::start().await else {
+        return;
+    };
+    let mut bob_setup = codecs(stack.setup(&stack.bob, BOB_HZ), &["PCMU"]);
+    bob_setup.auto_answer = true;
+    bob_setup.dtmf_mode = Some("rtpevent".into());
+    let bob = baresip.phone(bob_setup).await.expect("bob's phone");
+    let alice = fcp_testkit::Phone::new(
+        &stack.alice.username,
+        &stack.alice.password,
+        REALM,
+        stack.sip,
+    )
+    .await
+    .unwrap();
+    assert_eq!(alice.register().await.unwrap(), 200);
+    alice.set_telephone_event_pt(96);
+
+    let call = alice.call(&stack.bob.extension).await.unwrap();
+    if call.answered(Duration::from_secs(10)).await.is_err() {
+        stack.fail("Bob's baresip did not answer", &[&bob]).await;
+    }
+    if let Err(e) = bob
+        .event(&["CALL_ESTABLISHED"], Duration::from_secs(10))
+        .await
+    {
+        stack.fail(&format!("bob: {e}"), &[&bob]).await;
+    }
+    // Alice to Bob: sent on the type the node answered her with.
+    bob.digits_received().await;
+    // Audio between the digits, as a phone sends: baresip's jitter
+    // buffer drops a stream of events alone, whose timestamp never moves
+    // ("discard old frame"), and reports only the first digit's start.
+    call.media().play_tone(ALICE_HZ, 6000);
+    for d in ['1', '5', '9', '#'] {
+        call.media().send_dtmf(d);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let got = bob.digits_received().await;
+    if got != "159#" {
+        stack
+            .fail(&format!("Bob received {got:?}, not \"159#\""), &[&bob])
+            .await;
+    }
+    // Bob to Alice: they must reach her on 96.
+    if let Err(e) = bob.send_digits("24*").await {
+        stack.fail(&format!("send digits: {e}"), &[&bob]).await;
+    }
+    let mut heard = String::new();
+    while heard.len() < 3 {
+        match call.media().heard_dtmf(Duration::from_secs(3)).await {
+            Some(d) => heard.push(d),
+            None => break,
+        }
+    }
+    if heard != "24*" {
+        stack
+            .fail(&format!("Alice heard {heard:?}, not \"24*\""), &[&bob])
+            .await;
+    }
+    call.hangup().await.unwrap();
+    let _ = bob.event(&["CALL_CLOSED"], Duration::from_secs(10)).await;
+    stack.no_calls_up(&[&bob]).await;
+}
+
+/// G.722 kept wideband end to end (`docs/DEEP_TESTING_2.md` D2): both
+/// phones at 16 kHz, each sending a tone above 4 kHz that a narrowband
+/// hop anywhere would take away, and each hearing the other's at the
+/// decoder's 16 kHz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_g722_call_stays_wideband() {
+    const ALICE_WIDE: f32 = 6000.0;
+    const BOB_WIDE: f32 = 7000.0;
+    let wide = |s: PhoneSetup, hz: f32| PhoneSetup {
+        sample_rate: 16_000,
+        tone_hz: hz,
+        ..codecs(s, &["G722/16000/1"])
+    };
+    let Some((stack, alice, bob)) = phones(|s| wide(s, ALICE_WIDE), |s| wide(s, BOB_WIDE)).await
+    else {
+        return;
+    };
+    let both = [&alice, &bob];
+    if let Err(e) = alice
+        .dial(&format!("sip:{}@{REALM}", stack.bob.extension))
+        .await
+    {
+        stack.fail(&format!("dial: {e}"), &both).await;
+    }
+    for phone in both {
+        if let Err(e) = phone
+            .event(&["CALL_ESTABLISHED"], Duration::from_secs(10))
+            .await
+        {
+            stack.fail(&format!("{}: {e}", phone.user), &both).await;
+        }
+    }
+    tokio::time::sleep(TALK).await;
+    let window = TALK.as_millis() as usize / 2;
+    let (rate, _) = bob.heard_native();
+    if rate != 16_000 {
+        stack
+            .fail(&format!("Bob decoded at {rate} Hz, not 16 kHz"), &both)
+            .await;
+    }
+    if !bob.heard_tone_native(ALICE_WIDE as u32, window) {
+        stack
+            .fail(
+                "Bob does not hear Alice's 6 kHz: the call went narrowband",
+                &both,
+            )
+            .await;
+    }
+    if !alice.heard_tone_native(BOB_WIDE as u32, window) {
+        stack
+            .fail(
+                "Alice does not hear Bob's 7 kHz: the call went narrowband",
+                &both,
+            )
+            .await;
+    }
+    stack.hang_up(&alice, &bob).await;
+}
+
+/// A transcoded call's timestamps on the receiver's clock
+/// (`docs/NAT_AND_TLS.md` N2, `docs/DEEP_TESTING_2.md` D2): baresip
+/// sends Opus at 48 kHz, our phone takes PCMU at 8 kHz and measures its
+/// jitter on that clock. Opus's 960 a frame let through would read as
+/// about 100 ms of jitter; on PCMU's 160 it is a few.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transcoded_stream_is_timed_on_the_receivers_clock() {
+    let Some(baresip) = Baresip::find() else {
+        return;
+    };
+    let Some(stack) = Stack::start().await else {
+        return;
+    };
+    let alice = baresip
+        .phone(codecs(
+            stack.setup(&stack.alice, ALICE_HZ),
+            &["opus/48000/2"],
+        ))
+        .await
+        .expect("alice's phone");
+    let bob = fcp_testkit::Phone::new(&stack.bob.username, &stack.bob.password, REALM, stack.sip)
+        .await
+        .unwrap();
+    assert_eq!(bob.register().await.unwrap(), 200);
+
+    if let Err(e) = alice
+        .dial(&format!("sip:{}@{REALM}", stack.bob.extension))
+        .await
+    {
+        stack.fail(&format!("dial: {e}"), &[&alice]).await;
+    }
+    let Some(incoming) = bob.incoming(Duration::from_secs(10)).await else {
+        stack.fail("Bob's phone never rang", &[&alice]).await;
+    };
+    let call = incoming.answer().await.unwrap();
+    if let Err(e) = alice
+        .event(&["CALL_ESTABLISHED"], Duration::from_secs(10))
+        .await
+    {
+        stack.fail(&format!("alice: {e}"), &[&alice]).await;
+    }
+    call.media()
+        .play_tone(BOB_HZ, TALK.as_millis() as u64 + 1000);
+    if !call.media().heard(ALICE_HZ as u32, TALK).await {
+        stack
+            .fail("Bob does not hear Alice's Opus", &[&alice])
+            .await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let stats = call.media().stream_stats();
+    eprintln!("Bob's PCMU from Alice's Opus: {stats:?}");
+    if stats.jitter_ms > 20.0 {
+        stack
+            .fail(
+                &format!(
+                    "jitter {:.1} ms: the timestamps are not on PCMU's 8 kHz clock",
+                    stats.jitter_ms
+                ),
+                &[&alice],
+            )
+            .await;
+    }
+    let window = TALK.as_millis() as usize / 2;
+    if !alice.heard_tone(BOB_HZ as u32, window) {
+        stack
+            .fail("Alice does not hear Bob's PCMU", &[&alice])
+            .await;
+    }
+    alice.hangup().await.unwrap();
+    let _ = alice.event(&["CALL_CLOSED"], Duration::from_secs(10)).await;
+    stack.no_calls_up(&[&alice]).await;
+}
+
+/// Video through the anchored relay (`docs/SOFTPHONE_VIDEO.md` F1a,
+/// `docs/DEEP_TESTING_2.md` D2): two baresip phones on VP8, every call
+/// anchored, each receiving the other's camera.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn video_crosses_the_anchored_relay_between_phones_not_ours() {
+    let with_video = |s: PhoneSetup| PhoneSetup {
+        video: true,
+        ..codecs(s, &["PCMU"])
+    };
+    let Some((stack, alice, bob)) = phones(with_video, with_video).await else {
+        return;
+    };
+    stack.call(&alice, &bob).await;
+    // baresip logs the first decoded picture's size, from the stream it
+    // took up: the node's relay, never the other phone.
+    for phone in [&alice, &bob] {
+        let log = phone.log();
+        if !log.contains("video: receiving with resolution 320 x 240") {
+            stack
+                .fail(&format!("{} decoded no video", phone.user), &[&alice, &bob])
+                .await;
+        }
     }
     stack.hang_up(&alice, &bob).await;
 }

@@ -227,3 +227,62 @@ async fn an_encrypted_caller_on_hold_keeps_its_key() {
     service.stop().await;
     db.drop_db().await;
 }
+
+/// A client that is not ours, over TLS (`docs/DEEP_TESTING_2.md` D2,
+/// `docs/NAT_AND_TLS.md` §3.2): its RFC 5626 keepalives, CRLF pings, do
+/// not break the connection, which carries SIP after them. The pong RFC
+/// 5626 §4.4.1 asks for is not sent yet (#627, phase T1): this pins that,
+/// and fails once a pong comes, to be turned around then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn keepalives_over_tls_leave_the_connection_carrying_sip() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Some(stack) = stack().await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let (mut tls, _) = fcp_testkit::tls::handshake(stack.tls, &stack.ca.ca_path, "e2e-srtp")
+        .await
+        .expect("TLS to the node");
+    let mut buf = [0u8; 4096];
+
+    // Three pings, as a phone's timer would send them.
+    for _ in 0..3 {
+        tls.write_all(b"\r\n\r\n").await.unwrap();
+        let pong = tokio::time::timeout(Duration::from_secs(1), tls.read(&mut buf)).await;
+        assert!(
+            pong.is_err(),
+            "a pong came ({:?}): #627 is done, so assert it here",
+            pong.map(|r| r.map(|n| buf[..n].to_vec()))
+        );
+    }
+
+    let local = tls.get_ref().0.local_addr().unwrap();
+    let options = format!(
+        "OPTIONS sip:{REALM} SIP/2.0\r\n\
+         Via: SIP/2.0/TLS {local};branch=z9hG4bK-d2-keepalive\r\n\
+         Max-Forwards: 70\r\n\
+         From: <sip:probe@{REALM}>;tag=d2\r\n\
+         To: <sip:{REALM}>\r\n\
+         Call-ID: d2-keepalive@{local}\r\n\
+         CSeq: 1 OPTIONS\r\n\
+         Content-Length: 0\r\n\r\n"
+    );
+    tls.write_all(options.as_bytes()).await.unwrap();
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !String::from_utf8_lossy(&got).contains("\r\n\r\n") {
+        let n = tokio::time::timeout_at(deadline, tls.read(&mut buf))
+            .await
+            .expect("an answer to OPTIONS after the pings")
+            .expect("read");
+        assert!(n > 0, "the node closed the connection");
+        got.extend_from_slice(&buf[..n]);
+    }
+    let text = String::from_utf8_lossy(&got);
+    assert!(
+        text.trim_start().starts_with("SIP/2.0 200"),
+        "OPTIONS after the pings: {text}"
+    );
+    stack.service.stop().await;
+    stack.db.drop_db().await;
+}
