@@ -9,6 +9,7 @@
 //! seeding, the API traffic, the stack's view and the verdict.
 
 pub mod admin;
+pub mod extras;
 pub mod growth;
 pub mod stack;
 
@@ -19,6 +20,7 @@ use crate::run::RunOptions;
 use crate::target::Target;
 use admin::{Admin, ApiCounts, SeedPlan};
 use anyhow::{Context, Result};
+use extras::{Extras, ExtrasReport};
 use growth::Verdict;
 use serde::Serialize;
 use stack::{StackProbe, StackSample};
@@ -65,6 +67,8 @@ pub struct SoakOptions {
     pub rooms: Vec<Room>,
     /// One round of API traffic this often.
     pub api_every: Duration,
+    /// The loads the second soak adds (`docs/DEEP_TESTING_2.md` D6).
+    pub extras: Extras,
 }
 
 impl SoakOptions {
@@ -83,6 +87,18 @@ impl SoakOptions {
             users.push((format!("conf{i}"), None));
         }
         users.push((API_USER.to_string(), None));
+        if self.extras.voicemail_every.is_some() {
+            users.push((
+                extras::MAILBOX_OWNER.to_string(),
+                Some(extras::MAILBOX_EXTENSION.to_string()),
+            ));
+            users.push((extras::MAILBOX_CALLER.to_string(), None));
+        }
+        if self.extras.registrar.is_some() {
+            for user in extras::REGISTRAR_USERS {
+                users.push((user.to_string(), None));
+            }
+        }
         SeedPlan {
             tenant: TENANT.to_string(),
             realm: self.realm.clone(),
@@ -166,6 +182,8 @@ pub struct SoakReport {
     /// The API traffic: per operation, per status.
     pub api: BTreeMap<String, BTreeMap<u16, u64>>,
     pub api_failures: u64,
+    /// What the extra loads' sinks received.
+    pub extras: ExtrasReport,
     pub samples: Vec<StackSample>,
     /// Every series judged; empty when the run was too short to judge.
     pub verdicts: Vec<Verdict>,
@@ -215,6 +233,23 @@ impl SoakReport {
             "  api          {calls} requests, {} failed",
             self.api_failures
         );
+        let e = &self.extras;
+        let _ = writeln!(
+            out,
+            "  extras       settings {} traps {} wrong passwords {} ({} unanswered) registrar {} messages {} emails {} backups {} ({} failed)",
+            e.settings_changed,
+            e.traps_received,
+            e.wrong_passwords_sent,
+            e.wrong_passwords_unanswered,
+            e.registrar_registrations,
+            e.messages_left,
+            e.emails_received,
+            e.backups_succeeded,
+            e.backups_failed
+        );
+        for error in &e.errors {
+            let _ = writeln!(out, "    {error}");
+        }
         if self.verdicts.is_empty() {
             let _ = writeln!(out, "  too few samples after the warm-up to judge growth");
         }
@@ -322,6 +357,20 @@ pub async fn run(opts: SoakOptions, mut probe: StackProbe) -> Result<SoakReport>
         })
     };
 
+    // The extra loads.
+    let extras = extras::start(
+        &opts.extras,
+        &opts.admin,
+        &tenant,
+        opts.sip,
+        &opts.realm,
+        PASSWORD,
+        &counts,
+        &stop,
+    )
+    .await
+    .context("starting the extra loads")?;
+
     // The calls and the rooms, until the duration is up.
     let runs: Vec<_> = opts
         .loads()
@@ -336,6 +385,7 @@ pub async fn run(opts: SoakOptions, mut probe: StackProbe) -> Result<SoakReport>
 
     stop.store(true, Ordering::Relaxed);
     let _ = api.await;
+    let extras = extras.finish(&opts.admin, Duration::from_secs(90)).await;
     let samples = sampler.await.context("the sampler panicked")?;
     let verdicts = growth::judge(&samples, opts.warmup.as_secs_f64());
     Ok(SoakReport {
@@ -346,6 +396,7 @@ pub async fn run(opts: SoakOptions, mut probe: StackProbe) -> Result<SoakReport>
         loads,
         api: counts.snapshot(),
         api_failures: counts.failures(),
+        extras,
         samples,
         verdicts,
     })

@@ -177,6 +177,32 @@ async fn run() -> Result<()> {
         history_store,
         replica: replica_health,
     } = initialize_storage(&config).await?;
+    // The history kept for `[presence] history_days`, swept once an hour
+    // (`docs/DEEP_TESTING_2.md` D6: it was kept for ever).
+    {
+        let days = settings.section(|c: &PresenceServerConfig| c.presence.history_days);
+        let history = Arc::clone(&history_store);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(3600));
+            loop {
+                interval.tick().await;
+                let days = *days.get();
+                if days == 0 {
+                    continue;
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let before = now.saturating_sub(u64::from(days) * 86_400);
+                match history.prune_history_before(before).await {
+                    Ok(0) => {}
+                    Ok(n) => info!(changes = n, days, "Old presence history deleted"),
+                    Err(e) => warn!(error = %e, "The presence history sweep failed"),
+                }
+            }
+        });
+    }
     // The replica's lag threshold, taken when it changes
     // (`docs/LIVE_SETTINGS.md` L4).
     {

@@ -55,10 +55,23 @@ pub struct SmtpSink {
 impl SmtpSink {
     /// Listen on a free loopback port and serve until the process ends.
     pub async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind SMTP sink");
-        let addr = listener.local_addr().expect("SMTP sink address");
+        Self::start_on(None).await
+    }
+
+    /// As [`Self::start`], on every interface and addressed by `host`
+    /// when given: for a sender in a container.
+    pub async fn start_on(host: Option<std::net::IpAddr>) -> Self {
+        let listener = TcpListener::bind(if host.is_some() {
+            "0.0.0.0:0"
+        } else {
+            "127.0.0.1:0"
+        })
+        .await
+        .expect("bind SMTP sink");
+        let mut addr = listener.local_addr().expect("SMTP sink address");
+        if let Some(host) = host {
+            addr.set_ip(host);
+        }
         let received = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&received);
         tokio::spawn(async move {

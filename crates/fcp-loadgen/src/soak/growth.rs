@@ -51,7 +51,22 @@ pub const EXPECTED_GROWTH: &[(&str, &str)] = &[
     ),
     (
         "table/presence_history",
-        "a row per presence change, swept by retention",
+        "a row per presence change, deleted by the presence server after \
+         [presence] history_days (30 by default)",
+    ),
+    (
+        "table/email_deliveries",
+        "a row per email sent, deleted by the tenant's retention policy",
+    ),
+    (
+        "table/backup_runs",
+        "a row per backup and check: a backup's history, never deleted \
+         (docs/DEEP_TESTING_2.md §9 D6a asks the owner)",
+    ),
+    (
+        "table/settings_history",
+        "a row per setting changed, kept so a change can be reverted, never \
+         deleted (docs/DEEP_TESTING_2.md §9 D6a asks the owner)",
     ),
     ("table/balance_transactions", "a ledger row per rated call"),
     (

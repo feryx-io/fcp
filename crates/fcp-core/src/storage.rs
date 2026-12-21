@@ -2998,6 +2998,13 @@ pub trait PresenceHistoryStore: Send + Sync {
         from_epoch: Option<u64>,
         to_epoch: Option<u64>,
     ) -> Result<Vec<PresenceSummary>>;
+
+    /// Delete the changes from before `before_epoch` (seconds): the
+    /// presence server's sweep (`[presence] history_days`). How many went.
+    async fn prune_history_before(&self, before_epoch: u64) -> Result<u64> {
+        let _ = before_epoch;
+        Ok(0)
+    }
 }
 
 /// A registered webhook endpoint for receiving platform event notifications.

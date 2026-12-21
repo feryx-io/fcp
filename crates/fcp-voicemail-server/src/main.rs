@@ -650,6 +650,13 @@ async fn run() -> Result<()> {
             Arc::clone(&admission) as Arc<dyn fcp_sip::admission::NodeAdmission>
         )),
     );
+    // The call managers whose forwards say whose call they carry: this
+    // server is reached at an address, which names no tenant
+    // (`[sip] trusted_edges`, `docs/EDGE_SECURITY.md` §2.3).
+    handler.set_trusted_edges(
+        fcp_sip::emergency::TrustedEdges::parse(&config.sip.trusted_edges)
+            .context("[sip] trusted_edges")?,
+    );
 
     // 19b. How this node leaves service
     // (`docs/CAPACITY_AND_SURVIVABILITY.md` §6): the same sequence whether
@@ -1110,6 +1117,12 @@ async fn apply_live(
             .await
             {
                 warn!(error = %e, "[voicemail] access_extension not applied");
+            }
+        }
+        if was.sip.trusted_edges != now.sip.trusted_edges {
+            match fcp_sip::emergency::TrustedEdges::parse(&now.sip.trusted_edges) {
+                Ok(edges) => parts.handler.set_trusted_edges(edges),
+                Err(e) => warn!(error = %e, "[sip] trusted_edges not applied"),
             }
         }
         if was.sip.trusted_sources != now.sip.trusted_sources {

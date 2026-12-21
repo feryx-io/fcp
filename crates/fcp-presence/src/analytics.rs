@@ -28,6 +28,13 @@ impl InMemoryPresenceHistory {
 
 #[async_trait]
 impl PresenceHistoryStore for InMemoryPresenceHistory {
+    async fn prune_history_before(&self, before_epoch: u64) -> Result<u64> {
+        let mut entries = self.entries.write().await;
+        let before = entries.len();
+        entries.retain(|e| e.timestamp_epoch >= before_epoch);
+        Ok((before - entries.len()) as u64)
+    }
+
     async fn record_change(&self, change: StoredPresenceChange) -> Result<()> {
         let mut entries = self.entries.write().await;
         if entries.len() >= self.max_entries {

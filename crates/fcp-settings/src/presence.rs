@@ -367,6 +367,14 @@ pub struct PresenceSection {
     #[serde(default = "default_max_subscriptions")]
     pub max_subscriptions: usize,
 
+    /// Days a presence change is kept in the history (`presence_history`,
+    /// read by `/history` and the summary); older ones are deleted once an
+    /// hour. Zero keeps them for ever. Default: 30 (before
+    /// `docs/DEEP_TESTING_2.md` D6, kept for ever).
+    #[setting(service, live)]
+    #[serde(default = "default_history_days")]
+    pub history_days: u32,
+
     /// Presentities the node tracks at once; past it a new one is refused.
     /// Default: 10000 (before C6, 0 when the whole `[presence]` table was
     /// left out, `docs/CONFIGURATION_IN_DATABASE.md` §1.4).
@@ -387,12 +395,17 @@ pub struct PresenceSection {
     pub cleanup_interval_secs: u64,
 }
 
+fn default_history_days() -> u32 {
+    30
+}
+
 impl Default for PresenceSection {
     /// What a `[presence]` table written empty gives, so a node whose file
     /// and store set none of it runs with a sweep and room for presentities.
     fn default() -> Self {
         Self {
             max_subscriptions: default_max_subscriptions(),
+            history_days: default_history_days(),
             max_presentities: default_max_presentities(),
             default_subscription_expiry_secs: default_default_subscription_expiry(),
             cleanup_interval_secs: default_cleanup_interval(),

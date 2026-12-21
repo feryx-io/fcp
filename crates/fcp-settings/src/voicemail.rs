@@ -177,6 +177,17 @@ pub struct SipSection {
     #[serde(default)]
     pub trusted_sources: Vec<String>,
 
+    /// Addresses and CIDR ranges whose INVITEs may say whose call they
+    /// carry (`X-FCP-Caller-Tenant` and `X-FCP-Caller-User`,
+    /// `docs/EDGE_SECURITY.md` §2.3): the call managers that forward calls
+    /// here. A forward is addressed to this server, which names no tenant,
+    /// so with more than one tenant a call manager not listed here is
+    /// refused. From any other peer the headers are ignored. Loopback by
+    /// default, for a call manager on the same host.
+    #[setting(service, live)]
+    #[serde(default = "default_trusted_edges")]
+    pub trusted_edges: Vec<String>,
+
     /// SIP over UDP: where it listens.
     #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default = "default_sip_bind")]
@@ -225,6 +236,10 @@ pub struct SipSection {
     pub local_uri: Option<String>,
 }
 
+fn default_trusted_edges() -> Vec<String> {
+    vec!["127.0.0.0/8".into(), "::1/128".into()]
+}
+
 fn default_sip_bind() -> String {
     "0.0.0.0:5060".to_string()
 }
@@ -234,6 +249,7 @@ impl Default for SipSection {
         Self {
             max_messages_per_source: fcp_sip::ingress::DEFAULT_MESSAGES_PER_SOURCE,
             trusted_sources: Vec::new(),
+            trusted_edges: default_trusted_edges(),
             udp_bind: default_sip_bind(),
             tcp_bind: default_sip_bind(),
             ws_bind: None,

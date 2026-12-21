@@ -7149,6 +7149,14 @@ impl PresenceStore for PostgresStorage {
 
 #[async_trait]
 impl PresenceHistoryStore for PostgresStorage {
+    async fn prune_history_before(&self, before_epoch: u64) -> Result<u64> {
+        let done = sqlx::query("DELETE FROM presence_history WHERE timestamp_epoch < $1")
+            .bind(before_epoch as i64)
+            .execute(self.writes())
+            .await?;
+        Ok(done.rows_affected())
+    }
+
     async fn record_change(&self, change: StoredPresenceChange) -> Result<()> {
         sqlx::query(
             "INSERT INTO presence_history \
