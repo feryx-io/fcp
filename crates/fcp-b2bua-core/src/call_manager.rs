@@ -92,7 +92,7 @@ pub struct CallManager {
     /// Told whenever the users a call counts against change
     /// (`docs/ENTERPRISE_CALLING.md` §3.4): what keeps each user's calls
     /// counted for call waiting.
-    on_parties_changed: std::sync::OnceLock<OnPartiesChanged>,
+    on_parties_changed: Arc<std::sync::RwLock<Vec<OnPartiesChanged>>>,
 
     /// Told whenever the state of a call's appearance on a shared line
     /// changes (`docs/ENTERPRISE_CALLING.md` §3.9): what keeps the line's
@@ -120,7 +120,7 @@ impl CallManager {
             on_hold_changed: std::sync::OnceLock::new(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
-            on_parties_changed: std::sync::OnceLock::new(),
+            on_parties_changed: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -142,7 +142,7 @@ impl CallManager {
             on_hold_changed: std::sync::OnceLock::new(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
-            on_parties_changed: std::sync::OnceLock::new(),
+            on_parties_changed: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -201,7 +201,7 @@ impl CallManager {
             on_hold_changed: std::sync::OnceLock::new(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
-            on_parties_changed: std::sync::OnceLock::new(),
+            on_parties_changed: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -220,7 +220,7 @@ impl CallManager {
             on_hold_changed: std::sync::OnceLock::new(),
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
-            on_parties_changed: std::sync::OnceLock::new(),
+            on_parties_changed: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             billing: None,
             emergency_records: Arc::new(DashMap::new()),
@@ -257,10 +257,13 @@ impl CallManager {
     }
 
     /// Be told of every call this manager ends or forgets.
-    /// Set what is told when the users a call counts against change; the
-    /// first setting stands.
+    /// Add what is told when the users a call counts against change: each
+    /// hook added is told, in the order added.
     pub fn set_on_parties_changed(&self, hook: OnPartiesChanged) {
-        let _ = self.on_parties_changed.set(hook);
+        self.on_parties_changed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(hook);
     }
 
     /// Set what is told when a call's appearance changes state; the first
@@ -659,8 +662,13 @@ impl CallManager {
         }
         let new_users = entry.counted_users();
         if old_users != new_users {
-            if let Some(hook) = self.on_parties_changed.get() {
-                hook(*call_id, new_users);
+            for hook in self
+                .on_parties_changed
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+            {
+                hook(*call_id, new_users.clone());
             }
         }
         let new_appearance = (entry.appearance.clone(), entry.appearance_state());

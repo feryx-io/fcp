@@ -212,6 +212,10 @@ pub struct EmergencyCallInfo {
     /// location delivered.
     #[serde(default)]
     pub read_back: bool,
+    /// The user the call is placed as, when the caller's name is a device:
+    /// a hoteling host's guest, else the device's owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
 }
 
 /// What became of an emergency leg placed apart from the call's B-leg.

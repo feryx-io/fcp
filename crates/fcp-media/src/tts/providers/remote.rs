@@ -38,6 +38,34 @@ pub struct RemoteTtsProvider {
 }
 
 impl RemoteTtsProvider {
+    /// POST one synthesis request: the audio, or the status and body it
+    /// was refused with.
+    async fn post(
+        &self,
+        url: &str,
+        body: &SynthesizeRequest<'_>,
+    ) -> Result<std::result::Result<Vec<u8>, (u16, String)>> {
+        let response = self
+            .http
+            .post(url)
+            .bearer_auth(&self.auth_token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("Remote TTS request failed: {}", e))?;
+        let status = response.status();
+        if !status.is_success() {
+            let error_body = response.text().await.unwrap_or_default();
+            return Ok(Err((status.as_u16(), error_body)));
+        }
+        let bytes = response.bytes().await?;
+        debug!(
+            bytes = bytes.len(),
+            "Received synthesized audio from remote TTS service"
+        );
+        Ok(Ok(bytes.to_vec()))
+    }
+
     /// Create a new remote TTS provider.
     ///
     /// # Arguments
@@ -95,16 +123,16 @@ impl TtsProvider for RemoteTtsProvider {
         provider: Option<&str>,
     ) -> Result<Vec<u8>> {
         let url = format!("{}/v1/synthesize", self.url);
-
+        let named = provider.or(self.provider_override.as_deref());
+        let tenant_id = tenant.or(self.tenant_id.as_deref());
         let body = SynthesizeRequest {
             text,
             language: Some(language).filter(|l| !l.is_empty()),
             voice,
-            provider: provider.or(self.provider_override.as_deref()),
+            provider: named,
             // The request's tenant, else the one this client was made for.
-            tenant_id: tenant.or(self.tenant_id.as_deref()),
+            tenant_id,
         };
-
         debug!(
             url = %url,
             text_len = text.len(),
@@ -112,32 +140,35 @@ impl TtsProvider for RemoteTtsProvider {
             voice,
             "Sending synthesis request to remote TTS service"
         );
-
-        let response = self
-            .http
-            .post(&url)
-            .bearer_auth(&self.auth_token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("Remote TTS request failed: {}", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let error_body = response.text().await.unwrap_or_default();
-            bail!(
-                "Remote TTS service returned {} — {}",
-                status.as_u16(),
-                error_body
-            );
+        match self.post(&url, &body).await? {
+            Ok(audio) => Ok(audio),
+            // This node's own provider choice is a preference, not a
+            // request that must be told: at a tenant's speech cap it is
+            // asked again without it (or the voice, which is that
+            // provider's), so the server's default speaks and a call is
+            // never silent (`docs/SPEECH_CAPS.md`, `docs/DEEP_TESTING_2.md`
+            // D4). A provider the caller named is still refused.
+            Err((429, error)) if provider.is_none() && error.contains("speech_cap_reached") => {
+                warn!(
+                    provider = named.unwrap_or_default(),
+                    "This node's TTS provider is at the tenant's speech cap; the server's default speaks"
+                );
+                let fallback = SynthesizeRequest {
+                    text,
+                    language: Some(language).filter(|l| !l.is_empty()),
+                    voice: None,
+                    provider: None,
+                    tenant_id,
+                };
+                match self.post(&url, &fallback).await? {
+                    Ok(audio) => Ok(audio),
+                    Err((status, error)) => {
+                        bail!("Remote TTS service returned {status} — {error}")
+                    }
+                }
+            }
+            Err((status, error)) => bail!("Remote TTS service returned {status} — {error}"),
         }
-
-        let bytes = response.bytes().await?;
-        debug!(
-            bytes = bytes.len(),
-            "Received synthesized audio from remote TTS service"
-        );
-        Ok(bytes.to_vec())
     }
 
     async fn list_voices(&self, language: &str) -> Result<Vec<VoiceInfo>> {
@@ -198,5 +229,76 @@ impl TtsProvider for RemoteTtsProvider {
                 Ok(Vec::new())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A TTS server whose tenant is at its cap on `elevenlabs`: a request
+    /// naming it is refused 429, any other is spoken. Returns its URL and
+    /// the providers each request named.
+    async fn capped_server() -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        use axum::{routing::post, Json, Router};
+        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let log = Arc::clone(&seen);
+        let app = Router::new().route(
+            "/v1/synthesize",
+            post(move |Json(body): Json<serde_json::Value>| {
+                let log = Arc::clone(&log);
+                async move {
+                    let provider = body["provider"].as_str().map(str::to_string);
+                    log.lock().unwrap().push(provider.clone());
+                    if provider.as_deref() == Some("elevenlabs") {
+                        (
+                            axum::http::StatusCode::TOO_MANY_REQUESTS,
+                            r#"{"code":"speech_cap_reached"}"#.to_string(),
+                        )
+                    } else {
+                        (axum::http::StatusCode::OK, "RIFFaudio".to_string())
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[tokio::test]
+    async fn a_nodes_own_provider_at_a_cap_gives_way_to_the_default() {
+        let (url, seen) = capped_server().await;
+        let tts = RemoteTtsProvider::new(
+            url,
+            "token".into(),
+            Some("elevenlabs".into()),
+            Some("tenant-1".into()),
+        )
+        .unwrap();
+        let audio = tts
+            .synthesize("Welcome", "en", Some("rachel"))
+            .await
+            .unwrap();
+        assert_eq!(audio, b"RIFFaudio");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some("elevenlabs".to_string()), None]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_the_caller_names_is_still_refused_at_its_cap() {
+        let (url, seen) = capped_server().await;
+        let tts = RemoteTtsProvider::new(url, "token".into(), None, None).unwrap();
+        let refused = tts
+            .synthesize_with("Welcome", "en", None, Some("tenant-1"), Some("elevenlabs"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("429"), "{refused}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 }

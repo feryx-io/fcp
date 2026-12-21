@@ -644,3 +644,46 @@ Two phones behind one address are already covered: every baresip test runs both 
 | The node sends no RFC 5626 pong to a double-CRLF ping and closes an idle TLS connection after 1800 s, inside a 3600 s registration. Requests toward a TLS caller, and NOTIFYs, do not use the caller's flow, and TCP registrations get no flow. `NAT_AND_TLS.md` phase T1 was never done. | S2 | #627 |
 | baresip drops a stream of telephone-events with no audio between them: their timestamp never moves, so its jitter buffer discards them as old and reports only the first digit's start. A phone sends audio between digits, and the test does too. Not ours. | — | Noted in the test |
 | The test kit's baresip phone dropped a codec whose module could not load, and the call went out on what was left. Locally, the G.722 test had passed on PCMU because `g722.so` needed `libspandsp`. | Harness | A phone whose codec cannot load is now refused. The test kit's phone can offer telephone-event on any payload type (`Phone::set_telephone_event_pt`), and a baresip phone can run at 16 kHz and with video. |
+
+### D4. Feature interactions (v0.25.845)
+
+Twenty-one new rows in `interactions.rs`, each outcome written from its
+design document before the row ran. The table now holds 58 rows. Its
+world gains parking lots (a tenant's and a branch's), a desk phone
+carrying an executive's line, two locations with site codes, and hunt
+groups that ring all at once or in turn:
+
+| Rows | What they hold |
+|---|---|
+| `a_parked_call_rings_its_parker_through_their_forward`, `a_parker_in_dnd_sends_the_call_to_the_lots_fallback`, `a_parker_in_dnd_with_a_mailbox_leaves_the_call_in_voicemail`, `a_suspended_parkers_call_goes_to_the_lots_fallback`, `a_branch_parkers_call_falls_back_in_the_branch_lot` | A park timeout rings the parker through their own plan, and the lot's fallback is the lot of the parker's location |
+| `an_executives_dnd_keeps_their_line_quiet_on_the_assistants_desk`, `an_executives_forward_takes_their_line_off_the_assistants_desk`, `find_me_follows_an_executives_line_on_the_assistants_desk`, `an_assistant_in_dnd_still_takes_the_executives_line` | A line on another person's device follows the line's owner, not the device's |
+| `find_me_reads_its_number_where_the_user_is`, `a_forward_by_site_code_reaches_the_other_location`, `another_locations_number_alone_is_not_dialable`, `an_executive_at_the_branch_rings_an_assistant_at_head_office`, `a_transfer_by_site_code_reaches_the_other_location` | Numbers are read from where the person who set them is |
+| `a_hunt_group_skips_a_member_in_dnd`, `a_hunt_group_in_turn_skips_a_member_on_a_call`, `a_hunt_group_rings_a_forwarding_member_at_their_own_phone`, `a_hunt_group_in_turn_moves_on_when_a_member_does_not_answer` | DND and busy are honoured; a member's forward is not (`ENTERPRISE_CALLING.md` §3.1) |
+| `a_forwarded_referrers_class_refuses_a_transfer_abroad`, `a_transfer_to_a_user_whose_forward_their_class_refuses_is_kept`, `a_referrers_class_does_not_reach_the_targets_find_me` | Each leg of a transfer is judged by the class of whoever places it |
+
+What a row cannot say became a test of its own:
+
+| Test | What it does | What came back |
+|---|---|---|
+| `emergency.rs` `a_hoteling_guest_in_dnd_reaches_911_from_where_the_phone_is` | Bob, in DND, dials 911 from a hoteling host at the branch, from his own phone, and from a desk phone of his with credentials of its own | The branch's ELIN from the host, his own from his phones, each recorded as Bob's |
+| `mwi.rs` `a_locked_mailbox_and_a_locked_hoteling_login_lock_nothing_else` | Bob locks his mailbox at `*98`, then logs in at `*88`; Carol locks her `*88` login, then opens her mailbox | Each lock stays with its own PIN |
+| `calling.rs` `a_partys_own_recording_survives_a_hold_and_ends_when_they_transfer_away` | Bob records the call himself, holds and resumes, then transfers Alice to Carol | Recorded through the hold; ended when Bob left |
+| `a_partys_own_recording_goes_on_when_the_other_party_transfers_them` | Alice records; Bob transfers her to Carol | Alice's recording goes on and is still hers to stop |
+| `a_partys_own_recording_ends_when_they_park_the_call` | Bob records, then parks Alice | Ended when Bob left |
+| `video_follows_a_find_me_step` | A video call to Bob, answered by Carol's find-me step | Video both ways |
+| `trunks.rs` `a_provider_connections_trunk_carries_calls_both_ways` | A stranger's call from the provider to Bob's number, forwarded back out the provider's trunk | Out under Bob's number, which the account holds, with his `Diversion` |
+| `fcp-media` `a_nodes_own_provider_at_a_cap_gives_way_to_the_default`, `a_provider_the_caller_names_is_still_refused_at_its_cap` | A node whose `[tts]` names a provider, at the tenant's cap on it | Asked again without the provider, so the server's default speaks; a provider a caller named is still refused |
+
+Already covered elsewhere: video through hold, park, transfer and a
+forward on no answer (`calling.rs`), and a queue skipping an agent in
+DND (`presence.rs`). Not applicable: a room records itself, so record
+on demand does not reach one.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| 911 from a hoteling host or a device with credentials of its own went out with no callback number and no location. The emergency path looked the caller up by SIP name as a user, so a device's name found no one. The call reached the PSAP as `"lobby" <sip:lobby@…>`, and the record named the device. | S1 | Fixed in v0.25.845: the device's effective user (the guest, else the owner) is the caller. The host's own site places the call, because a lent host is not among the guest's devices. |
+| A hunt group ringing in turn rang its first member until the node's fork timeout and never the next. A member on a call was not skipped. | S2 | Fixed in v0.25.845: each phase is rung for its own time, then the next. Members in DND, or busy under `skip_busy`, are passed over. At the end, the group's no-answer destination, else 480. |
+| A recording a party started on demand went on after that party transferred themselves out or parked the call. The two left were recorded at the request of someone no longer there. Nobody on the call could stop it: the starter was no longer a party (404), and the others had not started it (409). | S2 | Fixed in v0.25.845: the recording ends when its starter is no longer on the call. The call manager's parties hook now takes several listeners. |
+| A node whose `[tts]` remote names a provider was answered 429 once the tenant reached its cap on that provider. The request counted as one that named the provider, so the call's prompt was silent. `SPEECH_CAPS.md` says the default speaks. | S3 | Fixed in v0.25.845: the node's own choice is asked again without the provider. A provider the caller named is still refused. |
+| A suspended user's phones are refused at sign-in, so a suspended user cannot dial 911 from them. `USERS.md` makes no emergency exception. Kari's Law asks that any phone able to call out reach 911. | — | Owner question: should suspension leave 911? |
+| A call transferred into a recorded call (Carol, above, joining Alice's recording) hears no announcement: consent plays once, when recording starts. The same holds for record-all and API recordings. | — | Owner question: should a party joining a recorded call be told? |

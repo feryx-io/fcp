@@ -273,6 +273,7 @@ pub async fn detect(
         delivered: Vec::new(),
         geolocation_error: None,
         read_back: false,
+        caller: None,
     };
     let Some(storage) = storage else {
         return Some(info);
@@ -281,11 +282,23 @@ pub async fn detect(
     let user = if username.is_empty() {
         None
     } else {
-        storage
+        match storage
             .get_user_by_sip_name(username, tenant_id)
             .await
             .ok()
             .flatten()
+        {
+            Some(user) => Some(user),
+            // A device with credentials of its own calls as its effective
+            // user: a hoteling host's guest, else its owner
+            // (`docs/DEEP_TESTING_2.md` D4: a guest's 911 from a host went
+            // out with no location and no callback number).
+            None => {
+                let user = device_user(storage.as_ref(), tenant_id, username).await;
+                info.caller = user.as_ref().map(|u| u.username.clone());
+                user
+            }
+        }
     };
     if let Some(user) = &user {
         // Where the caller was seen: the address a trusted edge vouched for
@@ -326,6 +339,26 @@ pub async fn detect(
         );
     }
     Some(info)
+}
+
+/// The effective user of the device whose SIP name is `name`: a hoteling
+/// host's guest, else its owner. A suspended user is still placed: their
+/// phones are refused at sign-in, and a call that got this far is not
+/// stopped here.
+async fn device_user(
+    storage: &fcp_core::DynStorage,
+    tenant_id: &TenantId,
+    name: &str,
+) -> Option<fcp_core::storage::User> {
+    use fcp_core::storage::{CredentialStore, DeviceStore};
+    let device = storage
+        .get_device_by_sip_name(tenant_id, name)
+        .await
+        .ok()
+        .flatten()?;
+    let session = crate::hoteling::session_of(storage, &device).await;
+    let user = fcp_core::hoteling::effective_user(&device, session.as_ref())?;
+    storage.get_user_by_id(&user).await.ok().flatten()
 }
 
 /// The From URI and extra headers an emergency call goes out with: the
@@ -820,6 +853,7 @@ mod tests {
             delivered: Vec::new(),
             geolocation_error: None,
             read_back: false,
+            caller: None,
         };
         let caller = sip_core::SipUri::parse("sip:alice@pbx.example").ok();
         let (from, headers) = outbound_identity(&info, caller, "10.0.0.1");
@@ -867,6 +901,7 @@ mod tests {
             delivered: Vec::new(),
             geolocation_error: None,
             read_back: false,
+            caller: None,
         }
     }
 

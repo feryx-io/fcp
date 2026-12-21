@@ -133,6 +133,49 @@ impl CallRecorder {
         }
     }
 
+    /// Be told when a call's parties change, so a party's own recording
+    /// ends when they leave the call (`docs/DEEP_TESTING_2.md` D4: one
+    /// started by a party who then transferred themselves out went on
+    /// recording the two left, and no one on the call could stop it).
+    pub fn install(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        self.call_manager
+            .set_on_parties_changed(Arc::new(move |call_id, _users| {
+                let Some(me) = me.upgrade() else { return };
+                if !me.active.contains_key(&call_id) {
+                    return;
+                }
+                tokio::spawn(async move { me.parties_changed(&call_id).await });
+            }));
+    }
+
+    /// End the call's on-demand recording if the party who started it is
+    /// no longer on the call.
+    async fn parties_changed(&self, call_id: &CallId) {
+        let starter = match self.active.get(call_id) {
+            Some(active) if active.source == CallRecordingSource::OnDemand => active.started_by,
+            _ => None,
+        };
+        let Some(starter) = starter else { return };
+        let Some(call) = self.call_manager.get_call(call_id) else {
+            return;
+        };
+        if call.state.is_terminal()
+            || call.caller_user_id == Some(starter)
+            || call.callee_user_id == Some(starter)
+        {
+            return;
+        }
+        info!(call_id = %call_id, user_id = %starter,
+            "The party who started the recording left the call; it ends");
+        match self.stop_on_demand(call_id, starter).await {
+            Ok(()) | Err(RecordingError::NotRecording) => {}
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "A departed party's recording was not stopped")
+            }
+        }
+    }
+
     /// Whether a recording of `call_id` is running or starting.
     pub fn is_recording(&self, call_id: &CallId) -> bool {
         self.active.contains_key(call_id)

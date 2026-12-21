@@ -476,6 +476,17 @@ struct EmergencyFallback {
 /// (`docs/TENANT_TRUNKS.md` §5): a call to carriers goes to one at a time,
 /// the next when a carrier fails — never to two carriers at once, which
 /// would ring the callee twice.
+/// A hunt group call's phases not rung yet, and where it goes when none
+/// answers (`docs/DEEP_TESTING_2.md` D4: a sequential group used to ring
+/// its first member until the node's fork timeout and never the next).
+struct HuntInProgress {
+    phases: std::collections::VecDeque<fcp_pbx::hunt_group::RingPhase>,
+    skip_busy: bool,
+    no_answer_destination: Option<String>,
+    /// When the group's `total_timeout_secs` runs out.
+    deadline: std::time::Instant,
+}
+
 struct TrunkFallback {
     /// The routes not tried yet, in order.
     remaining: std::collections::VecDeque<TargetContact>,
@@ -733,6 +744,8 @@ pub struct SipMessageHandler {
     /// Ordinary calls' trunk routes not tried yet (`docs/TENANT_TRUNKS.md`
     /// §5).
     trunk_fallbacks: Arc<dashmap::DashMap<fcp_b2bua_core::CallId, TrunkFallback>>,
+    /// Hunt group calls' phases not rung yet.
+    hunts: Arc<dashmap::DashMap<fcp_b2bua_core::CallId, HuntInProgress>>,
     /// The SRTP this node offered on a call's B-leg, kept until the answer
     /// names the key the far end sends with (`docs/TENANT_TRUNKS.md` §6).
     b_leg_srtp: Arc<dashmap::DashMap<fcp_b2bua_core::CallId, fcp_media::SrtpOffer>>,
@@ -1089,6 +1102,7 @@ impl SipMessageHandler {
             media_manager.clone(),
             storage.clone(),
         ));
+        call_recorder.install();
         let this = Self {
             transaction_manager,
             dialog_manager,
@@ -1157,6 +1171,7 @@ impl SipMessageHandler {
             emergency_fallbacks: Arc::new(dashmap::DashMap::new()),
             early_cancels: Arc::new(dashmap::DashMap::new()),
             trunk_fallbacks: Arc::new(dashmap::DashMap::new()),
+            hunts: Arc::new(dashmap::DashMap::new()),
             b_leg_srtp: Arc::new(dashmap::DashMap::new()),
             b_leg_keys: Arc::new(dashmap::DashMap::new()),
             header_rules: Arc::new(std::sync::RwLock::new(None)),
@@ -1232,6 +1247,7 @@ impl SipMessageHandler {
     /// Share a call recorder with the flow handler and the API, so a call is
     /// recorded once whoever asks.
     pub fn with_call_recorder(mut self, recorder: Arc<crate::recording::CallRecorder>) -> Self {
+        recorder.install();
         self.call_recorder = recorder;
         self
     }
@@ -10130,12 +10146,14 @@ impl SipMessageHandler {
             }
             self.emergency_fallbacks.remove(&call_id);
             self.trunk_fallbacks.remove(&call_id);
+            self.hunts.remove(&call_id);
             return Ok(());
         }
 
         if winning_index.is_some() || cancelled_by_caller {
             self.emergency_fallbacks.remove(&call_id);
             self.trunk_fallbacks.remove(&call_id);
+            self.hunts.remove(&call_id);
         }
 
         // CANCEL all non-winning B-legs — each in its own task, so a leg
@@ -10640,6 +10658,33 @@ impl SipMessageHandler {
                 }
             }
             self.trunk_fallbacks.remove(&call_id);
+
+            // A hunt group's next member, or where it sends a call nobody
+            // took.
+            if self.hunts.contains_key(&call_id) {
+                if let Some(legs) = self.next_hunt_phase(&request, call_id).await {
+                    let cancel_notify = Arc::new(tokio::sync::Notify::new());
+                    let _ = self.call_manager.update_call(&call_id, |call| {
+                        call.cancel_notify = Some(Arc::clone(&cancel_notify));
+                    });
+                    return Box::pin(self.handle_parallel_forking(
+                        request,
+                        a_leg_handle,
+                        legs,
+                        call_id,
+                        cancel_notify,
+                        None,
+                    ))
+                    .await;
+                }
+                let destination = self
+                    .hunts
+                    .remove(&call_id)
+                    .and_then(|(_, h)| h.no_answer_destination);
+                return self
+                    .hunt_exhausted(&request, &a_leg_handle, call_id, destination)
+                    .await;
+            }
 
             // Find-me: the next step rings before any treatment (§3.6).
             if let Some(legs) = self.next_find_me_step(&request, call_id).await {
@@ -13228,6 +13273,8 @@ impl SipMessageHandler {
         edge_caller: Option<&crate::emergency::EdgeCaller>,
     ) {
         let (caller_username, _) = self.emergency_caller(request, edge_caller);
+        // A device's call is recorded as its effective user's.
+        let caller_username = info.caller.clone().or(caller_username);
         let caller_uri = match edge_caller {
             Some(edge) => format!(
                 "sip:{}@{}",
@@ -18116,228 +18163,216 @@ impl SipMessageHandler {
         }
     }
 
-    async fn execute_hunt_group_plan(
+    /// Whether a hunt group member is to be passed over: in do not
+    /// disturb always, and with `skip_busy` when on a call — by the node's
+    /// own count of the user's calls, as call waiting counts them, or
+    /// what presence says (`docs/PRESENCE.md` phase 2).
+    async fn hunt_member_skipped(
         &self,
-        request: &sip_core::Request,
-        a_leg_handle: &ServerTransactionHandle,
-        call_id: fcp_b2bua_core::CallId,
-        plan: fcp_pbx::HuntGroupPlan,
-        uac: Arc<SipUserAgentClient>,
-    ) -> Result<()> {
-        // For each phase, resolve member extensions to SIP contacts
-        for (phase_idx, phase) in plan.ring_phases.iter().enumerate() {
-            debug!(
-                call_id = %call_id,
-                phase = phase_idx,
-                members = ?phase.members,
-                simultaneous = phase.simultaneous,
-                "Executing hunt group ring phase"
-            );
-
-            // Resolve member extensions to registered contacts
-            let mut contacts = Vec::new();
-            if let Some(registrar) = self.registrar() {
-                for member in &phase.members {
-                    if self.member_in_dnd(&call_id, member).await {
-                        debug!(call_id = %call_id, member = %member, "Hunt group member in do not disturb, skipping");
-                        continue;
-                    }
-                    let member_aor = format!("sip:{}@{}", member, self.local_addr());
-                    // A member registers under its tenant's domain, not
-                    // this node's address: found by name or extension in
-                    // the call's tenant when the node's address has none
-                    // (C9c; a hunt group never rang a phone otherwise).
-                    let mut found = registrar
-                        .get_registrations(&member_aor)
-                        .await
-                        .unwrap_or_default();
-                    if found.is_empty() {
-                        found = self
-                            .registrations_of_named_user(&call_id, &member_aor)
-                            .await;
-                    }
-                    if found.is_empty() {
-                        debug!(
-                            call_id = %call_id,
-                            member = %member,
-                            "Hunt group member not registered, skipping"
-                        );
-                    }
-                    for binding in found {
-                        contacts.push((member.clone(), binding));
-                    }
-                }
+        call_id: &fcp_b2bua_core::CallId,
+        member: &str,
+        skip_busy: bool,
+    ) -> bool {
+        if self.member_in_dnd(call_id, member).await {
+            debug!(call_id = %call_id, member = %member, "Hunt group member in do not disturb, skipping");
+            return true;
+        }
+        if !skip_busy {
+            return false;
+        }
+        let Some(tenant_id) = self.call_manager.get_call(call_id).map(|c| c.tenant_id) else {
+            return false;
+        };
+        if let Some(presence) = self.presence() {
+            if presence.is_busy(&tenant_id, member) {
+                debug!(call_id = %call_id, member = %member, "Hunt group member busy, skipping");
+                return true;
             }
-
-            // Filter out busy/DND members if skip_busy is enabled
-            if plan.skip_busy {
-                let tenant_id = self.call_manager.get_call(&call_id).map(|c| c.tenant_id);
-                if let (Some(presence), Some(tenant_id)) = (self.presence(), tenant_id) {
-                    let before = contacts.len();
-                    contacts.retain(|(member, _)| {
-                        let busy = presence.is_busy(&tenant_id, member);
-                        if busy {
-                            debug!(
-                                call_id = %call_id,
-                                member = %member,
-                                "Skipping busy/DND hunt group member"
-                            );
-                        }
-                        !busy
-                    });
-                    if contacts.len() < before {
-                        debug!(
-                            call_id = %call_id,
-                            phase = phase_idx,
-                            skipped = before - contacts.len(),
-                            remaining = contacts.len(),
-                            "Filtered busy hunt group members"
-                        );
-                    }
-                }
-            }
-
-            if contacts.is_empty() {
-                debug!(
-                    call_id = %call_id,
-                    phase = phase_idx,
-                    "No registered members in this phase, trying next"
-                );
-                continue;
-            }
-
-            if phase.simultaneous && contacts.len() > 1 {
-                // Use existing parallel forking infrastructure
-                info!(
-                    call_id = %call_id,
-                    contacts = contacts.len(),
-                    "Hunt group: forking to {} contacts simultaneously",
-                    contacts.len()
-                );
-
-                // Build outbound calls for each contact
-                // Note: Hunt group calls don't use flow tokens (RFC 5626) currently
-                let mut b_leg_calls = Vec::new();
-                for (member, binding) in &contacts {
-                    let target_uri = crate::ring_plan::contact_uri(binding);
-                    match self
-                        .create_outbound_call(request, &target_uri, &uac, None)
-                        .await
-                    {
-                        Ok(outbound_call) => {
-                            b_leg_calls.push((
-                                member.clone(),
-                                outbound_call,
-                                binding.flow_token().map(|s| s.to_string()),
-                            ));
-                        }
-                        Err(e) => {
-                            warn!(
-                                call_id = %call_id,
-                                member = %member,
-                                error = %e,
-                                "Failed to create outbound call for hunt group member"
-                            );
-                        }
-                    }
-                }
-
-                if b_leg_calls.is_empty() {
-                    continue;
-                }
-
-                // Race all B-legs using existing parallel forking
-                let cancel_notify = Arc::new(tokio::sync::Notify::new());
-                let _ = self.call_manager.update_call(&call_id, |call| {
-                    call.cancel_notify = Some(Arc::clone(&cancel_notify));
-                });
-
-                return self
-                    .handle_parallel_forking(
-                        request.clone(),
-                        Arc::new(a_leg_handle.clone()),
-                        b_leg_calls,
-                        call_id,
-                        cancel_notify,
-                        None,
-                    )
-                    .await;
-            } else {
-                // Sequential: try one contact at a time
-                for (member, binding) in &contacts {
-                    let target_uri = crate::ring_plan::contact_uri(binding);
-                    info!(
-                        call_id = %call_id,
-                        member = %member,
-                        target = %target_uri,
-                        "Hunt group: trying member sequentially"
-                    );
-
-                    // Try single B-leg with timeout
-                    match self
-                        .create_outbound_call(request, &target_uri, &uac, None)
-                        .await
-                    {
-                        Ok(outbound_call) => {
-                            let cancel_notify = Arc::new(tokio::sync::Notify::new());
-                            let _ = self.call_manager.update_call(&call_id, |call| {
-                                call.cancel_notify = Some(Arc::clone(&cancel_notify));
-                            });
-
-                            // Include flow token for RFC 5626 BYE support
-                            let flow_token = binding.flow_token().map(|s| s.to_string());
-                            return self
-                                .handle_parallel_forking(
-                                    request.clone(),
-                                    Arc::new(a_leg_handle.clone()),
-                                    vec![(member.clone(), outbound_call, flow_token)],
-                                    call_id,
-                                    cancel_notify,
-                                    None,
-                                )
-                                .await;
-                        }
-                        Err(e) => {
-                            warn!(
-                                call_id = %call_id,
-                                member = %member,
-                                error = %e,
-                                "Failed to create outbound call, trying next member"
-                            );
-                        }
-                    }
+        }
+        if let (Some(storage), Some(calls)) = (self.storage.as_ref(), self.user_calls.as_ref()) {
+            if let Some(user) = crate::ring_plan::user_of(storage, &tenant_id, member).await {
+                if calls.count(&tenant_id, &user).await > 0 {
+                    debug!(call_id = %call_id, member = %member, "Hunt group member on a call, skipping");
+                    return true;
                 }
             }
         }
+        false
+    }
 
-        // All phases exhausted — route to no_answer_destination or 480
-        if let Some(ref dest) = plan.no_answer_destination {
+    /// The legs of the hunt group's next phase with anyone to ring, its
+    /// ring time set on the call; `None` when no phase is left or the
+    /// group's time is up.
+    async fn next_hunt_phase(
+        &self,
+        request: &sip_core::Request,
+        call_id: fcp_b2bua_core::CallId,
+    ) -> Option<Vec<(String, Arc<crate::uac::OutboundCall>, Option<String>)>> {
+        let uac = self.uac.clone()?;
+        let registrar = self.registrar()?;
+        loop {
+            let (phase, skip_busy, deadline) = {
+                let mut hunt = self.hunts.get_mut(&call_id)?;
+                let phase = hunt.phases.pop_front()?;
+                (phase, hunt.skip_busy, hunt.deadline)
+            };
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                info!(call_id = %call_id, "Hunt group: its time is up");
+                return None;
+            }
+            let mut contacts = Vec::new();
+            for member in &phase.members {
+                if self.hunt_member_skipped(&call_id, member, skip_busy).await {
+                    continue;
+                }
+                let member_aor = format!("sip:{}@{}", member, self.local_addr());
+                // A member registers under its tenant's domain, not this
+                // node's address: found by name or extension in the call's
+                // tenant when the node's address has none (C9c).
+                let mut found = registrar
+                    .get_registrations(&member_aor)
+                    .await
+                    .unwrap_or_default();
+                if found.is_empty() {
+                    found = self
+                        .registrations_of_named_user(&call_id, &member_aor)
+                        .await;
+                }
+                if found.is_empty() {
+                    debug!(call_id = %call_id, member = %member, "Hunt group member not registered, skipping");
+                }
+                for binding in found {
+                    contacts.push((member.clone(), binding));
+                }
+            }
+            if contacts.is_empty() {
+                debug!(call_id = %call_id, "Nobody to ring in this hunt group phase; trying the next");
+                continue;
+            }
+            let mut legs = Vec::new();
+            for (member, binding) in &contacts {
+                let target_uri = crate::ring_plan::contact_uri(binding);
+                match self
+                    .create_outbound_call(request, &target_uri, &uac, None)
+                    .await
+                {
+                    Ok(outbound) => legs.push((
+                        member.clone(),
+                        outbound,
+                        binding.flow_token().map(|s| s.to_string()),
+                    )),
+                    Err(e) => {
+                        warn!(call_id = %call_id, member = %member, error = %e, "A hunt group leg could not be placed");
+                    }
+                }
+            }
+            if legs.is_empty() {
+                continue;
+            }
+            // A simultaneous phase rings for the group's time; one member
+            // of a sequential group for its ring time, within it.
+            let ring = if phase.simultaneous {
+                left
+            } else {
+                left.min(Duration::from_secs(u64::from(phase.timeout_secs.max(1))))
+            };
             info!(
                 call_id = %call_id,
-                destination = %dest,
-                "Hunt group: no answer, routing to fallback destination"
+                members = ?phase.members,
+                legs = legs.len(),
+                ring_secs = ring.as_secs(),
+                "Hunt group: ringing"
             );
+            let _ = self.call_manager.update_call(&call_id, |c| {
+                c.no_answer_timeout = Some(ring);
+            });
+            return Some(legs);
+        }
+    }
+
+    /// Nobody in the group answered: its `no_answer_destination`, else 480.
+    async fn hunt_exhausted(
+        &self,
+        request: &sip_core::Request,
+        a_leg_handle: &Arc<ServerTransactionHandle>,
+        call_id: fcp_b2bua_core::CallId,
+        destination: Option<String>,
+    ) -> Result<()> {
+        if let Some(dest) = destination {
+            info!(call_id = %call_id, destination = %dest, "Hunt group: no answer, routing to fallback destination");
             let call = self.call_manager.get_call(&call_id);
             let callee = call.as_ref().and_then(|c| c.original_callee.as_deref());
-            let a_handle = Arc::new(a_leg_handle.clone());
             match self
-                .route_cfna(request, &a_handle, call_id, dest, callee, Some("no-answer"))
+                .route_cfna(
+                    request,
+                    a_leg_handle,
+                    call_id,
+                    &dest,
+                    callee,
+                    Some("no-answer"),
+                )
                 .await
             {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     error!(call_id = %call_id, error = %e, "Hunt group CFNA routing failed");
-                    // Fall through to 480
                 }
             }
         }
-
         let response = self.create_simple_response(request, 480, "Temporarily Unavailable");
         a_leg_handle.send_final(response).await;
         let _ = self
             .call_manager
             .terminate_call_with(&call_id, fcp_cdr::TerminationReason::NoAnswer);
         Ok(())
+    }
+
+    /// Ring a hunt group: each phase in turn, its members passed over when
+    /// in do not disturb or (with `skip_busy`) on a call, the next phase
+    /// rung when one is not answered (`next_hunt_phase` from the forking
+    /// task), then the group's no-answer destination.
+    async fn execute_hunt_group_plan(
+        &self,
+        request: &sip_core::Request,
+        a_leg_handle: &ServerTransactionHandle,
+        call_id: fcp_b2bua_core::CallId,
+        plan: fcp_pbx::HuntGroupPlan,
+        _uac: Arc<SipUserAgentClient>,
+    ) -> Result<()> {
+        let total = Duration::from_secs(u64::from(plan.total_timeout_secs.max(1)));
+        self.hunts.insert(
+            call_id,
+            HuntInProgress {
+                phases: plan.ring_phases.into_iter().collect(),
+                skip_busy: plan.skip_busy,
+                no_answer_destination: plan.no_answer_destination.clone(),
+                deadline: std::time::Instant::now() + total,
+            },
+        );
+        let a_leg = Arc::new(a_leg_handle.clone());
+        match self.next_hunt_phase(request, call_id).await {
+            Some(legs) => {
+                let cancel_notify = Arc::new(tokio::sync::Notify::new());
+                let _ = self.call_manager.update_call(&call_id, |call| {
+                    call.cancel_notify = Some(Arc::clone(&cancel_notify));
+                });
+                self.handle_parallel_forking(
+                    request.clone(),
+                    a_leg,
+                    legs,
+                    call_id,
+                    cancel_notify,
+                    None,
+                )
+                .await
+            }
+            None => {
+                self.hunts.remove(&call_id);
+                self.hunt_exhausted(request, &a_leg, call_id, plan.no_answer_destination)
+                    .await
+            }
+        }
     }
 
     // =========================================================================

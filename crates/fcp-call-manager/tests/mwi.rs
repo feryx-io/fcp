@@ -830,3 +830,192 @@ async fn a_subscription_from_another_stack_survives_a_restart() {
     );
     db.drop_db().await;
 }
+
+/// A mailbox's PIN and a user's hoteling PIN are locked apart
+/// (`docs/VOICEMAIL_PIN_AND_EMAIL.md` §2.8, `docs/DEEP_TESTING_2.md` D4):
+/// Bob locks his mailbox at `*98` and still logs in at `*88`; Carol locks
+/// her `*88` login and still opens her mailbox.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_mailbox_and_a_locked_hoteling_login_lock_nothing_else() {
+    use fcp_core::storage::DeviceStore;
+    let (Some(db), Some(redis)) = (TestDatabase::create().await, private_redis_url()) else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (service, sip) = node(db.url(), &redis, dir.path()).await;
+    let storage = seed.storage();
+    let mut tenant = fcp_core::TenantStore::get_tenant(storage, &seed.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    tenant.voicemail_pin = Some(fcp_core::voicemail_pin::VoicemailPinPolicy {
+        max_failed_attempts: 3,
+        attempts_per_call: 3,
+        lockout_secs: 600,
+        ..Default::default()
+    });
+    fcp_core::TenantStore::put_tenant(storage, tenant)
+        .await
+        .unwrap();
+
+    // Bob and Carol, each with a mailbox (PIN 4826) and a hoteling PIN
+    // (582947).
+    let mut people = Vec::new();
+    for (name, ext, did) in [
+        ("bob", "1002", "+15125550402"),
+        ("carol", "1003", "+15125550403"),
+    ] {
+        let user = seed.user(name, &format!("{name}-Pw-2026!"), ext).await;
+        let mut row = storage
+            .get_user_in_tenant(name, &seed.tenant_id)
+            .await
+            .unwrap()
+            .unwrap();
+        row.pin = Some(fcp_core::storage::password::hash_pin("582947").unwrap());
+        let id = row.id;
+        storage.put_user(row).await.unwrap();
+        let number = fcp_core::PhoneNumber::new(did.into(), seed.tenant_id).unwrap();
+        let binding = fcp_core::LineBinding::new(
+            number.id,
+            Some(id),
+            fcp_core::BindingType::User,
+            seed.tenant_id,
+        );
+        let mailbox = fcp_core::VoicemailMailbox::new(
+            seed.tenant_id,
+            id,
+            binding.id,
+            name.into(),
+            fcp_core::VoicemailMailbox::hashed_pin("4826").unwrap(),
+        );
+        let mailbox_id = mailbox.id.to_string();
+        storage.put_phone_number(number).await.unwrap();
+        storage.put_line_binding(binding).await.unwrap();
+        storage.put_mailbox(mailbox).await.unwrap();
+        let phone = Phone::new(&user.username, &user.password, REALM, sip)
+            .await
+            .unwrap();
+        assert_eq!(phone.register().await.unwrap(), 200);
+        people.push((id, mailbox_id, phone));
+    }
+    let mut host = fcp_core::Device::new(
+        "lobby phone".into(),
+        fcp_core::DeviceType::DeskPhone,
+        seed.tenant_id,
+    );
+    host.sip_uri = Some(format!("sip:lobby@{REALM}"));
+    host.sip_username = Some("lobby".into());
+    host.sip_ha1_hash = Some(fcp_core::storage::password::compute_ha1(
+        "lobby", REALM, "lobby-pw",
+    ));
+    host.hoteling_host = true;
+    storage.put_device(host).await.unwrap();
+    let lobby = Phone::new("lobby", "lobby-pw", REALM, sip).await.unwrap();
+    assert_eq!(lobby.register().await.unwrap(), 200);
+    let session = |id: fcp_core::UserId| async move {
+        fcp_core::HotelingStore::hoteling_session_for_user(storage, &id)
+            .await
+            .unwrap()
+    };
+    let hotel = |attempts: Vec<(&'static str, &'static str)>| {
+        let lobby = &lobby;
+        async move {
+            let call = lobby.call("*88").await.unwrap();
+            call.answered(SOON).await.expect("*88 answers");
+            for (i, (ext, pin)) in attempts.iter().enumerate() {
+                if i > 0 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                key(&call, &format!("{ext}#")).await;
+                key(&call, &format!("{pin}#")).await;
+            }
+            call
+        }
+    };
+    let (bob_id, bob_mailbox, bob_phone) = &people[0];
+    let (carol_id, carol_mailbox, carol_phone) = &people[1];
+
+    // Bob locks his mailbox.
+    let call = bob_phone.call("*98").await.unwrap();
+    call.answered(SOON).await.expect("voicemail access answers");
+    for _ in 0..3 {
+        key(&call, "9137#").await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    if !call.ended(Duration::from_secs(30)).await {
+        panic!(
+            "three wrong PINs did not end the call\n{}",
+            service.kill().await
+        );
+    }
+    let lock = VoicemailStore::pin_lock(storage, bob_mailbox)
+        .await
+        .unwrap()
+        .expect("counted");
+    assert!(lock.is_locked(SystemTime::now()), "{lock:?}");
+    // … and logs in at the host all the same.
+    let login = hotel(vec![("1002", "582947")]).await;
+    let _ = login.ended(SOON).await;
+    let mut logged_in = session(*bob_id).await;
+    for _ in 0..20 {
+        if logged_in.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        logged_in = session(*bob_id).await;
+    }
+    if logged_in.is_none() {
+        panic!(
+            "Bob's locked mailbox stopped his hoteling login\n{}",
+            service.kill().await
+        );
+    }
+    assert!(
+        VoicemailStore::user_pin_lock(storage, &bob_id.to_string())
+            .await
+            .unwrap()
+            .is_none_or(|l| !l.is_locked(SystemTime::now())),
+        "the mailbox's lock reached Bob's hoteling PIN"
+    );
+
+    // Carol locks her hoteling login …
+    let login = hotel(vec![
+        ("1003", "111111"),
+        ("1003", "222222"),
+        ("1003", "333333"),
+    ])
+    .await;
+    if !login.ended(Duration::from_secs(30)).await {
+        panic!(
+            "three wrong hoteling PINs did not end the call\n{}",
+            service.kill().await
+        );
+    }
+    let lock = VoicemailStore::user_pin_lock(storage, &carol_id.to_string())
+        .await
+        .unwrap()
+        .expect("counted");
+    assert!(lock.is_locked(SystemTime::now()), "{lock:?}");
+    // … and opens her mailbox all the same: the call goes on past the PIN.
+    let call = carol_phone.call("*98").await.unwrap();
+    call.answered(SOON).await.expect("voicemail access answers");
+    key(&call, "4826#").await;
+    if call.ended(Duration::from_secs(4)).await {
+        panic!(
+            "Carol's locked hoteling PIN closed her mailbox\n{}",
+            service.kill().await
+        );
+    }
+    assert!(
+        VoicemailStore::pin_lock(storage, carol_mailbox)
+            .await
+            .unwrap()
+            .is_none_or(|l| l.failed_attempts == 0 && !l.is_locked(SystemTime::now())),
+        "the login's lock reached Carol's mailbox"
+    );
+    let _ = call.hangup().await;
+    service.stop().await;
+    db.drop_db().await;
+}
