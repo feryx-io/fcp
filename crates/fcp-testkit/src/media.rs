@@ -345,6 +345,8 @@ pub struct MediaLeg {
     packets_sent: Arc<AtomicU64>,
     /// What the stream sent to this leg looked like on arrival.
     tally: Arc<Mutex<StreamTally>>,
+    /// The payload type it offers telephone-event on, and takes events on.
+    telephone_event_pt: Arc<std::sync::atomic::AtomicU8>,
     dtmf_tx: mpsc::UnboundedSender<char>,
     stop: tokio::sync::watch::Sender<bool>,
 }
@@ -403,12 +405,20 @@ impl MediaLeg {
             packets_received: Arc::new(AtomicU64::new(0)),
             packets_sent: Arc::new(AtomicU64::new(0)),
             tally: Arc::new(Mutex::new(StreamTally::default())),
+            telephone_event_pt: Arc::new(std::sync::atomic::AtomicU8::new(TELEPHONE_EVENT_PT)),
             dtmf_tx,
             stop,
         };
         leg.spawn_sender(dtmf_rx, stop_rx.clone());
         leg.spawn_receiver(stop_rx);
         Ok(leg)
+    }
+
+    /// Offer telephone-event on `pt` (101 unless set), and take events
+    /// that arrive on it.
+    pub fn set_telephone_event_pt(&self, pt: u8) {
+        self.telephone_event_pt
+            .store(pt, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The SDP the phone offers or answers with.
@@ -439,7 +449,9 @@ impl MediaLeg {
             id = self.local_port,
             ip = self.advertised,
             port = self.local_port,
-            te = TELEPHONE_EVENT_PT,
+            te = self
+                .telephone_event_pt
+                .load(std::sync::atomic::Ordering::Relaxed),
             first_pt = first.payload_type(),
             first_name = first.sdp_name(),
             second_pt = second.payload_type(),
@@ -706,6 +718,7 @@ impl MediaLeg {
         let heard = Arc::clone(&self.heard);
         let received = Arc::clone(&self.packets_received);
         let tally = Arc::clone(&self.tally);
+        let own_te = Arc::clone(&self.telephone_event_pt);
         let opened = Instant::now();
         tokio::spawn(async move {
             let mut detector = Rfc2833Detector::new(8000);
@@ -736,7 +749,9 @@ impl MediaLeg {
                     .as_ref()
                     .and_then(|r| r.telephone_event_pt)
                     .unwrap_or(TELEPHONE_EVENT_PT);
-                if pt == te {
+                // Events come on the type this leg offered (RFC 3264
+                // §6.1); the far end's own number is taken too.
+                if pt == te || pt == own_te.load(Ordering::Relaxed) {
                     if let Ok(events) =
                         detector.process_with_timestamp(&pkt.payload, pkt.header.timestamp)
                     {

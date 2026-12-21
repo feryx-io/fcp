@@ -5141,3 +5141,153 @@ async fn a_forward_and_a_transfer_read_the_number_where_the_user_is() {
     assert!(erin_call.ended(SOON).await);
     stack.finish().await;
 }
+
+// ---------------------------------------------------------------------------
+// docs/DEEP_TESTING_2.md D2: the shared line from a client that is not ours.
+
+/// One SUBSCRIBE from SIPp to `user` as `auth` (a desk or a user):
+/// `event`, `extra` (a whole header line), `expires`. Its final answer.
+async fn sipp_subscribe(
+    sipp: &fcp_testkit::sipp::Sipp,
+    stack: &Stack,
+    user: &str,
+    auth: (&str, &str),
+    event: &str,
+    extra: &str,
+    expires: u32,
+) -> u16 {
+    let scenario = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sipp/subscribe_once.xml");
+    let expires = expires.to_string();
+    let out = sipp
+        .start(
+            std::path::Path::new(scenario),
+            Some(stack.sip),
+            &[
+                ("user", user),
+                ("from", user),
+                ("domain", REALM),
+                ("event", event),
+                ("extra", extra),
+                ("expires", &expires),
+            ],
+            &[
+                "-au",
+                auth.0,
+                "-ap",
+                auth.1,
+                "-auth_uri",
+                &format!("{user}@{REALM}"),
+                "-aa",
+            ],
+        )
+        .wait(Duration::from_secs(40))
+        .await;
+    assert_eq!(
+        out.code,
+        Some(0),
+        "SIPp failed\n{}\n{}",
+        out.errors,
+        out.messages
+    );
+    // The answer after the first challenge, or the first if none.
+    let codes: Vec<u16> = out
+        .messages
+        .lines()
+        .filter_map(|l| l.strip_prefix("SIP/2.0 "))
+        .filter_map(|l| l.get(..3)?.parse::<u16>().ok())
+        .filter(|c| *c >= 200)
+        .collect();
+    match codes.as_slice() {
+        [401, then, ..] => *then,
+        [first, ..] => *first,
+        [] => panic!("no final answer\n{}", out.messages),
+    }
+}
+
+/// Appearances asked for that do not exist, a `Call-Info` that names none,
+/// someone who is not the line, seizes past the line's appearances, and a
+/// seize never used: each answered as `docs/ENTERPRISE_CALLING.md` §3.9
+/// says, and a seize lapses on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_line_answers_a_client_that_is_not_ours() {
+    let Some(sipp) = fcp_testkit::sipp::Sipp::find() else {
+        return;
+    };
+    let Some(stack) = Stack::start_configured("", "auth_invites = true").await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    stack.seed.user("carol", "carol-pw", "1003").await;
+    shared_line(&stack, &alice, &["desk-a", "desk-b"], 2).await;
+    let desk_a = ("desk-a", DESK_PASSWORD);
+    let desk_b = ("desk-b", DESK_PASSWORD);
+    let seize = |index: &str| format!("Call-Info: <sip:127.0.0.1>;appearance-index={index}");
+    let s = |auth, event, extra: String, expires| {
+        let sipp = &sipp;
+        let stack = &stack;
+        async move { sipp_subscribe(sipp, stack, LINE, auth, event, &extra, expires).await }
+    };
+
+    // Appearances that do not exist.
+    assert_eq!(
+        s(desk_a, "line-seize", seize("0"), 15).await,
+        400,
+        "index 0"
+    );
+    assert_eq!(
+        s(desk_a, "line-seize", seize("99"), 15).await,
+        400,
+        "past the line's two"
+    );
+    assert_eq!(
+        s(desk_a, "line-seize", seize("-1"), 15).await,
+        200,
+        "a Call-Info naming no index seizes any"
+    );
+    assert_eq!(
+        s(desk_a, "line-seize", "Call-Info: ;;;===".into(), 15).await,
+        200,
+        "the second appearance, for a Call-Info that is not one"
+    );
+    // Both appearances are seized now: a third is busy, for anyone.
+    assert_eq!(
+        s(desk_b, "line-seize", seize("*"), 15).await,
+        480,
+        "a full line"
+    );
+    assert_eq!(
+        s(desk_b, "line-seize", seize("1"), 15).await,
+        480,
+        "a seized index"
+    );
+
+    // Someone who is not the line.
+    assert_eq!(
+        s(("carol", "carol-pw"), "line-seize", seize("1"), 15).await,
+        403,
+        "carol is not the line"
+    );
+    assert_eq!(
+        s(("carol", "carol-pw"), "call-info", "X-D2: 1".into(), 60).await,
+        403,
+        "nor may she watch it"
+    );
+    assert_eq!(
+        sipp_subscribe(&sipp, &stack, "1003", desk_a, "line-seize", "X-D2: 1", 15).await,
+        404,
+        "a number that is not a shared line"
+    );
+
+    // Seizes never followed by a call lapse: after their fifteen seconds
+    // the line is free again.
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    assert_eq!(
+        s(desk_b, "line-seize", seize("1"), 15).await,
+        200,
+        "a seize that lapsed is free"
+    );
+    // And a watcher is shown the line.
+    assert_eq!(s(desk_b, "call-info", "X-D2: 1".into(), 60).await, 200);
+    stack.finish().await;
+}

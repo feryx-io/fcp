@@ -622,3 +622,25 @@ Each test sends what a client that is not ours might, and checks what must come 
 | A roster SUBSCRIBE naming a participant's call in `Target-Dialog` was believed for its tags alone. A phone that saw a call's Call-ID and tags, on the path or in a log, was sent the room's roster: every participant's name and state. | S2 | Fixed in v0.25.843: the subscriber's From must also be the participant's (`user@host`). A SUBSCRIBE relayed inside the call is unchanged. |
 | BFCP believed a message for the ids it names. The ids were counted from 1, so they were easy to guess. A datagram from any address took over a UDP user's address, and a TCP connection naming a user took over that user's writer. Anyone who could reach `bfcp_bind` could release or revoke a presenter's floor, request it as them, and receive the notices meant for them. | S2 | Fixed in v0.25.843: random ids, a UDP user kept to the IP address it was first heard from, a TCP connection speaking for one user and refused while another live connection holds that user. Without TLS, someone on the path can still use the ids (`VIDEO_CONFERENCING.md`'s not-done list). |
 | A TCP endpoint's closed connection was never let go: the user's slot kept its sender, so the connection's writer task lived on until the slot was replaced. | S4 | Fixed in v0.25.843: freed when the connection closes, so a room system can reconnect. |
+
+### D2c and D2d. Subscriptions, TLS and NAT; baresip (v0.25.844)
+
+| Test | What it does | What came back |
+|---|---|---|
+| `mwi.rs` `a_subscription_from_another_stack_survives_a_restart` | SIPp registers, subscribes to `message-summary`, and refreshes after the node is restarted with its memory gone | Taken up: 200 with no new challenge, and a NOTIFY with the mailbox's state after the refresh |
+| `calling.rs` `a_shared_line_answers_a_client_that_is_not_ours` | SIPp seizes and watches a shared line: appearance 0, 99, −1, a malformed `Call-Info`, a full line, another user's credentials, a line that is not shared, a seize left to lapse | 400 for 0 and for an index above `max_appearances`; −1 and a malformed `Call-Info` taken as "any"; 480 on a full line; 403 for another user; 404 for a line that is not shared; a lapsed seize gives the appearance back after its 15 s |
+| `presence.rs` `a_parking_slot_is_watched_only_from_its_own_tenant` | Another tenant's credentials, then a wrong password, watching a slot | 401 both times, as for anyone unknown; the slot's own tenant 200 |
+| `presence.rs` `a_parking_slots_lamp_lights_while_a_call_waits_in_it` | A second tenant watches its own 4320 while the first tenant's call waits in its 4320 | The second tenant's lamp stays dark |
+| `srtp.rs` `keepalives_over_tls_leave_the_connection_carrying_sip` | Three RFC 5626 double-CRLF pings over TLS, then an OPTIONS | No pong (#627); the connection still carries SIP |
+| `baresip.rs` `digits_cross_between_telephone_event_payload_types` | Our phone offers telephone-event on 96, baresip on 101; digits each way | Each side's digits arrive on the number its receiver offered |
+| `a_g722_call_stays_wideband` | Two 16 kHz baresip phones on G.722, each sending a tone above 4 kHz | Each decodes at 16 kHz and hears the other's 6 or 7 kHz tone: nothing narrowband on the path |
+| `a_transcoded_stream_is_timed_on_the_receivers_clock` | baresip sends Opus at 48 kHz; our phone takes PCMU and measures jitter on 8 kHz | 1.95 ms of jitter. Opus's 960 a frame let through would read as about 100 ms |
+| `video_crosses_the_anchored_relay_between_phones_not_ours` | Two baresip phones with a VP8 test pattern | Each decodes the other's 320×240 picture through the relay |
+
+Two phones behind one address are already covered: every baresip test runs both phones on 127.0.0.1.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| The node sends no RFC 5626 pong to a double-CRLF ping and closes an idle TLS connection after 1800 s, inside a 3600 s registration. Requests toward a TLS caller, and NOTIFYs, do not use the caller's flow, and TCP registrations get no flow. `NAT_AND_TLS.md` phase T1 was never done. | S2 | #627 |
+| baresip drops a stream of telephone-events with no audio between them: their timestamp never moves, so its jitter buffer discards them as old and reports only the first digit's start. A phone sends audio between digits, and the test does too. Not ours. | — | Noted in the test |
+| The test kit's baresip phone dropped a codec whose module could not load, and the call went out on what was left. Locally, the G.722 test had passed on PCMU because `g722.so` needed `libspandsp`. | Harness | A phone whose codec cannot load is now refused. The test kit's phone can offer telephone-event on any payload type (`Phone::set_telephone_event_pt`), and a baresip phone can run at 16 kHz and with video. |
