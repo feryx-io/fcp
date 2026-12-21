@@ -4407,3 +4407,171 @@ async fn a_rooms_log_lines_name_its_tenant() {
     let _ = call.hangup().await;
     stack.finish().await;
 }
+
+// ---------------------------------------------------------------------------
+// docs/DEEP_TESTING_2.md D2b: INFO a client that is not ours might send.
+
+/// An INFO in a call: `package` (none for a legacy INFO), `body`.
+async fn send_info(call: &fcp_testkit::Call, package: Option<&str>, body: &[u8]) -> u16 {
+    let mut headers = vec![("Content-Type", "application/json")];
+    if let Some(package) = package {
+        headers.push(("Info-Package", package));
+    }
+    call.send_in_call(sip_core::Method::Info, &headers, body)
+        .await
+        .unwrap()
+}
+
+/// INFO the room never offered, bodies that mean nothing, text past the
+/// limit and a flood of posts: each refused as RFC 6086 and the packages
+/// say, and the call goes on (`docs/WEBINARS.md` §2.5,
+/// `docs/FORWARDING_ROOMS.md` §2.3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn info_a_room_does_not_take_is_refused_and_the_call_goes_on() {
+    let stack = stack_or_skip!();
+    stack.seed.meeting(ROOM, None, None).await;
+    let alice = stack.phone("alice").await;
+    let bob = stack.phone("bob").await;
+    let alice_call = join(&stack, &alice).await;
+    let bob_call = join(&stack, &bob).await;
+    stack.wait_participants(2).await;
+
+    // A package nobody agreed to (RFC 6086 §4.2.2), and the view package
+    // on a call that did not ask to be forwarded streams.
+    assert_eq!(
+        send_info(&alice_call, Some("x-no-such-package"), b"{}").await,
+        469,
+        "a package the room never offered"
+    );
+    assert_eq!(
+        send_info(&alice_call, Some(fcp_core::VIEW_INFO_PACKAGE), b"{}").await,
+        469,
+        "fcp-view on a call that did not ask for streams"
+    );
+    // A legacy INFO, with no package, is taken as it always was.
+    assert_eq!(send_info(&alice_call, None, b"not dtmf").await, 200);
+
+    // Bodies that mean nothing.
+    for (package, body) in [
+        (fcp_core::QA_INFO_PACKAGE, &b"not json"[..]),
+        (fcp_core::QA_INFO_PACKAGE, &b"{\"op\":\"no-such-op\"}"[..]),
+        (fcp_core::QA_INFO_PACKAGE, &[0xff, 0xfe, 0x00][..]),
+        (fcp_core::CHAT_INFO_PACKAGE, &b"{"[..]),
+        (fcp_core::CHAT_INFO_PACKAGE, &b"{\"op\":\"post\"}"[..]),
+        (fcp_core::CHAT_INFO_PACKAGE, &b"[]"[..]),
+    ] {
+        let code = send_info(&alice_call, Some(package), body).await;
+        assert_eq!(
+            code,
+            400,
+            "{package} with {:?}",
+            String::from_utf8_lossy(body)
+        );
+    }
+
+    // Text one past the limit.
+    let long = "x".repeat(fcp_core::chat::MAX_CHAT_CHARS + 1);
+    assert_eq!(
+        send_chat(
+            &alice_call,
+            &format!(r#"{{"op":"post","text":"{long}","to":"room"}}"#)
+        )
+        .await,
+        400,
+        "a chat message past {} characters",
+        fcp_core::chat::MAX_CHAT_CHARS
+    );
+    let long = "x".repeat(10_000);
+    let code = send_qa(&alice_call, &format!(r#"{{"op":"ask","text":"{long}"}}"#)).await;
+    assert!(
+        (400..500).contains(&code),
+        "a question of 10,000 characters: {code}"
+    );
+
+    // A flood of posts: some taken, the rest refused, none failing.
+    let mut codes = std::collections::BTreeMap::<u16, usize>::new();
+    for n in 0..40 {
+        let code = send_chat(
+            &bob_call,
+            &format!(r#"{{"op":"post","text":"flood {n}","to":"room"}}"#),
+        )
+        .await;
+        *codes.entry(code).or_default() += 1;
+    }
+    assert!(
+        codes.keys().all(|c| *c == 200 || *c == 403),
+        "only taken or refused: {codes:?}"
+    );
+    assert!(
+        codes.get(&403).copied().unwrap_or(0) > 0,
+        "a flood is limited: {codes:?}"
+    );
+
+    // Through all of it the room still mixes.
+    alice_call.media().play_tone(440.0, 1500);
+    assert!(bob_call.media().heard(440, SOON).await, "Bob hears Alice");
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    stack.finish().await;
+}
+
+/// INFO for a call the room does not have: refused 481, not taken as
+/// some other call's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn info_outside_any_call_is_refused() {
+    let stack = stack_or_skip!();
+    stack.seed.meeting(ROOM, None, None).await;
+    let alice = stack.phone("alice").await;
+    let call = join(&stack, &alice).await;
+    stack.wait_participants(1).await;
+    assert_eq!(call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    // The dialog is gone; the INFO names it still.
+    let sent = call
+        .send_in_call(
+            sip_core::Method::Info,
+            &[
+                ("Info-Package", fcp_core::QA_INFO_PACKAGE),
+                ("Content-Type", fcp_core::QA_INFO_TYPE),
+            ],
+            br#"{"op":"hand","raised":true}"#,
+        )
+        .await;
+    match sent {
+        Ok(code) => assert_eq!(code, 481, "INFO in a dialog that has ended"),
+        // The stack's UAC reports a 481 as the dialog's end, an error.
+        Err(e) => assert!(
+            format!("{e:#}").contains("481"),
+            "INFO in a dialog that has ended: {e:#}"
+        ),
+    }
+    stack.finish().await;
+}
+
+/// Another phone naming a participant's call, its tags right: the tags
+/// are not a password, so it is refused unless it is the same caller
+/// (`docs/SOFTPHONE_VIDEO.md` F2a).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_roster_naming_someone_elses_call_is_refused() {
+    let stack = stack_or_skip!();
+    stack.seed.meeting(ROOM, None, None).await;
+    let alice = stack.phone("alice").await;
+    let carol = stack.phone("carol").await;
+    let alice_call = join(&stack, &alice).await;
+    stack.wait_participants(1).await;
+    let target = alice_call.target_dialog().await.unwrap();
+    let borrowed = carol
+        .subscribe_with(
+            ROOM,
+            "conference",
+            600,
+            None,
+            vec![("Target-Dialog".into(), target)],
+        )
+        .await
+        .unwrap();
+    assert_eq!(borrowed.code, 403, "Carol naming Alice's call");
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.finish().await;
+}

@@ -595,3 +595,30 @@ The deny rule a source earns after repeated blocks is made by the admin. It is p
 |---|---|---|
 | An SBC running on its file alone (`[core.storage] enabled = false`, the default) admitted an INVITE from any address and carried it to the core, where it was answered. The trunk-source check ran only on a node with storage. Anyone who could reach the SBC could call into the core, and out to a carrier wherever the core routes such a call onward. | S1 | Fixed in v0.25.843: the check runs on every node, taking the node's trunk set when there is no database. Every other binary passes storage, so only such an SBC changes. |
 | A multipart body without its closing delimiter loses its last part: siphon-rs's parser drops it as possibly cut short, though a SIP body is complete by its `Content-Length`. A trusted phone's own 911 location is lost, and the site's goes out. The SDP comes first, so the call keeps its audio. | S3 | #625 (a siphon-rs change). The test pins today's behaviour and names the issue. |
+
+### D2b. The conference server: INFO, the roster, BFCP
+
+Each test sends what a client that is not ours might, and checks what must come back:
+
+| Test | Sent | Must come back |
+|---|---|---|
+| `rooms.rs` `info_a_room_does_not_take_is_refused_and_the_call_goes_on` | An INFO for a package the room never offered | 469, with `Recv-Info` listing what it takes |
+| | `fcp-view` on a call that did not ask for streams | 469 |
+| | A legacy INFO with no package | 200, as before |
+| | `fcp-qa` and `fcp-chat` bodies that are not JSON, name no operation, or are not UTF-8 | 400 |
+| | Chat one character past the limit, and a 10,000-character question | 400 |
+| | Forty posts in a burst | Each taken or refused 403, never failed; the room still mixes |
+| `info_outside_any_call_is_refused` | INFO in a call that has ended | 481 |
+| `a_roster_naming_someone_elses_call_is_refused` | A roster SUBSCRIBE naming a participant's call, with the right tags, from another phone | 403 |
+| `bfcp.rs` `a_user_is_not_taken_by_whoever_names_its_ids` | Datagrams that are not BFCP | Nothing; the floor server goes on |
+| | Another address releasing, leaving or requesting with a participant's ids | Nothing believed or answered |
+| | A second TCP connection naming a connected user, and a connection naming someone else | `Unauthorized Operation` |
+| | A TCP frame claiming more than any message holds | The connection closes; others go on |
+| | A room system reconnecting | Heard |
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| An INFO with an `Info-Package` the room never offered was read for DTMF and answered 200, where RFC 6086 §4.2.2 requires 469. A client could not learn that its package was not understood. | S3 | Fixed in v0.25.843 |
+| A roster SUBSCRIBE naming a participant's call in `Target-Dialog` was believed for its tags alone. A phone that saw a call's Call-ID and tags, on the path or in a log, was sent the room's roster: every participant's name and state. | S2 | Fixed in v0.25.843: the subscriber's From must also be the participant's (`user@host`). A SUBSCRIBE relayed inside the call is unchanged. |
+| BFCP believed a message for the ids it names. The ids were counted from 1, so they were easy to guess. A datagram from any address took over a UDP user's address, and a TCP connection naming a user took over that user's writer. Anyone who could reach `bfcp_bind` could release or revoke a presenter's floor, request it as them, and receive the notices meant for them. | S2 | Fixed in v0.25.843: random ids, a UDP user kept to the IP address it was first heard from, a TCP connection speaking for one user and refused while another live connection holds that user. Without TLS, someone on the path can still use the ids (`VIDEO_CONFERENCING.md`'s not-done list). |
+| A TCP endpoint's closed connection was never let go: the user's slot kept its sender, so the connection's writer task lived on until the slot was replaced. | S4 | Fixed in v0.25.843: freed when the connection closes, so a room system can reconnect. |
