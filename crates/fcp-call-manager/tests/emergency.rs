@@ -2279,3 +2279,76 @@ async fn a_911_call_goes_out_with_the_database_away(refused: bool) {
     );
     stack.finish().await;
 }
+
+/// A location by value from a client that is not ours: SIPp writes its own
+/// multipart body, the PIDF-LO part typed in capitals with a charset. A
+/// trusted device's location is what goes out; a PIDF-LO that is not XML,
+/// or a body that never closes, still gets the call to the emergency trunk,
+/// on the site's location (`docs/DEEP_TESTING_2.md` D2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_location_written_by_another_stack_is_read_and_never_stops_the_call() {
+    use fcp_core::storage::DeviceStore;
+
+    let Some(sipp) = fcp_testkit::sipp::Sipp::find() else {
+        return;
+    };
+    let carrier = Carrier::taking("psap-ng911", 1, r#"["elin", "pidf_lo"]"#).await;
+    let mut stack = stack_or_skip!(&[&carrier], &[]);
+    stack.seed.user("alice", "alice-pw", "1001").await;
+    stack.seed.site_for("alice", ALICE_ELIN).await;
+    let mut device = user_device(&stack.seed, "alice").await;
+    device.e911_trust_location = Some(true);
+    stack.seed.storage().put_device(device).await.unwrap();
+
+    let scenarios = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/sipp");
+    for (name, dispatched) in [
+        ("uac_located", "Conference Way"),
+        ("uac_located_malformed", "State St"),
+        // #625: the PIDF-LO is the part with no delimiter after it, which
+        // the parser drops, so the site's location goes out.
+        ("uac_located_unterminated", "State St"),
+    ] {
+        let caller = sipp.start(
+            &scenarios.join(format!("{name}.xml")),
+            Some(stack.sip),
+            &[("user", "alice"), ("domain", REALM), ("callee", "911")],
+            &[
+                "-au",
+                "alice",
+                "-ap",
+                "alice-pw",
+                "-auth_uri",
+                "911@e2e.local",
+            ],
+        );
+        let Some(incoming) = carrier.phone.incoming(SOON).await else {
+            let out = caller.wait(SOON).await;
+            let why = format!(
+                "{name}: the emergency trunk never rang\n{}\n{}",
+                out.errors, out.messages
+            );
+            stack.fail(&why).await;
+        };
+        let body = incoming
+            .multipart()
+            .unwrap_or_else(|| panic!("{name}: the location goes out by value"));
+        assert!(
+            body.part_by_type("application/sdp").is_some(),
+            "{name}: the caller's SDP reached the trunk"
+        );
+        let xml = String::from_utf8_lossy(
+            body.part_by_type(fcp_core::pidf_lo::CONTENT_TYPE)
+                .expect("a PIDF-LO part")
+                .body(),
+        )
+        .to_string();
+        assert!(xml.contains(dispatched), "{name}: {xml}");
+        let _call = incoming.answer().await.unwrap();
+        let out = caller.wait(SOON).await;
+        if out.code != Some(0) {
+            let why = format!("{name}: SIPp failed\n{}\n{}", out.errors, out.messages);
+            stack.fail(&why).await;
+        }
+    }
+    stack.finish().await;
+}

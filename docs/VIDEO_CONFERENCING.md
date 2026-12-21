@@ -1602,6 +1602,13 @@ blocking:
   spoken (7e); the B2BUA and SBC still reject BFCP sections when they
   anchor, so BFCP works for calls that reach the conference server
   directly or relayed.
+- Without TLS, BFCP has no proof of who sent a message, only the ids it
+  names. The conference and user ids are drawn at random (v0.25.843).
+  Once a UDP endpoint has been heard, its user belongs to that IP
+  address; a new port from the same address is taken as a NAT
+  rebinding. A TCP connection speaks only for the user its first
+  message names, and only while no other open connection holds that
+  user. Someone on the path who sees the ids can still use them.
 - Fuzzing covers the RTP extension walk and the BFCP parser; the SDP
   attribute parsing of the new sections relies on sip-sdp's.
 

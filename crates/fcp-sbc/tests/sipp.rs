@@ -346,3 +346,102 @@ async fn a_trunk_source_is_not_limited_per_source() {
         "the limit no longer applies: {stranger} of 1200"
     );
 }
+
+// ---------------------------------------------------------------------------
+// docs/DEEP_TESTING_2.md D2.
+
+/// Max-Forwards is counted across the SBC as across any B2BUA: a carrier's
+/// INVITE with none left is refused 483, and one with a hop left reaches the
+/// core with none (`docs/SETTINGS_AUDIT.md` §2.2).
+#[tokio::test]
+async fn max_forwards_is_counted_across_the_sbc() {
+    let Some(sipp) = Sipp::find() else {
+        return;
+    };
+    let core = sipp.start_at(
+        CORE,
+        &scenario("uas_answer_with_no_hops_left"),
+        None,
+        &[],
+        &[],
+    );
+    let sbc = Sbc::start(core.addr(), false).await;
+    let refused = sbc
+        .caller(&sipp, CARRIER, "uac_no_hops", &[])
+        .wait(Duration::from_secs(40))
+        .await;
+    sbc.passed(&refused, "no hops left").await;
+    let uac = sbc
+        .caller(&sipp, CARRIER, "trunk_one_hop", &[])
+        .wait(Duration::from_secs(40))
+        .await;
+    let uas = core.wait(Duration::from_secs(10)).await;
+    sbc.passed_both(&uac, &uas, "one hop left").await;
+    sbc.no_calls_up("one hop").await;
+}
+
+/// This host's address toward the outside, if it has one: what a UDP
+/// socket would send from (nothing is sent).
+fn outside_address() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+/// An address no trunk names is refused 403 until `max_unanswered` (30) of
+/// them, then blocked and told nothing, while the carriers carry on
+/// (`docs/SIGN_IN_SECURITY.md` §2.3).
+#[tokio::test]
+async fn a_scanner_no_trunk_names_is_blocked() {
+    let Some(sipp) = Sipp::find() else {
+        return;
+    };
+    let core = sipp.start_at(CORE, &scenario("uas_answer"), None, &[], &[]);
+    let sbc = Sbc::start(core.addr(), false).await;
+    // Not loopback: a loopback source is the node's own and never asked
+    // for a trunk.
+    let Some(scanner) = outside_address() else {
+        eprintln!("no address but loopback; skipping");
+        return;
+    };
+    let probes = sbc
+        .caller(&sipp, scanner, "uac_no_trunk", &["-m", "30", "-l", "1"])
+        .wait(Duration::from_secs(60))
+        .await;
+    sbc.passed(&probes, "30 probes refused").await;
+    let silent = sbc
+        .caller(
+            &sipp,
+            scanner,
+            "uac_no_trunk",
+            &["-m", "1", "-recv_timeout", "3000"],
+        )
+        .wait(Duration::from_secs(10))
+        .await;
+    assert!(
+        !silent.messages.contains("SIP/2.0 403"),
+        "a blocked address was answered\n{}",
+        silent.messages
+    );
+
+    // The carrier is not.
+    let uac = sbc
+        .caller(&sipp, CARRIER, "trunk_answered", &[])
+        .wait(Duration::from_secs(40))
+        .await;
+    let uas = core.wait(Duration::from_secs(10)).await;
+    sbc.passed_both(&uac, &uas, "the carrier after a block")
+        .await;
+
+    let log = match sbc.service.lock().await.take() {
+        Some(service) => service.kill().await,
+        None => String::new(),
+    };
+    assert!(
+        log.contains("address no trunk names"),
+        "the block is for an address no trunk names:\n{log}"
+    );
+}

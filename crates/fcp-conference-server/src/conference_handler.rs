@@ -9056,6 +9056,20 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             let (code, reason) = self.take_chat(&key, &pid, body);
             return Ok(UserAgentServer::create_response(request, code, reason));
         }
+        // Any other package is one the room never offered: 469, naming
+        // what it takes (RFC 6086 §4.2.2). Before, such an INFO was read
+        // for DTMF and answered 200 (`docs/DEEP_TESTING_2.md` §9, D2b). An
+        // INFO with no package is a legacy one, still read for digits.
+        if package.as_deref().is_some_and(|p| !p.is_empty()) {
+            debug!(call_id = %call_id, package = ?package, "INFO for a package the room does not take");
+            let mut response = UserAgentServer::create_response(request, 469, "Bad Info Package");
+            let mut takes = vec![fcp_core::QA_INFO_PACKAGE, fcp_core::CHAT_INFO_PACKAGE];
+            if session.view_streams {
+                takes.push(fcp_core::VIEW_INFO_PACKAGE);
+            }
+            let _ = response.headers_mut().push("Recv-Info", takes.join(", "));
+            return Ok(response);
+        }
 
         // Parse DTMF from application/dtmf-relay body
         if !body.is_empty() {
@@ -9196,9 +9210,17 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         let (participant_call, within) = if self.sessions.contains_key(&call_id) {
             (call_id.clone(), true)
         } else if let Some((target_call, their_tag, our_tag)) = target {
+            // The tags name the call; the caller must be its participant
+            // too. Tags travel in every request of the call, so whoever saw
+            // one could name it (`docs/DEEP_TESTING_2.md` §9, D2b).
+            let from =
+                sip_parse::header(request.headers(), "From").and_then(|v| uri_identity(v.as_str()));
             let names_it = self.sessions.get(&target_call).is_some_and(|s| {
                 let id = s.dialog.id();
-                id.remote_tag() == their_tag && id.local_tag() == our_tag
+                id.remote_tag() == their_tag
+                    && id.local_tag() == our_tag
+                    && from.is_some()
+                    && from == uri_identity(s.dialog.remote_uri().as_str())
             });
             if !names_it {
                 // What was named against what this node holds, to tell a
@@ -9946,6 +9968,40 @@ fn without_tag(value: &str) -> String {
         .join(";")
 }
 
+/// A From header's or URI's `user@host`, the host in lower case: who it
+/// is, without its display name, port, parameters or tag.
+fn uri_identity(value: &str) -> Option<String> {
+    let uri = match (value.find('<'), value.find('>')) {
+        (Some(open), Some(close)) if open < close => &value[open + 1..close],
+        _ => value.split(';').next().unwrap_or(value),
+    }
+    .trim();
+    let rest = uri
+        .strip_prefix("sips:")
+        .or_else(|| uri.strip_prefix("sip:"))
+        .or_else(|| uri.strip_prefix("tel:"))
+        .unwrap_or(uri);
+    let rest = rest.split([';', '?']).next().unwrap_or(rest);
+    let (user, host) = match rest.rsplit_once('@') {
+        Some((user, host)) => (user, host),
+        None => ("", rest),
+    };
+    // A port, but not an IPv6 reference's colons.
+    let host = if host.starts_with('[') {
+        host.split_once(']')
+            .map(|(h, _)| h)
+            .unwrap_or(host)
+            .to_string()
+            + "]"
+    } else {
+        host.split(':').next().unwrap_or(host).to_string()
+    };
+    if host.is_empty() || host == "]" {
+        return None;
+    }
+    Some(format!("{user}@{}", host.to_ascii_lowercase()))
+}
+
 /// `Target-Dialog` (RFC 4538): the call, the sender's tag and ours.
 fn parse_target_dialog(value: &str) -> Option<(String, String, String)> {
     let mut parts = value.split(';').map(str::trim);
@@ -10482,6 +10538,28 @@ fn content_change(sends: bool, share_again: bool) -> ContentChange {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_from_header_and_a_uri_name_the_same_caller() {
+        let id = |v: &str| super::uri_identity(v);
+        assert_eq!(
+            id("\"Alice\" <sip:alice@Example.COM:5060;transport=tcp>;tag=abc"),
+            Some("alice@example.com".into())
+        );
+        assert_eq!(
+            id("sip:alice@example.com"),
+            Some("alice@example.com".into())
+        );
+        assert_eq!(
+            id("<sips:alice@[2001:db8::1]:5061>"),
+            Some("alice@[2001:db8::1]".into())
+        );
+        assert_ne!(
+            id("<sip:carol@example.com>;tag=x"),
+            id("sip:alice@example.com")
+        );
+        assert_eq!(id("<>"), None);
+    }
     use super::*;
 
     #[test]

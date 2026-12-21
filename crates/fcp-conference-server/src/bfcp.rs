@@ -133,8 +133,6 @@ struct Inner {
     rooms: HashMap<RoomKey, RoomFloor>,
     /// Conference id → room number, for sorting inbound messages.
     conferences: HashMap<u32, RoomKey>,
-    next_conference: u32,
-    next_user: u16,
 }
 
 /// Every room's floor control on this node.
@@ -156,11 +154,7 @@ impl Default for Floors {
 impl Floors {
     pub fn new() -> Floors {
         Floors {
-            inner: Mutex::new(Inner {
-                next_conference: 1,
-                next_user: 1,
-                ..Default::default()
-            }),
+            inner: Mutex::new(Inner::default()),
             udp: OnceLock::new(),
             on_release: OnceLock::new(),
         }
@@ -196,10 +190,12 @@ impl Floors {
         let conference_id = match inner.rooms.get(room_number) {
             Some(rf) => rf.conference_id,
             None => {
+                // Ids drawn at random, not counted: a message is believed
+                // for the ids it names, so they must not be guessed
+                // (`docs/DEEP_TESTING_2.md` §9, D2b).
                 let id = loop {
-                    let id = inner.next_conference;
-                    inner.next_conference = inner.next_conference.wrapping_add(1).max(1);
-                    if !inner.conferences.contains_key(&id) {
+                    let id: u32 = rand::random();
+                    if id != 0 && !inner.conferences.contains_key(&id) {
                         break id;
                     }
                 };
@@ -218,9 +214,8 @@ impl Floors {
             }
         };
         let user_id = loop {
-            let id = inner.next_user;
-            inner.next_user = inner.next_user.wrapping_add(1).max(1);
-            let taken = inner.rooms.values().any(|rf| rf.users.contains_key(&id));
+            let id: u16 = rand::random();
+            let taken = id == 0 || inner.rooms.values().any(|rf| rf.users.contains_key(&id));
             if !taken {
                 break id;
             }
@@ -417,6 +412,13 @@ impl Floors {
                     link: Link::Udp { peer, txn },
                     ..
                 }) => {
+                    // Once an endpoint is heard, its user is its address's:
+                    // another address naming the user is not believed. A
+                    // new port from the same address is a NAT's rebinding.
+                    if peer.is_some_and(|p| p.ip() != from.ip()) {
+                        debug!(%from, user_id = header.user_id, "BFCP datagram naming a user heard from another address");
+                        return;
+                    }
                     *peer = Some(from);
                     txn.inbound(bytes, now)
                 }
@@ -462,13 +464,30 @@ impl Floors {
         self.send_all(sends);
     }
 
-    /// A message from a TCP connection; `tx` is the connection's writer,
-    /// bound to the user the message names.
-    fn tcp_message(&self, tx: &mpsc::UnboundedSender<Vec<u8>>, message: &Message) {
+    /// A message from a TCP connection; `tx` is the connection's writer.
+    /// The connection speaks for the user its first message names, unless
+    /// another live connection already does; `bound` is that user.
+    fn tcp_message(
+        &self,
+        tx: &mpsc::UnboundedSender<Vec<u8>>,
+        message: &Message,
+        bound: &mut Option<(u32, u16)>,
+    ) {
         let now = Instant::now();
         let Ok(bytes) = message.to_bytes() else {
             return;
         };
+        let unauthorized = || {
+            let reply = Message::error(
+                message.echo(),
+                forge_bfcp::ErrorCode::UnauthorizedOperation,
+                None,
+            );
+            if let Ok(b) = reply.to_bytes() {
+                let _ = tx.send(b);
+            }
+        };
+        let named = (message.conference_id, message.user_id);
         let sends = {
             let mut inner = self.lock();
             let Some(room_number) = inner.conferences.get(&message.conference_id).cloned() else {
@@ -483,6 +502,16 @@ impl Floors {
                 }
                 return;
             };
+            // A connection speaks for one user, once it has spoken.
+            if bound.is_some_and(|b| b != named) {
+                debug!(
+                    conference_id = named.0,
+                    user_id = named.1,
+                    "BFCP message naming a user its connection does not speak for"
+                );
+                unauthorized();
+                return;
+            }
             let Some(rf) = inner.rooms.get_mut(&room_number) else {
                 return;
             };
@@ -491,7 +520,20 @@ impl Floors {
                 ..
             }) = rf.users.get_mut(&message.user_id)
             {
+                let held_elsewhere = slot
+                    .as_ref()
+                    .is_some_and(|held| !held.is_closed() && !held.same_channel(tx));
+                if held_elsewhere {
+                    debug!(
+                        conference_id = named.0,
+                        user_id = named.1,
+                        "BFCP connection naming a user another connection speaks for"
+                    );
+                    unauthorized();
+                    return;
+                }
                 *slot = Some(tx.clone());
+                *bound = Some(named);
             }
             let mut sends = Vec::new();
             let released = process(rf, Transport::Reliable, &bytes, None, now, &mut sends);
@@ -504,6 +546,30 @@ impl Floors {
             self.released();
         }
         self.send_all(sends);
+    }
+
+    /// A TCP connection has closed: the user it spoke for is free for the
+    /// next one, and its writer ends.
+    fn tcp_closed(&self, tx: &mpsc::UnboundedSender<Vec<u8>>, bound: Option<(u32, u16)>) {
+        let Some((conference_id, user_id)) = bound else {
+            return;
+        };
+        let mut inner = self.lock();
+        let Some(room_number) = inner.conferences.get(&conference_id).cloned() else {
+            return;
+        };
+        if let Some(User {
+            link: Link::Tcp { tx: slot },
+            ..
+        }) = inner
+            .rooms
+            .get_mut(&room_number)
+            .and_then(|rf| rf.users.get_mut(&user_id))
+        {
+            if slot.as_ref().is_some_and(|held| held.same_channel(tx)) {
+                *slot = None;
+            }
+        }
     }
 
     /// Retransmit what is due on every UDP endpoint, and notice the ones
@@ -611,6 +677,7 @@ impl Floors {
                 });
                 let mut framer = TcpFramer::new();
                 let mut buf = vec![0u8; 2048];
+                let mut bound = None;
                 'conn: loop {
                     let n = match rd.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
@@ -619,7 +686,7 @@ impl Floors {
                     framer.push(&buf[..n]);
                     loop {
                         match framer.next_message() {
-                            Ok(Some(m)) => floors.tcp_message(&tx, &m),
+                            Ok(Some(m)) => floors.tcp_message(&tx, &m, &mut bound),
                             Ok(None) => break,
                             Err(e) => {
                                 // Answered when the header was readable; the
@@ -640,6 +707,7 @@ impl Floors {
                         }
                     }
                 }
+                floors.tcp_closed(&tx, bound);
                 drop(tx);
                 let _ = writer.await;
                 debug!(%from, "BFCP TCP connection closed");
@@ -1021,7 +1089,10 @@ mod tests {
         assert!(ack.responder);
         assert_eq!(ack.transaction_id, 1);
         // Someone the room does not know.
-        let err = udp_ask(&alice, to, &msg(Primitive::Hello, 1, 999)).await;
+        let stranger = (1..=u16::MAX)
+            .find(|id| *id != a.user_id && *id != b.user_id)
+            .unwrap();
+        let err = udp_ask(&alice, to, &msg(Primitive::Hello, 1, stranger)).await;
         assert_eq!(err.error_code(), Some(ErrorCode::UserDoesNotExist));
 
         // A request: Pending in Alice's transaction, then Granted in the
@@ -1284,7 +1355,7 @@ mod tests {
                 &Message::new(
                     VERSION_RELIABLE,
                     Primitive::Hello,
-                    c.conference_id + 7,
+                    c.conference_id.wrapping_add(7),
                     4,
                     c.user_id,
                 )
@@ -1296,6 +1367,175 @@ mod tests {
         let err = next(&mut stream, &mut framer, &mut buf).await;
         assert_eq!(err.error_code(), Some(ErrorCode::ConferenceDoesNotExist));
         serving.abort();
+    }
+
+    /// What a stranger who can reach the socket sends (`docs/DEEP_TESTING_2.md`
+    /// D2b): bytes that are no message, and messages naming someone else's
+    /// ids from another address or connection. None of it is believed, and
+    /// the endpoints the room knows go on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_user_is_not_taken_by_whoever_names_its_ids() {
+        let rk = RoomKey::new(fcp_core::TenantId::new(), "5000");
+        let room = room();
+        let video = room.video().unwrap();
+        let floors = Arc::new(Floors::new());
+        let server = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let to_udp = server.local_addr().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to_tcp = listener.local_addr().unwrap();
+        let serving_udp = tokio::spawn(Arc::clone(&floors).serve_udp(Arc::clone(&server)));
+        let serving_tcp = tokio::spawn(Arc::clone(&floors).serve_tcp(listener));
+        let ticking = tokio::spawn(Arc::clone(&floors).serve_ticks());
+
+        let a = floors.reserve(&rk, BfcpTransport::Udp);
+        let c = floors.reserve(&rk, BfcpTransport::Tcp);
+        floors.bind(&rk, a.user_id, &room, "alice");
+        floors.bind(&rk, c.user_id, &room, "carol");
+        floors.set_may_share(&rk, "alice", true);
+        floors.set_may_share(&rk, "carol", true);
+        let cid = a.conference_id;
+
+        // Alice, over UDP, holds the floor.
+        let alice = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let udp = |p: Primitive, txn: u16| Message::new(VERSION_UNRELIABLE, p, cid, txn, a.user_id);
+        assert_eq!(
+            udp_ask(&alice, to_udp, &udp(Primitive::Hello, 1))
+                .await
+                .primitive,
+            Primitive::HelloAck
+        );
+        let pending = udp_ask(
+            &alice,
+            to_udp,
+            &udp(Primitive::FloorRequest, 2).with(Attribute::FloorId(FLOOR_ID)),
+        )
+        .await;
+        let (rid, _) = reported_status(&pending).unwrap();
+        let granted = udp_recv(&alice).await;
+        udp_ack(&alice, to_udp, &granted).await;
+        assert_eq!(video.content_holder().as_deref(), Some("alice"));
+
+        // Bytes that are no message, at the UDP socket.
+        let mallory = UdpSocket::bind("127.0.0.7:0").await.unwrap();
+        for junk in [
+            &b""[..],
+            &[0x20][..],
+            &[0x20, 0x01, 0x00][..],
+            &[0xff; 12][..],
+            &[0x20, 0x01, 0xff, 0xff, 0, 0, 0, 1, 0, 1, 0, 1][..],
+        ] {
+            mallory.send_to(junk, to_udp).await.unwrap();
+        }
+        // Alice's ids from Mallory's address: a release, a goodbye, a new
+        // request. Not answered, and nothing changes.
+        for (p, txn, attr) in [
+            (
+                Primitive::FloorRelease,
+                9,
+                Some(Attribute::FloorRequestId(rid)),
+            ),
+            (Primitive::Goodbye, 10, None),
+            (
+                Primitive::FloorRequest,
+                11,
+                Some(Attribute::FloorId(FLOOR_ID)),
+            ),
+        ] {
+            let mut m = udp(p, txn);
+            if let Some(attr) = attr {
+                m = m.with(attr);
+            }
+            mallory
+                .send_to(&m.to_bytes().unwrap(), to_udp)
+                .await
+                .unwrap();
+        }
+        let mut buf = [0u8; 1500];
+        assert!(
+            tokio::time::timeout(Duration::from_millis(500), mallory.recv_from(&mut buf))
+                .await
+                .is_err(),
+            "Mallory is told nothing"
+        );
+        assert_eq!(video.content_holder().as_deref(), Some("alice"));
+        assert_eq!(
+            floors.participant_json(&rk, a.user_id).unwrap()["floor"],
+            "granted"
+        );
+        // Alice is still answered, at her address.
+        assert_eq!(
+            udp_ask(&alice, to_udp, &udp(Primitive::Hello, 12))
+                .await
+                .primitive,
+            Primitive::HelloAck
+        );
+
+        // Carol, over TCP.
+        let tcp =
+            |p: Primitive, txn: u16, user: u16| Message::new(VERSION_RELIABLE, p, cid, txn, user);
+        async fn ask(stream: &mut tokio::net::TcpStream, m: &Message) -> Message {
+            stream.write_all(&m.to_bytes().unwrap()).await.unwrap();
+            let mut framer = TcpFramer::new();
+            let mut buf = [0u8; 1500];
+            loop {
+                if let Some(m) = framer.next_message().unwrap() {
+                    return m;
+                }
+                let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf))
+                    .await
+                    .expect("timed out waiting for a BFCP frame")
+                    .unwrap();
+                assert!(n > 0, "connection closed");
+                framer.push(&buf[..n]);
+            }
+        }
+        let mut carol = tokio::net::TcpStream::connect(to_tcp).await.unwrap();
+        assert_eq!(
+            ask(&mut carol, &tcp(Primitive::Hello, 1, c.user_id))
+                .await
+                .primitive,
+            Primitive::HelloAck
+        );
+        // Another connection naming Carol: refused.
+        let mut other = tokio::net::TcpStream::connect(to_tcp).await.unwrap();
+        let refused = ask(&mut other, &tcp(Primitive::Hello, 1, c.user_id)).await;
+        assert_eq!(refused.error_code(), Some(ErrorCode::UnauthorizedOperation));
+        // Carol's connection naming Alice: refused too.
+        let refused = ask(&mut carol, &tcp(Primitive::Goodbye, 2, a.user_id)).await;
+        assert_eq!(refused.error_code(), Some(ErrorCode::UnauthorizedOperation));
+        assert_eq!(video.content_holder().as_deref(), Some("alice"));
+        // A frame claiming more than any message holds, on a third.
+        let mut junk = tokio::net::TcpStream::connect(to_tcp).await.unwrap();
+        junk.write_all(&[0x20, 0x01, 0xff, 0xff, 0, 0, 0, 1, 0, 1, 0, 1])
+            .await
+            .unwrap();
+        junk.write_all(&[0u8; 4096]).await.unwrap();
+        // Carol goes on.
+        assert_eq!(
+            ask(&mut carol, &tcp(Primitive::Hello, 3, c.user_id))
+                .await
+                .primitive,
+            Primitive::HelloAck
+        );
+
+        // Once Carol's connection is gone, a new one may speak for her: a
+        // room system that reconnects.
+        drop(carol);
+        let mut again = tokio::net::TcpStream::connect(to_tcp).await.unwrap();
+        let mut answered = None;
+        for _ in 0..20 {
+            let m = ask(&mut again, &tcp(Primitive::Hello, 4, c.user_id)).await;
+            if m.primitive == Primitive::HelloAck {
+                answered = Some(m);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(answered.is_some(), "a reconnecting room system is heard");
+
+        serving_udp.abort();
+        serving_tcp.abort();
+        ticking.abort();
     }
 
     /// A reservation the call never bound is forgotten by the timers.

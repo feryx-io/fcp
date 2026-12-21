@@ -40,9 +40,9 @@ HEAD = """<?xml version="1.0" encoding="ISO-8859-1" ?>
 """
 
 
-def body(sdp, offer=SDP):
+def body(sdp, offer=SDP, content_type="application/sdp"):
     if sdp:
-        return f"""      Content-Type: application/sdp
+        return f"""      Content-Type: {content_type}
       Content-Length: [len]
 
       {offer}"""
@@ -59,7 +59,7 @@ def headers(extra):
     return "".join(f"\n      {line}" for line in extra.splitlines() if line)
 
 
-def invite(cseq, auth, txn=None, extra="", offer=SDP):
+def invite(cseq, auth, txn=None, extra="", offer=SDP, hops=70, content_type="application/sdp"):
     start = f' start_txn="{txn}"' if txn else ""
     return f"""  <send retrans="500"{start}>
     <![CDATA[
@@ -70,9 +70,9 @@ def invite(cseq, auth, txn=None, extra="", offer=SDP):
       Call-ID: [call_id]
       CSeq: {cseq} INVITE
       Contact: <sip:[user]@[local_ip]:[local_port]>{AUTH if auth else ""}
-      Max-Forwards: 70
+      Max-Forwards: {hops}
       User-Agent: SIPp{headers(extra)}
-{body(True, offer)}
+{body(True, offer, content_type)}
     ]]>
   </send>
 """
@@ -82,9 +82,9 @@ def invite(cseq, auth, txn=None, extra="", offer=SDP):
 # INVITE again with the digest of -au/-ap at CSeq 2; `txn` names that
 # INVITE's transaction for a scenario that must tell its responses from a
 # CANCEL's.
-def uac_invite(txn=None, trying=True, extra="", offer=SDP):
+def uac_invite(txn=None, trying=True, extra="", offer=SDP, hops=70, content_type="application/sdp"):
     return (
-        invite(1, False, extra=extra, offer=offer)
+        invite(1, False, extra=extra, offer=offer, hops=hops, content_type=content_type)
         + """  <recv response="100" optional="true"/>
   <recv response="407" optional="true" auth="true" next="challenged"/>
   <recv response="401" auth="true"/>
@@ -103,7 +103,7 @@ def uac_invite(txn=None, trying=True, extra="", offer=SDP):
     ]]>
   </send>
 """
-        + invite(2, True, txn, extra, offer)
+        + invite(2, True, txn, extra, offer, hops, content_type)
         + (
             f"""  <recv response="100" optional="true"{' response_txn="' + txn + '"' if txn else ""}/>
 """
@@ -1323,7 +1323,224 @@ SCENARIOS.update(
     }
 )
 
-TRUNK_CALLERS = ("uac_answered", "uac_busy", "uac_cancel", "uac_reinvite", "uac_update")
+
+# ---------------------------------------------------------------------------
+# docs/DEEP_TESTING_2.md D2: the settings audit's protocol answers, and a
+# location sent by value.
+
+# A phone's own location beside its SDP (RFC 6442), its part typed as some
+# phones type it: in capitals, with a charset.
+PIDF_BOUNDARY = "fcp-d2-boundary"
+PIDF = """<?xml version="1.0" encoding="UTF-8"?>
+      <presence xmlns="urn:ietf:params:xml:ns:pidf" xmlns:gp="urn:ietf:params:xml:ns:pidf:geopriv10" xmlns:ca="urn:ietf:params:xml:ns:pidf:geopriv10:civicAddr" entity="pres:[user]@[domain]">
+      <tuple id="sipp">
+      <status>
+      <gp:geopriv>
+      <gp:location-info>
+      <ca:civicAddress>
+      <ca:country>US</ca:country>
+      <ca:A1>NY</ca:A1>
+      <ca:A3>Albany</ca:A3>
+      <ca:HNO>12</ca:HNO>
+      <ca:RD>Conference Way</ca:RD>
+      <ca:PC>12207</ca:PC>
+      </ca:civicAddress>
+      </gp:location-info>
+      <gp:usage-rules/>
+      </gp:geopriv>
+      </status>
+      </tuple>
+      </presence>"""
+
+
+def located(pidf, close=True):
+    """An SDP offer and `pidf` as one multipart body; `close` ends it with
+    the closing delimiter, which a careless phone leaves off."""
+    end = f"\n      --{PIDF_BOUNDARY}--" if close else ""
+    return f"""--{PIDF_BOUNDARY}
+      Content-Type: application/sdp
+
+      {SDP}
+      --{PIDF_BOUNDARY}
+      Content-Type: Application/PIDF+XML; charset=UTF-8
+      Content-ID: <location@sipp>
+
+      {pidf}{end}"""
+
+
+def uac_located(pidf, close=True):
+    """A call to [callee] carrying `pidf`, answered, and hung up by the
+    caller."""
+    return (
+        uac_invite(
+            extra="Geolocation: <cid:location@sipp>\nGeolocation-Routing: yes",
+            offer=located(pidf, close),
+            content_type=f'multipart/mixed;boundary="{PIDF_BOUNDARY}"',
+        )
+        + """  <recv response="180" optional="true"/>
+  <recv response="183" optional="true"/>
+"""
+        + ANSWERED_THEN_BYE
+    )
+
+
+UAS_COUNTING_HOPS = """  <recv request="INVITE" crlf="true">
+    <action>
+      <ereg regexp="^ *0 *$" search_in="hdr" header="Max-Forwards:" check_it="true" assign_to="hops"/>
+      <log message="hops: [$hops]"/>
+    </action>
+  </recv>
+"""
+
+REFER_UNSUBSCRIBED = in_dialog(
+    "REFER",
+    3,
+    txn="refer",
+    extra="Refer-To: <sip:[target]@[domain]>\nReferred-By: <sip:[user]@[domain]>\nRefer-Sub: false",
+) + """  <recv response="202" response_txn="refer">
+    <action>
+      <ereg regexp="false" search_in="hdr" header="Refer-Sub:" check_it="true" assign_to="refer_sub"/>
+      <log message="refer-sub: [$refer_sub]"/>
+    </action>
+  </recv>
+"""
+
+SCENARIOS.update(
+    {
+        "uac_no_hops": (
+            "An INVITE with no hops left (Max-Forwards: 0): refused 483 Too "
+            "Many Hops before it is challenged (RFC 3261 §16.3). Keys: user, "
+            "domain, callee.",
+            invite(1, False, hops=0)
+            + """  <recv response="100" optional="true"/>
+  <recv response="483"/>
+"""
+            + raw("""      ACK sip:[callee]@[domain] SIP/2.0
+      [last_Via:]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      [last_To:]
+      Call-ID: [call_id]
+      CSeq: 1 ACK
+      Max-Forwards: 70
+      Content-Length: 0
+"""),
+        ),
+        "uac_one_hop": (
+            "A call with one hop left (Max-Forwards: 1), answered and hung "
+            "up: the callee's leg arrives with none. Keys: user, domain, "
+            "callee.",
+            uac_invite(hops=1)
+            + """  <recv response="180" optional="true"/>
+  <recv response="183" optional="true"/>
+"""
+            + ANSWERED_THEN_BYE,
+        ),
+        "uas_answer_with_no_hops_left": (
+            "The callee: requires the INVITE to arrive with Max-Forwards: 0 "
+            "(a caller's 1, less the node's hop), answers, and is hung up on.",
+            UAS_COUNTING_HOPS
+            + reply(180, "Ringing")
+            + reply(200, "OK", sdp=True)
+            + """  <recv request="ACK" crlf="true"/>
+  <recv request="BYE"/>
+"""
+            + reply(200, "OK", tag=False),
+        ),
+        "uac_refer_unsubscribed": (
+            "A call answered, then the caller transfers the callee blind with "
+            "Refer-Sub: false (RFC 4488): the 202 says Refer-Sub: false and "
+            "no NOTIFY comes, only the node's BYE. Keys: user, domain, "
+            "callee, target.",
+            UAC_INVITE
+            + """  <recv response="180" optional="true"/>
+  <recv response="183" optional="true"/>
+  <recv response="200" rrs="true"/>
+"""
+            + in_dialog("ACK", 2)
+            + """  <pause milliseconds="300"/>
+"""
+            + REFER_UNSUBSCRIBED
+            + """  <recv request="BYE"/>
+"""
+            + reply(200, "OK", tag=False),
+        ),
+        "uac_refer_unsubscribed_relayed": (
+            "A call answered, then the caller REFERs with Refer-Sub: false "
+            "to a node that relays transfers: the far end's 202 comes back "
+            "saying Refer-Sub: false, no NOTIFY comes, and the caller hangs "
+            "up. Keys: user, domain, callee, target.",
+            UAC_INVITE
+            + """  <recv response="180" optional="true"/>
+  <recv response="183" optional="true"/>
+  <recv response="200" rrs="true"/>
+"""
+            + in_dialog("ACK", 2)
+            + """  <pause milliseconds="300"/>
+"""
+            + REFER_UNSUBSCRIBED
+            + """  <pause milliseconds="1000"/>
+"""
+            + in_dialog("BYE", 4)
+            + """  <recv response="200"/>
+""",
+        ),
+        "uas_refer_unsubscribed": (
+            "The callee: answers, takes a REFER that must say Refer-Sub: "
+            "false and agrees with a 202 saying the same, then is hung up on.",
+            UAS_RING
+            + reply(200, "OK", sdp=True)
+            + """  <recv request="ACK" crlf="true"/>
+  <recv request="REFER">
+    <action>
+      <ereg regexp="false" search_in="hdr" header="Refer-Sub:" check_it="true" assign_to="refer_sub"/>
+      <log message="refer-sub: [$refer_sub]"/>
+    </action>
+  </recv>
+"""
+            + reply(202, "Accepted", tag=False, extra="Refer-Sub: false")
+            + """  <recv request="BYE"/>
+"""
+            + reply(200, "OK", tag=False),
+        ),
+        "uac_no_trunk": (
+            "An INVITE from an address no trunk names, as a scanner probing "
+            "an SBC sends it: refused 403 and ACKed. Keys: user, domain, "
+            "callee.",
+            invite(1, False)
+            + """  <recv response="100" optional="true"/>
+  <recv response="403"/>
+"""
+            + raw("""      ACK sip:[callee]@[domain] SIP/2.0
+      [last_Via:]
+      From: <sip:[user]@[domain]>;tag=[pid]SIPpTag00[call_number]
+      [last_To:]
+      Call-ID: [call_id]
+      CSeq: 1 ACK
+      Max-Forwards: 70
+      Content-Length: 0
+"""),
+        ),
+        "uac_located": (
+            "A call carrying the caller's own location by value: SDP and a "
+            "PIDF-LO in one multipart body, answered, hung up by the caller. "
+            "Keys: user, domain, callee.",
+            uac_located(PIDF),
+        ),
+        "uac_located_malformed": (
+            "A call carrying a PIDF-LO that is not XML: the call still goes, "
+            "answered and hung up. Keys: user, domain, callee.",
+            uac_located("<presence><broken"),
+        ),
+        "uac_located_unterminated": (
+            "A call whose multipart body never closes (no final delimiter): "
+            "the call still goes, answered and hung up. Keys: user, domain, "
+            "callee.",
+            uac_located(PIDF, close=False),
+        ),
+    }
+)
+
+TRUNK_CALLERS = ("uac_answered", "uac_busy", "uac_cancel", "uac_reinvite", "uac_update", "uac_one_hop")
 SCENARIOS.update(
     {
         "trunk_" + name[len("uac_"):]: (
