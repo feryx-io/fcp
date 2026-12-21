@@ -355,7 +355,7 @@ async fn a_redirection_account_is_forgotten() {
 }
 
 /// The master key the encryption tests open the database with.
-const MASTER_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
+pub(super) const MASTER_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
 impl App {
     /// The app on the same database with encryption at rest on.

@@ -3379,7 +3379,10 @@ impl PlatformEvent {
             PlatformEvent::System(e) => match e {
                 SystemEvent::ConfigChanged { tenant_id, .. }
                 | SystemEvent::DeviceFirmwareBehind { tenant_id, .. }
-                | SystemEvent::DevicePushFailed { tenant_id, .. } => Some(tenant_id),
+                | SystemEvent::DevicePushFailed { tenant_id, .. }
+                // A site is its tenant's: its link is news for that
+                // tenant's webhooks too (docs/DEEP_TESTING_2.md §9, D3).
+                | SystemEvent::SiteLinkChanged { tenant_id, .. } => Some(tenant_id),
                 SystemEvent::EmailFailed { tenant_id, .. } => tenant_id.as_ref(),
                 SystemEvent::Started { .. }
                 | SystemEvent::Stopping { .. }
@@ -3390,7 +3393,6 @@ impl PlatformEvent {
                 | SystemEvent::NodeLeft { .. }
                 | SystemEvent::ClusterViewChanged { .. }
                 | SystemEvent::VersionSkew { .. }
-                | SystemEvent::SiteLinkChanged { .. }
                 | SystemEvent::ServiceUp { .. }
                 | SystemEvent::ServiceDown { .. }
                 | SystemEvent::BackupCompleted { .. }

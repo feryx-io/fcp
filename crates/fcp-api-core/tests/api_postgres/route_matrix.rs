@@ -20,7 +20,7 @@
 
 use super::*;
 use fcp_api_core::route_permissions::{Gate, ROUTES};
-use fcp_core::permissions::{roles_have_permission, UserRole};
+use fcp_core::permissions::{roles_have_permission, Permission, UserRole};
 use futures_util::FutureExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -101,6 +101,11 @@ async fn probe(
         })
 }
 
+/// The body each collection was seeded with, by its path: the site probe
+/// makes another of the same.
+static SEED_BODIES: std::sync::Mutex<BTreeMap<String, Value>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
 /// Tenant B's objects, by the template prefix that names them.
 struct Seeded {
     /// `/devices` → B's device id, `/groups/:id/members` → B's member …
@@ -112,6 +117,11 @@ struct Seeded {
 /// Create `body` at `path` in tenant B as the platform; the new object's
 /// field `field`.
 async fn make_in_b(app: &App, path: &str, body: Value, field: &str) -> String {
+    SEED_BODIES
+        .lock()
+        .unwrap()
+        .entry(path.to_string())
+        .or_insert_with(|| body.clone());
     let b = app.tenant_b.to_string();
     let res = app
         .send(
@@ -589,6 +599,23 @@ async fn seed_tenant_b(app: &App) -> Seeded {
         "/users/:username/identities",
         ids["/identity-providers"].clone(),
     );
+    // The user's identity at B's provider, as a sign-in leaves it.
+    {
+        use fcp_core::identity::{IdentityStore, UserIdentity};
+        let identity = UserIdentity {
+            provider_id: ids["/identity-providers"].parse().expect("a provider id"),
+            subject: "bravo-subject".into(),
+            user_id: user_id.parse().expect("a user id"),
+            tenant_id: b,
+            email: None,
+            created_at: std::time::SystemTime::now(),
+            last_sign_in_at: None,
+        };
+        app.storage
+            .put_user_identity(&identity)
+            .await
+            .expect("identity");
+    }
     ids.insert("/registrations/:aor", format!("sip:{user}@10.77.0.9:5060"));
     ids.insert("/presence/:aor/watchers", "no-such-subscription".into());
     let image = {
@@ -1372,6 +1399,835 @@ async fn role_matrix(mode: DeploymentMode) {
     assert!(
         wrong.is_empty(),
         "{mode:?}: {} of {called} role checks disagree with the table:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    app.finish().await;
+}
+
+// ── Every synced table at a site (docs/DEEP_TESTING_2.md D3) ─────────────
+
+/// Tables a site writes itself and ships up (`docs/HYBRID_CONTROL_PLANE.md`
+/// §6): a user's contacts and presence are kept where the user is.
+const SITE_OWN_TABLES: &[(&str, &str)] = &[
+    (
+        "personal_contacts",
+        "a user's contacts, written at the site and shipped up",
+    ),
+    (
+        "presence_statuses",
+        "a user's own statuses, written at the site and shipped up",
+    ),
+    (
+        "user_presence",
+        "the status a user chose, written at the site and shipped up",
+    ),
+];
+
+/// Synced tables no route writes, with why: the probe cannot show a site
+/// refusing what nothing at the cloud's API writes either.
+const WRITTEN_BY_NO_ROUTE: &[(&str, &str)] = &[(
+    "site_speech_caps",
+    "kept by the cloud's speech sweep, never by a route",
+)];
+
+/// Routes a site runs itself though they touch a synced row, with why.
+const SITE_OWN_ROUTES: &[(&str, &str, &str)] = &[(
+    "POST",
+    "/users/:username/unlock",
+    "a lock is counted where the sign-in lands, and lifted there",
+)];
+
+/// Writes at a site known to change a synced row, by the issue that
+/// deals with them. Each must still do so: fixed, its entry goes.
+const KNOWN_SITE_WRITES: &[(&str, &str, u32)] = &[
+    ("PUT", "/me/calling", 623),
+    ("PUT", "/me/profile", 623),
+    ("DELETE", "/me/profile/avatar", 623),
+];
+
+/// A body for another object like the seeded one: the names it must not
+/// share made different.
+fn another_like(body: &Value) -> Value {
+    match body {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| {
+                    let v = match (k.as_str(), v) {
+                        (
+                            "username" | "name" | "display_name" | "title" | "slug",
+                            Value::String(s),
+                        ) => Value::String(format!("{s}-again")),
+                        ("mac_address", Value::String(s)) => {
+                            Value::String(format!("{}FE", &s[..s.len().saturating_sub(2)]))
+                        }
+                        _ => v.clone(),
+                    };
+                    (k.clone(), v)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The journal's position now.
+async fn journal_seq(app: &App) -> i64 {
+    sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(seq) FROM sync_journal")
+        .fetch_one(app.storage.pool())
+        .await
+        .unwrap()
+        .unwrap_or(0)
+}
+
+/// The synced tables journaled since `seq`.
+async fn journaled_since(app: &App, seq: i64) -> BTreeSet<String> {
+    sqlx::query_scalar::<_, String>("SELECT DISTINCT table_name FROM sync_journal WHERE seq > $1")
+        .bind(seq)
+        .fetch_all(app.storage.pool())
+        .await
+        .unwrap()
+        .into_iter()
+        .collect()
+}
+
+/// Every write route of `ROUTES` this probe sends, in order: changes
+/// before deletes, so each reaches the objects it names.
+fn site_probe_routes() -> Vec<(&'static str, &'static str)> {
+    let mut routes: Vec<(&'static str, &'static str)> = ROUTES
+        .iter()
+        .filter(|(m, t, _)| !matches!(*m, "GET" | "HEAD" | "OPTIONS") && !bound_elsewhere(t))
+        .map(|(m, t, _)| (*m, *t))
+        .collect();
+    // Deletes last, the deepest first: a rate before its plan.
+    routes.sort_by_key(|(m, t)| (*m == "DELETE", std::cmp::Reverse(t.matches('/').count())));
+    routes
+}
+
+/// Bodies for the writes whose object the seed has no body for, and
+/// whose GET is not what PUT takes.
+fn site_probe_body(method: &str, template: &str) -> Option<Value> {
+    let destination = json!({"name": "bravo-nms", "host": "192.0.2.50"});
+    let relay = json!({"host": "smtp.bravo.test", "from_address": "pbx@bravo.test"});
+    Some(match (method, template) {
+        ("PUT", "/branding") => json!({"app_name": "Bravo"}),
+        ("PUT", "/email/relay" | "/system/email/relay") => relay,
+        ("PUT", "/account-codes/policy") => json!({"cmc": {"digits": 4}, "fac": {"digits": 4}}),
+        ("PUT", "/dial-plan") => json!({"numbering": "tenant"}),
+        (
+            "POST" | "PUT",
+            "/sites/:id/snmp/destinations"
+            | "/sites/:id/snmp/destinations/:destination"
+            | "/system/snmp/destinations"
+            | "/system/snmp/destinations/:id",
+        ) => destination,
+        _ => return None,
+    })
+}
+
+/// Send each write route to `app` as tenant B, and what each journaled.
+async fn site_probe_run(
+    app: &App,
+    seeded: &Seeded,
+    bravo: &str,
+    unresolved: &mut Vec<String>,
+) -> Vec<(&'static str, &'static str, Response, BTreeSet<String>)> {
+    let b = app.tenant_b.to_string();
+    let bodies = SEED_BODIES.lock().unwrap().clone();
+    let mut out = Vec::new();
+    for (m, template) in site_probe_routes() {
+        // A route naming nothing seeded is still sent: a site must refuse
+        // it before looking.
+        if concrete(template, |p| seeded.ids.get(p).cloned()).is_none() {
+            unresolved.push(format!("{m} {template}"));
+        }
+        let Some(path) = concrete(template, |p| {
+            Some(
+                seeded
+                    .ids
+                    .get(p)
+                    .cloned()
+                    .unwrap_or_else(|| "none-such".into()),
+            )
+        }) else {
+            continue;
+        };
+        let url = format!("/api/v1{path}");
+        let method = method_of(m);
+        let body = match method {
+            _ if site_probe_body(m, template).is_some() => site_probe_body(m, template),
+            Method::PUT | Method::PATCH => {
+                let read = probe(
+                    app,
+                    ADMIN_TOKEN,
+                    Method::GET,
+                    &url,
+                    &[("x-fcp-tenant-id", b.as_str())],
+                    None,
+                )
+                .await
+                .ok()
+                .filter(|r| r.status.is_success())
+                .map(|r| r.body);
+                Some(read.unwrap_or_else(|| json!({})))
+            }
+            Method::POST => Some(
+                bodies
+                    .get(&url)
+                    .map(another_like)
+                    .unwrap_or_else(|| json!({})),
+            ),
+            _ => None,
+        };
+        let (token, extra): (&str, Vec<(&str, &str)>) = if template.starts_with("/me") {
+            (bravo, vec![])
+        } else {
+            (ADMIN_TOKEN, vec![("x-fcp-tenant-id", b.as_str())])
+        };
+        let seq = journal_seq(app).await;
+        let res = match probe(app, token, method, &url, &extra, body).await {
+            Ok(res) => res,
+            Err(panic) => Response::panicked(panic),
+        };
+        let tables = journaled_since(app, seq).await;
+        out.push((m, template, res, tables));
+    }
+    out
+}
+
+/// docs/DEEP_TESTING_2.md D3: every write that changes a synced table at
+/// the cloud is refused at a site, and nothing a site's API does changes a
+/// synced table but the site's own. Generated from `ROUTES` and the
+/// journal the tables' triggers write, so a new synced table or a new
+/// route writing one is probed the day it is added.
+#[tokio::test]
+async fn a_site_refuses_every_write_to_what_the_cloud_syncs() {
+    let mut runs = Vec::new();
+    for site in [false, true] {
+        let (conference_url, _upstream) = mock_conference_server().await;
+        let Some(app) =
+            App::build_with(DeploymentMode::default(), Some(conference_url), true, None).await
+        else {
+            eprintln!("FCP_TEST_DATABASE_URL not set; skipping PostgreSQL API handler test");
+            return;
+        };
+        let firmware = tempfile::tempdir().unwrap();
+        let mut app = app.with_firmware(firmware.path());
+        let seeded = seed_tenant_b(&app).await;
+        let bravo = session(&app, "bravo-user").await;
+        if site {
+            // The same deployment, now a site of a cloud: seeded as the
+            // link would have left it.
+            let state = app
+                .state
+                .clone()
+                .with_managed_by(Some("https://cloud.test".to_string()));
+            let config = ApiConfig {
+                firmware: fcp_core::ApiFirmwareConfig {
+                    directory: Some(firmware.path().to_string_lossy().into_owned()),
+                    max_image_mb: 1,
+                    s3: None,
+                },
+                ..test_api_config()
+            };
+            app.router = create_router(state, &config);
+        }
+        let mut unresolved = Vec::new();
+        let run = site_probe_run(&app, &seeded, &bravo, &mut unresolved).await;
+        app.finish().await;
+        runs.push((run, unresolved));
+    }
+    let (site_run, unresolved) = runs.pop().unwrap();
+    let (cloud_run, _) = runs.pop().unwrap();
+
+    let own: BTreeSet<&str> = SITE_OWN_TABLES.iter().map(|(t, _)| *t).collect();
+    let synced = |tables: &BTreeSet<String>| -> BTreeSet<String> {
+        tables
+            .iter()
+            .filter(|t| !own.contains(t.as_str()))
+            .cloned()
+            .collect()
+    };
+    let mut wrong: Vec<String> = Vec::new();
+
+    // Which routes write which tables, as the cloud's API does it.
+    let mut writes: BTreeMap<(&str, &str), BTreeSet<String>> = BTreeMap::new();
+    let mut exercised: BTreeSet<String> = BTreeSet::new();
+    for (m, t, res, tables) in &cloud_run {
+        if std::env::var("FCP_SITE_PROBE_DEBUG").is_ok_and(|d| t.contains(d.as_str())) {
+            eprintln!(
+                "cloud {m} {t}: {} {}",
+                res.status,
+                res.text.chars().take(200).collect::<String>()
+            );
+        }
+        let tables = synced(tables);
+        exercised.extend(tables.iter().cloned());
+        if !tables.is_empty() {
+            writes.insert((m, t), tables);
+        }
+    }
+
+    let own_routes: BTreeSet<(&str, &str)> =
+        SITE_OWN_ROUTES.iter().map(|(m, t, _)| (*m, *t)).collect();
+    let known: BTreeMap<(&str, &str), u32> = KNOWN_SITE_WRITES
+        .iter()
+        .map(|(m, t, i)| ((*m, *t), *i))
+        .collect();
+    for (m, t, res, tables) in &site_run {
+        let tables = synced(tables);
+        if own_routes.contains(&(*m, *t)) {
+            continue;
+        }
+        if let Some(issue) = known.get(&(*m, *t)) {
+            if tables.is_empty() {
+                wrong.push(format!(
+                    "{m} {t} no longer writes at a site: #{issue} is fixed, take it out of KNOWN_SITE_WRITES"
+                ));
+            }
+            continue;
+        }
+        if !tables.is_empty() {
+            wrong.push(format!(
+                "{m} {t} at a site changed {tables:?} ({}: {})",
+                res.status,
+                res.text.chars().take(160).collect::<String>()
+            ));
+        } else if let Some(at_cloud) = writes.get(&(*m, *t)) {
+            let refused =
+                res.status == StatusCode::FORBIDDEN && res.text.contains("managed by the cloud");
+            if !refused {
+                wrong.push(format!(
+                    "{m} {t} writes {at_cloud:?} at the cloud but a site answers {}: {}",
+                    res.status,
+                    res.text.chars().take(160).collect::<String>()
+                ));
+            }
+        }
+    }
+
+    // Every synced table is shown refused, or said why it cannot be.
+    let excused: BTreeMap<&str, &str> = WRITTEN_BY_NO_ROUTE.iter().copied().collect();
+    for table in fcp_core::sync::SYNC_TABLES {
+        let reached = exercised.contains(*table);
+        match (reached, own.contains(table), excused.get(table)) {
+            (true, _, Some(why)) => wrong.push(format!(
+                "{table} is excused (\"{why}\") but {} writes it",
+                writes
+                    .iter()
+                    .find(|(_, ts)| ts.contains(*table))
+                    .map(|((m, t), _)| format!("{m} {t}"))
+                    .unwrap_or_default()
+            )),
+            (false, false, None) => wrong.push(format!(
+                "no route the probe sent wrote {table}: seed what it needs, or say in WRITTEN_BY_NO_ROUTE why no route can"
+            )),
+            _ => {}
+        }
+    }
+
+    eprintln!(
+        "site probe: {} write routes, {} write synced tables at the cloud, {} tables reached",
+        cloud_run.len(),
+        writes.len(),
+        exercised.len()
+    );
+    // Sent to an object nothing was seeded as, a write proves only that a
+    // site refuses before looking; the tables check above says whether
+    // every synced table was still reached.
+    eprintln!(
+        "site probe: {} routes named an id nothing was seeded as: {unresolved:?}",
+        unresolved.len()
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} disagreements:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+// ── Every secret, every response (docs/DEEP_TESTING_2.md D3) ─────────────
+
+/// A value no response may show: `d3-secret-<n>-` then filler, long enough
+/// for any token's minimum length.
+fn secret_marker(n: usize) -> String {
+    format!("d3-secret-{n:04}-Vq8ZkW3pLm2NxR7tYb5HcJ9sDf4Ga6")
+}
+
+/// `value` with every string in it made a marker, keeping its shape: a
+/// sealed JSON document stays one its reader can parse.
+fn marked(value: &str, next: &mut dyn FnMut() -> String) -> String {
+    fn walk(v: &mut Value, next: &mut dyn FnMut() -> String) {
+        match v {
+            Value::String(s) => *s = next(),
+            Value::Array(a) => a.iter_mut().for_each(|v| walk(v, next)),
+            // A tag says which shape the rest is, and is no secret.
+            Value::Object(o) => o
+                .iter_mut()
+                .filter(|(k, _)| !matches!(k.as_str(), "kind" | "type" | "provider" | "service"))
+                .for_each(|(_, v)| walk(v, next)),
+            _ => {}
+        }
+    }
+    match serde_json::from_str::<Value>(value) {
+        Ok(mut v @ (Value::Object(_) | Value::Array(_) | Value::String(_))) => {
+            walk(&mut v, next);
+            v.to_string()
+        }
+        _ => next(),
+    }
+}
+
+/// Where a secret is shown by design, and the permission a reader needs
+/// for it (none: whoever the route lets in).
+const SHOWN_BY_DESIGN: &[(&str, &str, Option<Permission>, &str)] = &[
+    (
+        "/provisioning/key",
+        "provisioning_keys.key_sealed",
+        None,
+        "the tenant's provisioning URL, which its administrator sees again (docs/PROVISIONING.md §1)",
+    ),
+    (
+        "/me/conferences",
+        "conference_meetings.",
+        None,
+        "a meeting's PINs, to the meeting's owner, who hosts it",
+    ),
+    (
+        "/conferences/meetings",
+        "conference_meetings.",
+        Some(Permission::ConferenceManage),
+        "a meeting's PINs, to whoever may set them",
+    ),
+    (
+        "/conferences/meetings/:id",
+        "conference_meetings.",
+        Some(Permission::ConferenceManage),
+        "a meeting's PINs, to whoever may set them",
+    ),
+];
+
+/// Every secret setting the store keeps, of every service, set to a
+/// marker by the API at its own layer. What could not be set, with the
+/// API's answer.
+async fn mark_secret_settings(app: &App, markers: &mut BTreeMap<String, String>) -> Vec<String> {
+    use fcp_settings::catalog::{Apply, Scope};
+    let mut not_set = Vec::new();
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    for service in fcp_settings::services() {
+        let mut settings = service.settings().expect("the catalog");
+        // The admin's token first: every other [api] setting needs it set.
+        settings.sort_by_key(|s| s.key != "api.auth_token");
+        for setting in settings.iter().filter(|s| s.secret) {
+            // Bootstrap is the node's file and content its own table's
+            // rows (the column pass reaches those); an entry of a list of
+            // tables is stored as the whole list.
+            if matches!(setting.apply, Apply::Bootstrap | Apply::Content(_))
+                || setting.key.contains("[]")
+                || setting.key.contains('*')
+            {
+                continue;
+            }
+            let platform = matches!(setting.scope, Some(Scope::Platform));
+            if platform && !done.insert(setting.key.clone()) {
+                continue;
+            }
+            let marker = secret_marker(markers.len());
+            let value = if setting.kind.starts_with("list of") {
+                json!([marker])
+            } else {
+                json!(marker)
+            };
+            let change = |key: &str, value: Value| {
+                if platform {
+                    json!({"layer": "platform", "key": key, "value": value})
+                } else {
+                    json!({"layer": "service", "service": service.kind, "key": key, "value": value})
+                }
+            };
+            let mut changes = vec![change(&setting.key, value)];
+            let mut answer = String::new();
+            for _ in 0..3 {
+                let res = app
+                    .admin(
+                        Method::PUT,
+                        "/api/v1/system/settings",
+                        Some(json!({ "changes": changes })),
+                    )
+                    .await;
+                if res.status.is_success() {
+                    answer.clear();
+                    break;
+                }
+                answer = res.text.chars().take(200).collect();
+                // Another name for a platform setting set under its own.
+                if res.text.contains("one setting read by every service") {
+                    answer.clear();
+                    break;
+                }
+                // A lifeline is typed back.
+                if res.text.contains("lifeline") || res.text.contains("so type") {
+                    let first = changes[0].clone();
+                    changes[0]["confirm"] = first["value"].clone();
+                    continue;
+                }
+                // A section the service needs whole: the field it names,
+                // beside the secret.
+                let Some(field) = answer
+                    .split("missing field `")
+                    .nth(1)
+                    .and_then(|r| r.split('`').next())
+                else {
+                    break;
+                };
+                let parent = setting.key.rsplit_once('.').map(|(p, _)| p).unwrap_or("");
+                changes.push(change(&format!("{parent}.{field}"), json!("d3-filler")));
+            }
+            if answer.is_empty() {
+                markers
+                    .entry(marker)
+                    .or_insert_with(|| format!("setting {}:{}", service.kind, setting.key));
+            } else {
+                not_set.push(format!("{}:{} — {answer}", service.kind, setting.key));
+            }
+        }
+    }
+    not_set
+}
+
+/// Rows for the sealed tables the seed leaves empty: made by flows (TOTP
+/// enrolment, an erasure, a vendor's account) the seed does not run.
+/// Their secrets are placeholders the column pass replaces.
+async fn seed_secret_rows(app: &App, seeded: &Seeded) {
+    let b = app.tenant_b.to_string();
+    let user = seeded.ids["/users/by-id"].clone();
+    let meeting = seeded.ids["/conferences/meetings"].clone();
+    let rows: [(&str, Vec<String>); 6] = [
+        ("INSERT INTO user_totp (id, tenant_id, secret) VALUES ($1, $2, 'x')", vec![user, b.clone()]),
+        (
+            "INSERT INTO provisioning_keys (id, key_hash, key_sealed) VALUES ($1, 'd3-hash', 'x') ON CONFLICT DO NOTHING",
+            vec![b.clone()],
+        ),
+        (
+            "INSERT INTO redirection_accounts (id, tenant_id, service, key_id, secret_sealed) VALUES ('d3-rps', $1, 'yealink_rps', 'd3-key', 'x')",
+            vec![b.clone()],
+        ),
+        (
+            "INSERT INTO webinar_rtmp_destinations (id, tenant_id, url, key_sealed) VALUES ($1, $2, 'rtmp://192.0.2.9/live', 'x')",
+            vec![meeting, b.clone()],
+        ),
+        (
+            "INSERT INTO subject_pseudonym_keys (id, secret) VALUES ($1, 'x') ON CONFLICT DO NOTHING",
+            vec![b.clone()],
+        ),
+        (
+            "INSERT INTO email_relays (id, tenant_id, host, port, security, username, password, from_address) \
+             VALUES ('d3-relay', $1, 'smtp.bravo.test', 587, 'starttls', 'bravo', 'x', 'pbx@bravo.test') ON CONFLICT DO NOTHING",
+            vec![b],
+        ),
+    ];
+    // Backup destinations through their API, one of each kind that keeps
+    // a secret beside the repository's own password.
+    let schedule = json!({ "time_of_day": "02:30" });
+    let keep = json!({ "daily": 7, "weekly": 4, "monthly": 6 });
+    for (name, target) in [
+        (
+            "d3 sftp",
+            json!({"type": "sftp", "host": "192.0.2.20", "user": "fcp", "path": "/srv",
+                           "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n"}),
+        ),
+        (
+            "d3 s3",
+            json!({"type": "s3", "endpoint": "https://192.0.2.21", "bucket": "b",
+                         "access_key_id": "AKIAD3", "secret_access_key": "x"}),
+        ),
+        (
+            "d3 rest",
+            json!({"type": "rest", "url": "https://192.0.2.22/", "username": "fcp", "password": "x"}),
+        ),
+        (
+            "d3 rclone",
+            json!({"type": "rclone", "remote": "d3:fcp", "config": "[d3]\ntype = local\n"}),
+        ),
+    ] {
+        let made = app
+            .admin(
+                Method::POST,
+                "/api/v1/system/backups/destinations",
+                Some(json!({"name": name, "target": target, "schedule": schedule, "keep": keep})),
+            )
+            .await;
+        assert_eq!(made.status, StatusCode::CREATED, "{name}: {}", made.text);
+    }
+    for (sql, binds) in rows {
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for v in binds {
+            q = q.bind(v);
+        }
+        q.execute(app.storage.pool())
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+}
+
+/// Whether `body` holds a sealed value: the prefix and the cipher text
+/// after it, not a description that names the prefix.
+fn shows_sealed(body: &str) -> bool {
+    body.match_indices(fcp_crypto::SEALED_PREFIX).any(|(i, p)| {
+        body[i + p.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-'))
+            .count()
+            >= 16
+    })
+}
+
+/// Every row of every sealed column given markers, sealed with the app's
+/// own key. The columns empty here, which the probe proves nothing of.
+async fn mark_sealed_columns(app: &App, markers: &mut BTreeMap<String, String>) -> Vec<String> {
+    let status = app
+        .admin(Method::GET, "/api/v1/system/encryption", None)
+        .await;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.text);
+    let columns: Vec<String> = status.json["sealed_columns"]
+        .as_array()
+        .expect("the sealed columns")
+        .iter()
+        .map(|c| c.as_str().unwrap().to_string())
+        .collect();
+    assert!(columns.len() > 20, "only {columns:?}");
+    let keys = app
+        .state
+        .storage
+        .as_ref()
+        .and_then(|s| s.encryption_store().cloned())
+        .expect("encryption at rest");
+    let pool = app.storage.pool();
+    let mut empty = Vec::new();
+    for name in columns {
+        let (table, rest) = name.split_once('.').expect("table.column");
+        let (column, field) = match rest.split_once("->>") {
+            Some((c, f)) => (c, Some(f)),
+            None => (rest, None),
+        };
+        let read = match field {
+            Some(f) => format!(
+                "SELECT ctid::text, ({column}::jsonb)->>'{f}' FROM {table} WHERE ({column}::jsonb)->>'{f}' IS NOT NULL"
+            ),
+            None => format!("SELECT ctid::text, {column}::text FROM {table} WHERE {column} IS NOT NULL"),
+        };
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(read))
+            .fetch_all(pool)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        // A table with rows whose column is empty: every row given one,
+        // a state the API makes too (a trunk with a password, a meeting
+        // with PINs).
+        let rows = if rows.is_empty() {
+            sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(format!(
+                "SELECT ctid::text, '' FROM {table}"
+            )))
+            .fetch_all(pool)
+            .await
+            .unwrap()
+        } else {
+            rows
+        };
+        if rows.is_empty() {
+            empty.push(name.clone());
+            continue;
+        }
+        let jsonb: bool = sqlx::query_scalar(
+            "SELECT data_type = 'jsonb' FROM information_schema.columns WHERE table_name = $1 AND column_name = $2",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for (ctid, sealed) in rows {
+            let opened = keys.open_secret(&sealed).await.unwrap_or(sealed);
+            let mut next = || {
+                let m = secret_marker(markers.len());
+                markers.insert(m.clone(), name.clone());
+                m
+            };
+            let value = keys.seal_secret(&marked(&opened, &mut next)).await.unwrap();
+            let write = match (field, jsonb) {
+                (Some(f), true) => format!(
+                    "UPDATE {table} SET {column} = jsonb_set({column}, '{{{f}}}', to_jsonb($1::text)) WHERE ctid = $2::tid"
+                ),
+                (Some(f), false) => format!(
+                    "UPDATE {table} SET {column} = jsonb_set({column}::jsonb, '{{{f}}}', to_jsonb($1::text))::text WHERE ctid = $2::tid"
+                ),
+                (None, _) => format!("UPDATE {table} SET {column} = $1 WHERE ctid = $2::tid"),
+            };
+            sqlx::query(sqlx::AssertSqlSafe(write))
+                .bind(value)
+                .bind(ctid)
+                .execute(pool)
+                .await
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+    empty
+}
+
+/// docs/DEEP_TESTING_2.md D3: no GET route, as any role or the platform,
+/// shows a secret. Every sealed column the storage layer lists and every
+/// setting the catalog marks secret holds a marker, so a new one is
+/// probed the day it is added.
+#[tokio::test]
+async fn no_response_shows_a_secret() {
+    let (conference_url, _upstream) = mock_conference_server().await;
+    let Some(app) = App::build_encrypted(Some(conference_url)).await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping PostgreSQL API handler test");
+        return;
+    };
+    let firmware = tempfile::tempdir().unwrap();
+    let app = app.with_firmware(firmware.path());
+    let seeded = seed_tenant_b(&app).await;
+
+    // A user of each role in tenant B, reading B's objects.
+    // Each reader, and the role their permissions are (the platform's
+    // token holds every one).
+    let mut readers: Vec<(String, String, UserRole)> =
+        vec![("platform".into(), ADMIN_TOKEN.into(), UserRole::SuperAdmin)];
+    for (name, role) in ROLES {
+        let username = format!("bravo-{}", name.replace('_', "-"));
+        make_in_b(
+            &app,
+            "/api/v1/users",
+            json!({"username": username, "password": PASSWORD, "role": name, "tenant_id": app.tenant_b}),
+            "id",
+        )
+        .await;
+        readers.push((name.to_string(), session(&app, &username).await, *role));
+    }
+    readers.push((
+        "bravo-user".into(),
+        session(&app, "bravo-user").await,
+        UserRole::EndUser,
+    ));
+
+    seed_secret_rows(&app, &seeded).await;
+    let mut markers: BTreeMap<String, String> = BTreeMap::new();
+    let not_set = mark_secret_settings(&app, &mut markers).await;
+    let empty = mark_sealed_columns(&app, &mut markers).await;
+
+    // The control: the one place a secret may be read, the platform's
+    // export asked for with its secrets, shows the markers. A probe that
+    // could not see them would pass whatever the routes did.
+    let export = app
+        .admin(
+            Method::GET,
+            "/api/v1/system/settings/export?secrets=include",
+            None,
+        )
+        .await;
+    let in_export = markers
+        .iter()
+        // The column pass marks the settings' sealed values again.
+        .filter(|(m, w)| w.as_str() == "settings.sealed" && export.text.contains(m.as_str()))
+        .count();
+    assert!(
+        in_export > 50,
+        "the export with secrets shows {in_export} of the setting markers: {}",
+        export.text.chars().take(300).collect::<String>()
+    );
+
+    let b = app.tenant_b.to_string();
+    let mut wrong: Vec<String> = Vec::new();
+    let mut called = 0usize;
+    let mut failed: BTreeSet<String> = BTreeSet::new();
+    for (who, token, role) in &readers {
+        for (m, template, _) in ROUTES {
+            if *m != "GET" || bound_elsewhere(template) {
+                continue;
+            }
+            // The platform reads every route; a user reads their own.
+            if who == "platform" && template.starts_with("/me") {
+                continue;
+            }
+            let Some(path) = concrete(template, |p| seeded.ids.get(p).cloned()) else {
+                continue;
+            };
+            let url = format!("/api/v1{path}");
+            let extra: Vec<(&str, &str)> = if who == "platform" {
+                vec![("x-fcp-tenant-id", b.as_str())]
+            } else {
+                vec![]
+            };
+            called += 1;
+            let res = match probe(&app, token, Method::GET, &url, &extra, None).await {
+                Ok(res) => res,
+                Err(panic) => {
+                    wrong.push(format!("{who}: GET {template}: {panic}"));
+                    continue;
+                }
+            };
+            if res.status.is_server_error() && res.status != StatusCode::SERVICE_UNAVAILABLE {
+                failed.insert(format!(
+                    "GET {template} {}: {}",
+                    res.status,
+                    res.text.chars().take(120).collect::<String>()
+                ));
+            }
+            let body = String::from_utf8_lossy(&res.bytes);
+            let shown: BTreeSet<&String> = markers
+                .iter()
+                .filter(|(m, _)| body.contains(m.as_str()))
+                .map(|(_, w)| w)
+                .filter(|w| {
+                    !SHOWN_BY_DESIGN.iter().any(|(route, column, needs, _)| {
+                        route == template
+                            && w.starts_with(column)
+                            && needs.is_none_or(|p| {
+                                roles_have_permission(&[*role], p, DeploymentMode::default())
+                            })
+                    })
+                })
+                .collect();
+            if !shown.is_empty() {
+                wrong.push(format!(
+                    "{who}: GET {template} ({}) shows {shown:?}",
+                    res.status
+                ));
+            }
+            if shows_sealed(&body) {
+                wrong.push(format!(
+                    "{who}: GET {template} ({}) shows a sealed value",
+                    res.status
+                ));
+            }
+        }
+    }
+
+    eprintln!(
+        "secret probe: {} markers ({in_export} in the export), {called} reads by {} readers",
+        markers.len(),
+        readers.len()
+    );
+    // A route the markers broke hides what it would show.
+    if !failed.is_empty() {
+        wrong.push(format!(
+            "reads that failed with the secrets marked: {failed:#?}"
+        ));
+    }
+    if !not_set.is_empty() {
+        wrong.push(format!(
+            "secret settings the API would not take: {not_set:#?}"
+        ));
+    }
+    if !empty.is_empty() {
+        wrong.push(format!(
+            "sealed columns with no row to mark (seed one): {empty:?}"
+        ));
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} disagreements:\n{}",
         wrong.len(),
         wrong.join("\n")
     );

@@ -61,8 +61,10 @@ class MeetingResponse:
                 by the token minted for their registration.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
-            guest_pin (None | str | Unset):
-            host_pin (None | str | Unset):
+            guest_pin (None | str | Unset): Shown only to a caller who may manage meetings (`conference_manage`),
+                as are `host_pin` and `panelist_pin`: a reader of meetings is not
+                given the way into one, let alone its host's.
+            host_pin (None | str | Unset): Shown only to a caller with `conference_manage`.
             owner_id (None | str | Unset):
             pin_prompt_sound (None | str | Unset):
             invalid_pin_sound (None | str | Unset):
@@ -72,7 +74,7 @@ class MeetingResponse:
             welcome_tts (None | str | Unset):
             join_sound (None | str | Unset):
             exit_sound (None | str | Unset):
-            panelist_pin (None | str | Unset): A webinar's PIN for panelists.
+            panelist_pin (None | str | Unset): A webinar's PIN for panelists; shown only with `conference_manage`.
             qa (None | str | Unset): Questions from the audience: `off`, `moderated` or `open`; unset is
                 `moderated` in a webinar and `off` in a meeting.
             chat (None | str | Unset): Chat in the room: `everyone`, `hosts` (an attendee posts to the

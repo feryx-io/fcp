@@ -204,6 +204,22 @@ impl App {
         private_webhooks: bool,
         managed_by: Option<String>,
     ) -> Option<Self> {
+        Self::build_inner(mode, conference_url, private_webhooks, managed_by, false).await
+    }
+
+    /// An app with encryption at rest from the start, as `fcp-admin` opens
+    /// one: every store seals and opens with the same key.
+    async fn build_encrypted(conference_url: Option<String>) -> Option<Self> {
+        Self::build_inner(DeploymentMode::default(), conference_url, true, None, true).await
+    }
+
+    async fn build_inner(
+        mode: DeploymentMode,
+        conference_url: Option<String>,
+        private_webhooks: bool,
+        managed_by: Option<String>,
+        encrypted: bool,
+    ) -> Option<Self> {
         let admin_url = std::env::var("FCP_TEST_DATABASE_URL").ok()?;
         let db_name = format!("fcp_test_{}", Uuid::new_v4().simple());
 
@@ -216,8 +232,14 @@ impl App {
             .expect("create test database");
         admin.close().await.ok();
 
+        let mut config = PostgresConfig::new(db_url(&admin_url, &db_name));
+        if encrypted {
+            config = config.with_encryption(
+                fcp_crypto::EncryptionSettings::local_from_base64(platform::MASTER_KEY).unwrap(),
+            );
+        }
         let storage = Arc::new(
-            PostgresStorage::new(PostgresConfig::new(db_url(&admin_url, &db_name)))
+            PostgresStorage::new(config)
                 .await
                 .expect("connect + migrate test database"),
         );
@@ -354,6 +376,13 @@ impl App {
                         Arc::clone(&storage) as Arc<dyn fcp_core::provisioning::ProvisioningStore>
                     ),
             );
+        let dyn_storage = if encrypted {
+            Arc::new((*dyn_storage).clone().with_encryption_store(
+                Arc::clone(&storage) as Arc<dyn fcp_core::encryption::EncryptionStore>
+            ))
+        } else {
+            dyn_storage
+        };
         let dir = tempfile::Builder::new()
             .prefix("fcp-api-test-")
             .tempdir()
@@ -446,6 +475,12 @@ impl App {
             },
         ))));
 
+        let mut state = state;
+        if encrypted {
+            state.encryption = Some(
+                fcp_crypto::EncryptionSettings::local_from_base64(platform::MASTER_KEY).unwrap(),
+            );
+        }
         let api_config = test_api_config();
 
         Some(Self {
@@ -1313,6 +1348,18 @@ struct Response {
 }
 
 impl Response {
+    /// A request whose handler or contract check panicked, as an answer.
+    fn panicked(panic: String) -> Self {
+        Response {
+            body: Value::Null,
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            headers: HeaderMap::new(),
+            json: Value::Null,
+            text: format!("panicked: {panic}"),
+            bytes: Vec::new(),
+        }
+    }
+
     fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
@@ -18989,6 +19036,9 @@ async fn a_users_event_stream_carries_only_their_own() {
 
 #[path = "api_postgres/route_matrix.rs"]
 mod route_matrix;
+
+#[path = "api_postgres/events.rs"]
+mod events;
 
 #[path = "api_postgres/numbers.rs"]
 mod numbers;

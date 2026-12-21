@@ -502,3 +502,66 @@ the phase that reads each:
 | `fcp-storage-redis/src/registration.rs` | 259 | 41.7% | D5 (Redis lost) |
 | `fcp-backup/src/restic.rs` | 228 | 8.3% | D5 |
 | `fcp-backup/src/runner.rs` | 222 | 1.4% | D5 |
+
+### D3. Every route, tenant and role, and beyond the API
+
+Three generated probes in `crates/fcp-api-core/tests/api_postgres`.
+Each takes its list from the code, so a new route, secret or event type
+is covered the day it is added:
+- **Every write a site must refuse**
+  (`route_matrix.rs`, `a_site_refuses_every_write_to_what_the_cloud_syncs`).
+  - Every write route in `ROUTES` is sent to a cloud and to a site
+    (`managed_by`), with tenant B's seeded ids.
+  - The sync journal shows which ones write a table the cloud owns.
+  - The site must refuse each of those (403, "managed by the cloud").
+  - 400 write routes; 86 write a synced table at the cloud; 40 tables
+    reached.
+- **Every secret, every response**
+  (`route_matrix.rs`, `no_response_shows_a_secret`).
+  - A marked value is written into every secret setting in the catalog
+    and every column in `SEALED_COLUMNS`: 239 places, sealed as FCP seals
+    them.
+  - Every GET route, the exports among them, is read as the platform,
+    as one user of each role in tenant B and as an end user: 2,192 reads
+    by 9 readers.
+  - A read fails if a marker appears unsealed in its answer. A read that
+    gets a 5xx fails too.
+  - The control: the settings export asked for secrets must show them,
+    so the probe is known to see a marker when one is there.
+- **Every event, every tenant**
+  (`events.rs`, `no_tenant_hears_another_tenants_events`).
+  - One event of each of the 200 types in `PlatformEvent::EVENT_TYPES`
+    is built for tenant B from the type alone, its fields filled as serde
+    asks for them.
+  - Every event that carries B's id must say it is B's, and SNMP must
+    read the same tenant from it.
+  - Tenant A's webhook (taking every event), A's user on `/me/events` and
+    an SNMP destination filtered to A hear none of them. B's webhook
+    hears exactly the types its filter names.
+  - 46 of the types name no tenant: the platform's own (nodes, services,
+    backups, storage).
+  - The log view's half was already proved by `fcp-admin/tests/logs.rs`,
+    where the list and the export are held to the caller's tenant.
+
+The binaries other than the admin take one token of their own (or
+`cluster.secret`), which is a platform credential, so for them D3's
+question is which routes answer without it. Their routers were read
+route by route against the runbook's table. The WebRTC gateway is the
+one whose callers are the public: a browser holds a token for its own
+session. `fcp-webrtc-gateway/tests/calls.rs`
+`a_session_token_reaches_only_its_own_session` proves that token reaches
+nothing else, and that without one only `/join` and `/ready` answer.
+
+This checks who reaches the conference, voicemail and presence servers'
+routes, which D1's table handed to D3. It does not run their handlers
+any further, so their line coverage will hardly move. What those
+handlers do is left to D4's feature interactions and D6's soak.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| A site's admin let a tenant administrator edit and delete routing rules, which the cloud owns and the next sync overwrote. `managed::SYNCED_RESOURCES` named them `routing-rules`, and their path is `/routing/rules`. | S2 (a site's change silently lost; the two disagree until the next sync) | Fixed in v0.25.842. A unit test (`every_synced_resource_is_a_route`) fails if any entry matches no route. |
+| A meeting's host, guest and panelist PINs were in every answer from `/conferences/meetings`, so any role with `conference_read`, a read-only user included, could join as a host. | S2 | Fixed in v0.25.842: the PINs are shown only with `conference_manage`, and to the meeting's owner on `/me/conferences`. |
+| A PSTN account whose stored credentials could not be read answered 500 with serde's message, which quotes the text it read: the credentials. | S2 (a secret in an error) | Fixed in v0.25.842: the error names the line and column only. |
+| A site user's own calling settings (`PUT /me/calling`), profile and avatar are written at the site and never reach the cloud, and the cloud's next change to that user reverts them. | S2 | #623. The fix is shipping them up as contacts and presence are, which needs a decision on whose copy wins. The probe lists the three routes as known and fails when one stops writing. |
+| `system.site_link_changed` carries the site's tenant, but `PlatformEvent::tenant_id` said it had none. So the tenant's webhooks never heard its own site go down, and an SNMP destination filtered to another tenant passed it. | S3 | Fixed in v0.25.842. |
+| The runbook's route table says a binary has no routes but the ones listed, and it left out the TTS server, backup, the link and the media server. Its gateway row also missed that `/join` and `/ready` are always open and that browsers hold session tokens. | S4 | Fixed in v0.25.842. The link's `/status` is open, like jobs', on `127.0.0.1:8096`. |

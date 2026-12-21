@@ -1,17 +1,22 @@
 //! Conference/Meeting management API endpoints.
 
-use crate::{auth::TenantContext, error::ApiError, state::ApiState};
+use crate::{
+    auth::{AuthIdentity, TenantContext},
+    error::ApiError,
+    state::ApiState,
+};
 use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
 use fcp_core::meeting::{
     default_video_codecs, default_video_content_layout, default_video_content_share,
     default_video_fps, default_video_layout, default_video_max_participants,
     default_video_max_resolution, default_video_mode, default_video_passthrough,
 };
+use fcp_core::permissions::Permission;
 use fcp_core::storage::ConferenceStore;
 use fcp_core::CredentialStore;
 use fcp_core::{Meeting, MeetingId, VideoCodec};
@@ -36,7 +41,11 @@ pub struct MeetingResponse {
     pub tenant_id: String,
     pub room_number: String,
     pub name: String,
+    /// Shown only to a caller who may manage meetings (`conference_manage`),
+    /// as are `host_pin` and `panelist_pin`: a reader of meetings is not
+    /// given the way into one, let alone its host's.
     pub guest_pin: Option<String>,
+    /// Shown only to a caller with `conference_manage`.
     pub host_pin: Option<String>,
     pub require_guest_pin: bool,
     pub max_participants: usize,
@@ -85,7 +94,7 @@ pub struct MeetingResponse {
     pub video_mode: String,
     /// `meeting` or `webinar` (`docs/WEBINARS.md` §2.1).
     pub kind: String,
-    /// A webinar's PIN for panelists.
+    /// A webinar's PIN for panelists; shown only with `conference_manage`.
     pub panelist_pin: Option<String>,
     /// A webinar's panelists, users by id.
     pub panelists: Vec<String>,
@@ -109,6 +118,23 @@ pub struct MeetingResponse {
     #[serde(with = "crate::time::rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: SystemTime,
+}
+
+impl MeetingResponse {
+    /// The meeting as a caller who may not manage meetings reads it: its
+    /// PINs left out (docs/DEEP_TESTING_2.md §9, D3).
+    fn for_caller(mut self, state: &ApiState, identity: Option<&AuthIdentity>) -> Self {
+        let may_manage = identity.is_none_or(|i| {
+            crate::auth::check_permission(i, Permission::ConferenceManage, state.deployment_mode)
+                .is_ok()
+        });
+        if !may_manage {
+            self.guest_pin = None;
+            self.host_pin = None;
+            self.panelist_pin = None;
+        }
+        self
+    }
 }
 
 impl From<Meeting> for MeetingResponse {
@@ -462,6 +488,7 @@ pub struct UpdateMeetingRequest {
 pub async fn list_meetings(
     State(state): State<ApiState>,
     tenant: TenantContext,
+    identity: Option<Extension<AuthIdentity>>,
     axum::extract::Query(page): axum::extract::Query<crate::page::PageQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let storage = require_storage!(state);
@@ -472,7 +499,11 @@ pub async fn list_meetings(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let responses: Vec<MeetingResponse> = meetings.into_iter().map(MeetingResponse::from).collect();
+    let identity = identity.as_ref().map(|Extension(i)| i);
+    let responses: Vec<MeetingResponse> = meetings
+        .into_iter()
+        .map(|m| MeetingResponse::from(m).for_caller(&state, identity))
+        .collect();
     Ok(Json(crate::page::paginate(
         responses,
         &page,
@@ -607,6 +638,7 @@ pub async fn create_meeting(
 pub async fn get_meeting(
     State(state): State<ApiState>,
     tenant: TenantContext,
+    identity: Option<Extension<AuthIdentity>>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     let storage = require_storage!(state);
@@ -624,7 +656,10 @@ pub async fn get_meeting(
         &id,
     )?;
 
-    Ok(Json(MeetingResponse::from(meeting)))
+    Ok(Json(MeetingResponse::from(meeting).for_caller(
+        &state,
+        identity.as_ref().map(|Extension(i)| i),
+    )))
 }
 
 /// PATCH /conferences/meetings/:id — Update a meeting.

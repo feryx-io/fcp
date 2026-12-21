@@ -92,6 +92,7 @@ async-trait = "0.1"
 saml = ["dep:samael", "dep:openssl", "dep:flate2", "dep:quick-xml"]
 
 [dev-dependencies]
+serde_path_to_error = "0.1"
 fcp-cdr = { path = "../fcp-cdr" }
 fcp-testkit = { path = "../fcp-testkit" }
 # Every response the Postgres suite sees is checked against the OpenAPI

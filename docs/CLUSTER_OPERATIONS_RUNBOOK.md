@@ -185,9 +185,13 @@ routes below are the ones that exist; a binary has no others.
 | `fcp-voicemail` | `[http] api_token` | `/status`, `/voicemail/routes`, `/voicemail/mailboxes*`, `/drain` |
 | `fcp-presence` | `[http] api_token` | `/v1/metrics`, `/v1/presence/*`, `/v1/analytics/*`, `/v1/webhooks*`, `/drain`; `/v1/health` open; no `/status` |
 | `fcp-sbc` | `--health-api-token` | `/drain`, `/metrics` (a JSON snapshot, not Prometheus text); no `/status` — `/ready` carries `trunks_healthy`, `active_calls` and `replica` |
-| `fcp-webrtc-gw` | `[auth] tokens` | `/status`, `/drain`, `/v1/rooms*`, `/v1/calls*`; `/join` open when `public_join` |
+| `fcp-webrtc-gw` | `[auth] tokens`; a browser's session token for its own session's routes alone | `/status`, `/drain`, `/v1/rooms*`, `/v1/calls*`; `/join` and `/ready` open, `POST /v1/rooms/:room/join` open when `public_join` |
 | `fcp-events-server` | `[auth] token`, or a signed-in user's access token (with the admin's key as `[auth] session_signing_key`) | `/status`, `/ingest`, `/ingest/batch`, `/calls`, `/registrations`, `/nodes`, `/stats`, `/ws/:tenant_id` (the token as a bearer header or `?token=`); `/metrics` open |
 | `fcp-jobs` | none | `/status`, `/metrics` — open, so bind it privately |
+| `fcp-media-server` | `[auth] tokens` | forge-api's routes; `/health` and `/ha/health` open |
+| `fcp-tts-server` | `[auth] tokens` | `/v1/synthesize`, `/v1/voices`, `/v1/providers`, `/v1/cache*`, `/v1/transcribe*`; `/health` open |
+| `fcp-backup` | `[http] token` | `/v1/destinations/:id/snapshots`, `/v1/downloads*`, `/v1/capabilities`, `/v1/files/*`, `/v1/restores/*`; `/health`, `/ready` open |
+| `fcp-link` | `[site] push_token` for `/push` | `/status` open, on `[health] bind_address` (`127.0.0.1:8096`), so keep it private |
 | `fcp-api-gateway` | none of its own | `/gateway/status` open; `/api/v1/*` and `/metrics` proxied to the admin with the caller's header |
 | `fcp-admin` | `[api] auth_token`, a signed-in user's access token (`[api.session]`, `docs/API_TOKENS.md` §7), or an API token | `/api/v1/*`; `/metrics` for an admin; `/api/v1/health` open |
 

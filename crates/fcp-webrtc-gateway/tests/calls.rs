@@ -381,3 +381,84 @@ async fn branch_network(seed: &Seed) {
     );
     store.put_emergency_network(&network).await.unwrap();
 }
+
+/// A browser's session token drives its own session and nothing else
+/// (docs/DEEP_TESTING_2.md D3): not another browser's session, not the
+/// lists, not a join. Without a token only `/join` and `/ready` answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_token_reaches_only_its_own_session() {
+    let gw = Gateway::start(Some(SocketAddr::from(([127, 0, 0, 1], 9)))).await;
+    let mut sessions = Vec::new();
+    for to in ["sip:1001@127.0.0.1:9", "sip:1002@127.0.0.1:9"] {
+        let (code, created) = gw.call(serde_json::json!({ "destination": to })).await;
+        assert_eq!(code, 201, "{created}");
+        sessions.push((
+            created["id"].as_str().unwrap().to_string(),
+            created["session_token"].as_str().unwrap().to_string(),
+        ));
+    }
+    let (mine, theirs) = (&sessions[0], &sessions[1]);
+
+    let (code, body) = gw
+        .api("GET", &format!("/v1/calls/{}", mine.0), &mine.1, None)
+        .await;
+    assert_eq!(code, 200, "its own session: {body}");
+
+    let other = |path: &str| path.replace("{id}", &theirs.0);
+    let refused = [
+        ("GET", other("/v1/calls/{id}"), None),
+        (
+            "POST",
+            other("/v1/calls/{id}/answer"),
+            Some(r#"{"sdp_answer":"v=0"}"#),
+        ),
+        (
+            "POST",
+            other("/v1/calls/{id}/ice-candidate"),
+            Some(r#"{"candidate":"x"}"#),
+        ),
+        (
+            "POST",
+            other("/v1/rooms/{id}/answer"),
+            Some(r#"{"sdp_answer":"v=0"}"#),
+        ),
+        (
+            "POST",
+            other("/v1/rooms/{id}/hand"),
+            Some(r#"{"raised":true}"#),
+        ),
+        (
+            "POST",
+            other("/v1/rooms/{id}/chat"),
+            Some(r#"{"text":"x"}"#),
+        ),
+        ("DELETE", other("/v1/calls/{id}"), None),
+        ("GET", "/v1/calls".to_string(), None),
+        ("GET", "/v1/rooms".to_string(), None),
+        (
+            "POST",
+            "/v1/calls".to_string(),
+            Some(r#"{"destination":"sip:1@127.0.0.1:9"}"#),
+        ),
+        ("POST", "/v1/rooms/8001/join".to_string(), Some("{}")),
+        ("GET", "/status".to_string(), None),
+        ("POST", "/drain".to_string(), None),
+    ];
+    for (method, path, body) in &refused {
+        let (code, answer) = gw.api(method, path, &mine.1, *body).await;
+        assert_eq!(
+            code, 401,
+            "{method} {path} with another session's token: {answer}"
+        );
+        let (code, answer) = http_request(method, &loopback(gw.http, path), &[], *body)
+            .await
+            .unwrap();
+        assert_eq!(code, 401, "{method} {path} with no token: {answer}");
+    }
+
+    // The other session is still there, untouched.
+    let (code, body) = gw
+        .api("GET", &format!("/v1/calls/{}", theirs.0), &theirs.1, None)
+        .await;
+    assert_eq!(code, 200, "{body}");
+}
