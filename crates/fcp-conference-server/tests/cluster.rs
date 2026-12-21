@@ -1612,3 +1612,153 @@ async fn a_video_webinar_s_edge_forwards_the_stage_s_composite() {
     nodes.stop_all().await;
     db.drop_db().await;
 }
+
+/// A webinar's stage node killed with its edges up
+/// (`docs/DEEP_TESTING_2.md` D5, `docs/WEBINARS.md` W5): the host is moved
+/// off the dead node and is still the host, the node they land on claims
+/// the stage, the other edge trunks to it, the webinar stays live with the
+/// audience where it was, and the attendees hear the host again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_webinar_s_stage_killed_moves_the_stage_and_the_audience_hears_on() {
+    let Some(mut cluster) = Cluster::start_with(ClusterOptions {
+        nodes: 3,
+        ..ClusterOptions::default()
+    })
+    .await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL or FCP_TEST_REDIS_URL is not set");
+        return;
+    };
+    cluster
+        .seed
+        .meeting_with(
+            ROOM,
+            serde_json::json!({ "kind": "webinar", "host_pin": "9999" }),
+        )
+        .await;
+    let host = cluster.registered_phone("hostess", "1001").await;
+    let host_call = host.call(ROOM).await.unwrap();
+    if let Err(e) = host_call.answered(A_WHILE).await {
+        cluster
+            .fail(&format!("the host was not admitted: {e}"), &host)
+            .await;
+    }
+    dial_digits(&host_call, "9999").await;
+    let (stage, _) = match cluster.where_is("hostess").await {
+        Some(x) => x,
+        None => cluster.fail("the host is on no node", &host).await,
+    };
+    room_when(&cluster.nodes.nodes[stage], "the stage", |r| {
+        r["webinar_node"] == "stage"
+    })
+    .await;
+    post_until_ok(
+        &cluster.nodes.nodes[stage],
+        &format!("/conferences/{ROOM}/webinar/live"),
+    )
+    .await;
+    let mut attendees = Vec::new();
+    for (name, ext) in [("ann", "1002"), ("ben", "1003")] {
+        let phone = cluster.registered_phone(name, ext).await;
+        let call = phone.call(ROOM).await.unwrap();
+        if let Err(e) = call.answered(A_WHILE).await {
+            cluster
+                .fail(&format!("{name} was not admitted: {e}"), &phone)
+                .await;
+        }
+        dial_digits(&call, "").await;
+        let node = match cluster.where_is(name).await {
+            Some((n, _)) => n,
+            None => cluster.fail(&format!("{name} is on no node"), &phone).await,
+        };
+        attendees.push((phone, call, node));
+    }
+    let edges = [attendees[0].2, attendees[1].2];
+    assert!(!edges.contains(&stage), "attendees on edges");
+    assert_ne!(edges[0], edges[1], "two edges");
+    host_call.media().play_tone(440.0, 6000);
+    for (phone, call, _) in &attendees {
+        if !call.media().heard(440, Duration::from_secs(10)).await {
+            cluster
+                .fail("an attendee does not hear the host", phone)
+                .await;
+        }
+    }
+
+    // The stage dies.
+    let killed = cluster.nodes.nodes[stage]
+        .service
+        .take()
+        .expect("running")
+        .kill()
+        .await;
+    if host
+        .expect(A_WHILE, |e| matches!(e, PhoneEvent::ReInvite { .. }))
+        .await
+        .is_none()
+    {
+        let why = format!("the host was never moved off the dead stage\n--- killed ---\n{killed}");
+        cluster.fail(&why, &host).await;
+    }
+    // Joined afresh, the room asks for the PIN again (`DEEP_TESTING.md`
+    // D5b): the host gives it, as they would.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    dial_digits(&host_call, "9999").await;
+    // Where the host landed claims the stage, and is the host's.
+    let deadline = tokio::time::Instant::now() + A_WHILE;
+    let new_stage = loop {
+        let mut found = None;
+        for &e in &edges {
+            if let Some(pid) = cluster.nodes.nodes[e].find(ROOM, "hostess").await {
+                found = Some((e, pid));
+            }
+        }
+        if let Some(x) = found {
+            break x;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            cluster.fail("the host is on no live node", &host).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let (new_stage, host_pid) = new_stage;
+    let p = cluster.nodes.nodes[new_stage]
+        .participant(ROOM, &host_pid)
+        .await;
+    if p["role"] != "host" {
+        let why = format!("the host is a {} after the move: {p}", p["role"]);
+        cluster.fail(&why, &host).await;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    loop {
+        let r = cluster.nodes.nodes[new_stage].room(ROOM).await;
+        if r.as_ref().is_some_and(|r| r["webinar_node"] == "stage") {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let why = format!("the host's node never claimed the stage: {r:?}");
+            cluster.fail(&why, &host).await;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let w = webinar(&cluster.nodes.nodes[new_stage]).await;
+    if w["phase"] != "live" {
+        let why = format!("the webinar is not live on the new stage: {w:#}");
+        cluster.fail(&why, &host).await;
+    }
+    // Every attendee hears the host again, across the new tree.
+    host_call.media().play_tone(880.0, 8000);
+    for (phone, call, node) in &attendees {
+        if !call.media().heard(880, Duration::from_secs(15)).await {
+            let why = format!(
+                "an attendee on node {node} does not hear the host after the stage moved to {new_stage}"
+            );
+            cluster.fail(&why, phone).await;
+        }
+    }
+    for (_, call, _) in &attendees {
+        let _ = call.hangup().await;
+    }
+    let _ = host_call.hangup().await;
+    cluster.finish().await;
+}

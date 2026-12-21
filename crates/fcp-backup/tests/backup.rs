@@ -210,6 +210,28 @@ async fn service_env(
     extra: &str,
     envs: &[(&str, &str)],
 ) -> (Service, u16) {
+    let restore = format!(
+        r#"pg_restore = "{pg_restore}"
+stop_commands = ["echo stopped >> {work}/services.log"]
+start_commands = ["echo started >> {work}/services.log"]"#,
+        pg_restore = pg_dump().with_file_name("pg_restore").display(),
+        work = work.display(),
+    );
+    service_restore(db, restic, files, certs, work, extra, envs, &restore).await
+}
+
+/// As [`service_env`], with `[restore]` as given.
+#[allow(clippy::too_many_arguments)]
+async fn service_restore(
+    db: &TestDatabase,
+    restic: &Path,
+    files: &Path,
+    certs: &Path,
+    work: &Path,
+    extra: &str,
+    envs: &[(&str, &str)],
+    restore: &str,
+) -> (Service, u16) {
     let http = free_port();
     let config = format!(
         r#"[service]
@@ -237,9 +259,7 @@ fcp-certs = "{certs}"
 "/srv/recordings" = "{files}"
 
 [restore]
-pg_restore = "{pg_restore}"
-stop_commands = ["echo stopped >> {work}/services.log"]
-start_commands = ["echo started >> {work}/services.log"]
+{restore}
 
 [logging]
 level = "info"
@@ -248,7 +268,6 @@ format = "compact"
         db = db.url(),
         restic = restic.display(),
         pg_dump = pg_dump().display(),
-        pg_restore = pg_dump().with_file_name("pg_restore").display(),
         work = work.display(),
         files = files.display(),
         certs = certs.display(),
@@ -1275,4 +1294,389 @@ async fn a_backup_under_a_kms_key_needs_no_key_file() {
         .await;
     }
     db.drop_db().await;
+}
+
+/// `fcp-backup` killed mid-backup, restic with it, as a container stopped
+/// hard would be (`docs/DEEP_TESTING_2.md` D5): started again, the run cut
+/// short is said to have failed rather than left running, and the next
+/// backup, retention and its prune included, succeeds over what the dead
+/// one left in the repository.
+#[tokio::test]
+async fn a_backup_killed_midway_is_marked_failed_and_the_next_succeeds() {
+    let Some(restic) = restic() else {
+        return skip("no restic").unwrap_or(());
+    };
+    let Some(db) = TestDatabase::create().await else {
+        return skip("FCP_TEST_DATABASE_URL is not set").unwrap_or(());
+    };
+    let storage = Arc::new(
+        fcp_storage_postgres::PostgresStorage::new(fcp_storage_postgres::PostgresConfig::new(
+            db.url().to_string(),
+        ))
+        .await
+        .unwrap(),
+    );
+    let store: Arc<dyn BackupStore> = storage.clone();
+    let files = tempfile::tempdir().unwrap();
+    // Enough that restic is still at it when it is killed.
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(files.path().join("big.wav")).unwrap();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut chunk = vec![0u8; 1 << 20];
+        for _ in 0..200 {
+            for b in chunk.iter_mut() {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                *b = state as u8;
+            }
+            f.write_all(&chunk).unwrap();
+        }
+    }
+    let certs = certs_dir();
+    let work = tempfile::tempdir().unwrap();
+    let repos = tempfile::tempdir().unwrap();
+    let repo = repos.path().join("killed");
+    let dest = destination(
+        "Killed",
+        BackupTarget::Directory {
+            path: repo.display().to_string(),
+        },
+    );
+    store.put_backup_destination(&dest).await.unwrap();
+    let (svc, _) = service(&db, &restic, files.path(), certs.path(), work.path()).await;
+    let first = request(dest.id, BackupRunKind::Backup);
+    store.request_backup_run(&first).await.unwrap();
+
+    // Killed while restic reads the files.
+    let mut caught = false;
+    for _ in 0..600 {
+        let ps = Command::new("pgrep")
+            .args(["-f", &format!("backup.*{}", files.path().display())])
+            .output()
+            .unwrap();
+        let running = store.get_backup_run(&first.id).await.unwrap().unwrap();
+        if !ps.stdout.is_empty() && running.state == BackupRunState::Running {
+            caught = true;
+            break;
+        }
+        assert_ne!(
+            running.state,
+            BackupRunState::Succeeded,
+            "finished before it could be killed: make the file larger"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(caught, "restic never ran");
+    svc.kill().await;
+    let _ = Command::new("pkill")
+        .args([
+            "-KILL",
+            "-f",
+            &format!("backup.*{}", files.path().display()),
+        ])
+        .status();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (svc, _) = service(&db, &restic, files.path(), certs.path(), work.path()).await;
+    // The run cut short is not left running.
+    let mut cut = store.get_backup_run(&first.id).await.unwrap().unwrap();
+    for _ in 0..40 {
+        if cut.state != BackupRunState::Running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        cut = store.get_backup_run(&first.id).await.unwrap().unwrap();
+    }
+    if cut.state != BackupRunState::Failed {
+        let logs = svc.kill().await;
+        panic!("the run killed midway is {:?}: {cut:?}\n{logs}", cut.state);
+    }
+    // The next backup, with retention, over what was left.
+    let next = request(dest.id, BackupRunKind::Backup);
+    store.request_backup_run(&next).await.unwrap();
+    let next = wait_for(&store, &next.id).await;
+    if next.state != BackupRunState::Succeeded {
+        let logs = svc.kill().await;
+        panic!("the backup after a killed one: {next:?}\n{logs}");
+    }
+    svc.kill().await;
+}
+
+fn script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `fcp-backup` killed during a whole-system restore, at each step it can
+/// be cut short at (`docs/DEEP_TESTING_2.md` D5): started again, the
+/// services it stopped are started, the database takes connections and is
+/// either as it was (a restored copy not yet swapped in dropped) or the
+/// point's, and the job says where it stopped instead of running for ever.
+#[tokio::test]
+async fn a_restore_killed_at_each_step_is_put_right_when_the_service_returns() {
+    let Some(restic) = restic() else {
+        return skip("no restic").unwrap_or(());
+    };
+    let Some(db) = TestDatabase::create().await else {
+        return skip("FCP_TEST_DATABASE_URL is not set").unwrap_or(());
+    };
+    let admin_url = {
+        let mut u = url::Url::parse(db.url()).unwrap();
+        u.set_path("/postgres");
+        u.to_string()
+    };
+    let name = url::Url::parse(db.url()).unwrap().path()[1..].to_string();
+    let store_for = || async {
+        let storage = fcp_storage_postgres::PostgresStorage::new(
+            fcp_storage_postgres::PostgresConfig::new(db.url().to_string()),
+        )
+        .await
+        .unwrap();
+        Arc::new(storage) as Arc<dyn BackupStore>
+    };
+    let store = store_for().await;
+    let files = tempfile::tempdir().unwrap();
+    std::fs::write(files.path().join("vm.wav"), b"RIFF a message").unwrap();
+    let certs = certs_dir();
+    let work = tempfile::tempdir().unwrap();
+    let repos = tempfile::tempdir().unwrap();
+    let dest = destination(
+        "Restore",
+        BackupTarget::Directory {
+            path: repos.path().join("restore").display().to_string(),
+        },
+    );
+    store.put_backup_destination(&dest).await.unwrap();
+
+    // A point to restore, then a change made after it.
+    let (svc, http) = service(&db, &restic, files.path(), certs.path(), work.path()).await;
+    let run = request(dest.id, BackupRunKind::Backup);
+    store.request_backup_run(&run).await.unwrap();
+    let run = wait_for(&store, &run.id).await;
+    assert_eq!(run.state, BackupRunState::Succeeded, "{run:?}");
+    let client = reqwest::Client::new();
+    let points: serde_json::Value = client
+        .get(format!(
+            "http://127.0.0.1:{http}/v1/destinations/bkd-{}/snapshots",
+            dest.id
+        ))
+        .bearer_auth("backup-api-token")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let point_time = points[0]["time"].as_str().unwrap().to_string();
+    svc.kill().await;
+    let marker = async |db_url: &str| -> Option<bool> {
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db_url)
+            .await
+            .ok()?;
+        let t: Option<String> = sqlx::query_scalar("SELECT to_regclass('after_the_point')::text")
+            .fetch_one(&mut conn)
+            .await
+            .ok()?;
+        Some(t.is_some())
+    };
+    {
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE after_the_point (x INT)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+
+    let real_restic = restic.display().to_string();
+    let real_pg_restore = pg_dump().with_file_name("pg_restore").display().to_string();
+    let w = work.path().display().to_string();
+    let slow_stop = work.path().join("slow-stop.sh");
+    script(&slow_stop, "echo stopped >> \"$1\"/services.log; sleep 60");
+    let slow_pg = work.path().join("slow-pg_restore.sh");
+    script(
+        &slow_pg,
+        &format!("sleep 60; exec {real_pg_restore} \"$@\""),
+    );
+    let slow_restic = work.path().join("slow-restic.sh");
+    script(
+        &slow_restic,
+        &format!(
+            "for a in \"$@\"; do [ \"$a\" = restore ] && sleep 60; done; exec {real_restic} \"$@\""
+        ),
+    );
+    let start = format!("start_commands = [\"echo started >> {w}/services.log\"]");
+    // (step, restic, [restore], the point's database afterwards)
+    let cuts = [
+        (
+            "stop",
+            restic.clone(),
+            format!(
+                "pg_restore = \"{real_pg_restore}\"\nstop_commands = [\"{} {w}\"]\n{start}",
+                slow_stop.display()
+            ),
+            false,
+        ),
+        (
+            "database",
+            restic.clone(),
+            format!(
+                "pg_restore = \"{}\"\nstop_commands = [\"echo stopped >> {w}/services.log\"]\n{start}",
+                slow_pg.display()
+            ),
+            false,
+        ),
+        (
+            "files",
+            slow_restic.clone(),
+            format!(
+                "pg_restore = \"{real_pg_restore}\"\nstop_commands = [\"echo stopped >> {w}/services.log\"]\n{start}"
+            ),
+            true,
+        ),
+    ];
+    for (step, restic_bin, restore, swapped) in cuts {
+        let _ = std::fs::remove_file(work.path().join("services.log"));
+        let (svc, http) = service_restore(
+            &db,
+            &restic_bin,
+            files.path(),
+            certs.path(),
+            work.path(),
+            "",
+            &[],
+            &restore,
+        )
+        .await;
+        let api = |p: &str| format!("http://127.0.0.1:{http}{p}");
+        let started = client
+            .post(api("/v1/restores/system"))
+            .bearer_auth("backup-api-token")
+            .json(&serde_json::json!({
+                "destination_id": format!("bkd-{}", dest.id),
+                "run": format!("bkr-{}", run.id),
+                "confirm": point_time,
+                "master_key": "dGhlLWtleS1naXZlbg==",
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            started.status(),
+            202,
+            "{step}: {}",
+            started.text().await.unwrap()
+        );
+        // Cut short while the step runs.
+        let mut reached = false;
+        for _ in 0..400 {
+            let job: serde_json::Value = client
+                .get(api("/v1/restores/system/current"))
+                .bearer_auth("backup-api-token")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let here = job["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == step && s["state"] == "running");
+            if here {
+                reached = true;
+                break;
+            }
+            assert_eq!(job["state"], "running", "{step}: {job}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(reached, "{step}: never reached");
+        // Into the step's own work.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        svc.kill().await;
+        for s in [&slow_stop, &slow_pg, &slow_restic] {
+            let _ = Command::new("pkill")
+                .args(["-KILL", "-f", &s.display().to_string()])
+                .status();
+        }
+        let _ = Command::new("pkill")
+            .args(["-KILL", "-f", "sleep 60"])
+            .status();
+
+        // Back: put right.
+        let (svc, http) = service(&db, &restic, files.path(), certs.path(), work.path()).await;
+        let mut job = serde_json::Value::Null;
+        for _ in 0..80 {
+            job = client
+                .get(format!(
+                    "http://127.0.0.1:{http}/v1/restores/system/current"
+                ))
+                .bearer_auth("backup-api-token")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if job["state"] != "running" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if job["state"] != "failed" {
+            panic!(
+                "{step}: the cut-short restore is {job}\n{}",
+                svc.kill().await
+            );
+        }
+        let error = job["error"].as_str().unwrap_or_default().to_string();
+        assert!(error.contains(&format!("during {step}")), "{step}: {job}");
+        assert!(
+            error.contains("the services are started again"),
+            "{step}: {job}"
+        );
+        let services = std::fs::read_to_string(work.path().join("services.log")).unwrap();
+        assert!(services.ends_with("started\n"), "{step}: {services:?}");
+        // The database takes connections, and is the point's only once swapped.
+        let after = marker(db.url()).await;
+        assert_eq!(
+            after,
+            Some(!swapped),
+            "{step}: the database {} ({job})",
+            if after.is_none() {
+                "takes no connections"
+            } else {
+                "is wrong"
+            }
+        );
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&admin_url)
+            .await
+            .unwrap();
+        let leftovers: Vec<String> = sqlx::query_scalar(
+            "SELECT datname::text FROM pg_database WHERE datname LIKE $1 || '_restore_%'",
+        )
+        .bind(&name)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        assert!(leftovers.is_empty(), "{step}: left {leftovers:?}");
+        if swapped {
+            assert!(error.contains("restore again"), "{step}: {job}");
+            let previous = job["previous_database"].as_str().unwrap().to_string();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP DATABASE IF EXISTS \"{previous}\" WITH (FORCE)"
+            )))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        } else {
+            assert!(error.contains("nothing was changed"), "{step}: {job}");
+        }
+        svc.kill().await;
+    }
 }

@@ -20,7 +20,7 @@ use crate::config::{BackupConfig, RestoreSection};
 use crate::restic::{Repo, Snapshot};
 
 /// One step and where it is.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Step {
     pub name: String,
     /// `waiting`, `running`, `done` or `failed`.
@@ -30,7 +30,7 @@ pub struct Step {
 }
 
 /// A restore of the whole system, as the page follows it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Job {
     pub id: uuid::Uuid,
     /// `running`, `succeeded` or `failed`.
@@ -43,6 +43,31 @@ pub struct Job {
     pub error: Option<String>,
     /// The database as it was, renamed, once the restored one is in.
     pub previous_database: Option<String>,
+    /// What a restart needs to put right if this service stops part way
+    /// (`docs/DEEP_TESTING_2.md` D5); not shown.
+    #[serde(default)]
+    pub recovery: Recovery,
+}
+
+/// What a restore has under way that its service, started again after it
+/// stopped part way, must put right: the services it stopped, and the
+/// databases it was making and swapping.
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+pub struct Recovery {
+    /// The services are being, or have been, stopped.
+    #[serde(default)]
+    pub stopping: bool,
+    /// The containers to start again (the Docker socket's).
+    #[serde(default)]
+    pub containers: Vec<Stopped>,
+    /// The database restored into, its own name, and the old one's name
+    /// once swapped.
+    #[serde(default)]
+    pub database: Option<String>,
+    #[serde(default)]
+    pub restored: Option<String>,
+    #[serde(default)]
+    pub previous: Option<String>,
 }
 
 pub const STEPS: [&str; 5] = ["check", "stop", "database", "files", "start"];
@@ -66,6 +91,7 @@ impl Job {
                 .collect(),
             error: None,
             previous_database: None,
+            recovery: Recovery::default(),
         }
     }
 }
@@ -134,6 +160,136 @@ impl Tracker {
 pub fn load_last(work_dir: &Path) -> Option<serde_json::Value> {
     let bytes = std::fs::read(work_dir.join("restore.json")).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// A restore this service had under way when it stopped (killed, or its
+/// container stopped hard), put right as far as it can be when it starts
+/// again (`docs/DEEP_TESTING_2.md` D5): the database takes connections
+/// again, a restored copy not yet swapped in is dropped, the services it
+/// stopped are started, and the job says where it was cut short and what
+/// that left. `services` is how they are started; none, and they are left
+/// to the operator, as the job says.
+pub async fn recover(config: &BackupConfig, services: Option<&Services>) {
+    let file = config.backup.work_dir.join("restore.json");
+    let Some(mut job) = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Job>(&b).ok())
+    else {
+        return;
+    };
+    if job.state != "running" {
+        return;
+    }
+    let cut_at = job
+        .steps
+        .iter()
+        .find(|s| s.state == "running")
+        .or_else(|| job.steps.iter().rev().find(|s| s.state == "done"))
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| "check".into());
+    warn!(step = %cut_at, "Backups: a restore was cut short when the service stopped; putting it right");
+    let r = job.recovery.clone();
+
+    // The database: open again, and whether the swap happened.
+    let mut swapped = false;
+    if let (Some(name), Ok((_, admin_url))) = (
+        r.database.as_deref(),
+        database_parts(&config.storage.database_url),
+    ) {
+        match sqlx::PgConnection::connect(&admin_url).await {
+            Ok(mut conn) => {
+                let exists = |db: String| {
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT count(*) FROM pg_database WHERE datname = $1",
+                    )
+                    .bind(db)
+                };
+                if let Some(previous) = r.previous.as_deref() {
+                    swapped = exists(previous.to_string())
+                        .fetch_one(&mut conn)
+                        .await
+                        .map(|n| n > 0)
+                        .unwrap_or(false);
+                }
+                for db in [Some(name), r.previous.as_deref()].into_iter().flatten() {
+                    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+                        "ALTER DATABASE {} ALLOW_CONNECTIONS true",
+                        ident(db)
+                    )))
+                    .execute(&mut conn)
+                    .await;
+                }
+                if !swapped {
+                    if let Some(restored) = r.restored.as_deref() {
+                        drop_database(&admin_url, restored).await;
+                    }
+                }
+            }
+            Err(e) => {
+                warn!(error = %e, "Backups: the database could not be reached to put the cut-short restore right")
+            }
+        }
+    }
+    if swapped {
+        job.previous_database = r.previous.clone();
+    }
+
+    // The services it stopped.
+    let started = if r.stopping {
+        match services {
+            Some(services) => Some(start_services(services, &r.containers).await),
+            None => Some(Err(anyhow::anyhow!(
+                "no [restore] stop and start commands or Docker socket to start them with"
+            ))),
+        }
+    } else {
+        None
+    };
+
+    let what = if !swapped {
+        "nothing was changed".to_string()
+    } else {
+        let files_done = job
+            .steps
+            .iter()
+            .any(|s| s.name == "files" && s.state == "done");
+        let old = r.previous.as_deref().unwrap_or("kept");
+        if files_done {
+            format!("the database and the files were restored (the old database is {old})")
+        } else {
+            format!(
+                "the database was restored and the files may be only partly restored: restore \
+                 again to finish (the old database is {old})"
+            )
+        }
+    };
+    let services_said = match &started {
+        None => String::new(),
+        Some(Ok(())) => "; the services are started again".to_string(),
+        Some(Err(e)) => format!("; the services could not be started again: {e:#}"),
+    };
+    for s in job.steps.iter_mut() {
+        if s.state == "running" {
+            s.state = "failed".into();
+            s.detail = Some("cut short: the backup service stopped".into());
+        }
+    }
+    if let Some(Ok(())) = &started {
+        if let Some(s) = job.steps.iter_mut().find(|s| s.name == "start") {
+            s.state = "done".into();
+            s.detail = Some("started again after the backup service came back".into());
+        }
+    }
+    job.state = "failed".into();
+    job.finished_at = Some(now());
+    job.error = Some(format!(
+        "the backup service stopped during {cut_at}: {what}{services_said}"
+    ));
+    job.recovery.stopping = false;
+    error!(error = ?job.error, "Backups: the cut-short restore");
+    if let Ok(json) = serde_json::to_vec_pretty(&job) {
+        let _ = std::fs::write(&file, json);
+    }
 }
 
 // ── The services ───────────────────────────────────────────────────────────
@@ -215,15 +371,22 @@ async fn own_project(socket: &Path) -> Result<String> {
 }
 
 /// A running container to stop and start again.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct Stopped {
     pub id: String,
     pub service: String,
 }
 
-async fn stop_services(services: &Services, restore: &RestoreSection) -> Result<Vec<Stopped>> {
+/// Stops the services; `listed` is told which before any is stopped, so a
+/// restart can start them again.
+async fn stop_services(
+    services: &Services,
+    restore: &RestoreSection,
+    listed: impl FnOnce(&[Stopped]),
+) -> Result<Vec<Stopped>> {
     match services {
         Services::Commands { stop, .. } => {
+            listed(&[]);
             for c in stop {
                 shell(c).await?;
             }
@@ -260,6 +423,7 @@ async fn stop_services(services: &Services, restore: &RestoreSection) -> Result<
                     })
                 })
                 .collect();
+            listed(&running);
             // All at once: each drains for up to `drain_secs`.
             let mut handles = Vec::new();
             for c in running {
@@ -457,14 +621,18 @@ async fn swap(admin_url: &str, name: &str, restored: &str, previous: &str) -> Re
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
+        // Both renames or neither: a restore stopped between them would
+        // leave no database under the name every service connects to.
+        let mut tx = conn.begin().await?;
         sqlx::query(sqlx::AssertSqlSafe(format!("ALTER DATABASE {} RENAME TO {}", ident(name), ident(previous))))
-            .execute(&mut conn)
+            .execute(&mut *tx)
             .await
             .context("renaming the database aside")?;
         sqlx::query(sqlx::AssertSqlSafe(format!("ALTER DATABASE {} RENAME TO {}", ident(restored), ident(name))))
-            .execute(&mut conn)
+            .execute(&mut *tx)
             .await
             .context("renaming the restored database in")?;
+        tx.commit().await.context("swapping the databases")?;
         anyhow::Ok(())
     }
     .await;
@@ -520,6 +688,11 @@ async fn carry_out(
     let stamp = chrono::Utc::now().format("%Y%m%d%H%M%S").to_string();
     let restored = format!("{name}_restore_{stamp}");
     let previous = format!("{name}_before_{stamp}");
+    tracker.update(|j| {
+        j.recovery.database = Some(name.clone());
+        j.recovery.restored = Some(restored.clone());
+        j.recovery.previous = Some(previous.clone());
+    });
 
     tracker.step(
         "stop",
@@ -529,7 +702,14 @@ async fn carry_out(
             config.restore.drain_secs
         )),
     );
-    let stopped = match stop_services(services, &config.restore).await {
+    let stopped = match stop_services(services, &config.restore, |listed| {
+        tracker.update(|j| {
+            j.recovery.stopping = true;
+            j.recovery.containers = listed.to_vec();
+        })
+    })
+    .await
+    {
         Ok(s) => s,
         Err(e) => {
             tracker.step("stop", "failed", Some(format!("{e:#}")));
@@ -698,7 +878,9 @@ mod tests {
                 .unwrap();
             !String::from_utf8_lossy(&out.stdout).trim().is_empty()
         };
-        let stopped = super::stop_services(&services, &restore).await.unwrap();
+        let stopped = super::stop_services(&services, &restore, |_| {})
+            .await
+            .unwrap();
         assert_eq!(
             stopped
                 .iter()

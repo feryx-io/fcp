@@ -234,6 +234,12 @@ async fn run() -> Result<()> {
         )
         .await;
     });
+    interrupted_runs(&ctx, &Events::new(&ctx.config()), &config.service.node_id).await;
+    {
+        let config = ctx.config();
+        let services = restore_system::Services::of(&config);
+        restore_system::recover(&config, services.as_ref()).await;
+    }
     let mut first = true;
     loop {
         // `[backup] poll_secs`, read each time round (live).
@@ -368,6 +374,49 @@ async fn schedule(ctx: &runner::Ctx, events: &Events) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The runs this node had under way when it stopped (killed, or its
+/// container stopped hard): none is still running, so each is said to have
+/// failed rather than left running for ever (`docs/DEEP_TESTING_2.md` D5).
+async fn interrupted_runs(ctx: &runner::Ctx, events: &Events, node: &str) {
+    let runs = match ctx.store.list_backup_runs(None, 500).await {
+        Ok(runs) => runs,
+        Err(e) => {
+            warn!(error = %e, "Backups: the runs under way before could not be read");
+            return;
+        }
+    };
+    for mut run in runs
+        .into_iter()
+        .filter(|r| r.state == BackupRunState::Running && r.node.as_deref() == Some(node))
+    {
+        let error = "interrupted: fcp-backup stopped while the run was under way".to_string();
+        run.state = BackupRunState::Failed;
+        run.finished_at = Some(SystemTime::now());
+        run.message = Some(error.clone());
+        warn!(run = %run.id, kind = run.kind.as_str(), "Backups: a run was cut short when the service stopped");
+        if let Err(e) = ctx.store.finish_backup_run(&run).await {
+            warn!(error = %e, "Backups: a run's outcome could not be kept");
+            continue;
+        }
+        let destination = match ctx.store.get_backup_destination(&run.destination_id).await {
+            Ok(Some(d)) => d.name,
+            _ => String::new(),
+        };
+        events
+            .publish(fcp_events::PlatformEvent::System(
+                fcp_events::SystemEvent::BackupFailed {
+                    destination_id: format!("bkd-{}", run.destination_id),
+                    destination,
+                    run_id: format!("bkr-{}", run.id),
+                    kind: run.kind.as_str().into(),
+                    error,
+                    timestamp: SystemTime::now(),
+                },
+            ))
+            .await;
+    }
 }
 
 async fn carry(ctx: &runner::Ctx, events: &Events, mut run: BackupRun) {

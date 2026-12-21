@@ -35,6 +35,8 @@ struct Stack {
     http: u16,
     /// The first of the node's RTP ports.
     rtp_start: u16,
+    /// The conference server's file, to start it again.
+    config: String,
     _dir: tempfile::TempDir,
 }
 
@@ -126,8 +128,29 @@ format = "compact"
             sip: SocketAddr::from(([127, 0, 0, 1], sip_port)),
             http,
             rtp_start,
+            config,
             _dir: dir,
         })
+    }
+
+    /// Kill the conference server outright and start it again on the same
+    /// file; the killed run's logs.
+    async fn restart(&self) -> String {
+        let mut slot = self.conference.lock().await;
+        let logs = match slot.take() {
+            Some(s) => s.kill().await,
+            None => String::new(),
+        };
+        *slot = Some(
+            Service::start(
+                "conference",
+                BIN,
+                &self.config,
+                &loopback(self.http, "/health"),
+            )
+            .await,
+        );
+        logs
     }
 
     /// Start a call manager on the same database, routing room numbers to
@@ -4573,5 +4596,99 @@ async fn a_roster_naming_someone_elses_call_is_refused() {
         .unwrap();
     assert_eq!(borrowed.code, 403, "Carol naming Alice's call");
     assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.finish().await;
+}
+
+/// The node writing a webinar's HLS stream killed mid-stream
+/// (`docs/DEEP_TESTING_2.md` D5): started again, the stream's row is closed
+/// off, its playlist ends so a player replays it rather than waiting for a
+/// live edge that will never come, and it downloads as one MP4.
+#[cfg(feature = "recording-mp4")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_cut_short_by_its_node_dying_ends_and_replays() {
+    let Some(stack) =
+        Stack::start_conference("", 60, "hls = { enabled = true, segment_secs = 1 }").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    stack
+        .seed
+        .meeting_with(
+            ROOM,
+            serde_json::json!({ "kind": "webinar", "host_pin": "9999", "streaming": "hls" }),
+        )
+        .await;
+    let host = stack.phone("hostess").await;
+    let host_call = join(&stack, &host).await;
+    dial_digits(&host_call, "9999").await;
+    stack.wait_participants(1).await;
+    go_live(&stack).await;
+    host_call.media().play_tone(440.0, 20_000);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let (playlist_path, recording_id) = loop {
+        let (_, w) = stack.get(&format!("/conferences/{ROOM}/webinar")).await;
+        if let (Some(p), Some(r)) = (
+            w["stream"]["playlist"].as_str(),
+            w["stream"]["recording_id"].as_str(),
+        ) {
+            break (p.to_string(), r.parse::<fcp_core::RecordingId>().unwrap());
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never streamed: {w}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let fetch = |path: String| async move {
+        fcp_testkit::smoke::http_get(&loopback(stack.http, &path))
+            .await
+            .expect("the node answers")
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let (code, body) = fetch(playlist_path.clone()).await;
+        if code == 200 && body.matches("#EXTINF:").count() >= 3 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the playlist never grew: {code} {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    // The node dies mid-stream, and comes back.
+    let _ = stack.restart().await;
+    use fcp_core::recording::RecordingStore as _;
+    let recordings = fcp_storage_postgres::recording::PostgresRecordingStore::new(
+        stack.seed.storage().pool().clone(),
+    );
+    let row = recordings
+        .get_recording(&recording_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!row.is_running(), "left running: {row:?}");
+    let (code, body) = fetch(playlist_path.clone()).await;
+    assert_eq!(code, 200, "{body}");
+    assert!(
+        body.ends_with("#EXT-X-ENDLIST\n"),
+        "a stream cut short never ends for a player: {body}"
+    );
+    assert!(body.matches("#EXTINF:").count() >= 3, "{body}");
+    let (code, downloaded) = fcp_testkit::smoke::http_get_bytes(&loopback(
+        stack.http,
+        &format!("/recordings/{}", row.file_name()),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(code, 200);
+    assert!(
+        downloaded.len() > 1000,
+        "the replay: {} bytes",
+        downloaded.len()
+    );
+    let _ = host_call.hangup().await;
     stack.finish().await;
 }
