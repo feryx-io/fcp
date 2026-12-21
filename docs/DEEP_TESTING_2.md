@@ -721,3 +721,28 @@ once at start, so a manager lost mid-run changes nothing.
 | A tenant's speech provider that failed when asked to speak (its service down, its key refused) answered 500, so every prompt of that tenant's calls was silent. The default stepped in only when the provider's service could not be built, or at a cap. D5 expected the default to step in, as it does at a cap (`SPEECH_CAPS.md`). | S2 | Fixed in v0.25.846: a provider the request did not name is followed by the default when it fails. |
 | The same for recognition. A tenant's recognizer that failed when asked to hear answered 502, so a Gather by speech went deaf. `TENANT_RECOGNITION.md` says the default hears when the tenant's recognizer cannot, a refused key included. | S2 | Fixed in v0.25.846 for `/v1/transcribe`. A stream already running stays with its recognizer. |
 | A purchase that failed because the provider was down was kept as failed, and buying the same number again was refused 409 "is in FCP already" until someone dismissed the failed row. | S3 | Fixed in v0.25.846: the tenant's own failed purchase on the same account is retried in place. |
+
+### D5b. Killed mid-way: backups, restores, the stage, the stream (v0.25.847)
+
+Each service was killed outright (`SIGKILL`, as a container stopped
+hard is), at a point where it had work under way. Then it was started
+again, to see what it found and what it left:
+
+| Test | Killed | What came back |
+|---|---|---|
+| `fcp-backup` `backup.rs` `a_backup_killed_midway_is_marked_failed_and_the_next_succeeds` | `fcp-backup`, and restic with it, while restic read the files | The run cut short is failed with `system.backup_failed`. The next backup succeeds, retention's prune included, over the lock and the packs the dead one left. |
+| `a_restore_killed_at_each_step_is_put_right_when_the_service_returns` | `fcp-backup` during a whole-system restore, once in each of three steps: stopping the services, restoring the database, restoring the files | Each time, the services are started again and the database takes connections. Before the swap, the restored copy is dropped and the job says nothing was changed. After it, the job says the files may be partly restored, to restore again, and where the old database is. |
+| `fcp-conference-server` `cluster.rs` `a_webinar_s_stage_killed_moves_the_stage_and_the_audience_hears_on` | A three-node webinar's stage, live, with an attendee on each edge | The call manager moves the host off the dead node. Once the host gives the PIN again, their node claims the stage, the webinar is still live, and both edges' attendees hear the host. |
+| `rooms.rs` `a_stream_cut_short_by_its_node_dying_ends_and_replays` | The node writing a webinar's HLS stream, mid-stream | Started again, it closes off the stream's row, ends its playlist, and serves the replay as one MP4. |
+
+Already covered elsewhere: an RTMP ingest dropped and the push resumed
+from a keyframe (`rooms.rs` `a_live_webinar_is_pushed_over_rtmp_until_it_ends`).
+The upgrade legs from release tags are D5c.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| A whole-system restore cut short left the services stopped, with nothing to start them again: the deployment stayed down until someone found out why. `restore.json` said "running" for ever. A kill during the database step also left the half-made copy behind. | S1 | Fixed in v0.25.847. The job records what it stops before it stops it, and the names of the databases it makes. `fcp-backup` puts a cut-short restore right when it starts, as above. |
+| The swap renamed the live database aside, then the restored one in, as two statements. A restore cut short between them would leave no database under the name every service connects to, and the old one closed to connections. | S1 | Fixed in v0.25.847: both renames are one transaction. At start, `fcp-backup` opens both names to connections again. |
+| A backup cut short stayed `running` for ever on the Backups page. | S3 | Fixed in v0.25.847: at start, `fcp-backup` fails its runs still marked `running` and announces each with `system.backup_failed`. |
+| A stream cut short by its node dying was closed off in the database at restart, but its playlist never got `EXT-X-ENDLIST`. A player on the replay link treated it as live and waited for a live edge that would never come. | S3 | Fixed in v0.25.847: closing off a stream's row ends its playlist. |
+| A webinar host moved off a dead stage is asked for the PIN again, as any caller moved off a dead node is (`DEEP_TESTING.md` D5b). Until they give it, nobody holds the stage and the audience hears silence. | — | Owner question: should a moved host keep their role without the PIN? The call manager knows nothing of roles, so this would need the node to keep each participant's role where another node can read it. |

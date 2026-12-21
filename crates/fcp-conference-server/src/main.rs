@@ -2857,6 +2857,12 @@ async fn close_off_orphaned_recordings(
         }
     };
     for recording in running {
+        // A stream's playlist ends, so a player replays what was written
+        // rather than waiting for a live edge that will never come
+        // (`docs/DEEP_TESTING_2.md` D5).
+        if recording.kind == fcp_core::RecordingKind::Stream {
+            end_playlist(std::path::Path::new(&recording.path));
+        }
         // The file's last write (a stream's, its directory's last) is when
         // the recording really ended.
         let on_disk = fcp_core::recording::recording_on_disk(std::path::Path::new(&recording.path));
@@ -2880,6 +2886,30 @@ async fn close_off_orphaned_recordings(
             Err(e) => {
                 warn!(recording = %recording.id, error = %e, "Could not close off an orphaned recording")
             }
+        }
+    }
+}
+
+/// `EXT-X-ENDLIST` on the playlist in `dir`, unless it has it, written as
+/// the writer writes it: to a temporary name, then renamed into place.
+fn end_playlist(dir: &std::path::Path) {
+    let playlist = dir.join(recording::hls::PLAYLIST);
+    let Ok(text) = std::fs::read_to_string(&playlist) else {
+        return;
+    };
+    if text.trim_end().ends_with("#EXT-X-ENDLIST") {
+        return;
+    }
+    let mut ended = text;
+    if !ended.ends_with('\n') {
+        ended.push('\n');
+    }
+    ended.push_str("#EXT-X-ENDLIST\n");
+    let temporary = dir.join(format!(".{}.ending", recording::hls::PLAYLIST));
+    match std::fs::write(&temporary, ended).and_then(|_| std::fs::rename(&temporary, &playlist)) {
+        Ok(()) => info!(dir = %dir.display(), "Ended the playlist of a stream cut short"),
+        Err(e) => {
+            warn!(dir = %dir.display(), error = %e, "Could not end the playlist of a stream cut short")
         }
     }
 }
