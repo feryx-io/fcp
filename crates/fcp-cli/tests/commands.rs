@@ -180,6 +180,23 @@ impl Api {
     }
 }
 
+/// Signs `username` in and returns its access token.
+async fn sign_in(base: &str, username: &str, password: &str) -> String {
+    let res: Value = reqwest::Client::new()
+        .post(format!("{base}/api/v1/auth/login"))
+        .json(&serde_json::json!({"username": username, "password": password}))
+        .send()
+        .await
+        .expect("the admin answers")
+        .json()
+        .await
+        .expect("JSON");
+    res["token"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{username} did not sign in: {res}"))
+        .to_string()
+}
+
 /// Failures, collected.
 #[derive(Default)]
 struct Wrong(Vec<String>);
@@ -458,7 +475,7 @@ format = "compact"
         token: Some(TOKEN.into()),
         events_url: None,
     };
-    let mut tui = Driver::new(context).expect("the TUI starts");
+    let mut tui = Driver::new(context).await.expect("the TUI starts");
     let expect: &[(&str, &str)] = &[
         ("Users", "alice"),
         ("Tenants", "e2e"),
@@ -705,6 +722,171 @@ format = "compact"
 
     admin.stop().await;
     node.stop().await;
+    db.drop_db().await;
+    assert!(
+        wrong.0.is_empty(),
+        "{} disagreements:\n\n{}",
+        wrong.0.len(),
+        wrong.0.join("\n\n")
+    );
+}
+
+/// The TUI by role (docs/DEEP_TESTING_2.md D7c, Q8): it used to act as a
+/// super administrator whoever signed in, offering every tab and action
+/// and leaving the API to refuse. Now it asks `/auth/access`. For each
+/// role, the tabs it offers are exactly those whose list the API lets
+/// that token read, and an action the role may not take is refused in
+/// the TUI without reaching the API.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_tui_offers_each_role_only_what_it_may_do() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let dir = smoke::temp_dir();
+    let _seed = Seed::new(db.url(), REALM).await;
+    let http = free_port();
+    let config = format!(
+        r#"prompts_dir = "{dir}/prompts"
+
+[service]
+node_id = "cli-roles-admin"
+
+[api]
+bind_address = "127.0.0.1:{http}"
+auth_enabled = true
+auth_token = "{TOKEN}"
+
+[storage]
+database_url = "{db}"
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+        db = db.url(),
+        dir = smoke::toml_path(dir.path()),
+    );
+    let admin = Service::start(
+        "admin",
+        fcp_testkit::bins::path("fcp-admin", "fcp-admin"),
+        &config,
+        &loopback(http, "/api/v1/health"),
+    )
+    .await;
+    let url = format!("http://127.0.0.1:{http}");
+    let api = Api {
+        base: url.clone(),
+        http: reqwest::Client::new(),
+    };
+    const PASSWORD: &str = "Str0ng-Passw0rd!";
+    let mut tokens = vec![("the static token".to_string(), TOKEN.to_string())];
+    for (name, role) in [
+        ("ta", "tenant_admin"),
+        ("rho", "read_only"),
+        ("pat", "end_user"),
+    ] {
+        let (status, made) = api
+            .post(
+                "/users",
+                serde_json::json!({
+                    "username": name, "password": PASSWORD, "role": role,
+                    "email": format!("{name}@cli.test"),
+                }),
+            )
+            .await;
+        assert!(status < 300, "make {name}: {status} {made}");
+        tokens.push((role.to_string(), sign_in(&url, name, PASSWORD).await));
+    }
+
+    // Each tab and the list it reads, in the order of its number key.
+    let lists: &[(&str, &[&str])] = &[
+        ("Dashboard", &[]),
+        ("Tenants", &["/tenants"]),
+        ("Users", &["/users"]),
+        ("Phone Numbers", &["/phone-numbers"]),
+        ("Devices", &["/devices"]),
+        ("Line Bindings", &["/line-bindings", "/devices"]),
+        ("Calls", &["/calls"]),
+        ("Registrations", &["/registrations"]),
+        ("Debug", &["/debug/summary"]),
+    ];
+    assert_eq!(
+        Driver::tabs(),
+        lists.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+        "the test's tabs are the TUI's"
+    );
+    let mut wrong = Wrong::default();
+    let http_client = reqwest::Client::new();
+    for (who, token) in &tokens {
+        let tui = Driver::new(ResolvedContext {
+            name: "roles".into(),
+            url: url.clone(),
+            token: Some(token.clone()),
+            events_url: None,
+        })
+        .await
+        .expect("the TUI starts");
+        if let Some(e) = tui.error() {
+            wrong.0.push(format!("{who}: the TUI says {e}"));
+        }
+        let offered = tui.offered_tabs();
+        // What the API says: a list it refuses (401/403) is a tab hidden;
+        // anything else (a 502 with no call manager is still allowed).
+        let mut allowed = vec![];
+        for (tab, paths) in lists {
+            let mut ok = true;
+            for path in *paths {
+                let status = http_client
+                    .get(format!("{url}/api/v1{path}"))
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .expect("the admin answers")
+                    .status()
+                    .as_u16();
+                ok &= status != 401 && status != 403;
+            }
+            if ok {
+                allowed.push(*tab);
+            }
+        }
+        wrong.check(
+            offered == allowed,
+            format!("{who}: the TUI offers {offered:?}, the API allows {allowed:?}"),
+        );
+        eprintln!("{who}: {offered:?}");
+    }
+
+    // The read-only user sees Users but may not add one: refused in the
+    // TUI, before any form, and nothing made.
+    let (_, rho) = &tokens[2];
+    let mut tui = Driver::new(ResolvedContext {
+        name: "roles".into(),
+        url: url.clone(),
+        token: Some(rho.clone()),
+        events_url: None,
+    })
+    .await
+    .expect("the TUI starts");
+    assert!(
+        tui.offered_tabs().contains(&"Users"),
+        "read-only sees Users"
+    );
+    tui.press(KeyCode::Char('3')).await.unwrap();
+    assert_eq!(tui.tab(), "Users");
+    tui.press(KeyCode::Char('a')).await.unwrap();
+    let said = tui.error().map(String::from).unwrap_or_default();
+    wrong.check(
+        said.contains("Permission denied"),
+        format!("read-only pressed `a` in Users and the TUI said {said:?}"),
+    );
+    wrong.check(
+        !tui.screen(160, 48).contains("Add New User"),
+        "read-only was shown the add form",
+    );
+
+    admin.stop().await;
     db.drop_db().await;
     assert!(
         wrong.0.is_empty(),

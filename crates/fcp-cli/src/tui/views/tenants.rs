@@ -741,8 +741,26 @@ pub async fn handle_event(
     state: &mut TenantsState,
     api_client: &ApiClient,
     event: &Event,
-    _ctx: &ViewContext,
+    ctx: &ViewContext,
 ) -> EventResult {
+    // Only what the token may do (docs/DEEP_TESTING_2.md D7c).
+    if state.modal == TenantModal::None {
+        if let Event::Key(crossterm::event::KeyEvent {
+            code: crossterm::event::KeyCode::Char(c),
+            ..
+        }) = event
+        {
+            let refused = match c {
+                'a' => (!ctx.current_user.can("POST /tenants")).then_some("create tenants"),
+                'e' => (!ctx.current_user.can("PUT /tenants/:id")).then_some("edit tenants"),
+                'd' => (!ctx.current_user.can("DELETE /tenants/:id")).then_some("delete tenants"),
+                _ => None,
+            };
+            if let Some(what) = refused {
+                return EventResult::Error(format!("Permission denied: Cannot {what}"));
+            }
+        }
+    }
     // Delegate to the existing action handler (handles modals, action keys, and refresh)
     let handled = handle_tenant_action(state, api_client, event).await;
     if handled {

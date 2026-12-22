@@ -32,11 +32,9 @@ fn render_status_bar(f: &mut Frame, app: &App, area: Rect) {
         Span::styled("Mode: ", app.theme.muted()),
         Span::styled(app.deployment_mode.name(), app.theme.info()),
         Span::raw(" | "),
-        Span::styled("User: ", app.theme.muted()),
-        Span::styled(&app.current_user.username, app.theme.success()),
-        Span::raw(" ("),
-        Span::styled(app.current_user.role.name(), app.theme.warning()),
-        Span::raw(") | "),
+        Span::styled("Signed in as: ", app.theme.muted()),
+        Span::styled(app.current_user.role_label(), app.theme.warning()),
+        Span::raw(" | "),
         Span::styled(&time_str, app.theme.info()),
     ]);
 

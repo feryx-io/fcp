@@ -25,6 +25,8 @@ pub struct LineBindingsViewState {
     pub selected_index: usize,
     /// Last update time
     pub last_update: SystemTime,
+    /// The binding `d` was pressed on once: a second `d` deletes it.
+    pub pending_delete: Option<String>,
 }
 
 impl LineBindingsViewState {
@@ -36,6 +38,7 @@ impl LineBindingsViewState {
             devices: Vec::new(),
             selected_index: 0,
             last_update: SystemTime::now(),
+            pending_delete: None,
         }
     }
 
@@ -324,8 +327,10 @@ pub async fn handle_event(
     state: &mut LineBindingsViewState,
     api_client: &ApiClient,
     event: &Event,
-    _ctx: &ViewContext,
+    ctx: &ViewContext,
 ) -> EventResult {
+    // A delete asked for is forgotten by any other key.
+    let pending = state.pending_delete.take();
     // Navigation
     if event.is_up() {
         state.select_previous();
@@ -352,6 +357,19 @@ pub async fn handle_event(
         ..
     }) = event
     {
+        if !ctx.current_user.can("DELETE /line-bindings/:id") {
+            return EventResult::Error(
+                "Permission denied: Cannot delete line bindings".to_string(),
+            );
+        }
+        // Asked twice: one key used to delete at once (D7c).
+        let Some(selected) = state.selected_binding().map(|b| b.id.clone()) else {
+            return EventResult::Consumed;
+        };
+        if pending.as_deref() != Some(selected.as_str()) {
+            state.pending_delete = Some(selected);
+            return EventResult::Error("Press d again to delete this line binding".to_string());
+        }
         if let Err(e) = state.delete_selected(api_client).await {
             return EventResult::Error(format!("Failed to delete line binding: {}", e));
         }

@@ -17,7 +17,7 @@ description: SIPp, baresip, net-snmp, restic, Postgres server tools, Node and uv
 
 inputs:
   ui:
-    description: Also build the admin UI and install Chromium, for crates/fcp-admin/tests/ui.rs
+    description: Also build the admin UI, for crates/fcp-admin/tests/ui.rs (Chromium and Firefox are always installed)
     default: 'false'
 
 runs:
@@ -133,14 +133,25 @@ runs:
     # The admin UI embedded in the admin, and Chromium, for
     # crates/fcp-admin/tests/ui.rs (docs/DEEP_TESTING.md D7). The binary
     # embeds crates/fcp-admin-ui/ui/dist when it is built before cargo runs.
-    - name: The admin UI and Chromium
-      if: ${{ inputs.ui == 'true' }}
+    #
+    # Chromium and Firefox from the UI's Playwright package for the
+    # WebRTC gateway's join page too (crates/fcp-webrtc-gateway/tests/
+    # rooms.rs, which runs only where FCP_TEST_PLAYWRIGHT names the
+    # package): those tests had never run in CI (docs/DEEP_TESTING_2.md
+    # D7c).
+    - name: Playwright, Chromium and Firefox
       shell: bash -e {0}
       working-directory: crates/fcp-admin-ui/ui
       run: |
         npm ci
+        npx playwright install --with-deps chromium firefox
+        echo "FCP_TEST_PLAYWRIGHT=$PWD/node_modules/playwright" >> "$GITHUB_ENV"
+    - name: The admin UI
+      if: ${{ inputs.ui == 'true' }}
+      shell: bash -e {0}
+      working-directory: crates/fcp-admin-ui/ui
+      run: |
         npm run build
-        npx playwright install --with-deps chromium
         echo "FCP_UI_TESTS=required" >> "$GITHUB_ENV"
     # Everything installed above is required from here: a suite that cannot
     # find its tool fails rather than skips. And the features every run of
@@ -158,5 +169,5 @@ runs:
           # The full restore's Docker path, against a compose project of two
           # containers (crates/fcp-backup/src/restore_system.rs).
           echo "FCP_DOCKER_TESTS=1"
-          echo "FCP_TEST_FEATURES=fcp-conference-server/recording-webm,fcp-conference-server/recording-mp4,fcp-conference-server/rtmp,fcp-conference-server/video-openh264,fcp-api-core/saml"
+          echo "FCP_TEST_FEATURES=fcp-conference-server/recording-webm,fcp-conference-server/recording-mp4,fcp-conference-server/rtmp,fcp-conference-server/video-openh264,fcp-conference-server/video-vpx,fcp-api-core/saml"
         } >> "$GITHUB_ENV"

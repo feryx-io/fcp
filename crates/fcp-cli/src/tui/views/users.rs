@@ -2,7 +2,6 @@
 
 use crate::api::{CreateUserRequest, UpdateUserRequest, UserResponse};
 use crate::tui::event::{Event, EventResult, ViewContext};
-use fcp_core::Permission;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
@@ -887,10 +886,7 @@ pub async fn handle_event(
         {
             match c {
                 'a' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::UserCreate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("POST /users") {
                         state.open_add_modal();
                     } else {
                         return EventResult::Error(
@@ -900,10 +896,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'e' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::UserUpdate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("PUT /users/:username") {
                         state.open_edit_modal();
                     } else {
                         return EventResult::Error(
@@ -913,10 +906,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'd' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::UserDelete, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("DELETE /users/:username") {
                         state.open_delete_modal();
                     } else {
                         return EventResult::Error(
@@ -926,10 +916,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 's' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::UserSetPassword, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("PUT /users/:username/digest-password") {
                         state.open_set_digest_password_modal();
                     } else {
                         return EventResult::Error(
@@ -941,7 +928,7 @@ pub async fn handle_event(
                 'c' => {
                     if ctx
                         .current_user
-                        .has_permission(Permission::UserSetPassword, ctx.deployment_mode)
+                        .can("DELETE /users/:username/digest-password")
                     {
                         state.open_remove_digest_password_modal();
                     } else {
