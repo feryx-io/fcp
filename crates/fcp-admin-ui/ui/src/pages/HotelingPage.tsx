@@ -112,6 +112,7 @@ export function HotelingPage() {
                           variant="outline"
                           size="sm"
                           disabled={end.isPending}
+                          requires="DELETE /hoteling/sessions/:id"
                           onClick={() => end.mutate(s)}
                         >
                           <LogOut className="mr-2 h-4 w-4" /> End

@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { logs, type LogFilter } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type { LogLine } from '@/types'
 import { useAuthStore } from '@/stores/auth'
 
@@ -244,6 +245,7 @@ export function LogsPage() {
 /** A service's level for an hour (platform administrators). */
 function Levels() {
   const queryClient = useQueryClient()
+  const can = useCan()
   const levels = useQuery({ queryKey: ['logs', 'levels'], queryFn: logs.levels, refetchInterval: 10_000 })
   const set = useMutation({
     mutationFn: ({ service, level }: { service: string; level: string | null }) => logs.setLevel(service, level),
@@ -265,7 +267,7 @@ function Levels() {
         {(levels.data ?? []).map((l) => (
           <div key={l.service} className="flex flex-wrap items-center gap-2 text-sm">
             <span className="min-w-[12rem] font-mono">{l.service}</span>
-            <Select value={l.level ?? 'configured'}
+            <Select value={l.level ?? 'configured'} disabled={!can('PUT /logs/levels/:service')}
               onValueChange={(v) => set.mutate({ service: l.service, level: v === 'configured' ? null : v })}>
               <SelectTrigger className="h-8 w-36" aria-label={`Level of ${l.service}`}><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -279,6 +281,7 @@ function Levels() {
                   for {Math.ceil((l.expires_in_secs ?? 0) / 60)} more minutes
                 </span>
                 <Button variant="ghost" size="sm" aria-label={`Back to configured for ${l.service}`}
+                  requires="PUT /logs/levels/:service"
                   onClick={() => set.mutate({ service: l.service, level: null })}>
                   <RotateCcw className="h-4 w-4" />
                 </Button>

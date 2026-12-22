@@ -1211,6 +1211,7 @@ export function FlowBuilderPage() {
             size="sm"
             onClick={() => saveMutation.mutate()}
             disabled={saveMutation.isPending}
+            requires="PUT /flows/:id"
           >
             <Save className="mr-1 h-3 w-3" />
             {saveMutation.isPending ? 'Saving...' : 'Save'}
@@ -1446,6 +1447,7 @@ export function FlowBuilderPage() {
               <Button
                 className="w-full"
                 disabled={!uploadFile || !uploadPromptName.trim() || audioGenerating}
+                requires="POST /prompts"
                 onClick={handleUploadAudio}
               >
                 {audioGenerating ? 'Uploading...' : 'Upload & Use'}
@@ -1494,6 +1496,7 @@ export function FlowBuilderPage() {
               <Button
                 className="w-full"
                 disabled={!ttsText.trim() || !ttsPromptName.trim() || audioGenerating}
+                requires="POST /prompts"
                 onClick={handleGenerateTts}
               >
                 <Mic className="mr-1 h-3 w-3" />

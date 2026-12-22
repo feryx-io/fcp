@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { PinPolicyCard, PlatformPinPolicyCard } from '@/components/PinPolicyCard'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
+import { useCan } from '@/stores/access'
 import { GreetingChoiceFields } from '@/components/GreetingChoice'
 import { DataTable } from '@/components/DataTable'
 import { Button } from '@/components/ui/button'
@@ -79,6 +80,7 @@ export function VoicemailPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editItem, setEditItem] = useState<MailboxResponse | null>(null)
   const queryClient = useQueryClient()
+  const can = useCan()
 
   const { data: mailboxes = [], isLoading } = useQuery({
     queryKey: ['voicemail-mailboxes'],
@@ -296,28 +298,34 @@ export function VoicemailPage() {
               <Inbox className="mr-2 h-4 w-4" />
               Messages
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            {(row.original.pin_locked || row.original.failed_pin_attempts > 0) && (
+            {can('PUT /voicemail/mailboxes/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {(row.original.pin_locked || row.original.failed_pin_attempts > 0) && can('POST /voicemail/mailboxes/:id/unlock') && (
               <DropdownMenuItem onClick={() => unlockMutation.mutate(row.original.id)}>
                 <LockOpen className="mr-2 h-4 w-4" />
                 Unlock
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete mailbox for "${userMap.get(row.original.user_id) || row.original.extension}"?`)) {
-                  deleteMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {can('DELETE /voicemail/mailboxes/:id') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm(`Delete mailbox for "${userMap.get(row.original.user_id) || row.original.extension}"?`)) {
+                      deleteMutation.mutate(row.original.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -380,7 +388,7 @@ export function VoicemailPage() {
     },
     {
       id: 'actions',
-      cell: ({ row }) => (
+      cell: ({ row }) => can(['PUT /voicemail/messages/:id', 'DELETE /voicemail/messages/:id']) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Actions">
@@ -388,23 +396,25 @@ export function VoicemailPage() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {row.original.status === 'new' && (
+            {row.original.status === 'new' && can('PUT /voicemail/messages/:id') && (
               <DropdownMenuItem onClick={() => markHeardMutation.mutate(row.original.id)}>
                 <Check className="mr-2 h-4 w-4" />
                 Mark Heard
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm('Delete this voicemail message?')) {
-                  deleteMessageMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {can('DELETE /voicemail/messages/:id') && (
+              <DropdownMenuItem
+                className="text-destructive"
+                onClick={() => {
+                  if (confirm('Delete this voicemail message?')) {
+                    deleteMessageMutation.mutate(row.original.id)
+                  }
+                }}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -490,7 +500,7 @@ export function VoicemailPage() {
           <h1 className="text-3xl font-bold tracking-tight">Voicemail</h1>
           <p className="text-muted-foreground">Manage mailboxes and messages</p>
         </div>
-        <Button onClick={() => { createForm.reset({ max_message_duration: 300, max_messages: 100 }); setCreateOpen(true) }}>
+        <Button requires="POST /voicemail/mailboxes" onClick={() => { createForm.reset({ max_message_duration: 300, max_messages: 100 }); setCreateOpen(true) }}>
           <Plus className="mr-2 h-4 w-4" /> Add Mailbox
         </Button>
       </div>
@@ -693,7 +703,7 @@ export function VoicemailPage() {
                             if (!editItem || existing.is_active) return
                             toggleGreetingMutation.mutate({ mailboxId: editItem.id, greetingType: type_, active: true })
                           }}
-                          disabled={toggleGreetingMutation.isPending}
+                          disabled={toggleGreetingMutation.isPending || !can('PUT /voicemail/mailboxes/:id/greetings/:greeting_type/active')}
                           className="border-input"
                           title={existing.is_active ? 'Active — will be played' : 'Click to activate'}
                         />
@@ -712,6 +722,7 @@ export function VoicemailPage() {
                     <div className="flex items-center gap-1 shrink-0">
                       {existing ? (
                         <Button
+                          requires="DELETE /voicemail/mailboxes/:id/greetings/:greeting_type"
                           type="button"
                           variant="ghost"
                           size="sm"
@@ -746,7 +757,7 @@ export function VoicemailPage() {
                                 e.target.value = ''
                               }}
                             />
-                            <Button type="button" variant="outline" size="sm" asChild>
+                            <Button requires="POST /voicemail/mailboxes/:id/greetings" type="button" variant="outline" size="sm" asChild>
                               <span><Upload className="h-3.5 w-3.5 mr-1" /> Upload</span>
                             </Button>
                           </label>

@@ -109,7 +109,7 @@ export function HeaderRulesPage() {
             <CardTitle>Rules</CardTitle>
             <CardDescription>Lower priority runs first. A rule a trunk names keeps its name and cannot be deleted.</CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setForm(empty()) }}>
+          <Button onClick={() => { setError(null); setForm(empty()) }} requires="POST /system/header-rules">
             <Plus className="mr-2 h-4 w-4" /> New Rule
           </Button>
         </CardHeader>
@@ -148,10 +148,11 @@ export function HeaderRulesPage() {
                   <TableCell className="text-sm">{r.actions.map(describe).join('; ')}</TableCell>
                   <TableCell className="text-sm">{r.trunks.join(', ') || '-'}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit ${r.name}`} onClick={() => { setError(null); setForm(fromRule(r)) }}>
+                    <Button variant="ghost" size="sm" aria-label={`Edit ${r.name}`} requires="PUT /system/header-rules/:id" onClick={() => { setError(null); setForm(fromRule(r)) }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
                     <Button
+                      requires="DELETE /system/header-rules/:id"
                       variant="ghost"
                       size="sm"
                       aria-label={`Delete ${r.name}`}

@@ -102,7 +102,7 @@ export function SiprecPage() {
             <CardTitle>Recording servers</CardTitle>
             <CardDescription>A call is sent to the enabled server of the lowest priority.</CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setServerForm(emptyServer()) }}>
+          <Button requires="POST /system/siprec/servers" onClick={() => { setError(null); setServerForm(emptyServer()) }}>
             <Plus className="mr-2 h-4 w-4" /> New Server
           </Button>
         </CardHeader>
@@ -135,11 +135,11 @@ export function SiprecPage() {
                   </TableCell>
                   <TableCell className="font-mono text-sm">{s.uri}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit server ${s.name}`}
+                    <Button requires="PUT /system/siprec/servers/:id" variant="ghost" size="sm" aria-label={`Edit server ${s.name}`}
                       onClick={() => { setError(null); setServerForm({ id: s.id, req: { name: s.name, uri: s.uri, enabled: s.enabled, priority: s.priority } }) }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="sm" aria-label={`Delete server ${s.name}`}
+                    <Button requires="DELETE /system/siprec/servers/:id" variant="ghost" size="sm" aria-label={`Delete server ${s.name}`}
                       onClick={() => { if (window.confirm(`Delete the recording server ${s.name}?`)) removeServer.mutate(s.id) }}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
@@ -160,7 +160,7 @@ export function SiprecPage() {
               rule sets must match.
             </CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setRuleForm(emptyRule()) }}>
+          <Button requires="POST /system/siprec/rules" onClick={() => { setError(null); setRuleForm(emptyRule()) }}>
             <Plus className="mr-2 h-4 w-4" /> New Rule
           </Button>
         </CardHeader>
@@ -188,7 +188,7 @@ export function SiprecPage() {
                   </TableCell>
                   <TableCell className="text-sm">{describeRule(r)}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit rule ${r.name}`}
+                    <Button requires="PUT /system/siprec/rules/:id" variant="ghost" size="sm" aria-label={`Edit rule ${r.name}`}
                       onClick={() => {
                         setError(null)
                         setRuleForm({
@@ -203,7 +203,7 @@ export function SiprecPage() {
                       }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="sm" aria-label={`Delete rule ${r.name}`}
+                    <Button requires="DELETE /system/siprec/rules/:id" variant="ghost" size="sm" aria-label={`Delete rule ${r.name}`}
                       onClick={() => { if (window.confirm(`Delete the recording rule ${r.name}?`)) removeRule.mutate(r.id) }}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

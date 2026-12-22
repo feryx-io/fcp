@@ -83,9 +83,12 @@ function KeyCard({ status, onAction }: { status: EncryptionStatus; onAction: (a:
         </div>
         {status.enabled && (
           <div className="flex shrink-0 gap-2">
-            <Button variant="outline" size="sm" onClick={() => onAction('rotate')}>Rotate</Button>
-            <Button variant="outline" size="sm" onClick={() => onAction('reencrypt')}>Re-encrypt</Button>
-            <Button variant="outline" size="sm" onClick={() => onAction('rewrap')}>Rewrap</Button>
+            <Button variant="outline" size="sm" onClick={() => onAction('rotate')}
+              requires="POST /system/encryption/rotate">Rotate</Button>
+            <Button variant="outline" size="sm" onClick={() => onAction('reencrypt')}
+              requires="POST /system/encryption/reencrypt">Re-encrypt</Button>
+            <Button variant="outline" size="sm" onClick={() => onAction('rewrap')}
+              requires="POST /system/encryption/rewrap">Rewrap</Button>
           </div>
         )}
       </CardHeader>

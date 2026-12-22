@@ -20,6 +20,7 @@ import {
 import { flows } from '@/api/endpoints'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
 import { useTenantStore } from '@/stores/tenant'
+import { useCan } from '@/stores/access'
 import type { FlowResponse } from '@/types'
 
 const createFlowSchema = z.object({
@@ -34,6 +35,7 @@ export function FlowsPage() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const can = useCan()
 
   const { data, isLoading } = useQuery({
     queryKey: ['flows'],
@@ -128,16 +130,18 @@ export function FlowsPage() {
               <Pencil className="mr-2 h-4 w-4" />
               Edit Flow
             </DropdownMenuItem>
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete flow "${row.original.name}"?`)) {
-                  deleteMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              Delete
-            </DropdownMenuItem>
+            {can('DELETE /flows/:id') && (
+              <DropdownMenuItem
+                className="text-destructive"
+                onClick={() => {
+                  if (confirm(`Delete flow "${row.original.name}"?`)) {
+                    deleteMutation.mutate(row.original.id)
+                  }
+                }}
+              >
+                Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -172,7 +176,7 @@ export function FlowsPage() {
           <h1 className="text-3xl font-bold tracking-tight">IVR Flows</h1>
           <p className="text-muted-foreground">Build and manage interactive voice response flows</p>
         </div>
-        <Button onClick={() => { reset(); setDialogOpen(true) }}>
+        <Button onClick={() => { reset(); setDialogOpen(true) }} requires="POST /flows">
           <Plus className="mr-2 h-4 w-4" />
           New Flow
         </Button>
@@ -258,6 +262,7 @@ function UntenantedFlows() {
               size="sm"
               variant="outline"
               disabled={!selectedTenantId || assign.isPending}
+              requires="POST /flows/:id/assign"
               onClick={() => assign.mutate(f.id)}
             >
               Give to this tenant

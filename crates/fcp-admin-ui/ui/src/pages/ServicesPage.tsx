@@ -372,7 +372,7 @@ export function ServicePage() {
         <div className="flex items-center gap-2">
           <Badge variant={stateBadge(s.state)} className="text-sm">{s.state}</Badge>
           {isDown(s) && (
-            <Button
+            <Button requires="DELETE /system/services/:id"
               variant="destructive"
               disabled={forget.isPending}
               onClick={() => {

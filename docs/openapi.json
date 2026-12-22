@@ -1904,6 +1904,37 @@
         }
       }
     },
+    "/api/v1/auth/access": {
+      "get": {
+        "tags": [
+          "auth_session"
+        ],
+        "summary": "GET /api/v1/auth/access",
+        "operationId": "auth_session_access",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/refresh": {
       "post": {
         "tags": [
@@ -32409,6 +32440,32 @@
   },
   "components": {
     "schemas": {
+      "AccessResponse": {
+        "type": "object",
+        "description": "What the caller may do: every route under `/api/v1` it may call, as\n`METHOD path` with the route's template (`PUT /users/:username`), by\nthe table the API enforces (`route_permissions::ROUTES`). The admin UI\nshows only what this allows (`docs/DEEP_TESTING_2.md` D7a, Q8).",
+        "required": [
+          "admin",
+          "platform_admin",
+          "routes"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "The caller is an administrator of some kind (the admin portal)."
+          },
+          "platform_admin": {
+            "type": "boolean",
+            "description": "The caller is the platform's administrator."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every route the caller may call."
+          }
+        }
+      },
       "AccountCodePolicyRequest": {
         "type": "object",
         "description": "The policy, written whole.",

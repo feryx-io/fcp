@@ -1491,6 +1491,42 @@ pub async fn me(me: Me) -> Result<impl IntoResponse, ApiError> {
     }))
 }
 
+/// What the caller may do: every route under `/api/v1` it may call, as
+/// `METHOD path` with the route's template (`PUT /users/:username`), by
+/// the table the API enforces (`route_permissions::ROUTES`). The admin UI
+/// shows only what this allows (`docs/DEEP_TESTING_2.md` D7a, Q8).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AccessResponse {
+    /// The caller is an administrator of some kind (the admin portal).
+    pub admin: bool,
+    /// The caller is the platform's administrator.
+    pub platform_admin: bool,
+    /// Every route the caller may call.
+    pub routes: Vec<String>,
+}
+
+/// GET /api/v1/auth/access
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/access",
+    tag = "auth_session",
+    operation_id = "auth_session_access",
+    responses(
+        (status = 200, description = "OK", body = AccessResponse),
+        (status = "default", description = "An error", body = crate::error::ErrorResponse),
+    ),
+)]
+pub async fn access(
+    State(state): State<ApiState>,
+    axum::Extension(identity): axum::Extension<crate::auth::AuthIdentity>,
+) -> Json<AccessResponse> {
+    Json(AccessResponse {
+        admin: identity.is_admin(),
+        platform_admin: identity.is_platform_admin(),
+        routes: crate::route_permissions::allowed_routes(&identity, state.deployment_mode),
+    })
+}
+
 /// POST /api/v1/auth/refresh
 #[utoipa::path(
     post,

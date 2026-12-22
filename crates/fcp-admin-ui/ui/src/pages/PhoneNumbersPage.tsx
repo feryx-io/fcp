@@ -22,6 +22,7 @@ import type { AddressValidation, PhoneNumber, CreatePhoneNumberRequest } from '@
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn, useIsPlatformAdmin } from '@/components/TenantSelector'
 import { BuyNumbersDialog } from '@/components/BuyNumbersDialog'
 import { useTenantStore } from '@/stores/tenant'
+import { useCan } from '@/stores/access'
 
 const createSchema = z.object({
   e164: z.string().min(1, 'E.164 number is required').regex(/^\+?[0-9]+$/, 'Invalid phone number format'),
@@ -65,6 +66,7 @@ export function PhoneNumbersPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const isPlatformAdmin = useIsPlatformAdmin()
   const { selectedTenantId } = useTenantStore()
+  const can = useCan()
   // Buying is a tenant's: a platform administrator picks one first.
   const mayBuy = !isPlatformAdmin || selectedTenantId !== null
 
@@ -237,11 +239,13 @@ export function PhoneNumbersPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            {row.original.e911_address && (
+            {can('PATCH /phone-numbers/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {row.original.e911_address && can('POST /phone-numbers/:id/e911/validate') && (
               <DropdownMenuItem
                 onClick={() =>
                   validateMutation.mutate({ id: row.original.id, name: row.original.e164 })
@@ -254,10 +258,13 @@ export function PhoneNumbersPage() {
             <DropdownMenuSeparator />
             {row.original.pstn_account_id ? (
               <>
+                {can('POST /phone-numbers/:id/release') && (
                 <DropdownMenuItem className="text-destructive" onClick={() => { setActionError(null); setReleasing(row.original) }}>
                   <Undo2 className="mr-2 h-4 w-4" />
                   Release to provider
                 </DropdownMenuItem>
+                )}
+                {can('POST /phone-numbers/:id/detach') && (
                 <DropdownMenuItem
                   onClick={() => {
                     if (confirm(`Detach ${row.original.e164}? FCP forgets it; it stays on the provider's account, and the provider keeps charging for it.`)) {
@@ -269,9 +276,10 @@ export function PhoneNumbersPage() {
                   <Unlink className="mr-2 h-4 w-4" />
                   Detach from FCP
                 </DropdownMenuItem>
+                )}
               </>
             ) : null}
-            {(!row.original.pstn_account_id || row.original.provider?.state === 'failed') && (
+            {(!row.original.pstn_account_id || row.original.provider?.state === 'failed') && can('DELETE /phone-numbers/:id') && (
               <DropdownMenuItem
                 className="text-destructive"
                 onClick={() => {
@@ -351,16 +359,16 @@ export function PhoneNumbersPage() {
             <Download className="mr-2 h-4 w-4" />
             Export
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
+          <Button requires="POST /phone-numbers" variant="outline" onClick={() => setImportOpen(true)}>
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
-          <Button variant="outline" disabled={!mayBuy} title={mayBuy ? undefined : 'Pick a tenant to buy numbers for it'}
+          <Button requires="POST /pstn/numbers" variant="outline" disabled={!mayBuy} title={mayBuy ? undefined : 'Pick a tenant to buy numbers for it'}
             onClick={() => setBuyOpen(true)}>
             <ShoppingCart className="mr-2 h-4 w-4" />
             Buy numbers
           </Button>
-          <Button onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
+          <Button requires="POST /phone-numbers" onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Number
           </Button>
         </div>

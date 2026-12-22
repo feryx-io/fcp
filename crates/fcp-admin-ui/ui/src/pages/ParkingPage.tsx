@@ -141,7 +141,7 @@ export function ParkingPage() {
         <Badge variant="secondary">At {call.site_name}</Badge>
       ) : (
       <div className="flex gap-1">
-        <Button
+        <Button requires="POST /parking/calls/:slot/retrieve"
           variant="outline"
           size="sm"
           title="Retrieve to…"
@@ -149,7 +149,7 @@ export function ParkingPage() {
         >
           <PhoneForwarded className="h-3 w-3" />
         </Button>
-        <Button
+        <Button requires="DELETE /parking/calls/:slot"
           variant="outline"
           size="sm"
           title="Hang up"
@@ -174,7 +174,7 @@ export function ParkingPage() {
             slot; dial the slot to take the call back.
           </p>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
+        <Button requires="POST /parking/lots" onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Lot
         </Button>
       </div>
@@ -218,7 +218,7 @@ export function ParkingPage() {
                     The parker{lot.fallback ? `, then ${lot.fallback}` : ''}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button
+                    <Button requires="PUT /parking/lots/:id"
                       variant="ghost"
                       size="sm"
                       title="Edit"
@@ -226,7 +226,7 @@ export function ParkingPage() {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button
+                    <Button requires="DELETE /parking/lots/:id"
                       variant="ghost"
                       size="sm"
                       title="Delete"

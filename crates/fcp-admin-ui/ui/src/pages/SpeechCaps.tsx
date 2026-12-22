@@ -81,7 +81,7 @@ function CapRow({ cap, platformAdmin, onError }: {
           <div className="flex gap-2">
             <Input id={`own-${cap.provider}-${cap.unit}`} inputMode="numeric" placeholder="None" value={own}
               onChange={(e) => setOwn(e.target.value)} />
-            <Button variant="outline" size="sm" disabled={saveOwn.isPending || (own.trim() !== '' && count(own) == null)}
+            <Button requires={['PUT /speech/caps/:provider', 'DELETE /speech/caps/:provider']} variant="outline" size="sm" disabled={saveOwn.isPending || (own.trim() !== '' && count(own) == null)}
               onClick={() => saveOwn.mutate()} aria-label={`Save your cap on ${cap.label}`}>Save</Button>
           </div>
         </div>
@@ -92,11 +92,11 @@ function CapRow({ cap, platformAdmin, onError }: {
               <div className="flex flex-wrap gap-2">
                 <Input id={`platform-${cap.provider}-${cap.unit}`} inputMode="numeric" placeholder="None for this tenant" value={platform}
                   onChange={(e) => setPlatform(e.target.value)} className="min-w-0 flex-1" />
-                <Button variant="outline" size="sm" disabled={savePlatform.isPending}
+                <Button requires="PUT /speech/caps/:provider" variant="outline" size="sm" disabled={savePlatform.isPending}
                   aria-label={`Save the platform's cap on ${cap.label}`}
                   onClick={() => savePlatform.mutate(count(platform))}>Save</Button>
                 {cap.platform_override && (
-                  <Button variant="ghost" size="sm" disabled={savePlatform.isPending}
+                  <Button requires="DELETE /speech/caps/:provider" variant="ghost" size="sm" disabled={savePlatform.isPending}
                     onClick={() => savePlatform.mutate('default')}>Use the default</Button>
                 )}
               </div>
@@ -157,7 +157,7 @@ export function SpeechCapsCard({ platformAdmin }: { platformAdmin: boolean }) {
           </CardDescription>
         </div>
         {choices.length > 0 && !adding && (
-          <Button variant="outline" size="sm" onClick={() => setAdding({ key: choices[0].key, value: '' })}>
+          <Button requires="PUT /speech/caps/:provider" variant="outline" size="sm" onClick={() => setAdding({ key: choices[0].key, value: '' })}>
             <Plus className="mr-2 h-4 w-4" /> Add a cap
           </Button>
         )}
@@ -258,7 +258,7 @@ export function PlatformCaps({ providers, prices, minutePrices, onPrices }: {
               <Input id={`price-${id}`} name="price" inputMode="decimal" placeholder="None"
                 defaultValue={table[name] != null ? String(table[name]) : ''} />
             </div>
-            <Button type="submit" variant="outline" size="sm" disabled={save.isPending}
+            <Button requires={['PUT /system/speech/caps/:provider', 'DELETE /system/speech/caps/:provider', 'PUT /system/speech']} type="submit" variant="outline" size="sm" disabled={save.isPending}
               aria-label={`Save ${name}'s default ${unitWord(unit)} cap and price`}>Save</Button>
           </form>
         )

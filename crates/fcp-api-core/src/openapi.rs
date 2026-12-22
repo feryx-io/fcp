@@ -69,6 +69,7 @@ use utoipa::{Modify, OpenApi};
         crate::v1::signup::signup,
         crate::v1::events::event_stream_websocket,
         crate::v1::auth_session::me,
+        crate::v1::auth_session::access,
         crate::v1::auth_session::refresh,
         crate::v1::self_service::get_profile,
         crate::v1::self_service::update_profile,

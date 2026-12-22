@@ -10,17 +10,26 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { configTemplates, devices, provisioning, users } from '@/api/endpoints'
 import type { Device, PendingDevice, RedirectionAccount } from '@/types'
+import { useCan } from '@/stores/access'
 
 /** The tenant's provisioning URL (docs/PROVISIONING.md): shown, copied, and
  * replaced — which stops the old one working. */
 export function ProvisioningUrlCard() {
   const queryClient = useQueryClient()
   const [copied, setCopied] = useState(false)
-  const { data: key, isLoading } = useQuery({ queryKey: ['provisioning-key'], queryFn: provisioning.getKey })
+  // The URL carries the tenant's key: shown only to someone who may read
+  // it (device update), and not asked for otherwise.
+  const may = useCan()('GET /provisioning/key')
+  const { data: key, isLoading } = useQuery({
+    queryKey: ['provisioning-key'],
+    queryFn: provisioning.getKey,
+    enabled: may,
+  })
   const rotate = useMutation({
     mutationFn: provisioning.rotateKey,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['provisioning-key'] }),
   })
+  if (!may) return null
   const shown = key ? (key.url ?? key.path) : null
   return (
     <Card>
@@ -53,6 +62,7 @@ export function ProvisioningUrlCard() {
             </Button>
           )}
           <Button
+            requires="POST /provisioning/key"
             variant="outline"
             size="sm"
             disabled={rotate.isPending}
@@ -166,10 +176,10 @@ export function PendingPhonesCard({ onClaimed }: { onClaimed: (device: Device) =
                 <TableCell className="whitespace-nowrap text-sm">{new Date(p.last_seen).toLocaleString()}</TableCell>
                 <TableCell className="text-sm">{p.fetches}</TableCell>
                 <TableCell className="text-right">
-                  <Button size="sm" onClick={() => setClaiming(p)}>
+                  <Button requires="POST /provisioning/pending/:mac/claim" size="sm" onClick={() => setClaiming(p)}>
                     <Smartphone className="mr-2 h-4 w-4" /> Claim
                   </Button>{' '}
-                  <Button size="sm" variant="ghost" aria-label="Dismiss" onClick={() => dismiss.mutate(p.mac_address)}>
+                  <Button requires="DELETE /provisioning/pending/:mac" size="sm" variant="ghost" aria-label="Dismiss" onClick={() => dismiss.mutate(p.mac_address)}>
                     <X className="h-4 w-4" />
                   </Button>
                 </TableCell>
@@ -348,18 +358,19 @@ export function RedirectionCard() {
               <span className="text-xs text-muted-foreground">
                 {a.configured ? (a.enabled ? 'on' : 'off') : 'not set up'}
               </span>
-              <Button size="sm" variant="outline" onClick={() => setEditing(a)}>
+              <Button requires="PUT /provisioning/redirection/:service" size="sm" variant="outline" onClick={() => setEditing(a)}>
                 {a.configured ? 'Edit' : 'Set up'}
               </Button>
               {a.configured && (
                 <>
-                  <Button size="sm" variant="ghost" disabled={check.isPending} onClick={() => check.mutate(a.service)}>
+                  <Button requires="POST /provisioning/redirection/:service/check" size="sm" variant="ghost" disabled={check.isPending} onClick={() => check.mutate(a.service)}>
                     Check
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={sync.isPending} onClick={() => sync.mutate(a.service)}>
+                  <Button requires="POST /provisioning/redirection/:service/sync" size="sm" variant="ghost" disabled={sync.isPending} onClick={() => sync.mutate(a.service)}>
                     Register phones
                   </Button>
                   <Button
+                    requires="DELETE /provisioning/redirection/:service"
                     size="sm"
                     variant="ghost"
                     aria-label="Remove"

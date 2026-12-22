@@ -164,8 +164,8 @@ function ImportCard({ kinds }: { kinds: string[] }) {
           Write the admin&apos;s own listener and access too (left out otherwise)
         </label>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => check.mutate()} disabled={!toml.trim() || check.isPending}>Check</Button>
-          <Button onClick={() => run.mutate()} disabled={!checked?.dry_run || run.isPending}>
+          <Button requires="POST /system/settings/import" variant="outline" onClick={() => check.mutate()} disabled={!toml.trim() || check.isPending}>Check</Button>
+          <Button requires="POST /system/settings/import" onClick={() => run.mutate()} disabled={!checked?.dry_run || run.isPending}>
             <Upload className="mr-2 h-4 w-4" />Import
           </Button>
         </div>
@@ -198,19 +198,19 @@ function Conflict({ c }: { c: SettingsConflict }) {
             <span className="text-muted-foreground">{s.source}{s.node ? ` (${s.node})` : ''}:</span>
             <span className="font-mono">{c.secret ? 'a different value' : show(s.value)}</span>
             {c.status === 'open' && !c.secret && (
-              <Button size="sm" variant="outline" onClick={() => settle.mutate({ value: s.value })}>Use this</Button>
+              <Button requires="POST /system/settings/conflicts/:id/settle" size="sm" variant="outline" onClick={() => settle.mutate({ value: s.value })}>Use this</Button>
             )}
           </li>
         ))}
       </ul>
       {c.status === 'open' && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => settle.mutate({ keep: true })} aria-label={`Keep ${c.key}`}>Keep the value in force</Button>
+          <Button requires="POST /system/settings/conflicts/:id/settle" size="sm" onClick={() => settle.mutate({ keep: true })} aria-label={`Keep ${c.key}`}>Keep the value in force</Button>
           {c.secret && (
             <>
               <Input type="password" placeholder="Or set a new value" aria-label={`New value for ${c.key}`} className="max-w-xs"
                 value={value} onChange={(e) => setValue(e.target.value)} />
-              <Button size="sm" variant="outline" disabled={!value} onClick={() => settle.mutate({ value })}>Set</Button>
+              <Button requires="POST /system/settings/conflicts/:id/settle" size="sm" variant="outline" disabled={!value} onClick={() => settle.mutate({ value })}>Set</Button>
             </>
           )}
         </div>

@@ -155,7 +155,7 @@ export function BuyNumbersDialog({ onClose }: { onClose: () => void }) {
         {said && <p role="status" className={`text-sm ${said.ok ? 'text-muted-foreground' : 'text-destructive'}`}>{said.text}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Close</Button>
-          <Button disabled={chosen.size === 0 || buy.isPending} onClick={() => buy.mutate()}>
+          <Button requires="POST /pstn/numbers" disabled={chosen.size === 0 || buy.isPending} onClick={() => buy.mutate()}>
             Buy {chosen.size > 0 ? chosen.size : ''}
           </Button>
         </DialogFooter>

@@ -175,17 +175,17 @@ export function WebhooksPage() {
         const w = row.original
         return (
           <div className="flex justify-end gap-1">
-            <Button variant="ghost" size="icon" title="Send a test delivery"
+            <Button requires="POST /webhooks/:id/test" variant="ghost" size="icon" title="Send a test delivery"
               disabled={!w.enabled || testMutation.isPending} onClick={() => testMutation.mutate(w.id)}>
               <Send className="h-4 w-4" />
             </Button>
             <Button variant="ghost" size="icon" title="Deliveries" onClick={() => setHistory(w)}>
               <History className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" title="Edit" onClick={() => open(w)}>
+            <Button requires="PATCH /webhooks/:id" variant="ghost" size="icon" title="Edit" onClick={() => open(w)}>
               <Pencil className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" title="Rotate the secret: the old one signs beside it for a day"
+            <Button requires="POST /webhooks/:id/rotate-secret" variant="ghost" size="icon" title="Rotate the secret: the old one signs beside it for a day"
               onClick={() => {
                 if (confirm('Rotate the secret? Deliveries carry both signatures for 24 hours.')) {
                   rotateMutation.mutate(w.id)
@@ -193,7 +193,7 @@ export function WebhooksPage() {
               }}>
               <RefreshCw className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" title="Delete"
+            <Button requires="DELETE /webhooks/:id" variant="ghost" size="icon" className="text-destructive hover:text-destructive" title="Delete"
               onClick={() => {
                 if (confirm(`Delete the webhook to ${w.url}, with its deliveries?`)) deleteMutation.mutate(w.id)
               }}>
@@ -215,7 +215,7 @@ export function WebhooksPage() {
             <code className="text-xs">X-FCP-Signature</code> with the SDK's <code className="text-xs">verifyWebhook</code>.
           </p>
         </div>
-        <Button onClick={() => open('new')}>
+        <Button requires="POST /webhooks" onClick={() => open('new')}>
           <Plus className="mr-2 h-4 w-4" />
           Add Webhook
         </Button>
@@ -317,7 +317,7 @@ export function WebhooksPage() {
                     </td>
                     <td>{d.attempts}</td>
                     <td className="text-right">
-                      <Button variant="ghost" size="icon" title="Send again now, signed now"
+                      <Button requires="POST /webhooks/:id/deliveries/:delivery_id/replay" variant="ghost" size="icon" title="Send again now, signed now"
                         disabled={replayMutation.isPending}
                         onClick={() => replayMutation.mutate({ id: history!.id, delivery: d.id })}>
                         <RotateCcw className="h-4 w-4" />

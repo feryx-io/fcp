@@ -147,7 +147,7 @@ function SnapshotsDialog({ destination, onClose }: { destination: BackupDestinat
                 </p>
                 <div className="flex flex-wrap gap-1">
                   {chosen.volumes.filter((v) => v !== 'fcp-certs').map((v) => (
-                    <Button key={v} variant="outline" size="sm" aria-label={`Put back ${v}`}
+                    <Button key={v} requires="POST /system/backups/destinations/:id/snapshots/:run/restore-files" variant="outline" size="sm" aria-label={`Put back ${v}`}
                       disabled={!caps.data?.file_restores || restoreVolume.isPending}
                       onClick={() => { if (confirm(`Put back every file ${v} is missing from this backup?`)) restoreVolume.mutate(v) }}>
                       <RotateCcw className="mr-1 h-3 w-3" /> {v}
@@ -169,7 +169,7 @@ function SnapshotsDialog({ destination, onClose }: { destination: BackupDestinat
                   <>
                     <Label htmlFor="bk-confirm">Type the point's time to confirm: <code>{chosen.time}</code></Label>
                     <Input id="bk-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} />
-                    <Button variant="destructive" size="sm" disabled={typed !== chosen.time || whole.isPending} onClick={() => whole.mutate()}>
+                    <Button requires="POST /system/backups/destinations/:id/snapshots/:run/restore-system" variant="destructive" size="sm" disabled={typed !== chosen.time || whole.isPending} onClick={() => whole.mutate()}>
                       Restore the system
                     </Button>
                   </>
@@ -191,7 +191,7 @@ function SnapshotsDialog({ destination, onClose }: { destination: BackupDestinat
         )}
         <DialogFooter>
           <Button variant="outline" onClick={close}>Close</Button>
-          <Button disabled={!run || start.isPending || state?.state === 'building'} onClick={() => start.mutate()}>
+          <Button requires="POST /system/backups/destinations/:id/snapshots/:run/download" disabled={!run || start.isPending || state?.state === 'building'} onClick={() => start.mutate()}>
             <Download className="mr-2 h-4 w-4" /> Make the download
           </Button>
         </DialogFooter>
@@ -277,7 +277,7 @@ function KeyCard() {
             the backups: a restore needs it.
           </CardDescription>
         </div>
-        <Button variant={needed ? 'default' : 'outline'} size="sm" onClick={() => setOpen(true)}>
+        <Button requires="POST /system/backups/key" variant={needed ? 'default' : 'outline'} size="sm" onClick={() => setOpen(true)}>
           <Download className="mr-2 h-4 w-4" /> {needed ? 'Download your master key' : 'Download again'}
         </Button>
       </CardHeader>
@@ -790,7 +790,7 @@ function TenantBackupsView() {
               <CardTitle>Lost files</CardTitle>
               <CardDescription>Files your records still name that are gone. Each comes back from the newest backup holding it; nothing there now is overwritten.</CardDescription>
             </div>
-            <Button disabled={!s?.restores_available || restorable.length === 0 || restore.isPending} onClick={() => restore.mutate(restorable)}>
+            <Button requires="POST /backups/restore-files" disabled={!s?.restores_available || restorable.length === 0 || restore.isPending} onClick={() => restore.mutate(restorable)}>
               <RotateCcw className="mr-2 h-4 w-4" /> Restore all
             </Button>
           </div>
@@ -819,7 +819,7 @@ function TenantBackupsView() {
                       <TableCell>{f.created_at ? formatDateTime(f.created_at) : '—'}</TableCell>
                       <TableCell>{f.held_in[0] ? formatDateTime(f.held_in[0].time) : <span className="text-muted-foreground">No backup holds it</span>}</TableCell>
                       <TableCell className="text-right">
-                        <Button variant="outline" size="sm" aria-label={`Restore ${f.item}`}
+                        <Button requires="POST /backups/restore-files" variant="outline" size="sm" aria-label={`Restore ${f.item}`}
                           disabled={!s?.restores_available || f.held_in.length === 0 || restore.isPending}
                           onClick={() => restore.mutate([f])}>
                           Restore
@@ -877,7 +877,7 @@ function PlatformBackups() {
             what the destination does not have yet.
           </p>
         </div>
-        <Button onClick={() => setDraft({ ...empty })}><Plus className="mr-2 h-4 w-4" /> Add a destination</Button>
+        <Button requires="POST /system/backups/destinations" onClick={() => setDraft({ ...empty })}><Plus className="mr-2 h-4 w-4" /> Add a destination</Button>
       </div>
       {error && <p className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
 
@@ -937,22 +937,22 @@ function PlatformBackups() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="outline" size="sm" aria-label={`Test ${d.name}`} onClick={() => act.mutate({ id: d.id, what: 'test' })}>
+                          <Button requires="POST /system/backups/destinations/:id/test" variant="outline" size="sm" aria-label={`Test ${d.name}`} onClick={() => act.mutate({ id: d.id, what: 'test' })}>
                             <ShieldCheck className="mr-1 h-4 w-4" /> Test
                           </Button>
-                          <Button variant="outline" size="sm" aria-label={`Back up ${d.name} now`} onClick={() => act.mutate({ id: d.id, what: 'run' })}>
+                          <Button requires="POST /system/backups/destinations/:id/run" variant="outline" size="sm" aria-label={`Back up ${d.name} now`} onClick={() => act.mutate({ id: d.id, what: 'run' })}>
                             <Play className="mr-1 h-4 w-4" /> Back up now
                           </Button>
-                          <Button variant="outline" size="sm" aria-label={`Check ${d.name}`} title="Read a share of the stored data back" onClick={() => act.mutate({ id: d.id, what: 'check' })}>
+                          <Button requires="POST /system/backups/destinations/:id/check" variant="outline" size="sm" aria-label={`Check ${d.name}`} title="Read a share of the stored data back" onClick={() => act.mutate({ id: d.id, what: 'check' })}>
                             Check
                           </Button>
                           <Button variant="outline" size="sm" aria-label={`Snapshots in ${d.name}`} onClick={() => setBrowsing(d)}>
                             <History className="mr-1 h-4 w-4" /> Snapshots
                           </Button>
-                          <Button variant="ghost" size="icon" aria-label={`Edit ${d.name}`} onClick={() => setDraft(draftOf(d))}>
+                          <Button requires="PUT /system/backups/destinations/:id" variant="ghost" size="icon" aria-label={`Edit ${d.name}`} onClick={() => setDraft(draftOf(d))}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" aria-label={`Delete ${d.name}`}
+                          <Button requires="DELETE /system/backups/destinations/:id" variant="ghost" size="icon" aria-label={`Delete ${d.name}`}
                             onClick={() => { if (confirm(`Delete ${d.name}? The snapshots stored there are not touched.`)) act.mutate({ id: d.id, what: 'delete' }) }}>
                             <Trash2 className="h-4 w-4" />
                           </Button>

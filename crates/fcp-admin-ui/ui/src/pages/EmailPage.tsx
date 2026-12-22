@@ -76,6 +76,7 @@ function RelayForm({ prefix, kept, onSave, onTest, saving, children }: {
   const [testing, setTesting] = useState(false)
   useEffect(() => { setD(draftOf(kept)) }, [kept])
   const patch = (p: Partial<Draft>) => setD({ ...d, ...p })
+  const relayRoute = prefix === 'platform-relay' ? '/system/email/relay' : '/email/relay'
   const field = (id: string, label: string, value: string, set: (v: string) => void, extra?: {
     type?: string; placeholder?: string; hint?: string
   }) => (
@@ -149,7 +150,7 @@ function RelayForm({ prefix, kept, onSave, onTest, saving, children }: {
         {field('reply-to', 'Reply-to', d.reply_to, (v) => patch({ reply_to: v }), { hint: 'Optional' })}
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={save} disabled={saving}>Save relay</Button>
+        <Button onClick={save} disabled={saving} requires={`PUT ${relayRoute}`}>Save relay</Button>
         {children}
         {note && <span className="text-sm text-muted-foreground" role="status">{note}</span>}
       </div>
@@ -159,7 +160,8 @@ function RelayForm({ prefix, kept, onSave, onTest, saving, children }: {
           <Input id={`${prefix}-test-to`} type="email" value={to} onChange={(e) => setTo(e.target.value)}
             className="w-72" />
         </div>
-        <Button variant="outline" onClick={test} disabled={testing || !to || !d.host || !d.from_address}>
+        <Button variant="outline" onClick={test} disabled={testing || !to || !d.host || !d.from_address}
+          requires={`POST ${relayRoute}/test`}>
           <Send className="mr-2 h-4 w-4" /> {testing ? 'Sending…' : 'Send test email'}
         </Button>
         {tested && (
@@ -208,7 +210,8 @@ function PlatformRelayCard() {
             onTest={(to, input) => email.testPlatformRelay(to, input)
               .finally(() => queryClient.invalidateQueries({ queryKey: ['email', 'deliveries'] }))}>
             {current.data?.relay && (
-              <Button variant="outline" onClick={() => remove.mutate()} disabled={remove.isPending}>
+              <Button variant="outline" onClick={() => remove.mutate()} disabled={remove.isPending}
+                requires="DELETE /system/email/relay">
                 Remove
               </Button>
             )}
@@ -256,13 +259,13 @@ function TenantRelayCard() {
             onSave={(input) => save.mutateAsync(input)}
             onTest={(to, input) => email.testRelay(to, input)
               .finally(() => queryClient.invalidateQueries({ queryKey: ['email', 'deliveries'] }))}>
-            <Button variant="outline" disabled={inherit.isPending}
+            <Button variant="outline" disabled={inherit.isPending} requires="DELETE /email/relay"
               onClick={() => (data?.relay ? inherit.mutate() : setOwn(false))}>
               Use the platform's
             </Button>
           </RelayForm>
         ) : (
-          <Button variant="outline" onClick={() => setOwn(true)}>Use our own relay</Button>
+          <Button variant="outline" onClick={() => setOwn(true)} requires="PUT /email/relay">Use our own relay</Button>
         )}
       </CardContent>
     </Card>

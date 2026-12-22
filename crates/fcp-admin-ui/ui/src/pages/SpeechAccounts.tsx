@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { useCan } from '@/stores/access'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -123,7 +124,7 @@ export function SpeechAccounts() {
             Speak with your own account at a vendor. Its key is kept encrypted and never shown again.
           </CardDescription>
         </div>
-        <Button variant="outline" size="sm" onClick={() => { setError(null); setDraft({ ...empty }) }}>
+        <Button requires="POST /speech/accounts" variant="outline" size="sm" onClick={() => { setError(null); setDraft({ ...empty }) }}>
           <Plus className="mr-2 h-4 w-4" /> Add account
         </Button>
       </CardHeader>
@@ -150,14 +151,14 @@ export function SpeechAccounts() {
                     <TableCell>{a.region ?? '—'}</TableCell>
                     <TableCell>{a.has_key ? <KeyRound className="h-4 w-4" aria-label="Key kept" /> : '—'}</TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" aria-label={`Test ${a.name}`} onClick={() => test(a)}>
+                      <Button requires="POST /speech/accounts/:id/test" variant="ghost" size="icon" aria-label={`Test ${a.name}`} onClick={() => test(a)}>
                         <Play className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" aria-label={`Edit ${a.name}`}
+                      <Button requires="PUT /speech/accounts/:id" variant="ghost" size="icon" aria-label={`Edit ${a.name}`}
                         onClick={() => { setError(null); setDraft(draftOf(a)) }}>
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" aria-label={`Delete ${a.name}`}
+                      <Button requires="DELETE /speech/accounts/:id" variant="ghost" size="icon" aria-label={`Delete ${a.name}`}
                         onClick={() => {
                           if (confirm(`Delete ${a.name}? Speech that chose it goes back to the platform's provider.`)) {
                             remove.mutate(a.id)
@@ -268,6 +269,7 @@ export function SpeechAccounts() {
 export function PlatformOffer() {
   const queryClient = useQueryClient()
   const offer = useQuery({ queryKey: ['speech', 'platform'], queryFn: speech.platform })
+  const can = useCan()
   const [error, setError] = useState<string | null>(null)
   const save = useMutation({
     mutationFn: ({ held, prices, minutePrices }: { held: string[]; prices?: Record<string, number>; minutePrices?: Record<string, number> }) =>
@@ -294,7 +296,7 @@ export function PlatformOffer() {
         {providers.length === 0 && <p className="text-sm text-muted-foreground">No TTS service answers this admin.</p>}
         {providers.map((p) => (
           <label key={p.name} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={p.offered} disabled={p.is_default || save.isPending}
+            <input type="checkbox" checked={p.offered} disabled={p.is_default || save.isPending || !can('PUT /system/speech')}
               aria-label={`Offer ${p.name}`}
               onChange={(e) => save.mutate({ held: e.target.checked ? held.filter((h) => h !== p.name) : [...held, p.name] })} />
             <span className="font-medium">{p.name}</span>
@@ -441,7 +443,7 @@ export function PlatformProviders() {
             the server&apos;s next start; a key is never shown once saved.
           </CardDescription>
         </div>
-        <Button variant="outline" onClick={() => { setError(null); setForm(emptyProvider()) }}>
+        <Button requires="POST /system/speech/providers" variant="outline" onClick={() => { setError(null); setForm(emptyProvider()) }}>
           <Plus className="mr-2 h-4 w-4" /> New provider
         </Button>
       </CardHeader>
@@ -471,10 +473,11 @@ export function PlatformProviders() {
                 <TableCell className="font-mono text-sm">{p.type}</TableCell>
                 <TableCell className="text-sm">{p.secrets_set.join(', ') || '-'}</TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" aria-label={`Edit provider ${p.name} (${p.purpose})`} onClick={() => edit(p)}>
+                  <Button requires="PUT /system/speech/providers/:id" variant="ghost" size="sm" aria-label={`Edit provider ${p.name} (${p.purpose})`} onClick={() => edit(p)}>
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <Button
+                    requires="DELETE /system/speech/providers/:id"
                     variant="ghost"
                     size="sm"
                     aria-label={`Delete provider ${p.name} (${p.purpose})`}

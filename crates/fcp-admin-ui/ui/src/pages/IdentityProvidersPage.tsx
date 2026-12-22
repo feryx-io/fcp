@@ -186,7 +186,7 @@ export function IdentityProvidersPage() {
             them at their first sign-in.
           </p>
         </div>
-        <Button onClick={() => open('new')}><Plus className="mr-2 h-4 w-4" />Add provider</Button>
+        <Button onClick={() => open('new')} requires="POST /identity-providers"><Plus className="mr-2 h-4 w-4" />Add provider</Button>
       </div>
 
       {isLoading && <p className="text-muted-foreground">Loading…</p>}
@@ -208,9 +208,10 @@ export function IdentityProvidersPage() {
               )}
             </div>
             <div className="flex gap-1">
-              <Button variant="ghost" size="icon" title="Check" onClick={() => void check(p)}><Stethoscope className="h-4 w-4" /></Button>
-              <Button variant="ghost" size="icon" title="Edit" onClick={() => open(p)}><Pencil className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="icon" title="Check" requires="POST /identity-providers/:id/check" onClick={() => void check(p)}><Stethoscope className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="icon" title="Edit" requires="PUT /identity-providers/:id" onClick={() => open(p)}><Pencil className="h-4 w-4" /></Button>
               <Button
+                requires="DELETE /identity-providers/:id"
                 variant="ghost" size="icon" title="Delete"
                 onClick={() => { if (confirm(`Delete ${p.name}? Its users' links to it go too.`)) remove.mutate(p.id) }}
               >
@@ -233,9 +234,11 @@ export function IdentityProvidersPage() {
                   )}
                   <div className="flex gap-2 pt-1">
                     {p.settings.saml?.idp_metadata_url && (
-                      <Button size="sm" variant="outline" onClick={() => void act(p, 'metadata')}>Refresh metadata</Button>
+                      <Button size="sm" variant="outline" onClick={() => void act(p, 'metadata')}
+                        requires="POST /identity-providers/:id/refresh-metadata">Refresh metadata</Button>
                     )}
-                    <Button size="sm" variant="outline" onClick={() => void act(p, 'key')}>New FCP key</Button>
+                    <Button size="sm" variant="outline" onClick={() => void act(p, 'key')}
+                      requires="POST /identity-providers/:id/sp-key">New FCP key</Button>
                   </div>
                 </>
               )

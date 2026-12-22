@@ -70,7 +70,7 @@ export function GroupsPage() {
             queue may take its agents from a group.
           </p>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
+        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }} requires="POST /groups">
           <Plus className="mr-2 h-4 w-4" /> New Group
         </Button>
       </div>
@@ -116,6 +116,7 @@ export function GroupsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      requires="PUT /groups/:id"
                       onClick={() => {
                         setError(null)
                         setEditing({
@@ -129,6 +130,7 @@ export function GroupsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
+                      requires="DELETE /groups/:id"
                       onClick={() => {
                         if (window.confirm(`Delete the group "${g.name}"? Its members lose its role.`)) remove.mutate(g.id)
                       }}
@@ -234,7 +236,7 @@ function MembersDialog({ group, onClose }: { group: Group; onClose: () => void }
             onSubmit={(e) => { e.preventDefault(); if (username.trim()) add.mutate(username.trim()) }}
           >
             <Input placeholder="username" value={username} onChange={(e) => setUsername(e.target.value)} />
-            <Button type="submit" disabled={add.isPending || !username.trim()}>Add</Button>
+            <Button type="submit" disabled={add.isPending || !username.trim()} requires="POST /groups/:id/members">Add</Button>
           </form>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <Table>
@@ -251,7 +253,8 @@ function MembersDialog({ group, onClose }: { group: Group; onClose: () => void }
                     {m.account_status !== 'active' && <Badge variant="outline" className="ml-2">{m.account_status}</Badge>}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" onClick={() => drop.mutate(m.username)}>
+                    <Button variant="ghost" size="sm" onClick={() => drop.mutate(m.username)}
+                      requires="DELETE /groups/:id/members/:username">
                       <UserMinus className="h-4 w-4" />
                     </Button>
                   </TableCell>

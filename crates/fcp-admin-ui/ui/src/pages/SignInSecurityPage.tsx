@@ -132,7 +132,7 @@ function SettingsCard() {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate(draft)} disabled={save.isPending}>Save limits</Button>
+          <Button requires="PUT /system/sign-in-security" onClick={() => save.mutate(draft)} disabled={save.isPending}>Save limits</Button>
           {note && <span className="text-sm text-muted-foreground" role="status">{note}</span>}
         </div>
       </CardContent>
@@ -151,7 +151,7 @@ function RuleCell({ block, onCreate }: { block: SipBlockView; onCreate: (d: Omit
   }
   const tried = block.usernames.length ? ` (tried ${block.usernames.join(', ')})` : ''
   return (
-    <Button size="sm" variant="outline" className="gap-1" aria-label={`Create a rule for ${block.source}`}
+    <Button requires="POST /system/sign-in-security/rules" size="sm" variant="outline" className="gap-1" aria-label={`Create a rule for ${block.source}`}
       onClick={() => onCreate({ network: block.source, action: 'deny', note: `From a block on ${block.node ?? 'a node'}${tried}`.slice(0, 500) })}>
       <ShieldPlus className="h-4 w-4" /> Create rule
     </Button>
@@ -207,7 +207,7 @@ function BlockedCard({ onCreateRule }: { onCreateRule: (d: Omit<RuleDraft, 'seq'
                     <TableCell className="font-mono text-xs">{b.usernames.join(', ') || '—'}</TableCell>
                     <TableCell>{left(b.secs_left)}</TableCell>
                     <TableCell className="flex gap-2">
-                      <Button size="sm" variant="outline" aria-label={`Unblock ${b.source}`} onClick={() => unblock.mutate(b.source)}>
+                      <Button requires="DELETE /system/sign-in-security/blocked/:source" size="sm" variant="outline" aria-label={`Unblock ${b.source}`} onClick={() => unblock.mutate(b.source)}>
                         Unblock
                       </Button>
                       <RuleCell block={b} onCreate={onCreateRule} />
@@ -327,7 +327,7 @@ function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | n
             <Input id={`${idp}expires`} aria-label={named('expiry')} type="datetime-local" value={expires} onChange={(e) => setExpires(e.target.value)} />
           </div>
           <div className="flex gap-2">
-            <Button onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1"
+            <Button requires={editing ? 'PUT /system/sign-in-security/rules/:id' : 'POST /system/sign-in-security/rules'} onClick={() => add.mutate()} disabled={!network.trim() || add.isPending} className="gap-1"
               aria-label={service ? `${editing ? 'Save' : 'Add'} ${label} access rule` : undefined}>
               {editing ? <><Pencil className="h-4 w-4" /> Save rule</> : <><Plus className="h-4 w-4" /> Add rule</>}
             </Button>
@@ -360,10 +360,10 @@ function RulesCard({ prefill, service = null, label }: { prefill?: RuleDraft | n
                     <TableCell>{r.expires_at ? formatDateTime(r.expires_at) : 'Never'}</TableCell>
                     <TableCell>{r.created_by ?? ''}</TableCell>
                     <TableCell className="whitespace-nowrap">
-                      <Button size="icon" variant="ghost" aria-label={`Edit the ${service ? label + ' access ' : ''}rule for ${r.network}`} onClick={() => edit(r)}>
+                      <Button requires="PUT /system/sign-in-security/rules/:id" size="icon" variant="ghost" aria-label={`Edit the ${service ? label + ' access ' : ''}rule for ${r.network}`} onClick={() => edit(r)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button size="icon" variant="ghost" aria-label={`Remove the ${service ? label + ' access ' : ''}rule for ${r.network}`}
+                      <Button requires="DELETE /system/sign-in-security/rules/:id" size="icon" variant="ghost" aria-label={`Remove the ${service ? label + ' access ' : ''}rule for ${r.network}`}
                         onClick={() => { if (editing === r.id) clear(); remove.mutate(r.id) }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -479,7 +479,7 @@ function LockedCard() {
                     <TableCell className="font-mono text-xs">{a.source_ips.length ? a.source_ips.join(', ') : 'not known'}</TableCell>
                     <TableCell>{formatDateTime(a.locked_until)}</TableCell>
                     <TableCell>
-                      <Button size="sm" variant="outline" aria-label={`Unlock ${a.username}`}
+                      <Button requires="POST /users/:username/unlock" size="sm" variant="outline" aria-label={`Unlock ${a.username}`}
                         onClick={() => unlock.mutate({ tenant: a.tenant_id, username: a.username })}>
                         Unlock
                       </Button>
@@ -532,7 +532,7 @@ function WebSourcesCard() {
                     <TableCell className="font-mono text-xs">{s.usernames.join(', ')}</TableCell>
                     <TableCell>{left(s.secs_left)}</TableCell>
                     <TableCell>
-                      <Button size="sm" variant="outline" aria-label={`Let ${s.source} sign in`} onClick={() => unblock.mutate(s.source)}>
+                      <Button requires="DELETE /system/sign-in-security/web-sources/:source" size="sm" variant="outline" aria-label={`Let ${s.source} sign in`} onClick={() => unblock.mutate(s.source)}>
                         Unblock
                       </Button>
                     </TableCell>

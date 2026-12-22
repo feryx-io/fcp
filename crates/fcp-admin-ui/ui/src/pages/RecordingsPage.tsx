@@ -211,7 +211,7 @@ export function RecordingsPage() {
           >
             <Download className="h-4 w-4" />
           </Button>
-          <Button
+          <Button requires="DELETE /recordings/:id"
             variant="ghost"
             size="sm"
             disabled={row.original.running}

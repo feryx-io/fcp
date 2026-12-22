@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
+import { useCan } from '@/stores/access'
 
 const buttonVariants = cva(
   'inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
@@ -33,10 +34,18 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean
+  /**
+   * The API route the button calls (`'DELETE /users/:username'`), or any
+   * of several: the button is not drawn for someone who may not call it
+   * (docs/DEEP_TESTING_2.md D7a).
+   */
+  requires?: string | string[]
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, requires, ...props }, ref) => {
+    const can = useCan()
+    if (requires !== undefined && !can(requires)) return null
     const Comp = asChild ? Slot : 'button'
     return (
       <Comp

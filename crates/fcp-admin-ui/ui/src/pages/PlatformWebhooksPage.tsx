@@ -75,7 +75,7 @@ export function PlatformWebhooksPage() {
             <CardTitle>Endpoints</CardTitle>
             <CardDescription>One per URL. No categories is every event.</CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setForm(empty()) }}>
+          <Button requires="POST /system/webhooks" onClick={() => { setError(null); setForm(empty()) }}>
             <Plus className="mr-2 h-4 w-4" /> New Platform Webhook
           </Button>
         </CardHeader>
@@ -109,7 +109,7 @@ export function PlatformWebhooksPage() {
                   <TableCell className="text-sm">{h.events.length > 0 ? h.events.join(', ') : 'every event'}</TableCell>
                   <TableCell>{h.signed ? 'yes' : 'no'}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit platform webhook ${h.url}`}
+                    <Button requires="PUT /system/webhooks/:id" variant="ghost" size="sm" aria-label={`Edit platform webhook ${h.url}`}
                       onClick={() => {
                         setError(null)
                         setForm({
@@ -120,7 +120,7 @@ export function PlatformWebhooksPage() {
                       }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="sm" aria-label={`Delete platform webhook ${h.url}`}
+                    <Button requires="DELETE /system/webhooks/:id" variant="ghost" size="sm" aria-label={`Delete platform webhook ${h.url}`}
                       onClick={() => { if (window.confirm(`Delete the platform webhook to ${h.url}?`)) remove.mutate(h.id) }}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

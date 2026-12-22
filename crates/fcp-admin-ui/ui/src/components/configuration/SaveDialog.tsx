@@ -159,6 +159,7 @@ export function SaveDialog({ open, drafts, nodes, notReading, platformKinds, onC
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
+            requires="PUT /system/settings"
             onClick={() => save.mutate()}
             disabled={!check.data?.valid || unconfirmed || save.isPending}
           >

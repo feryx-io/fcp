@@ -22,6 +22,7 @@ import type { AddressValidation, Device, CreateDeviceRequest, UpdateDeviceReques
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
 import { ProvisioningUrlCard, DeviceFetchesDialog, PendingPhonesCard, DeviceConfigDialog, RedirectionCard } from '@/components/ProvisioningUrl'
 import { DeviceCapturesDialog } from '@/components/DeviceCaptures'
+import { useCan } from '@/stores/access'
 import type { DeviceLine, LineKey } from '@/types'
 
 /** The vendors a phone can be (docs/PROVISIONING.md §5). */
@@ -176,6 +177,7 @@ export function DevicesPage() {
   const [revealedToken, setRevealedToken] = useState<RevealedToken | null>(null)
   const [showToken, setShowToken] = useState(false)
   const queryClient = useQueryClient()
+  const can = useCan()
 
   const { data: rawItems = [], isLoading, refetch, isFetching } = useQuery({
     queryKey: ['devices'],
@@ -463,10 +465,12 @@ export function DevicesPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
+            {can('PATCH /devices/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => setFetchesOf(row.original)}>
               <RefreshCw className="mr-2 h-4 w-4" />
               Provisioning fetches
@@ -481,21 +485,25 @@ export function DevicesPage() {
                 Captures
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              disabled={!row.original.mac_address || redirectMutation.isPending}
-              onClick={() => redirectMutation.mutate(row.original)}
-            >
-              <Upload className="mr-2 h-4 w-4" />
-              Register with its vendor
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={resyncMutation.isPending}
-              onClick={() => resyncMutation.mutate(row.original)}
-            >
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Tell it to fetch again
-            </DropdownMenuItem>
-            {row.original.push_provider && (
+            {can('POST /devices/:id/redirection') && (
+              <DropdownMenuItem
+                disabled={!row.original.mac_address || redirectMutation.isPending}
+                onClick={() => redirectMutation.mutate(row.original)}
+              >
+                <Upload className="mr-2 h-4 w-4" />
+                Register with its vendor
+              </DropdownMenuItem>
+            )}
+            {can('POST /devices/:id/resync') && (
+              <DropdownMenuItem
+                disabled={resyncMutation.isPending}
+                onClick={() => resyncMutation.mutate(row.original)}
+              >
+                <RefreshCw className="mr-2 h-4 w-4" />
+                Tell it to fetch again
+              </DropdownMenuItem>
+            )}
+            {row.original.push_provider && can('POST /devices/:id/push-test') && (
               <DropdownMenuItem
                 disabled={pushTestMutation.isPending}
                 onClick={() => pushTestMutation.mutate(row.original)}
@@ -504,7 +512,7 @@ export function DevicesPage() {
                 Send a test push
               </DropdownMenuItem>
             )}
-            {row.original.e911_override && (
+            {row.original.e911_override && can('POST /devices/:id/e911/validate') && (
               <DropdownMenuItem
                 onClick={() =>
                   validateMutation.mutate({ id: row.original.id, name: row.original.name })
@@ -514,34 +522,40 @@ export function DevicesPage() {
                 Validate E911 address
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              disabled={!row.original.mac_address || rotateTokenMutation.isPending}
-              onClick={() => {
-                const verb = row.original.has_provisioning_token ? 'Rotate' : 'Generate'
-                if (!confirm(
-                  `${verb} provisioning token for "${row.original.name}"? Any phone configured with the previous token will stop auto-provisioning until re-deployed.`,
-                )) return
-                rotateTokenMutation.mutate({
-                  device: row.original,
-                  token: generateProvisioningToken(),
-                })
-              }}
-            >
-              <KeyRound className="mr-2 h-4 w-4" />
-              {row.original.has_provisioning_token ? 'Rotate Provisioning Token' : 'Generate Provisioning Token'}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete device "${row.original.name}"?`)) {
-                  deleteMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {can('PATCH /devices/:id') && (
+              <DropdownMenuItem
+                disabled={!row.original.mac_address || rotateTokenMutation.isPending}
+                onClick={() => {
+                  const verb = row.original.has_provisioning_token ? 'Rotate' : 'Generate'
+                  if (!confirm(
+                    `${verb} provisioning token for "${row.original.name}"? Any phone configured with the previous token will stop auto-provisioning until re-deployed.`,
+                  )) return
+                  rotateTokenMutation.mutate({
+                    device: row.original,
+                    token: generateProvisioningToken(),
+                  })
+                }}
+              >
+                <KeyRound className="mr-2 h-4 w-4" />
+                {row.original.has_provisioning_token ? 'Rotate Provisioning Token' : 'Generate Provisioning Token'}
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /devices/:id') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm(`Delete device "${row.original.name}"?`)) {
+                      deleteMutation.mutate(row.original.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -662,11 +676,11 @@ export function DevicesPage() {
             <Download className="mr-2 h-4 w-4" />
             Export
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
+          <Button requires="POST /devices" variant="outline" onClick={() => setImportOpen(true)}>
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
-          <Button onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
+          <Button requires="POST /devices" onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Device
           </Button>
         </div>

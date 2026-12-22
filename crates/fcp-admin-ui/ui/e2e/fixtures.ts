@@ -15,6 +15,7 @@ function account(variable: string): Account {
 export const admin = () => account('FCP_UI_ADMIN')
 export const tenantAdmin = () => account('FCP_UI_TENANT_ADMIN')
 export const person = () => account('FCP_UI_USER')
+export const readOnly = () => account('FCP_UI_READ_ONLY')
 
 /**
  * Reads that answer 404 when there is nothing yet, which the page shows as

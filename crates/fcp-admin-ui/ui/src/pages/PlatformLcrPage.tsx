@@ -70,7 +70,7 @@ export function PlatformLcrPage() {
             <CardTitle>Routes</CardTitle>
             <CardDescription>One per prefix and trunk. Priority breaks a tie in cost; lower first.</CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setForm(empty()) }}>
+          <Button requires="POST /system/lcr-routes" onClick={() => { setError(null); setForm(empty()) }}>
             <Plus className="mr-2 h-4 w-4" /> New Platform Route
           </Button>
         </CardHeader>
@@ -105,7 +105,7 @@ export function PlatformLcrPage() {
                   <TableCell className="font-mono">{r.cost_per_minute}</TableCell>
                   <TableCell className="font-mono">{r.priority}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit platform route ${r.prefix} on ${trunkName(r.trunk_id)}`}
+                    <Button requires="PUT /system/lcr-routes/:id" variant="ghost" size="sm" aria-label={`Edit platform route ${r.prefix} on ${trunkName(r.trunk_id)}`}
                       onClick={() => {
                         setError(null)
                         setForm({
@@ -118,7 +118,7 @@ export function PlatformLcrPage() {
                       }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="sm" aria-label={`Delete platform route ${r.prefix} on ${trunkName(r.trunk_id)}`}
+                    <Button requires="DELETE /system/lcr-routes/:id" variant="ghost" size="sm" aria-label={`Delete platform route ${r.prefix} on ${trunkName(r.trunk_id)}`}
                       onClick={() => { if (window.confirm(`Delete the route for ${r.prefix}?`)) remove.mutate(r.id) }}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

@@ -348,7 +348,7 @@ export function QueuesPage() {
               <Button variant="outline" onClick={() => refetch()} disabled={isFetching}>
                 <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
               </Button>
-              <Button onClick={() => { createForm.reset(); setCreateOpen(true) }}>
+              <Button requires="POST /queue-configs" onClick={() => { createForm.reset(); setCreateOpen(true) }}>
                 <Plus className="mr-2 h-4 w-4" /> Add Queue
               </Button>
             </>
@@ -364,7 +364,7 @@ export function QueuesPage() {
           <div className="flex flex-col h-48 items-center justify-center text-muted-foreground gap-4">
             <Users className="h-12 w-12 opacity-30" />
             <p>No queues configured yet</p>
-            <Button onClick={() => { createForm.reset(); setCreateOpen(true) }}>
+            <Button requires="POST /queue-configs" onClick={() => { createForm.reset(); setCreateOpen(true) }}>
               <Plus className="mr-2 h-4 w-4" /> Create Your First Queue
             </Button>
           </div>
@@ -403,10 +403,10 @@ export function QueuesPage() {
                       {c.callback_enabled && <Badge variant="secondary" className="text-xs">CB</Badge>}
                     </div>
                     <div className="flex items-center gap-1">
-                      <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => openEdit(c)}>
+                      <Button requires="PATCH /queue-configs/:id" variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={() => openEdit(c)}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete" onClick={() => setDeleteConfig(c)}>
+                      <Button requires="DELETE /queue-configs/:id" variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete" onClick={() => setDeleteConfig(c)}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
@@ -527,12 +527,12 @@ export function QueuesPage() {
                     </div>
                     <div className="flex gap-1">
                       {agent.state === 'available' && (
-                        <Button variant="outline" size="sm" onClick={() => pauseAgentMutation.mutate({ name: selectedQueue!, agentId: agent.id })}>Pause</Button>
+                        <Button requires="POST /queues/:name/agents/:id/pause" variant="outline" size="sm" onClick={() => pauseAgentMutation.mutate({ name: selectedQueue!, agentId: agent.id })}>Pause</Button>
                       )}
                       {agent.state === 'paused' && (
-                        <Button variant="outline" size="sm" onClick={() => resumeAgentMutation.mutate({ name: selectedQueue!, agentId: agent.id })}>Resume</Button>
+                        <Button requires="POST /queues/:name/agents/:id/resume" variant="outline" size="sm" onClick={() => resumeAgentMutation.mutate({ name: selectedQueue!, agentId: agent.id })}>Resume</Button>
                       )}
-                      <Button variant="outline" size="sm" className="text-destructive" onClick={() => {
+                      <Button requires="DELETE /queues/:name/agents/:id" variant="outline" size="sm" className="text-destructive" onClick={() => {
                         if (confirm(`Log out agent ${agent.extension}?`)) logoutAgentMutation.mutate({ name: selectedQueue!, agentId: agent.id })
                       }}>Logout</Button>
                     </div>

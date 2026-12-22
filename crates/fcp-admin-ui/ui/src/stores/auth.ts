@@ -3,6 +3,7 @@ import type { AuthUser } from '@/types'
 import { apiClient } from '@/api/client'
 import { useTenantStore } from '@/stores/tenant'
 import { auth } from '@/api/endpoints'
+import { useAccessStore } from '@/stores/access'
 
 /**
  * Who is signed in (docs/IDENTITY_AND_DEVICES.md phase 1).
@@ -44,6 +45,7 @@ function signedOut(set: (s: Partial<AuthState>) => void) {
   if (timer) clearTimeout(timer)
   timer = null
   apiClient.setToken(null)
+  useAccessStore.getState().clear()
   // The next to sign in starts in their own tenant.
   useTenantStore.getState().setSelectedTenantId(null)
   set({ token: null, user: null, isAuthenticated: false })
@@ -59,6 +61,9 @@ export const useAuthStore = create<AuthState>()(
       apiClient.setToken(token)
       schedule(expiresIn)
       set({ token, user, isAuthenticated: true, restoring: false })
+      // What they may do, asked again at each new token: a role changed
+      // since is seen at the next refresh.
+      void useAccessStore.getState().load()
     },
     logout: () => {
       // The server ends the session and clears the cookie; a session from

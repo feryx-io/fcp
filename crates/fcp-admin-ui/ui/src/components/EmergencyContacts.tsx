@@ -37,9 +37,10 @@ export const contactsToSave = (contacts: NotifyContact[]) =>
     }))
 
 /** The add button for a contact list, for a section's header. */
-export function AddContactButton({ onAdd }: { onAdd: () => void }) {
+/** `requires`: the route that saves the contacts (docs/DEEP_TESTING_2.md D7a). */
+export function AddContactButton({ onAdd, requires }: { onAdd: () => void; requires?: string }) {
   return (
-    <Button size="sm" variant="outline" type="button" onClick={onAdd}>
+    <Button size="sm" variant="outline" type="button" requires={requires} onClick={onAdd}>
       <Plus className="mr-2 h-4 w-4" /> Add contact
     </Button>
   )

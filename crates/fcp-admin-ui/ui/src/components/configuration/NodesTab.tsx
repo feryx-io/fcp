@@ -56,7 +56,7 @@ function RestartDialog({ node, pending, open, onClose }: {
         <DialogFooter>
           <Button variant="outline" onClick={() => { ask.reset(); onClose() }}>{ask.isSuccess ? 'Done' : 'Cancel'}</Button>
           {!ask.isSuccess && (
-            <Button onClick={() => ask.mutate()} disabled={ask.isPending}>
+            <Button requires="POST /system/settings/nodes/:id/restart" onClick={() => ask.mutate()} disabled={ask.isPending}>
               <RotateCw className="mr-2 h-4 w-4" />Drain and restart
             </Button>
           )}
@@ -110,7 +110,7 @@ function NodeDetail({ id, schema, drafts }: { id: string; schema: ServiceSchema[
             {applied?.pending_restart.length
               ? applied.pending_restart.map((k) => <Badge key={k} variant="warning" className="font-mono">{k}</Badge>)
               : <span className="text-muted-foreground">none</span>}
-            <Button size="sm" variant="outline" className="ml-auto" onClick={() => setRestarting(true)}>
+            <Button requires="POST /system/settings/nodes/:id/restart" size="sm" variant="outline" className="ml-auto" onClick={() => setRestarting(true)}>
               <RotateCw className="mr-2 h-4 w-4" />Drain and restart
             </Button>
           </div>

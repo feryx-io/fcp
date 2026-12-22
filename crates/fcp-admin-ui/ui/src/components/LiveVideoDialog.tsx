@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ApiRequestError } from '@/api/client'
 import { conferenceLive, CONTENT_LAYOUT_LABELS, VIDEO_LAYOUT_LABELS, type LiveRoomVideo, type LiveVideoParticipant } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 
 /** How often the live view refreshes while open. */
 const REFRESH_MS = 3000
@@ -59,6 +60,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
+  const can = useCan()
   const queryKey = ['live-video', room]
 
   const { data, error, isLoading } = useQuery({
@@ -137,7 +139,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                   <Select
                     value={video.layout}
                     onValueChange={(v) => layoutMutation.mutate(v)}
-                    disabled={busy}
+                    disabled={busy || !can('PUT /conferences/live/:room/video/layout')}
                   >
                     <SelectTrigger className="text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -175,7 +177,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                   <span className="text-muted-foreground">Pinned:</span>
                   <span>{nameOf(video.pinned) ?? '—'}</span>
                   {video.pinned && (
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => pinMutation.mutate(null)} title="Unpin">
+                    <Button requires="DELETE /conferences/live/:room/video/pin" variant="ghost" size="sm" disabled={busy} onClick={() => pinMutation.mutate(null)} title="Unpin">
                       <PinOff className="h-4 w-4" />
                     </Button>
                   )}
@@ -185,7 +187,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                   <span className="text-muted-foreground">Spotlight:</span>
                   <span>{nameOf(video.spotlight) ?? '—'}</span>
                   {video.spotlight && (
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => spotlightMutation.mutate(null)} title="Clear spotlight (the layout stays; pick another to change it)">
+                    <Button requires="DELETE /conferences/live/:room/video/spotlight" variant="ghost" size="sm" disabled={busy} onClick={() => spotlightMutation.mutate(null)} title="Clear spotlight (the layout stays; pick another to change it)">
                       <StarOff className="h-4 w-4" />
                     </Button>
                   )}
@@ -202,7 +204,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                       : '—'}
                   </span>
                   {video.content && (
-                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => stopContentMutation.mutate()} title="End the share (the presenter cannot resume it by just sending)">
+                    <Button requires="POST /conferences/live/:room/video/content/stop" variant="ghost" size="sm" disabled={busy} onClick={() => stopContentMutation.mutate()} title="End the share (the presenter cannot resume it by just sending)">
                       <ScreenShareOff className="h-4 w-4" />
                     </Button>
                   )}
@@ -212,7 +214,7 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                   <Select
                     value={video.content_layout}
                     onValueChange={(v) => contentLayoutMutation.mutate(v)}
-                    disabled={busy}
+                    disabled={busy || !can('PUT /conferences/live/:room/video/content-layout')}
                   >
                     <SelectTrigger className="text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -310,15 +312,15 @@ export function LiveVideoDialog({ room, onOpenChange }: {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="icon" disabled={busy || !video} title={pinned ? 'Unpin' : 'Pin to the first tile'}
+                          <Button requires={pinned ? 'DELETE /conferences/live/:room/video/pin' : 'POST /conferences/live/:room/video/pin/:pid'} variant="ghost" size="icon" disabled={busy || !video} title={pinned ? 'Unpin' : 'Pin to the first tile'}
                             onClick={() => pinMutation.mutate(pinned ? null : p.participant_id)}>
                             {pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                           </Button>
-                          <Button variant="ghost" size="icon" disabled={busy || !video} title={spotlit ? 'Clear spotlight' : 'Spotlight (full canvas)'}
+                          <Button requires={spotlit ? 'DELETE /conferences/live/:room/video/spotlight' : 'POST /conferences/live/:room/video/spotlight/:pid'} variant="ghost" size="icon" disabled={busy || !video} title={spotlit ? 'Clear spotlight' : 'Spotlight (full canvas)'}
                             onClick={() => spotlightMutation.mutate(spotlit ? null : p.participant_id)}>
                             {spotlit ? <StarOff className="h-4 w-4" /> : <Star className="h-4 w-4" />}
                           </Button>
-                          <Button variant="ghost" size="icon" disabled={busy || !video || !hasVideo}
+                          <Button requires="POST /conferences/live/:room/participants/:pid/video/:state" variant="ghost" size="icon" disabled={busy || !video || !hasVideo}
                             title={v.state === 'disabled' ? 'Show this participant\'s video again' : 'Hide this participant\'s video from the room'}
                             onClick={() => participantVideoMutation.mutate({ pid: p.participant_id, on: v.state === 'disabled' })}>
                             {v.state === 'disabled' ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}

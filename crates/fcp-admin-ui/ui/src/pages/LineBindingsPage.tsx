@@ -16,6 +16,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { lineBindings, users, devices, phoneNumbers, flows, tenants, schedules, prompts } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type { LineBinding, DeviceBinding, UpdateLineBindingRequest } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
@@ -75,6 +76,7 @@ type CreateForm = z.infer<typeof createSchema>
 type EditForm = z.infer<typeof editSchema>
 
 export function LineBindingsPage() {
+  const can = useCan()
   const [createOpen, setCreateOpen] = useState(false)
   const [editItem, setEditItem] = useState<LineBinding | null>(null)
   const [createDevices, setCreateDevices] = useState<DeviceBinding[]>([])
@@ -235,26 +237,32 @@ export function LineBindingsPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => {
-              setEditItem(row.original)
-              setEditDevices(row.original.devices ? [...row.original.devices] : [])
-              setEditFlowId(row.original.flow_id || '')
-            }}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm('Delete this line binding?')) {
-                  deleteMutation.mutate(row.original.id)
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {can('PATCH /line-bindings/:id') && (
+              <DropdownMenuItem onClick={() => {
+                setEditItem(row.original)
+                setEditDevices(row.original.devices ? [...row.original.devices] : [])
+                setEditFlowId(row.original.flow_id || '')
+              }}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /line-bindings/:id') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm('Delete this line binding?')) {
+                      deleteMutation.mutate(row.original.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -395,7 +403,7 @@ export function LineBindingsPage() {
           <h1 className="text-3xl font-bold tracking-tight">Line Bindings</h1>
           <p className="text-muted-foreground">Bind phone numbers to users, devices, and call handling</p>
         </div>
-        <Button onClick={() => { createForm.reset({ binding_type: 'user', ring_strategy: 'simultaneous', tenant_id: effectiveTenantId }); setCreateDevices([]); setCreateFlowId(''); setCreateBindingType('user'); setCreateOpen(true) }}>
+        <Button requires="POST /line-bindings" onClick={() => { createForm.reset({ binding_type: 'user', ring_strategy: 'simultaneous', tenant_id: effectiveTenantId }); setCreateDevices([]); setCreateFlowId(''); setCreateBindingType('user'); setCreateOpen(true) }}>
           <Plus className="mr-2 h-4 w-4" /> Add Binding
         </Button>
       </div>

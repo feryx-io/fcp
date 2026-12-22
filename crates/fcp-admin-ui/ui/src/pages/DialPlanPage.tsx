@@ -77,7 +77,7 @@ function TenantCard({ plan }: { plan: TenantDialPlanView }) {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>Save</Button>
+          <Button requires="PUT /dial-plan" onClick={() => save.mutate()} disabled={save.isPending}>Save</Button>
           {note && <span className="text-sm text-muted-foreground">{note}</span>}
         </div>
       </CardContent>
@@ -131,7 +131,7 @@ function LocationRow({ id, name, plan, sites }: { id: string; name: string; plan
           </SelectContent>
         </Select>
       </TableCell>
-      <TableCell><Button size="sm" variant="outline" aria-label={`Save ${name}`} onClick={() => save.mutate()}>Save</Button></TableCell>
+      <TableCell><Button requires="PUT /locations/:id/dial-plan" size="sm" variant="outline" aria-label={`Save ${name}`} onClick={() => save.mutate()}>Save</Button></TableCell>
     </TableRow>
   )
 }
