@@ -911,6 +911,36 @@ read:
 | A read-only person's Devices page asked for `GET /provisioning/key`, the tenant's provisioning secret, and failed with a 403. | S3 | Fixed: the provisioning URL card is shown only to someone who may read the key. |
 | Buttons that only edit a draft (Speech's language rows, Emergency's contacts) showed to people who could not save. | S4 | Gated on the save's route. |
 
+### D7b. The forms no test filled in (v0.25.856)
+
+Three new Playwright specs fill in the forms of §2.4's twelve pages:
+`crud-calling.spec.ts`, `crud-operations.spec.ts` and
+`crud-platform.spec.ts`. Each object is made, changed and deleted through
+its page, and each step is checked through the API:
+
+| Page | What the test does |
+|---|---|
+| Groups | Made, given a role, its description cleared, deleted. |
+| Classes of service | Made, international allowed, the call limit cleared, caller ID withheld, video off, deleted. |
+| Extensions | Made for a user, moved to a service, deleted. |
+| Hunt groups | Made, given members, a strategy, a ring time, a no-answer destination and skip-busy, deleted. |
+| Pickup groups | Made, renamed, a member dropped, deleted. |
+| Account codes | The policy turned on and off; an authorization code (its digits never returned) and a matter code made, changed and deleted. |
+| Least-cost routes | Made on a trunk, its cost changed and turned off, deleted. |
+| Hoteling | A device made a host and back. A session seeded as `*88` would leave it, ended by an administrator and kept as "Ended by an admin". |
+| Capture allows | An app and its owner allowed, both allows ended. |
+| Phone templates | Made, tried with sample values, changed, deleted; one made from a starter and deleted. |
+| Header rules | Made, turned into a modify rule and off, deleted. |
+| SIPREC | A recording server and a rule, each made, changed and deleted. |
+| Push apps | An APNs app with a key made at run time: made, given a second topic and the sandbox, deleted. The key is never in any answer. |
+
+Found on the way:
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| Deleting a class of service took one click, with no confirmation. | S3 | Fixed: confirmed first, as every other page does. |
+| Icon-only buttons had no accessible name: Groups' and Classes of Service's edit and delete, a group member's remove, the flow builder's clear and remove, a registration's remove, a greeting's delete, a toast's dismiss and the token dialog's show and copy. A screen reader read them as "button". | S4 | Fixed: each has a name. |
+
 CI found the load's own mistakes, not the server's:
 - The first attendee could arrive before `*95` had taken the webinar
   live. The host now waits until the room tells it, by `fcp-qa`, that

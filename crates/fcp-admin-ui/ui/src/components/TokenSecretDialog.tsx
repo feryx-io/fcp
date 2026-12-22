@@ -35,10 +35,10 @@ export function TokenSecretDialog({
               className="font-mono text-xs pr-16"
             />
             <div className="absolute right-1 top-1 flex gap-1">
-              <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setShow(!show)}>
+              <Button aria-label={show ? 'Hide' : 'Show'} variant="ghost" size="icon" className="h-7 w-7" onClick={() => setShow(!show)}>
                 {show ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
               </Button>
-              <Button
+              <Button aria-label="Copy"
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7"

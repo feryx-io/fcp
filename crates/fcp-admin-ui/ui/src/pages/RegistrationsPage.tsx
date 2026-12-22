@@ -125,7 +125,7 @@ export function RegistrationsPage() {
     {
       id: 'actions',
       cell: ({ row }) => (
-        <Button requires="DELETE /registrations/:aor"
+        <Button aria-label="Remove the registration" requires="DELETE /registrations/:aor"
           variant="ghost"
           size="icon"
           className="text-destructive"

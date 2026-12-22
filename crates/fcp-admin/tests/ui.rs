@@ -397,6 +397,49 @@ format = "compact"
     let person = user(&url, "pat", "end_user").await;
     let read_only = user(&url, "rho", "read_only").await;
 
+    // Pat logged in on a host phone, as `*88` would have left it: a
+    // session starts only at a phone (crud-operations.spec.ts ends it).
+    {
+        let client = reqwest::Client::new();
+        let desk: serde_json::Value = client
+            .post(format!("{url}/api/v1/devices"))
+            .bearer_auth(TOKEN)
+            .json(&serde_json::json!({
+                "name": "ui-hotel-desk",
+                "device_type": "desk_phone",
+                "hoteling_host": true,
+            }))
+            .send()
+            .await
+            .expect("POST /devices")
+            .json()
+            .await
+            .expect("the device");
+        let pat: serde_json::Value = client
+            .get(format!("{url}/api/v1/users/pat"))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .expect("GET /users/pat")
+            .json()
+            .await
+            .expect("pat");
+        let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(db.url())
+            .await
+            .expect("the test database");
+        sqlx::query(
+            "INSERT INTO hoteling_sessions (id, tenant_id, device_id, user_id, started_at, expires_at)
+             VALUES ($1, $2, $3, $4, now(), now() + interval '8 hours')",
+        )
+        .bind(fcp_core::HotelingSessionId::new().to_string())
+        .bind(fcp_core::TenantId::nil().to_string())
+        .bind(desk["id"].as_str().expect("a device id"))
+        .bind(pat["id"].as_str().expect("a user id"))
+        .execute(&mut conn)
+        .await
+        .expect("seed a hoteling session");
+    }
+
     let snmp_manager = format!("127.0.0.1:{}:{SNMP_COMMUNITY}", manager.addr().port());
     let out = tokio::task::spawn_blocking(move || {
         Command::new("npx")

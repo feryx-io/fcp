@@ -117,6 +117,8 @@ export function GroupsPage() {
                       variant="ghost"
                       size="sm"
                       requires="PUT /groups/:id"
+                      aria-label={`Edit ${g.name}`}
+                      title="Edit"
                       onClick={() => {
                         setError(null)
                         setEditing({
@@ -131,6 +133,8 @@ export function GroupsPage() {
                       variant="ghost"
                       size="sm"
                       requires="DELETE /groups/:id"
+                      aria-label={`Delete ${g.name}`}
+                      title="Delete"
                       onClick={() => {
                         if (window.confirm(`Delete the group "${g.name}"? Its members lose its role.`)) remove.mutate(g.id)
                       }}
@@ -254,7 +258,8 @@ function MembersDialog({ group, onClose }: { group: Group; onClose: () => void }
                   </TableCell>
                   <TableCell className="text-right">
                     <Button variant="ghost" size="sm" onClick={() => drop.mutate(m.username)}
-                      requires="DELETE /groups/:id/members/:username">
+                      requires="DELETE /groups/:id/members/:username"
+                      aria-label={`Remove ${m.username}`} title="Remove from the group">
                       <UserMinus className="h-4 w-4" />
                     </Button>
                   </TableCell>

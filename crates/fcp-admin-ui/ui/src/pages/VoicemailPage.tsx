@@ -721,7 +721,7 @@ export function VoicemailPage() {
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       {existing ? (
-                        <Button
+                        <Button aria-label="Delete the greeting"
                           requires="DELETE /voicemail/mailboxes/:id/greetings/:greeting_type"
                           type="button"
                           variant="ghost"

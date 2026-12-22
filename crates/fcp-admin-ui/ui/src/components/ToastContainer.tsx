@@ -30,7 +30,7 @@ export function ToastContainer() {
               <p className="text-sm font-semibold">{toast.title}</p>
               <p className="text-xs text-muted-foreground mt-1">{toast.description}</p>
             </div>
-            <Button
+            <Button aria-label="Dismiss"
               variant="ghost"
               size="icon"
               className="h-6 w-6 shrink-0"
