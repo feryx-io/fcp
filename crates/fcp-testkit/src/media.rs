@@ -330,7 +330,11 @@ fn seq_newer(seq: u16, than: u16) -> bool {
 }
 
 pub struct MediaLeg {
-    socket: Arc<RtpSocketPair>,
+    /// The socket the leg sends and receives on, swapped by
+    /// [`MediaLeg::rebind`].
+    socket: tokio::sync::watch::Sender<Arc<RtpSocketPair>>,
+    /// Where it is bound.
+    bind: IpAddr,
     pub local_port: u16,
     /// The address its SDP names: where it is bound, or for a phone behind
     /// NAT an address it cannot be reached at.
@@ -367,34 +371,12 @@ impl MediaLeg {
 
     /// As [`MediaLeg::open_at`], preferring `prefer`.
     pub async fn open_preferring(bind: IpAddr, advertised: IpAddr, prefer: Codec) -> Result<Self> {
-        // A pair found free is bound again here, and in between anything
-        // binding port 0 may be given one of them (the range is the
-        // kernel's ephemeral range too): a busy suite saw "Address already
-        // in use". Another pair is tried.
-        let mut tries = 0;
-        let (pair, socket) = loop {
-            let pair = allocate_port_pair_at(bind);
-            match RtpSocketPair::new(
-                pair,
-                RtpSocketConfig {
-                    bind_addr: bind,
-                    ..RtpSocketConfig::default()
-                },
-            )
-            .await
-            {
-                Ok(socket) => break (pair, Arc::new(socket)),
-                Err(e) if tries < 20 => {
-                    tries += 1;
-                    tracing::debug!(port = pair.rtp_port, error = %e, "RTP pair taken meanwhile; another");
-                }
-                Err(e) => return Err(anyhow::Error::new(e).context("RTP socket")),
-            }
-        };
+        let (pair, socket) = Self::bind_pair(bind).await?;
         let (stop, stop_rx) = tokio::sync::watch::channel(false);
         let (dtmf_tx, dtmf_rx) = mpsc::unbounded_channel();
         let leg = Self {
-            socket,
+            socket: tokio::sync::watch::channel(socket).0,
+            bind,
             local_port: pair.rtp_port,
             advertised,
             prefer,
@@ -412,6 +394,65 @@ impl MediaLeg {
         leg.spawn_sender(dtmf_rx, stop_rx.clone());
         leg.spawn_receiver(stop_rx);
         Ok(leg)
+    }
+
+    /// A free port pair at `bind`, its sockets bound.
+    async fn bind_pair(bind: IpAddr) -> Result<(PortPair, Arc<RtpSocketPair>)> {
+        // A pair found free is bound again here, and in between anything
+        // binding port 0 may be given one of them (the range is the
+        // kernel's ephemeral range too): a busy suite saw "Address already
+        // in use". Another pair is tried.
+        let mut tries = 0;
+        loop {
+            let pair = allocate_port_pair_at(bind);
+            match RtpSocketPair::new(
+                pair,
+                RtpSocketConfig {
+                    bind_addr: bind,
+                    ..RtpSocketConfig::default()
+                },
+            )
+            .await
+            {
+                Ok(socket) => return Ok((pair, Arc::new(socket))),
+                Err(e) if tries < 20 => {
+                    tries += 1;
+                    tracing::debug!(port = pair.rtp_port, error = %e, "RTP pair taken meanwhile; another");
+                }
+                Err(e) => return Err(anyhow::Error::new(e).context("RTP socket")),
+            }
+        }
+    }
+
+    /// Move to another port at the same address, saying nothing: what a
+    /// NAT rebinding is to the far end, a phone's packets arriving from a
+    /// new port and the old one gone. The far end and its latch policy
+    /// carry over; the old sockets close once the tasks let them go.
+    pub async fn rebind(&self) -> Result<u16> {
+        let (pair, socket) = Self::bind_pair(self.bind).await?;
+        if let Some(remote) = self.remote.read().await.clone() {
+            Self::point(&socket, &remote).await;
+        }
+        self.socket.send_replace(socket);
+        Ok(pair.rtp_port)
+    }
+
+    /// Point `socket` at `remote`, taking packets only from its address.
+    async fn point(socket: &RtpSocketPair, remote: &RemoteAudio) {
+        socket
+            .set_remote_endpoint(RemoteEndpoint {
+                rtp_addr: remote.addr,
+                rtcp_addr: Some(SocketAddr::new(
+                    remote.addr.ip(),
+                    remote.addr.port().wrapping_add(1),
+                )),
+            })
+            .await;
+        let mut allowed = HashSet::new();
+        allowed.insert(remote.addr.ip());
+        socket
+            .set_latch_policy(LatchPolicy::AllowedIps(allowed))
+            .await;
     }
 
     /// Offer telephone-event on `pt` (101 unless set), and take events
@@ -465,20 +506,8 @@ impl MediaLeg {
         if remote.offered.contains(&self.prefer) {
             remote.codec = self.prefer;
         }
-        self.socket
-            .set_remote_endpoint(RemoteEndpoint {
-                rtp_addr: remote.addr,
-                rtcp_addr: Some(SocketAddr::new(
-                    remote.addr.ip(),
-                    remote.addr.port().wrapping_add(1),
-                )),
-            })
-            .await;
-        let mut allowed = HashSet::new();
-        allowed.insert(remote.addr.ip());
-        self.socket
-            .set_latch_policy(LatchPolicy::AllowedIps(allowed))
-            .await;
+        let socket = self.socket.borrow().clone();
+        Self::point(&socket, &remote).await;
         *self.remote.write().await = Some(remote.clone());
         Ok(remote)
     }
@@ -587,7 +616,7 @@ impl MediaLeg {
         mut dtmf_rx: mpsc::UnboundedReceiver<char>,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) {
-        let socket = Arc::clone(&self.socket);
+        let sockets = self.socket.subscribe();
         let remote = Arc::clone(&self.remote);
         let playing = Arc::clone(&self.playing);
         let sent = Arc::clone(&self.packets_sent);
@@ -610,6 +639,7 @@ impl MediaLeg {
                 let Some(remote) = remote.read().await.clone() else {
                     continue;
                 };
+                let socket = sockets.borrow().clone();
                 // A digit in progress, or the next one.
                 if dtmf_left.is_none() {
                     if let Some(d) = pending_dtmf.first().copied() {
@@ -712,7 +742,7 @@ impl MediaLeg {
     }
 
     fn spawn_receiver(&self, mut stop: tokio::sync::watch::Receiver<bool>) {
-        let socket = Arc::clone(&self.socket);
+        let mut sockets = self.socket.subscribe();
         let remote = Arc::clone(&self.remote);
         let watched = Arc::clone(&self.watched);
         let heard = Arc::clone(&self.heard);
@@ -727,8 +757,11 @@ impl MediaLeg {
             // digit per timestamp, not per end packet.
             let mut last_end: Option<u32> = None;
             loop {
+                let socket = sockets.borrow_and_update().clone();
                 let pkt = tokio::select! {
                     _ = stop.changed() => return,
+                    // Rebound: listen on the new socket.
+                    _ = sockets.changed() => continue,
                     r = socket.recv_rtp() => match r {
                         Ok((pkt, _)) => pkt,
                         Err(_) => return,
