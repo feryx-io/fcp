@@ -5489,6 +5489,101 @@ async fn a_partys_own_recording_goes_on_when_the_other_party_transfers_them() {
     stack.finish().await;
 }
 
+/// A party transferred into a recorded call is told it is recorded, as
+/// its first parties were: Carol, transferred to Alice by Bob while Alice
+/// records, hears the tenant's announcement (`docs/DEEP_TESTING_2.md` D4:
+/// consent was played once, when the recording started, and a joiner
+/// heard nothing).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_party_transferred_into_a_recorded_call_hears_the_announcement() {
+    use fcp_core::compliance::{
+        CompliancePolicy, ComplianceStore, ConsentFailureAction, RecordingConsentMode,
+    };
+    use fcp_core::prompt::{Prompt, PromptCategory, PromptStore};
+    // Neither phone plays it: hearing it is hearing the announcement.
+    const PROMPT_HZ: u32 = 1000;
+    let Some(stack) = Stack::start_with("[b2bua.media_anchoring]\nmode = \"Always\"\n").await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let audio = stack._dir.path().join("consent.wav");
+    fcp_testkit::wav::write_tone(&audio, PROMPT_HZ as f32, 1500).unwrap();
+    let pool = stack.seed.storage().pool().clone();
+    let prompt = Prompt::new_file(
+        stack.seed.tenant_id,
+        "recording-consent",
+        PromptCategory::Custom,
+        "en-US",
+        audio,
+    );
+    fcp_storage_postgres::prompt::PostgresPromptStore::new(pool.clone())
+        .put_prompt(prompt.clone())
+        .await
+        .unwrap();
+    let mut policy = CompliancePolicy::defaults(stack.seed.tenant_id);
+    policy.recording_consent = RecordingConsentMode::Announce;
+    policy.recording_consent_prompt_id = Some(prompt.id.to_string());
+    policy.recording_consent_on_failure = ConsentFailureAction::Record;
+    fcp_storage_postgres::compliance::PostgresComplianceStore::new(pool)
+        .put_compliance_policy(&policy)
+        .await
+        .unwrap();
+
+    let [(_, alice_phone), (bob, bob_phone), (carol, carol_phone)] = three_phones(&stack).await;
+    let (alice_call, bob_call) = answered(&stack, &alice_phone, &bob, &bob_phone).await;
+    let call_id = stack.calls().await[0]["call_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let alice_id = fcp_core::storage::CredentialStore::get_user_in_tenant(
+        stack.seed.storage(),
+        "alice",
+        &stack.seed.tenant_id,
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    // The start answers once the announcement has played: listen meanwhile.
+    let start = format!(r#"{{"for_user": "{alice_id}"}}"#);
+    let url = loopback(stack.http, &format!("/calls/{call_id}/recording/start"));
+    let (started, bob_heard) = tokio::join!(
+        fcp_testkit::smoke::http_post(&url, &start),
+        bob_call.media().heard(PROMPT_HZ, SOON)
+    );
+    let (code, body) = started.unwrap();
+    assert_eq!(code, 200, "{body}");
+    assert!(
+        bob_heard,
+        "Bob did not hear the announcement when the recording started"
+    );
+
+    assert_eq!(bob_call.hold().await.unwrap(), 200);
+    let refer_to = format!("sip:{}@{}", carol.extension, stack.sip);
+    assert_eq!(bob_call.refer(&refer_to).await.unwrap(), 202);
+    let Some(at_carol) = carol_phone.incoming(SOON).await else {
+        stack.fail("Carol's phone did not ring", &bob_phone).await;
+    };
+    let carol_call = at_carol.answer().await.unwrap();
+    assert!(bob_call.ended(SOON).await, "Bob's leg was not dropped");
+    if !carol_call.media().heard(PROMPT_HZ, SOON).await {
+        stack
+            .fail(
+                "Carol joined a recorded call and was not told it is recorded",
+                &carol_phone,
+            )
+            .await;
+    }
+    // And, the announcement over, the call goes on between Alice and Carol.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    alice_call.media().play_tone(440.0, 1000);
+    assert!(carol_call.media().heard(440, SOON).await);
+    alice_call.hangup().await.unwrap();
+    assert!(carol_call.ended(SOON).await);
+    stack.finish().await;
+}
+
 /// A park is the party leaving too: Bob's own recording ends when he parks
 /// Alice, before anyone takes her from the lot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

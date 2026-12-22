@@ -144,4 +144,23 @@ impl fcp_sip::ConferenceNodeSelector for ClusterConferenceSelector {
                 .iter()
                 .any(|m| m.value().sip_address.to_string() == host)
     }
+
+    async fn rescue_ticket(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+        room_number: &str,
+        call_id: &uuid::Uuid,
+    ) -> Option<String> {
+        match self
+            .registry
+            .take_rescue_ticket(&tenant_id.to_string(), room_number, &call_id.to_string())
+            .await
+        {
+            Ok(ticket) => ticket,
+            Err(e) => {
+                tracing::warn!(error = %e, room = %room_number, "A caller's migration ticket could not be read; they join afresh");
+                None
+            }
+        }
+    }
 }

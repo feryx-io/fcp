@@ -311,9 +311,34 @@ fn requested(dest: uuid::Uuid, kind: BackupRunKind, now: SystemTime) -> BackupRu
 }
 
 /// For each enabled destination: its scheduled backup when due, its weekly
-/// check, and its overdue noticed once per lapse (B4).
+/// check, and its overdue noticed once per lapse (B4). Once an hour, runs
+/// older than a year are swept, each destination's last good run kept.
 async fn schedule(ctx: &runner::Ctx, events: &Events) -> Result<()> {
     let now = SystemTime::now();
+    static LAST_SWEEP: std::sync::Mutex<Option<SystemTime>> = std::sync::Mutex::new(None);
+    let sweep_due = {
+        let mut last = LAST_SWEEP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let due = last.is_none_or(|at| {
+            now.duration_since(at).unwrap_or_default() >= Duration::from_secs(3600)
+        });
+        if due {
+            *last = Some(now);
+        }
+        due
+    };
+    if sweep_due {
+        match ctx
+            .store
+            .sweep_backup_runs(fcp_core::backup::RUNS_KEPT)
+            .await
+        {
+            Ok(0) => {}
+            Ok(n) => info!(runs = n, "Backups: runs older than a year swept"),
+            Err(e) => warn!(error = %e, "Backups: old runs could not be swept"),
+        }
+    }
     for d in ctx.store.list_backup_destinations().await? {
         if !d.enabled {
             continue;

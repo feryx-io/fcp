@@ -22,6 +22,11 @@ pub type OnEnded = Arc<dyn Fn(&CallId) + Send + Sync>;
 /// its users now (none once it has ended).
 pub type OnPartiesChanged = Arc<dyn Fn(CallId, Vec<fcp_core::UserId>) + Send + Sync>;
 
+/// What is told of a party joining a call that was already up: the call
+/// and the side whose leg is now someone else's (a transfer's target, a
+/// retriever, a pickup).
+pub type OnLegReplaced = Arc<dyn Fn(CallId, crate::call::LegSide) + Send + Sync>;
+
 pub type OnHoldChanged = Arc<dyn Fn(CallId, Option<crate::call::LegSide>) + Send + Sync>;
 
 /// What is told of the media session a call ends with before it was ever
@@ -94,6 +99,11 @@ pub struct CallManager {
     /// counted for call waiting.
     on_parties_changed: Arc<std::sync::RwLock<Vec<OnPartiesChanged>>>,
 
+    /// Told whenever a leg of a call that is up is replaced by another
+    /// party's: what tells a party who joins a recorded call that it is
+    /// recorded (`docs/DEEP_TESTING_2.md` D4).
+    on_leg_replaced: Arc<std::sync::RwLock<Vec<OnLegReplaced>>>,
+
     /// Told whenever the state of a call's appearance on a shared line
     /// changes (`docs/ENTERPRISE_CALLING.md` §3.9): what keeps the line's
     /// lamps.
@@ -121,6 +131,7 @@ impl CallManager {
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
+            on_leg_replaced: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -143,6 +154,7 @@ impl CallManager {
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
+            on_leg_replaced: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -202,6 +214,7 @@ impl CallManager {
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
+            on_leg_replaced: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             emergency_records: Arc::new(DashMap::new()),
         }
@@ -221,6 +234,7 @@ impl CallManager {
             on_unanswered_media: std::sync::OnceLock::new(),
             on_flow_call_ended: std::sync::OnceLock::new(),
             on_parties_changed: Arc::default(),
+            on_leg_replaced: Arc::default(),
             on_appearance_changed: std::sync::OnceLock::new(),
             billing: None,
             emergency_records: Arc::new(DashMap::new()),
@@ -261,6 +275,15 @@ impl CallManager {
     /// hook added is told, in the order added.
     pub fn set_on_parties_changed(&self, hook: OnPartiesChanged) {
         self.on_parties_changed
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(hook);
+    }
+
+    /// Add what is told when a leg of a call that is up becomes another
+    /// party's: each hook added is told, in the order added.
+    pub fn set_on_leg_replaced(&self, hook: OnLegReplaced) {
+        self.on_leg_replaced
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(hook);
@@ -649,6 +672,7 @@ impl CallManager {
         let old_held = entry.held;
         let old_users = entry.counted_users();
         let old_appearance = (entry.appearance.clone(), entry.appearance_state());
+        let old_legs = entry.leg_identities();
 
         update_fn(entry.value_mut());
 
@@ -658,6 +682,30 @@ impl CallManager {
         if old_held != new_held {
             if let Some(hook) = self.on_hold_changed.get() {
                 hook(*call_id, new_held);
+            }
+        }
+        // A leg made anew while the call was up and still is: someone joined.
+        // A leg moved from one side to the other (a park puts the parked
+        // party in A) is the same party.
+        let up = |state: CallState| matches!(state, CallState::Established | CallState::Parked);
+        if up(old_state) && up(new_state) {
+            let new_legs = entry.leg_identities();
+            let was = |leg: std::time::SystemTime| leg == old_legs.0 || Some(leg) == old_legs.1;
+            let replaced = [
+                (crate::call::LegSide::A, Some(new_legs.0)),
+                (crate::call::LegSide::B, new_legs.1),
+            ];
+            for (side, new) in replaced {
+                if new.is_some_and(|new| !was(new)) {
+                    for hook in self
+                        .on_leg_replaced
+                        .read()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .iter()
+                    {
+                        hook(*call_id, side);
+                    }
+                }
             }
         }
         let new_users = entry.counted_users();

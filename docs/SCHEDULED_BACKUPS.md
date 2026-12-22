@@ -208,6 +208,10 @@ is the one dangerous power in the design.
   `POST …/{id}/test` (connect, write and remove a probe).
 - `POST …/{id}/run`: back up now.
 - `GET /api/v1/system/backups/runs`: runs, filterable by destination.
+  `fcp-backup` sweeps finished runs older than a year once an hour,
+  keeping each destination's last good run of each kind however old
+  (`docs/DEEP_TESTING_2.md` D6a). The settings history is kept for ever,
+  as the audit log is.
 - `GET …/destinations/{id}/snapshots`: what is stored, one point per run
   (its database and files snapshots, release, KEK and volumes).
 - `POST …/destinations/{id}/snapshots/{run}/download`: the point made a

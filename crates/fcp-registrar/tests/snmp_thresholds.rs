@@ -329,15 +329,36 @@ async fn a_registrars_process_and_certificate_are_judged_and_trapped() {
     assert!(mine["process"]["rss_bytes"].as_u64().unwrap() > 0, "{mine}");
     assert_eq!(mine["certificates"][0]["name"], "sip", "{mine}");
     assert_eq!(mine["load"]["replica_unreachable"], 1, "{mine}");
-    let events = services["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["id"] == "thresholds-events")
-        .expect("the events server is listed")
-        .clone();
-    assert!(events["load"]["event_pending"].is_u64(), "{events}");
-    assert!(events["load"]["snmp_event_pending"].is_u64(), "{events}");
+    // Each of the events server's streams is gauged from its first read,
+    // every five seconds, so one may be listed a beacon before the other.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let services: Value = http
+            .get(loopback(admin_http, "/api/v1/system/services?limit=100"))
+            .bearer_auth(ADMIN_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let events = services["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "thresholds-events")
+            .expect("the events server is listed")
+            .clone();
+        if events["load"]["event_pending"].is_u64() && events["load"]["snmp_event_pending"].is_u64()
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "both of the events server's streams gauged: {events}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 
     // The threshold turned off, live: normal again.
     let saved = http

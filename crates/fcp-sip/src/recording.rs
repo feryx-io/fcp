@@ -24,7 +24,7 @@
 
 use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
-use fcp_b2bua_core::{CallId, CallManager};
+use fcp_b2bua_core::{CallId, CallManager, LegSide};
 use fcp_core::compliance::{
     ConsentPlan, RecordingCounters, NOTICE_TONE_HZ, NOTICE_TONE_MS, RECORDING_CONSENT_TEXT,
 };
@@ -147,6 +147,66 @@ impl CallRecorder {
                 }
                 tokio::spawn(async move { me.parties_changed(&call_id).await });
             }));
+        let me = Arc::downgrade(self);
+        self.call_manager
+            .set_on_leg_replaced(Arc::new(move |call_id, side| {
+                let Some(me) = me.upgrade() else { return };
+                if !me.active.contains_key(&call_id) {
+                    return;
+                }
+                tokio::spawn(async move { me.party_joined(&call_id, side).await });
+            }));
+    }
+
+    /// Tell a party who joined a recorded call (a transfer's target, a
+    /// retriever, a pickup) that it is recorded, as its first parties were
+    /// told: the tenant's announcement, or one notice tone where the tenant
+    /// only beeps (`docs/DEEP_TESTING_2.md` D4).
+    async fn party_joined(&self, call_id: &CallId, side: LegSide) {
+        let (session_id, tenant) = match (
+            self.active.get(call_id),
+            self.call_manager.get_call(call_id),
+        ) {
+            // Still in its consent step: the parties are being told now.
+            (Some(active), Some(call)) if active.recording.is_some() => {
+                // A room on the other side is told by the room, not here.
+                if call.conference_room.is_some() || call.state.is_terminal() {
+                    return;
+                }
+                (active.session_id, call.tenant_id)
+            }
+            _ => return,
+        };
+        let Some(media) = self.media_manager.clone() else {
+            return;
+        };
+        let target = match side {
+            LegSide::A => AudioTarget::ParticipantA,
+            LegSide::B => AudioTarget::ParticipantB,
+        };
+        let plan = ConsentPlan::resolve(
+            self.storage
+                .as_ref()
+                .and_then(|s| s.compliance_store())
+                .map(|s| s.as_ref()),
+            self.storage
+                .as_ref()
+                .and_then(|s| s.prompt_store())
+                .map(|s| s.as_ref()),
+            &tenant,
+        )
+        .await;
+        if plan.announce {
+            info!(call_id = %call_id, side = ?side, "A party joined a recorded call; telling them");
+            announce(&media, &session_id, &plan, call_id, target).await;
+        } else if plan.notice_interval.is_some() {
+            if let Err(e) = media
+                .play_tone(&session_id, NOTICE_TONE_HZ, NOTICE_TONE_MS, 0.25, target)
+                .await
+            {
+                debug!(call_id = %call_id, error = %e, "Recording notice not played to a party who joined");
+            }
+        }
     }
 
     /// End the call's on-demand recording if the party who started it is
@@ -273,7 +333,8 @@ impl CallRecorder {
             &tenant,
         )
         .await;
-        let announced = plan.announce && announce(&media, &session_id, &plan, call_id).await;
+        let announced =
+            plan.announce && announce(&media, &session_id, &plan, call_id, AudioTarget::Both).await;
 
         // The parties may have hung up while they were being told.
         if self
@@ -531,13 +592,14 @@ async fn dated_path(
     }
 }
 
-/// Play the consent announcement to both parties and wait for it to end.
-/// True when it was heard to the end.
+/// Play the consent announcement to `target` and wait for it to end. True
+/// when it was heard to the end.
 async fn announce(
     media: &MediaManager,
     session_id: &fcp_core::CallId,
     plan: &ConsentPlan,
     call_id: &CallId,
+    target: AudioTarget,
 ) -> bool {
     let audio = match &plan.prompt_audio {
         Some(path) => Some(path.to_string_lossy().into_owned()),
@@ -567,10 +629,7 @@ async fn announce(
         warn!(call_id = %call_id, "The tenant asks for a recording announcement but there is no prompt audio and no TTS");
         return false;
     };
-    let playback = match media
-        .play_file(session_id, audio.clone(), AudioTarget::Both)
-        .await
-    {
+    let playback = match media.play_file(session_id, audio.clone(), target).await {
         Ok(id) => id,
         Err(e) => {
             warn!(call_id = %call_id, error = %e, "Recording announcement not played");

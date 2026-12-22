@@ -685,8 +685,8 @@ on demand does not reach one.
 | A hunt group ringing in turn rang its first member until the node's fork timeout and never the next. A member on a call was not skipped. | S2 | Fixed in v0.25.845: each phase is rung for its own time, then the next. Members in DND, or busy under `skip_busy`, are passed over. At the end, the group's no-answer destination, else 480. |
 | A recording a party started on demand went on after that party transferred themselves out or parked the call. The two left were recorded at the request of someone no longer there. Nobody on the call could stop it: the starter was no longer a party (404), and the others had not started it (409). | S2 | Fixed in v0.25.845: the recording ends when its starter is no longer on the call. The call manager's parties hook now takes several listeners. |
 | A node whose `[tts]` remote names a provider was answered 429 once the tenant reached its cap on that provider. The request counted as one that named the provider, so the call's prompt was silent. `SPEECH_CAPS.md` says the default speaks. | S3 | Fixed in v0.25.845: the node's own choice is asked again without the provider. A provider the caller named is still refused. |
-| A suspended user's phones are refused at sign-in, so a suspended user cannot dial 911 from them. `USERS.md` makes no emergency exception. Kari's Law asks that any phone able to call out reach 911. | — | Owner question: should suspension leave 911? |
-| A call transferred into a recorded call (Carol, above, joining Alice's recording) hears no announcement: consent plays once, when recording starts. The same holds for record-all and API recordings. | — | Owner question: should a party joining a recorded call be told? |
+| A suspended user's phones are refused at sign-in, so a suspended user cannot dial 911 from them. `USERS.md` makes no emergency exception. Kari's Law asks that any phone able to call out reach 911. | — | Answered: no. A suspended user's phones hold no registration and place no call, 911 included, which Kari's Law does not ask of a phone that cannot call out. `USERS.md` now says so, and that a phone that must always reach 911 is a device owned by an active user (v0.25.860). |
+| A call transferred into a recorded call (Carol, above, joining Alice's recording) hears no announcement: consent plays once, when recording starts. The same holds for record-all and API recordings. | S2 | Fixed in v0.25.860: a leg taken by another party while the call is up (`CallManager::set_on_leg_replaced`) hears the announcement, or one beep where the tenant only beeps. `calling.rs` `a_party_transferred_into_a_recorded_call_hears_the_announcement`. |
 
 ### D5a. Faults with calls up (v0.25.846)
 
@@ -745,7 +745,7 @@ The upgrade legs from release tags are D5c.
 | The swap renamed the live database aside, then the restored one in, as two statements. A restore cut short between them would leave no database under the name every service connects to, and the old one closed to connections. | S1 | Fixed in v0.25.847: both renames are one transaction. At start, `fcp-backup` opens both names to connections again. |
 | A backup cut short stayed `running` for ever on the Backups page. | S3 | Fixed in v0.25.847: at start, `fcp-backup` fails its runs still marked `running` and announces each with `system.backup_failed`. |
 | A stream cut short by its node dying was closed off in the database at restart, but its playlist never got `EXT-X-ENDLIST`. A player on the replay link treated it as live and waited for a live edge that would never come. | S3 | Fixed in v0.25.847: closing off a stream's row ends its playlist. |
-| A webinar host moved off a dead stage is asked for the PIN again, as any caller moved off a dead node is (`DEEP_TESTING.md` D5b). Until they give it, nobody holds the stage and the audience hears silence. | — | Owner question: should a moved host keep their role without the PIN? The call manager knows nothing of roles, so this would need the node to keep each participant's role where another node can read it. |
+| A webinar host moved off a dead stage is asked for the PIN again, as any caller moved off a dead node is (`DEEP_TESTING.md` D5b). Until they give it, nobody holds the stage and the audience hears silence. | S2 | Fixed in v0.25.860: each conference node keeps a migration ticket in Redis for every caller it holds through a call manager, and the call manager moves a caller off a dead node with it, so they come back as who they were with no PIN. `cluster.rs` `a_webinar_s_stage_killed_moves_the_stage_and_the_audience_hears_on` no longer dials the PIN. |
 ### D5c. Upgrades from releases (v0.25.848)
 
 The images workflow's `upgrade` job runs two legs each night, as Q5
@@ -835,9 +835,10 @@ Findings:
   too short to tell a pool filling from a leak.
 
 Owner question (D6a): should backup runs and the settings history be
-kept for ever, or swept after a time? *Recommendation:* sweep backup runs
-after a year, keeping each destination's last good run. Keep the settings
-history, as the audit log is kept.
+kept for ever, or swept after a time? *Answered:* backup runs are swept
+after a year, keeping each destination's last good run of each kind
+(`fcp-backup`, hourly, v0.25.860; `fcp-storage-postgres/tests/backup_runs.rs`).
+The settings history is kept, as the audit log is.
 
 ### D6b. A video room and a webinar in the soak (v0.25.854)
 

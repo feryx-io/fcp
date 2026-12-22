@@ -387,6 +387,16 @@ impl Call {
         }
     }
 
+    /// What tells each leg from the one before it on its side: a leg is
+    /// made new when another party takes the side, and kept (its dialog and
+    /// SDP changed in place) while the same party stays.
+    pub fn leg_identities(&self) -> (std::time::SystemTime, Option<std::time::SystemTime>) {
+        (
+            self.a_leg.created_at,
+            self.b_leg.as_ref().map(|leg| leg.created_at),
+        )
+    }
+
     pub fn counted_users(&self) -> Vec<fcp_core::UserId> {
         // A relayed leg's parties count on its call's node.
         if !matches!(self.state, CallState::Established | CallState::Parked)
