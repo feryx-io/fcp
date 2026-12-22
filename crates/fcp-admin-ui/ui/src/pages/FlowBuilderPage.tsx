@@ -823,7 +823,7 @@ export function FlowBuilderPage() {
                       ))}
                   </SelectContent>
                 </Select>
-                <Button
+                <Button aria-label={`Remove ${dtmfKey}`}
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 shrink-0"
@@ -900,7 +900,7 @@ export function FlowBuilderPage() {
                     <span className="text-xs truncate flex-1">
                       {matchedPrompt?.name || promptUrl}
                     </span>
-                    <Button
+                    <Button aria-label="Clear the prompt"
                       variant="ghost"
                       size="icon"
                       className="h-5 w-5 shrink-0"
@@ -1030,7 +1030,7 @@ export function FlowBuilderPage() {
                 <span className="text-xs truncate flex-1">
                   {matchedPrompt?.name || urlStr}
                 </span>
-                <Button
+                <Button aria-label="Clear the prompt"
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 shrink-0"

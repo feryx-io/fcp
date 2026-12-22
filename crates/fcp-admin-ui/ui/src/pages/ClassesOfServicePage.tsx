@@ -134,6 +134,8 @@ export function ClassesOfServicePage() {
                       requires="PUT /classes-of-service/:id"
                       variant="ghost"
                       size="sm"
+                      aria-label={`Edit ${c.name}`}
+                      title="Edit"
                       onClick={() => {
                         setError(null)
                         setEditing({
@@ -151,7 +153,16 @@ export function ClassesOfServicePage() {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button requires="DELETE /classes-of-service/:id" variant="ghost" size="sm" onClick={() => remove.mutate(c.id)}>
+                    <Button
+                      requires="DELETE /classes-of-service/:id"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Delete ${c.name}`}
+                      title="Delete"
+                      onClick={() => {
+                        if (window.confirm(`Delete the class of service "${c.name}"?`)) remove.mutate(c.id)
+                      }}
+                    >
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </TableCell>
