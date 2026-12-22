@@ -838,3 +838,30 @@ Owner question (D6a): should backup runs and the settings history be
 kept for ever, or swept after a time? *Recommendation:* sweep backup runs
 after a year, keeping each destination's last good run. Keep the settings
 history, as the audit log is kept.
+
+### Beside D6b. A NAT rebinding left the phone deaf (v0.25.853)
+
+This was found while chasing D6b's silent attendee, which turned out to
+be the load's own fault. Reading forge-engine's latch showed what it does
+with a phone whose packets start coming from another port on the same
+IP, as they do when a NAT rebinds. It took those packets and forwarded
+them, but kept sending to the old port. A rebinding NAT has dropped that
+port, so the phone heard nothing for the rest of the call.
+
+`calls.rs`'s `a_phone_whose_nat_rebinds_mid_call_is_heard_and_hears`
+proves it. Two phones behind NAT are in a call. Alice's media moves to a
+new port mid-call (the test kit's new `MediaLeg::rebind`), with nothing
+said in SIP. Before the fix, Bob heard Alice, and Alice received 0
+packets at her new port.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| A phone whose NAT rebinds mid-call hears nothing from then on: the node takes its packets from the new port and sends to the old one. | S2 | Fixed in forge-engine 0.8.3. |
+
+How the fix behaves:
+- A leg that learned its address from a packet follows its peer to the
+  new port once five packets in a row come from it. That is 100 ms, so
+  one straggler from the old port starts the count again.
+- `forge_rtp_latch_moved_total` counts each move.
+- A leg whose address its SDP named is not moved. Some equipment sends
+  from one port and listens on another.

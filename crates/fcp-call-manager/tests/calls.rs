@@ -1449,6 +1449,77 @@ async fn two_phones_behind_one_address_with_an_alg_hear_each_other() {
     behind_one_address(true).await;
 }
 
+/// A phone whose NAT rebinds mid-call: its packets come from a new port
+/// on the same address and the old port is gone, with nothing said in
+/// SIP. The node takes them from the new port, and must send to it too,
+/// or the phone hears nothing from then on (deep testing D7, found
+/// reading forge-engine's latch while chasing the soak's webinar).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_whose_nat_rebinds_mid_call_is_heard_and_hears() {
+    let stack = stack_or_skip!();
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    // Behind NAT: bound at one address, naming another, so the node
+    // learns where each phone is from its packets.
+    let named: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let alice_phone = Phone::behind_nat(
+        "127.0.0.2:0",
+        named,
+        &alice.username,
+        &alice.password,
+        REALM,
+        stack.sip,
+    )
+    .await
+    .unwrap();
+    let bob_phone = Phone::behind_nat(
+        "127.0.0.3:0",
+        named,
+        &bob.username,
+        &bob.password,
+        REALM,
+        stack.sip,
+    )
+    .await
+    .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice_phone).await;
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    alice_call.answered(SOON).await.unwrap();
+
+    // Both ways before.
+    bob_call.media().play_tone(880.0, 2000);
+    alice_call.media().play_tone(440.0, 2000);
+    assert!(bob_call.media().heard(440, SOON).await, "Bob hears Alice");
+    assert!(alice_call.media().heard(880, SOON).await, "Alice hears Bob");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+
+    // Alice's NAT gives her a new port.
+    let port = alice_call.media().rebind().await.unwrap();
+    tracing::info!(port, "Alice's NAT rebound");
+    alice_call.media().play_tone(550.0, 3000);
+    if !bob_call.media().heard(550, SOON).await {
+        stack
+            .fail("Bob does not hear Alice from her new port", &bob_phone)
+            .await;
+    }
+    let before = alice_call.media().packets_received();
+    bob_call.media().play_tone(660.0, 3000);
+    if !alice_call.media().heard(660, SOON).await {
+        let why = format!(
+            "Alice does not hear Bob at her new port ({} packets there)",
+            alice_call.media().packets_received() - before
+        );
+        stack.fail(&why, &alice_phone).await;
+    }
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.finish().await;
+}
+
 async fn behind_one_address(alg: bool) {
     let stack = stack_or_skip!();
     let alice = stack.seed.user("alice", "alice-pw", "1001").await;
