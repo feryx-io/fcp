@@ -1732,3 +1732,240 @@ async fn a_browser_raises_its_hand_is_brought_to_the_stage_and_asks() {
     conference.stop().await;
     db.drop_db().await;
 }
+
+/// Drives the join page in Firefox through Playwright, with Firefox's fake
+/// camera and microphone (a 1 kHz tone): `PW` is the Playwright package,
+/// `URL` the page. Every peer connection the page makes is kept, and once
+/// a second the script prints `STATS <json>` (what the browser sent and
+/// decoded) and any new line of the page's log. It leaves when its stdin
+/// closes.
+const JOIN_IN_FIREFOX: &str = r#"
+const { firefox } = require(process.env.PW);
+(async () => {
+  const browser = await firefox.launch({
+    firefoxUserPrefs: {
+      'media.navigator.streams.fake': true,
+      'media.navigator.permission.disabled': true,
+      'media.autoplay.default': 0,
+    },
+  });
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const Original = window.RTCPeerConnection;
+    window.__pcs = [];
+    window.RTCPeerConnection = function (...args) {
+      const pc = new Original(...args);
+      window.__pcs.push(pc);
+      return pc;
+    };
+    window.RTCPeerConnection.prototype = Original.prototype;
+  });
+  page.on('console', (m) => console.log('page:', m.text()));
+  await page.goto(process.env.URL);
+  const seen = new Set();
+  const tick = setInterval(async () => {
+    try {
+      const lines = (await page.textContent('#log') || '').split('\n').filter((l) => l.trim());
+      for (const l of lines) if (!seen.has(l)) { seen.add(l); console.log('log:', l); }
+      const stats = await page.evaluate(async () => {
+        const out = { audio_received: 0, video_decoded: 0, audio_sent: 0, video_encoded: 0, state: '' };
+        for (const pc of window.__pcs) {
+          out.state = pc.connectionState;
+          (await pc.getStats()).forEach((r) => {
+            if (r.type === 'inbound-rtp' && r.kind === 'audio') out.audio_received += r.packetsReceived || 0;
+            if (r.type === 'inbound-rtp' && r.kind === 'video') out.video_decoded += r.framesDecoded || 0;
+            if (r.type === 'outbound-rtp' && r.kind === 'audio') out.audio_sent += r.packetsSent || 0;
+            if (r.type === 'outbound-rtp' && r.kind === 'video') out.video_encoded += r.framesEncoded || 0;
+          });
+        }
+        return out;
+      });
+      console.log('STATS ' + JSON.stringify(stats));
+    } catch (_) {}
+  }, 1000);
+  process.stdin.resume();
+  process.stdin.on('end', async () => { clearInterval(tick); await browser.close(); process.exit(0); });
+})().catch((e) => { console.error(e); process.exit(1); });
+"#;
+
+/// The join page in Firefox (`docs/DEEP_TESTING_2.md` D7c, Q7): the page
+/// was only ever driven in Chromium. A browser joins a room with video
+/// beside a phone: the room decodes the browser's camera, the phone hears
+/// its microphone, and the browser decodes the room's picture and plays
+/// its sound. Runs where [`a_browser_s_camera_reaches_the_room_as_simulcast`]
+/// does, with Playwright's Firefox installed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_join_page_works_in_firefox() {
+    let Ok(playwright) = std::env::var("FCP_TEST_PLAYWRIGHT") else {
+        eprintln!("skipped: FCP_TEST_PLAYWRIGHT is not set");
+        return;
+    };
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let seed = Seed::new(db.url(), REALM).await;
+    // VP8: Playwright's Firefox has no OpenH264.
+    seed.meeting_with(
+        ROOM,
+        serde_json::json!({
+            "video_enabled": true,
+            "video_codecs": ["VP8"],
+            "video_layout": "grid",
+            "video_passthrough": "off",
+        }),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (conference, conf_sip, conf_http) = conference_server_http(db.url(), dir.path()).await;
+    let mut gw = Gateway::start_as("e2e-webrtc-gw", None, 0, conf_sip, None, true).await;
+
+    // Carol's phone, in the room with video, to hear the browser.
+    let carol = Phone::new("carol", "x", REALM, conf_sip)
+        .await
+        .expect("a phone");
+    carol.enable_video(fcp_testkit::video::VideoMode::Plain);
+    let call = carol.call(ROOM).await.expect("carol calls the room");
+    call.answered(SOON).await.expect("the room answers carol");
+    let carol_video = call.video().expect("carol has video");
+    // Speaking: an idle test phone sends nothing, and a room where no one
+    // else sends audio sends the browser none.
+    call.media().play_tone(440.0, 120_000);
+
+    let script = dir.path().join("join.js");
+    std::fs::write(&script, JOIN_IN_FIREFOX).unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/join?room={ROOM}&name=firefox&video=true&autojoin=true&token={}",
+        gw.http,
+        join_token(&seed, "firefox"),
+    );
+    let mut firefox = tokio::process::Command::new(
+        std::env::var("FCP_TEST_NODE").unwrap_or_else(|_| "node".into()),
+    )
+    .arg(&script)
+    .env("PW", &playwright)
+    .env("URL", &url)
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .expect("node runs");
+    // The page's output as it comes, and its latest stats.
+    let page_out = Arc::new(Mutex::new(String::new()));
+    let browser_stats = Arc::new(Mutex::new(serde_json::Value::Null));
+    {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(firefox.stdout.take().unwrap()).lines();
+        let (page_out, browser_stats) = (Arc::clone(&page_out), Arc::clone(&browser_stats));
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(json) = line.strip_prefix("STATS ") {
+                    if let Ok(v) = serde_json::from_str(json) {
+                        *browser_stats.lock().await = v;
+                    }
+                } else {
+                    let mut out = page_out.lock().await;
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        });
+    }
+
+    let scenario = async {
+        // 1. The room decodes the browser's camera.
+        let deadline = tokio::time::Instant::now() + A_WHILE * 2;
+        let mut last = serde_json::Value::Null;
+        let mut camera = None;
+        while tokio::time::Instant::now() < deadline {
+            for _ in 0..15 {
+                let _ = carol_video.send_frames(1, 30).await;
+                tokio::time::sleep(Duration::from_millis(33)).await;
+            }
+            let tenant = seed.tenant_id.to_string();
+            let Ok((200, body)) = http_request(
+                "GET",
+                &loopback(conf_http, &format!("/conferences/{ROOM}/stats")),
+                &[("x-fcp-tenant-id", &tenant)],
+                None,
+            )
+            .await
+            else {
+                continue;
+            };
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(&body) else {
+                continue;
+            };
+            camera = json["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| &p["video"])
+                .find(|v| {
+                    v["frames_decoded"].as_u64().unwrap_or(0) > 30
+                        && v["resolution"].as_str().is_some_and(|r| r != "0x0")
+                        && v["codec"]
+                            .as_str()
+                            .is_none_or(|c| c.eq_ignore_ascii_case("vp8"))
+                })
+                .cloned();
+            last = json;
+            if camera.is_some() {
+                break;
+            }
+        }
+        let Some(camera) = camera else {
+            return Err(format!("the room never decoded Firefox's camera: {last}"));
+        };
+        // 2. Carol hears Firefox's microphone, its fake 1 kHz tone.
+        if !call.media().heard(1000, A_WHILE).await {
+            return Err(format!(
+                "Carol never heard Firefox's microphone ({} packets received)",
+                call.media().packets_received()
+            ));
+        }
+        // 3. Firefox decodes the room's picture and receives its sound.
+        let deadline = tokio::time::Instant::now() + A_WHILE;
+        loop {
+            for _ in 0..15 {
+                let _ = carol_video.send_frames(1, 30).await;
+                tokio::time::sleep(Duration::from_millis(33)).await;
+            }
+            let s = browser_stats.lock().await.clone();
+            if s["video_decoded"].as_u64().unwrap_or(0) > 30
+                && s["audio_received"].as_u64().unwrap_or(0) > 100
+                && s["video_encoded"].as_u64().unwrap_or(0) > 30
+            {
+                return Ok((camera, s));
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err(format!("Firefox did not get the room's media: {s}"));
+            }
+        }
+    }
+    .await;
+    drop(firefox.stdin.take());
+    let out = tokio::time::timeout(SOON, firefox.wait_with_output()).await;
+    match scenario {
+        Ok((camera, browser)) => {
+            eprintln!("the room's view of Firefox's camera: {camera:#}\nFirefox's: {browser:#}")
+        }
+        Err(why) => {
+            let stderr = match out {
+                Ok(Ok(o)) => String::from_utf8_lossy(&o.stderr).into_owned(),
+                _ => "firefox did not stop".to_string(),
+            };
+            let page = page_out.lock().await.clone();
+            let logs = gw.logs().await;
+            let conf = conference.kill().await;
+            panic!(
+                "{why}\n--- page\n{page}\n{stderr}\n--- gateway\n{logs}\n--- conference\n{conf}"
+            );
+        }
+    }
+    let _ = call.hangup().await;
+    gw.service.take().unwrap().stop().await;
+    conference.stop().await;
+    db.drop_db().await;
+}

@@ -13,40 +13,42 @@ use super::views::users::UsersViewState;
 use crate::api::ApiClient;
 use crate::config::ResolvedContext;
 use anyhow::Result;
-use fcp_core::{DeploymentMode, Permission, TenantId, UserRole};
+use fcp_core::DeploymentMode;
 
-/// Current user information for permission checks
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
+/// What the signed-in token may do, as the API tells it
+/// (`GET /api/v1/auth/access`): the TUI offers a tab or an action only when
+/// the route behind it is allowed, so it asks the same table the API
+/// enforces (docs/DEEP_TESTING_2.md D7c).
+#[derive(Debug, Clone, Default)]
 pub struct CurrentUser {
-    pub username: String,
-    pub role: UserRole,
-    pub tenant_id: TenantId,
-    pub department_id: Option<String>,
+    pub admin: bool,
+    pub platform_admin: bool,
+    routes: std::collections::HashSet<String>,
 }
 
 impl CurrentUser {
-    /// Check if user has a specific permission
-    pub fn has_permission(&self, permission: Permission, mode: DeploymentMode) -> bool {
-        self.role.has_permission(permission, mode)
-    }
-
-    /// Check if user can access a tenant
-    #[allow(dead_code)]
-    pub fn can_access_tenant(&self, tenant_id: &TenantId) -> bool {
-        match self.role {
-            UserRole::SuperAdmin => true,
-            _ => &self.tenant_id == tenant_id,
+    pub fn from_access(access: crate::api::AccessResponse) -> Self {
+        Self {
+            admin: access.admin,
+            platform_admin: access.platform_admin,
+            routes: access.routes.into_iter().collect(),
         }
     }
 
-    /// Check if user can access a department
-    #[allow(dead_code)]
-    pub fn can_access_department(&self, dept_id: &str) -> bool {
-        match self.role {
-            UserRole::SuperAdmin | UserRole::TelecomAdmin | UserRole::UserAdmin => true,
-            UserRole::DepartmentAdmin => self.department_id.as_deref() == Some(dept_id),
-            _ => false,
+    /// Whether the token may call `route`, `"<METHOD> <path>"` as the
+    /// API's table names it (`"PATCH /devices/:id"`).
+    pub fn can(&self, route: &str) -> bool {
+        self.routes.contains(route)
+    }
+
+    /// What the header calls the signed-in token.
+    pub fn role_label(&self) -> &'static str {
+        if self.platform_admin {
+            "platform administrator"
+        } else if self.admin {
+            "administrator"
+        } else {
+            "user"
         }
     }
 }
@@ -159,24 +161,22 @@ pub struct App {
 }
 
 impl App {
-    /// Create a new application
-    pub fn new(context: ResolvedContext) -> Result<Self> {
+    /// Create a new application, asking the API what the token may do.
+    /// If it cannot say, nothing but the dashboard is offered and the
+    /// reason is shown.
+    pub async fn new(context: ResolvedContext) -> Result<Self> {
         let api_client = ApiClient::new(context.url.clone(), context.token.clone())?;
         let events_url = context.events_url.clone();
-
-        // TODO: Fetch the actual authenticated user and deployment mode from the API
-        // The current implementation uses a hard-coded SuperAdmin user as a workaround.
-        // This should be replaced with:
-        //   1. GET /api/v1/auth/me or similar endpoint to fetch authenticated user details
-        //   2. the admin's `deployment_mode` setting (GET /api/v1/system/settings) or the local config
-        // Using SuperAdmin for now to avoid permission issues (e.g., TelecomAdmin lacks UserRead/UserCreate)
-        let deployment_mode = DeploymentMode::Enterprise; // Default for now
-        let current_user = CurrentUser {
-            username: "admin".to_string(),
-            role: UserRole::SuperAdmin, // Temporary: Use SuperAdmin to ensure full access until proper auth is implemented
-            tenant_id: TenantId::nil(),
-            department_id: None,
+        let (current_user, error) = match api_client.get_access().await {
+            Ok(access) => (CurrentUser::from_access(access), None),
+            Err(e) => (
+                CurrentUser::default(),
+                Some(format!("Could not read what this token may do: {e}")),
+            ),
         };
+
+        // Only the phone numbers view reads it, for carrier fields.
+        let deployment_mode = DeploymentMode::Enterprise;
 
         Ok(Self {
             should_quit: false,
@@ -187,7 +187,7 @@ impl App {
             events_url,
             deployment_mode,
             current_user,
-            error: None,
+            error,
             last_update: std::time::Instant::now(),
             users_view: UsersViewState::default(),
             phone_numbers_view: PhoneNumbersViewState::default(),
@@ -266,7 +266,6 @@ impl App {
     pub fn view_context(&self) -> ViewContext {
         ViewContext {
             current_user: self.current_user.clone(),
-            deployment_mode: self.deployment_mode,
         }
     }
 
@@ -279,36 +278,19 @@ impl App {
             .collect()
     }
 
-    /// Check if user can access a specific tab
+    /// Whether the token may open a tab: the route its list reads.
     pub fn can_access_tab(&self, tab: &Tab) -> bool {
+        let user = &self.current_user;
         match tab {
-            Tab::Dashboard => true, // Everyone can see dashboard
-            Tab::Tenants => self.current_user.role == UserRole::SuperAdmin, // Only SuperAdmin can manage tenants
-            Tab::Users => self
-                .current_user
-                .has_permission(Permission::UserRead, self.deployment_mode),
-            Tab::PhoneNumbers => self
-                .current_user
-                .has_permission(Permission::PhoneNumberRead, self.deployment_mode),
-            Tab::Devices => self
-                .current_user
-                .has_permission(Permission::DeviceRead, self.deployment_mode),
-            Tab::LineBindings => {
-                self.current_user
-                    .has_permission(Permission::PhoneNumberRead, self.deployment_mode)
-                    && self
-                        .current_user
-                        .has_permission(Permission::DeviceRead, self.deployment_mode)
-            }
-            Tab::Calls => self
-                .current_user
-                .has_permission(Permission::CallView, self.deployment_mode),
-            Tab::Registrations => self
-                .current_user
-                .has_permission(Permission::RegistrationView, self.deployment_mode),
-            Tab::Debug => self
-                .current_user
-                .has_permission(Permission::DebugView, self.deployment_mode),
+            Tab::Dashboard => true,
+            Tab::Tenants => user.can("GET /tenants"),
+            Tab::Users => user.can("GET /users"),
+            Tab::PhoneNumbers => user.can("GET /phone-numbers"),
+            Tab::Devices => user.can("GET /devices"),
+            Tab::LineBindings => user.can("GET /line-bindings") && user.can("GET /devices"),
+            Tab::Calls => user.can("GET /calls"),
+            Tab::Registrations => user.can("GET /registrations"),
+            Tab::Debug => user.can("GET /debug/summary"),
         }
     }
 }

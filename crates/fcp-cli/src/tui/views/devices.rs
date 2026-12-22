@@ -2,7 +2,6 @@
 
 use crate::api::DeviceResponse;
 use crate::tui::event::{Event, EventResult, ViewContext};
-use fcp_core::Permission;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
@@ -936,10 +935,7 @@ pub async fn handle_event(
         {
             match c {
                 'a' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::DeviceCreate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("POST /devices") {
                         state.open_add_modal();
                     } else {
                         return EventResult::Error(
@@ -949,10 +945,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'e' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::DeviceUpdate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("PATCH /devices/:id") {
                         state.open_edit_modal();
                     } else {
                         return EventResult::Error(
@@ -962,10 +955,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'd' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::DeviceDelete, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("DELETE /devices/:id") {
                         state.open_delete_modal();
                     } else {
                         return EventResult::Error(

@@ -2,7 +2,6 @@
 
 use crate::api::PhoneNumberResponse;
 use crate::tui::event::{Event, EventResult, ViewContext};
-use fcp_core::Permission;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
@@ -806,10 +805,7 @@ pub async fn handle_event(
         {
             match c {
                 'a' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::PhoneNumberCreate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("POST /phone-numbers") {
                         state.open_add_modal();
                     } else {
                         return EventResult::Error(
@@ -819,10 +815,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'e' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::PhoneNumberUpdate, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("PATCH /phone-numbers/:id") {
                         state.open_edit_modal();
                     } else {
                         return EventResult::Error(
@@ -832,10 +825,7 @@ pub async fn handle_event(
                     return EventResult::Consumed;
                 }
                 'd' => {
-                    if ctx
-                        .current_user
-                        .has_permission(Permission::PhoneNumberDelete, ctx.deployment_mode)
-                    {
+                    if ctx.current_user.can("DELETE /phone-numbers/:id") {
                         state.open_delete_modal();
                     } else {
                         return EventResult::Error(

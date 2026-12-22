@@ -979,3 +979,48 @@ How the fix behaves:
 - `forge_rtp_latch_moved_total` counts each move.
 - A leg whose address its SDP named is not moved. Some equipment sends
   from one port and listens on another.
+
+### D7c. The join page in Firefox, and the TUI by role (v0.25.857)
+
+**The join page in Firefox (Q7).** `rooms.rs`'s
+`the_join_page_works_in_firefox` drives the page in Playwright's Firefox
+with its fake camera and microphone, in a VP8 room with a phone. All of it
+worked:
+- The room bound Firefox's three simulcast layers (640×480, 320×240,
+  160×120) and decoded the largest.
+- The phone heard Firefox's 1 kHz microphone.
+- Firefox decoded the room's picture and received its sound.
+
+The room is VP8 only, because Playwright's Firefox has no OpenH264.
+
+The first run showed Firefox receiving no audio. Nothing was wrong:
+an idle test phone sends nothing, and a room where no one else sends
+audio sends the browser none. The phone now speaks.
+
+The finding was that **the gateway's browser tests had never run in CI.**
+They run only where `FCP_TEST_PLAYWRIGHT` names a Playwright package, and
+no job set it. The test tools now install Playwright's Chromium and
+Firefox for every test job, set it, and build the conference server with
+`video-vpx`. The three Chromium tests (simulcast, the forwarding grid,
+transport-cc) pass locally before their first CI run.
+
+**The TUI by role (Q8).** The TUI acted as a super administrator whoever
+signed in. Now:
+- It asks `GET /auth/access` at start, as the admin UI does since D7a.
+- It offers a tab only if the token may call the list behind it.
+- It offers an action key only if the token may call the action's route.
+- If it cannot ask, only the dashboard is offered and the reason is shown.
+
+`commands.rs`'s `the_tui_offers_each_role_only_what_it_may_do` signs in
+as the static token, a tenant administrator, a read-only user and an end
+user. For each, it compares the tabs offered with the lists the API
+lets that token read: they agree. A read-only user pressing `a` in Users
+is refused before any form is shown.
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| The WebRTC gateway's three browser tests never ran in CI: nothing set `FCP_TEST_PLAYWRIGHT`. | S3 (tests that only ran by hand) | Chromium and Firefox installed for every test job; `video-vpx` in the test features. |
+| The TUI offered every tab and action to every role (first pass, D1). | S3 | Fixed: tabs and keys from `/auth/access`. |
+| The TUI's tenant keys (`a`, `e`, `d`) checked no permission at all. | S3 | Fixed with the rest. |
+| In Line Bindings, `d` deleted the selected binding at once, with no confirmation and no permission check. | S3 | Fixed: checked, and `d` must be pressed twice. |
+| The TUI's header named a user and role it made up ("admin", super administrator). | — | It says what the token is: platform administrator, administrator or user. |

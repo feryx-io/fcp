@@ -206,6 +206,11 @@ impl ApiClient {
         self.request(Method::GET, "/health").await
     }
 
+    /// What this token may do
+    pub async fn get_access(&self) -> Result<AccessResponse> {
+        self.request(Method::GET, "/auth/access").await
+    }
+
     /// Get server status
     pub async fn get_status(&self) -> Result<StatusResponse> {
         self.request(Method::GET, "/status").await

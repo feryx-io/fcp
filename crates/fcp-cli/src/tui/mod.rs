@@ -33,7 +33,7 @@ pub async fn run(context: ResolvedContext) -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
 
     // Create app state
-    let mut app = App::new(context)?;
+    let mut app = App::new(context).await?;
     let mut event_handler = EventHandler::new(Duration::from_millis(250)); // 4 updates per second
 
     // Main loop
@@ -374,15 +374,20 @@ pub mod driver {
     }
 
     impl Driver {
-        pub fn new(context: ResolvedContext) -> Result<Self> {
+        pub async fn new(context: ResolvedContext) -> Result<Self> {
             Ok(Self {
-                app: App::new(context)?,
+                app: App::new(context).await?,
             })
         }
 
         /// The tabs' titles, in the order their number keys pick them.
         pub fn tabs() -> Vec<&'static str> {
             Tab::all().iter().map(Tab::title).collect()
+        }
+
+        /// The tabs this token is offered.
+        pub fn offered_tabs(&self) -> Vec<&'static str> {
+            self.app.accessible_tabs().iter().map(Tab::title).collect()
         }
 
         pub fn tab(&self) -> &'static str {

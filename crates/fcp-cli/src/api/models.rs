@@ -5,6 +5,16 @@ use std::collections::HashMap;
 
 // ==================== System Models ====================
 
+/// What the signed-in token may do (`GET /api/v1/auth/access`): every
+/// route it may call, as `"<METHOD> <path>"` with `:name` placeholders,
+/// from the same table the API enforces.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct AccessResponse {
+    pub admin: bool,
+    pub platform_admin: bool,
+    pub routes: Vec<String>,
+}
+
 /// Health check response
 #[derive(Debug, Deserialize, Serialize)]
 pub struct HealthResponse {
