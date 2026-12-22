@@ -64,6 +64,10 @@ pub struct Extras {
     /// events server are on a container network: the SNMP manager and the
     /// mail sink listen on every interface and are named by it.
     pub host: Option<std::net::IpAddr>,
+    /// A video room that forwards, kept busy (D6b).
+    pub video_room: Option<super::stage::VideoRoom>,
+    /// A webinar with an audience that asks and chats (D6b).
+    pub webinar: Option<super::stage::Webinar>,
 }
 
 /// What reached the sinks.
@@ -79,13 +83,22 @@ pub struct ExtrasReport {
     pub emails_received: u64,
     pub backups_succeeded: u64,
     pub backups_failed: u64,
+    /// Stays in the video room, and the packets each was forwarded.
+    pub video_joins: u64,
+    pub video_packets_received: u64,
+    /// Visits to the webinar, those that heard the stage, and what they
+    /// asked and posted.
+    pub attendees_joined: u64,
+    pub attendees_heard_stage: u64,
+    pub questions_asked: u64,
+    pub chat_posted: u64,
     /// The first few things that went wrong, for the report: the test has
     /// no log of its own.
     pub errors: Vec<String>,
 }
 
 impl ExtrasReport {
-    fn error(&mut self, what: String) {
+    pub(crate) fn error(&mut self, what: String) {
         warn!(%what, "an extra load");
         if self.errors.len() < 20 {
             self.errors.push(what);
@@ -405,6 +418,24 @@ pub async fn start(
         None
     };
 
+    // The rooms with a stage (D6b).
+    if let Some(room) = &extras.video_room {
+        tasks.extend(
+            super::stage::start_video_room(
+                room, &admin, tenant, sip, realm, password, counts, stop,
+            )
+            .await?,
+        );
+    }
+    if let Some(webinar) = &extras.webinar {
+        tasks.extend(
+            super::stage::start_webinar(
+                webinar, &admin, tenant, sip, realm, password, counts, stop,
+            )
+            .await?,
+        );
+    }
+
     Ok(Running {
         tasks,
         manager,
@@ -425,6 +456,12 @@ impl Running {
                 report.wrong_passwords_unanswered += r.wrong_passwords_unanswered;
                 report.registrar_registrations += r.registrar_registrations;
                 report.messages_left += r.messages_left;
+                report.video_joins += r.video_joins;
+                report.video_packets_received += r.video_packets_received;
+                report.attendees_joined += r.attendees_joined;
+                report.attendees_heard_stage += r.attendees_heard_stage;
+                report.questions_asked += r.questions_asked;
+                report.chat_posted += r.chat_posted;
                 report.errors.extend(r.errors);
             }
         }

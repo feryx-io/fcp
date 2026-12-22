@@ -219,6 +219,16 @@ async fn main() -> Result<()> {
                         .parse()
                         .context("the project's HOST_IP is an address")?,
                 ),
+                video_room: Some(soak::stage::VideoRoom {
+                    number: "8803".into(),
+                    people: 4,
+                    stay: Duration::from_secs(120),
+                }),
+                webinar: Some(soak::stage::Webinar {
+                    number: "8804".into(),
+                    attendees: 10,
+                    stay: Duration::from_secs(90),
+                }),
             }
         } else {
             Extras::default()

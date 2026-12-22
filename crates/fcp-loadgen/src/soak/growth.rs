@@ -55,6 +55,16 @@ pub const EXPECTED_GROWTH: &[(&str, &str)] = &[
          [presence] history_days (30 by default)",
     ),
     (
+        "table/conference_chat",
+        "a row per chat message in a room, deleted after the tenant's \
+         conference_chat_retention_days",
+    ),
+    (
+        "table/webinar_questions",
+        "a row per question asked at a webinar, deleted after the tenant's \
+         webinar_question_retention_days",
+    ),
+    (
         "table/email_deliveries",
         "a row per email sent, deleted by the tenant's retention policy",
     ),

@@ -20,6 +20,8 @@ path = "src/bin/fcp-soak.rs"
 
 [dependencies]
 fcp-testkit = { path = "../fcp-testkit" }
+fcp-core = { path = "../fcp-core" }
+sip-core = { package = "siphon-core", path = "../../external/siphon-rs/crates/sip-core" }
 
 anyhow = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
@@ -35,5 +37,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 # Join tokens for a webinar's audience (tests/webinar.rs).
-fcp-core = { path = "../fcp-core" }
 tempfile = "3"
