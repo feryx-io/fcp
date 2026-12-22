@@ -380,20 +380,25 @@ pub enum AdmitResult {
 #[derive(Default)]
 struct PerSecond {
     windows: DashMap<String, (u64, u32)>,
+    /// A second the clock is held at, for tests; zero reads the clock.
+    frozen: AtomicU64,
 }
 
 impl PerSecond {
-    fn now() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0)
+    fn now(&self) -> u64 {
+        match self.frozen.load(Ordering::Relaxed) {
+            0 => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            second => second,
+        }
     }
 
     /// Record one event on `key` unless that would take it past `limit`
     /// this second. Zero is no limit. Check and record are one step.
     fn try_record(&self, key: &str, limit: u32) -> bool {
-        let at = Self::now();
+        let at = self.now();
         let mut window = self.windows.entry(key.to_string()).or_insert((at, 0));
         if window.0 != at {
             *window = (at, 0);
@@ -408,7 +413,7 @@ impl PerSecond {
     /// Forget keys that have not been seen this second or last, so a node
     /// that has met a million source addresses does not remember them.
     fn prune(&self) {
-        let now = Self::now();
+        let now = self.now();
         self.windows
             .retain(|_, (at, _)| now.saturating_sub(*at) < 2);
     }
@@ -459,6 +464,15 @@ pub struct AdmissionController {
 }
 
 impl AdmissionController {
+    /// Hold the per-second REGISTER windows in one second, so a test's
+    /// REGISTERs cannot straddle a second's boundary.
+    #[cfg(test)]
+    fn freeze_rate_clock(&self) {
+        self.register_rate
+            .frozen
+            .store(1_000_000, Ordering::Relaxed);
+    }
+
     pub fn new(config: AdmissionConfig) -> Self {
         let mut trunk_cps_limits = HashMap::new();
         let mut trunk_cps_windows = HashMap::new();
@@ -1704,6 +1718,7 @@ mod node_admission_tests {
             max_register_cps_per_aor: 3,
             ..AdmissionConfig::unlimited()
         });
+        ctrl.freeze_rate_clock();
         let one: IpAddr = "198.51.100.7".parse().unwrap();
         let two: IpAddr = "198.51.100.8".parse().unwrap();
 
@@ -1727,6 +1742,7 @@ mod node_admission_tests {
             max_register_cps_per_aor: 2,
             ..AdmissionConfig::unlimited()
         });
+        ctrl.freeze_rate_clock();
         assert!(ctrl
             .admit_register(Some(one), "sip:alice@example.com")
             .is_ok());
@@ -1748,6 +1764,7 @@ mod node_admission_tests {
             max_register_cps_per_aor: 1,
             ..AdmissionConfig::unlimited()
         });
+        ctrl.freeze_rate_clock();
         for user in ["alice", "bob", "carol"] {
             assert!(ctrl
                 .admit_register(None, &format!("sip:{user}@example.com"))
