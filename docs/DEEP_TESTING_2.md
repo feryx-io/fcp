@@ -839,6 +839,48 @@ kept for ever, or swept after a time? *Recommendation:* sweep backup runs
 after a year, keeping each destination's last good run. Keep the settings
 history, as the audit log is kept.
 
+### D6b. A video room and a webinar in the soak (v0.25.854)
+
+The soak keeps two more rooms busy (`fcp_loadgen::soak::stage`, and
+`fcp-soak --extras`), through the call manager as a phone joins them.
+
+- **A video room that forwards** (`video_mode = auto`, VP8):
+  - Its people (`vid1…`) join with `Recv-Info: fcp-view`, send fifteen
+    frames a second, stay, leave and join again, staggered so the room
+    is never empty and never all new.
+  - A stay forwarded no video while others were in the room is an error.
+  - A conference server built without native codecs (the local soak's)
+    is seeded to offer the raw test codec, as the conference tests are.
+- **A webinar:**
+  - The host joins by PIN, takes it live by `*95` and stays on the stage
+    for the whole run, playing a tone every two seconds.
+  - Attendees (`wbatt1…`) come in with `#`, must hear the tone, then ask
+    a question (`fcp-qa`) and post to chat (`fcp-chat`), stay, and leave.
+  - Each is counted with the API's outcomes, so a refusal fails the run.
+- **Growth:** chat messages and questions are named as growth kept under
+  the tenant's retention policy.
+
+The 90-second run passes: 16 video stays with 11,999 packets forwarded,
+and 24 webinar visits. Every visit heard the stage, asked a question and
+posted to chat. It found no new faults.
+
+`snmp_deliveries` passes 1,000 rows in a short run. It is capped at
+1,000 per destination, by a sweep on a timer, so it levels just above
+that. It stays judged, so the 24-hour run (D6c) shows whether the cap
+holds.
+
+CI found the load's own mistakes, not the server's:
+- The first attendee could arrive before `*95` had taken the webinar
+  live. The host now waits until the room tells it, by `fcp-qa`, that
+  the webinar is live.
+- A visit could start just as the run ended. The host had left, so the
+  sitting had ended, and the visit waited in a new sitting's lobby with
+  nothing to hear. Such a visit is now not counted.
+- A visit that misses the stage now says whether it heard it late or
+  never, and how many packets arrived.
+- `FCP_SOAK_ATTENDEES` makes the webinar busier: 12 attendees for five
+  minutes made 228 visits, and every one heard the stage.
+
 ### Beside D6b. A NAT rebinding left the phone deaf (v0.25.853)
 
 This was found while chasing D6b's silent attendee, which turned out to

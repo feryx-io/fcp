@@ -70,6 +70,9 @@ async fn the_stack_holds_steady_under_load() {
     let stack = ComposeStack::load();
     let local = stack
         .start_local_services(&names, db.url(), &redis, |name, config, _| {
+            if name == "fcp-conference" {
+                conference_takes_any_codec(config);
+            }
             if name == "fcp-backup" {
                 *config = backup_config(config, restic.as_deref().unwrap(), backup_files.path());
             }
@@ -144,6 +147,20 @@ async fn the_stack_holds_steady_under_load() {
                 )
             }),
             host: None,
+            video_room: Some(fcp_loadgen::soak::stage::VideoRoom {
+                number: "8803".into(),
+                people: 3,
+                stay: Duration::from_secs(if judged { 120 } else { 20 }),
+            }),
+            webinar: Some(fcp_loadgen::soak::stage::Webinar {
+                number: "8804".into(),
+                // `FCP_SOAK_ATTENDEES` for a busier webinar.
+                attendees: std::env::var("FCP_SOAK_ATTENDEES")
+                    .ok()
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(4),
+                stay: Duration::from_secs(if judged { 90 } else { 15 }),
+            }),
         },
     };
     let report = match soak::run(options, probe).await {
@@ -194,6 +211,17 @@ async fn the_stack_holds_steady_under_load() {
         "the registrar took its phones: {e:?}"
     );
     assert!(e.messages_left > 0, "messages were left: {e:?}");
+    assert!(
+        e.video_joins >= 3 && e.video_packets_received > 0,
+        "the video room was used and forwarded: {e:?}"
+    );
+    assert!(e.attendees_joined >= 4, "the audience came: {e:?}");
+    assert_eq!(
+        e.attendees_heard_stage, e.attendees_joined,
+        "every attendee heard the stage: {e:?}"
+    );
+    assert_eq!(e.questions_asked, e.attendees_joined, "{e:?}");
+    assert_eq!(e.chat_posted, e.attendees_joined, "{e:?}");
     assert_eq!(
         e.emails_received, e.messages_left,
         "every message was mailed: {e:?}"
@@ -324,4 +352,22 @@ format = "compact"
         dir = dir.display(),
         data = data.display(),
     )
+}
+
+/// A conference server built here has no native video codecs: its seed
+/// lets it offer the raw test codec (as the conference tests do), and
+/// skips the startup benchmark. The images have them, so this is local.
+fn conference_takes_any_codec(config: &str) {
+    let Some(at) = config.find("import_file = \"") else {
+        return;
+    };
+    let rest = &config[at + "import_file = \"".len()..];
+    let path = &rest[..rest.find('"').unwrap_or(rest.len())];
+    let seed = std::fs::read_to_string(path).expect("the conference seed");
+    let seed = seed.replacen(
+        "[conference]\n",
+        "[conference]\nvideo_native_codecs_only = false\nvideo_benchmark_seconds = 0\n",
+        1,
+    );
+    std::fs::write(path, seed).expect("the conference seed");
 }

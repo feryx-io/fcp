@@ -12,6 +12,7 @@ pub mod admin;
 pub mod extras;
 pub mod growth;
 pub mod stack;
+pub mod stage;
 
 use crate::budget::Budget;
 use crate::profile::Profile;
@@ -93,6 +94,17 @@ impl SoakOptions {
                 Some(extras::MAILBOX_EXTENSION.to_string()),
             ));
             users.push((extras::MAILBOX_CALLER.to_string(), None));
+        }
+        if let Some(room) = &self.extras.video_room {
+            for i in 1..=room.people {
+                users.push((format!("{}{i}", stage::VIDEO_PREFIX), None));
+            }
+        }
+        if let Some(webinar) = &self.extras.webinar {
+            users.push((stage::WEBINAR_HOST.to_string(), None));
+            for i in 1..=webinar.attendees {
+                users.push((format!("{}{i}", stage::ATTENDEE_PREFIX), None));
+            }
         }
         if self.extras.registrar.is_some() {
             for user in extras::REGISTRAR_USERS {
@@ -247,6 +259,18 @@ impl SoakReport {
             e.backups_succeeded,
             e.backups_failed
         );
+        if e.video_joins + e.attendees_joined > 0 {
+            let _ = writeln!(
+                out,
+                "  stage        video stays {} ({} packets forwarded) webinar visits {} ({} heard the stage) questions {} chat {}",
+                e.video_joins,
+                e.video_packets_received,
+                e.attendees_joined,
+                e.attendees_heard_stage,
+                e.questions_asked,
+                e.chat_posted
+            );
+        }
         for error in &e.errors {
             let _ = writeln!(out, "    {error}");
         }
