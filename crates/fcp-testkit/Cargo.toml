@@ -72,7 +72,7 @@ forge-dtmf = { path = "../../external/forge-media/crates/forge-dtmf" }
 [dev-dependencies]
 age = "0.11"
 # The stand-ins' own tests call them as FCP will.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 # The AWS stand-ins are called through AWS's own SDK, over its wire format.
 aws-sdk-kms = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
 aws-sdk-secretsmanager = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }

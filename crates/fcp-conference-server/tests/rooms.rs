@@ -1077,6 +1077,81 @@ async fn a_room_is_reached_through_the_call_manager() {
     stack.finish().await;
 }
 
+/// A phone behind NAT that dials a room through the call manager is heard
+/// and hears: it names its LAN address in its SDP, which the conference
+/// server cannot reach, so the call manager keeps the call's media and
+/// learns the phone's address from its packets, as for any call. Its
+/// digits still reach the room: the PIN admits it. Found
+/// by D8a from outside D8 (`docs/DEEP_TESTING_2.md` D8a): the call
+/// manager let a room's media go straight to the conference server, which
+/// sent it to the LAN address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_behind_nat_is_heard_in_a_room_and_hears_it() {
+    let Some(stack) = Stack::start_trusting(r#"trusted_edges = ["127.0.0.1"]"#).await else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    stack.seed.meeting(ROOM, Some("1234"), None).await;
+    let cm = stack.start_call_manager().await;
+    let alice_user = stack.seed.user("alice", "alice-pw", "1001").await;
+    /// Digits as RFC 2833, `#` to finish.
+    async fn dial_pin(call: &fcp_testkit::Call) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for d in "1234#".chars() {
+            call.media().send_dtmf(d);
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    let bob = stack.phone("bob").await;
+    let bob_call = join(&stack, &bob).await;
+    dial_pin(&bob_call).await;
+    stack.wait_participants(1).await;
+    // Alice is seen at 127.0.0.2 and names 127.0.0.1, where nothing of
+    // hers listens.
+    let alice = Phone::behind_nat(
+        "127.0.0.2:0",
+        "127.0.0.1".parse().unwrap(),
+        &alice_user.username,
+        &alice_user.password,
+        REALM,
+        cm,
+    )
+    .await
+    .unwrap();
+    assert_eq!(alice.register().await.unwrap(), 200);
+    let alice_call = alice.call(ROOM).await.unwrap();
+    if let Err(e) = alice_call.answered(Duration::from_secs(10)).await {
+        stack
+            .fail(
+                &format!("Alice was not put through to the room: {e}"),
+                &alice,
+            )
+            .await;
+    }
+    dial_pin(&alice_call).await;
+    stack.wait_participants(2).await;
+
+    // Both talk at once, as phones do from the answer.
+    alice_call.media().play_tone(440.0, 3000);
+    bob_call.media().play_tone(880.0, 3000);
+    let bob_hears = bob_call.media().heard(440, SOON).await;
+    let alice_hears = alice_call.media().heard(880, SOON).await;
+    if !(bob_hears && alice_hears) {
+        let why = format!(
+            "Bob hears Alice: {bob_hears} ({} packets); Alice, behind NAT, hears Bob: \
+             {alice_hears} ({} packets)",
+            bob_call.media().packets_received(),
+            alice_call.media().packets_received()
+        );
+        stack.fail(&why, &alice).await;
+    }
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(1).await;
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    stack.finish().await;
+}
+
 /// Two tenants that both number a meeting 8000 meet in two rooms
 /// (`docs/DEEP_TESTING.md` D6). The call manager names each caller's
 /// tenant to the conference server, which believes it from a trusted edge

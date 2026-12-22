@@ -43,6 +43,24 @@ and 8095 (WebRTC), SIP on 5060/5061/5081 (call manager) and 5078/5079
 (SBC), the RTP ranges, and 80 for Let's Encrypt. Postgres, Redis and the
 operator ports are not; SSH is through IAP.
 
+## After an upgrade
+
+```bash
+bash deploy/gcp-d8/smoke.sh d8.feryx.io
+```
+
+This checks the server from outside, as its phones and operators reach
+it (`docs/DEEP_TESTING_2.md` D8a, `crates/fcp-testkit/tests/d8.rs`):
+- two phones register over TLS and call each other, the flow, voicemail
+  and a room, with audio both ways;
+- the admin's API answers a round of reads, including the calls' records;
+- an SNMP test trap reaches a listener on the VM.
+
+It works in a tenant of its own, `d8-smoke` (`smoke.<domain>`), made by
+the first run and kept for the next. It leaves nothing else behind. The
+admin's token is read over IAP SSH and never printed. The script needs
+outbound 5061/TCP, 8444/TCP and UDP for RTP.
+
 ## Push
 
 To wake Anvil, put the publisher's keys on the VM and run `up.sh` again:
