@@ -27,6 +27,7 @@ import { useTenantListFilter } from '@/components/TenantSelector'
 import { LiveVideoDialog } from '@/components/LiveVideoDialog'
 import { JoinLinkDialog } from '@/components/JoinLinkDialog'
 import { WebinarDialog } from '@/components/WebinarDialog'
+import { useCan } from '@/stores/access'
 
 const createSchema = z.object({
   room_number: z.string().min(1, 'Room number is required').regex(/^\d+$/, 'Must be numeric'),
@@ -222,6 +223,7 @@ export function ConferencesPage() {
   const [joinLinkMeeting, setJoinLinkMeeting] = useState<MeetingResponse | null>(null)
   const [webinarMeeting, setWebinarMeeting] = useState<MeetingResponse | null>(null)
   const queryClient = useQueryClient()
+  const can = useCan()
 
   const { data: rawItems = [], isLoading } = useQuery({
     queryKey: ['meetings'],
@@ -361,38 +363,50 @@ export function ConferencesPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" /> Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => { setDialOutRoom(row.original.room_number); setDialOutDest(''); setDialOutGreeting(''); setDialOutResult(null) }}>
-              <PhoneOutgoing className="mr-2 h-4 w-4" /> Dial Out
-            </DropdownMenuItem>
+            {can('PATCH /conferences/meetings/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" /> Edit
+              </DropdownMenuItem>
+            )}
+            {can('POST /conferences/live/:room/dial-out') && (
+              <DropdownMenuItem onClick={() => { setDialOutRoom(row.original.room_number); setDialOutDest(''); setDialOutGreeting(''); setDialOutResult(null) }}>
+                <PhoneOutgoing className="mr-2 h-4 w-4" /> Dial Out
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => setLiveVideoRoom(row.original.room_number)}>
               <Video className="mr-2 h-4 w-4" /> Live Video
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setJoinLinkMeeting(row.original)}>
-              <LinkIcon className="mr-2 h-4 w-4" /> Join in browser
-            </DropdownMenuItem>
+            {can('POST /conferences/meetings/:id/join-tokens') && (
+              <DropdownMenuItem onClick={() => setJoinLinkMeeting(row.original)}>
+                <LinkIcon className="mr-2 h-4 w-4" /> Join in browser
+              </DropdownMenuItem>
+            )}
             {row.original.kind === 'webinar' && (
               <DropdownMenuItem onClick={() => setWebinarMeeting(row.original)}>
                 <Radio className="mr-2 h-4 w-4" /> Webinar
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem
-              onClick={() => toggleMutation.mutate({ id: row.original.id, enabled: !row.original.enabled })}
-            >
-              {row.original.enabled ? 'Disable' : 'Enable'}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete conference bridge "${row.original.name}"?`))
-                  deleteMutation.mutate(row.original.id)
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" /> Delete
-            </DropdownMenuItem>
+            {can(row.original.enabled ? 'POST /conferences/meetings/:id/disable' : 'POST /conferences/meetings/:id/enable') && (
+              <DropdownMenuItem
+                onClick={() => toggleMutation.mutate({ id: row.original.id, enabled: !row.original.enabled })}
+              >
+                {row.original.enabled ? 'Disable' : 'Enable'}
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /conferences/meetings/:id') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm(`Delete conference bridge "${row.original.name}"?`))
+                      deleteMutation.mutate(row.original.id)
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" /> Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -408,7 +422,7 @@ export function ConferencesPage() {
             Manage conference rooms, PINs, recording, and room features
           </p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
+        <Button requires="POST /conferences/meetings" onClick={() => setCreateOpen(true)}>
           <Plus className="mr-2 h-4 w-4" /> Create Bridge
         </Button>
       </div>

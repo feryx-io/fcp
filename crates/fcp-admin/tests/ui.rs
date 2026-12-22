@@ -7,7 +7,8 @@
 //! The suite is told where the admin is and who may sign in through
 //! `FCP_UI_URL`, `FCP_UI_TOKEN` (the static token, for checking what a
 //! form did through the API), `FCP_UI_ADMIN` (a super admin),
-//! `FCP_UI_TENANT_ADMIN` and `FCP_UI_USER` (each `name:password`). With
+//! `FCP_UI_TENANT_ADMIN`, `FCP_UI_READ_ONLY` and `FCP_UI_USER` (each
+//! `name:password`). With
 //! `FCP_TEST_REDIS_URL` the admin keeps services (`docs/SERVICES.md`) and
 //! a stopped one, `ui-vm-1`, is waiting for the Services page to forget,
 //! and a serving registrar, `ui-reg-1`, has a restart waiting for the
@@ -394,6 +395,7 @@ format = "compact"
     let admin = user(&url, "root", "super_admin").await;
     let tenant_admin = user(&url, "ta", "tenant_admin").await;
     let person = user(&url, "pat", "end_user").await;
+    let read_only = user(&url, "rho", "read_only").await;
 
     let snmp_manager = format!("127.0.0.1:{}:{SNMP_COMMUNITY}", manager.addr().port());
     let out = tokio::task::spawn_blocking(move || {
@@ -411,6 +413,7 @@ format = "compact"
             .env("FCP_UI_ADMIN", admin)
             .env("FCP_UI_TENANT_ADMIN", tenant_admin)
             .env("FCP_UI_USER", person)
+            .env("FCP_UI_READ_ONLY", read_only)
             .env("FCP_UI_SERVICES", if redis.is_some() { "1" } else { "" })
             .env("FCP_UI_TWILIO", format!("{TWILIO_SID}:{TWILIO_TOKEN}"))
             .env("FCP_UI_TELNYX", TELNYX_KEY)

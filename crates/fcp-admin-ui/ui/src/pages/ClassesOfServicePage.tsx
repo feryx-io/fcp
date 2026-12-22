@@ -87,7 +87,7 @@ export function ClassesOfServicePage() {
             allowed.
           </p>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
+        <Button requires="POST /classes-of-service" onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Class
         </Button>
       </div>
@@ -131,6 +131,7 @@ export function ClassesOfServicePage() {
                   </TableCell>
                   <TableCell className="text-right">
                     <Button
+                      requires="PUT /classes-of-service/:id"
                       variant="ghost"
                       size="sm"
                       onClick={() => {
@@ -150,7 +151,7 @@ export function ClassesOfServicePage() {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => remove.mutate(c.id)}>
+                    <Button requires="DELETE /classes-of-service/:id" variant="ghost" size="sm" onClick={() => remove.mutate(c.id)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </TableCell>

@@ -49,6 +49,7 @@ const DELETE: &str = "DELETE";
 pub const ROUTES: &[(&str, &str, Gate)] = &[
     // The session and self-service (`v1::router`'s user routes).
     (GET, "/auth/me", Open),
+    (GET, "/auth/access", Open),
     (POST, "/auth/app/approve", Open),
     (POST, "/auth/app/sessions", Open),
     (GET, "/me/profile", Open),
@@ -1305,6 +1306,37 @@ pub fn gate(method: &Method, path: &str) -> Option<Gate> {
         .iter()
         .find(|(m, p, _)| *m == method.as_str() && *p == path)
         .map(|(_, _, gate)| *gate)
+}
+
+/// Whether `identity` may call the route `path` (relative to `/api/v1`)
+/// guarded by `gate`: what [`enforce`] lets through, as a yes or no.
+pub fn allows(
+    identity: &AuthIdentity,
+    path: &str,
+    gate: Gate,
+    mode: fcp_core::permissions::DeploymentMode,
+) -> bool {
+    if let AuthIdentity::Personal { .. } = identity {
+        return gate == Open && path.starts_with("/me/");
+    }
+    match gate {
+        Open => true,
+        AnyAdmin => identity.is_admin(),
+        Needs(permission) => check_permission(identity, permission, mode).is_ok(),
+    }
+}
+
+/// Every route in [`ROUTES`] `identity` may call, as `METHOD path`
+/// (`GET /users/:username`): what the admin UI shows (`GET /auth/access`).
+pub fn allowed_routes(
+    identity: &AuthIdentity,
+    mode: fcp_core::permissions::DeploymentMode,
+) -> Vec<String> {
+    ROUTES
+        .iter()
+        .filter(|(_, path, gate)| allows(identity, path, *gate, mode))
+        .map(|(method, path, _)| format!("{method} {path}"))
+        .collect()
 }
 
 fn refuse(message: &str) -> Response {

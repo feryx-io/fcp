@@ -103,7 +103,7 @@ function RevertDialog({ change, lifelines, onClose }: {
         {revert.error && <p className="text-sm text-destructive" role="alert">{(revert.error as Error).message}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => revert.mutate()} disabled={blocked || revert.isPending}>Revert</Button>
+          <Button requires="POST /system/settings/history/:change/revert" onClick={() => revert.mutate()} disabled={blocked || revert.isPending}>Revert</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -136,7 +136,7 @@ export function HistoryTab({ lifelines }: { lifelines: Set<string> }) {
                 <span className="text-muted-foreground">{formatDateTime(c.at)} by {c.actor}</span>
                 {c.reverts != null && <Badge variant="outline">reverts {c.reverts}</Badge>}
                 <span className="font-mono text-xs text-muted-foreground">{c.entries.map((e) => e.key).join(', ')}</span>
-                <Button size="sm" variant="outline" className="ml-auto" onClick={() => setReverting(c)} aria-label={`Revert change ${c.id}`}>
+                <Button requires="POST /system/settings/history/:change/revert" size="sm" variant="outline" className="ml-auto" onClick={() => setReverting(c)} aria-label={`Revert change ${c.id}`}>
                   <Undo2 className="mr-1 h-3 w-3" />Revert
                 </Button>
               </div>

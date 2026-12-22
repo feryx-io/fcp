@@ -133,7 +133,7 @@ function PolicyCard() {
         {rule('cmc', 'Client matter codes', 'With no codes listed below, any code of the right length is taken.', cmc, setCmc)}
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate({ fac: ruleBody(fac), cmc: ruleBody(cmc) })} disabled={save.isPending}>
+          <Button requires="PUT /account-codes/policy" onClick={() => save.mutate({ fac: ruleBody(fac), cmc: ruleBody(cmc) })} disabled={save.isPending}>
             Save
           </Button>
           {saved && <span className="text-sm text-muted-foreground">Saved; it applies to the next call.</span>}
@@ -176,7 +176,7 @@ function AuthorizationCodesCard() {
             Credentials: kept sealed and never shown. Wrong codes count against the caller as wrong PINs do.
           </CardDescription>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: { name: '', code: '', enabled: true } }) }}>
+        <Button requires="POST /account-codes/authorization-codes" onClick={() => { setError(null); setEditing({ id: null, req: { name: '', code: '', enabled: true } }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Code
         </Button>
       </CardHeader>
@@ -208,6 +208,7 @@ function AuthorizationCodesCard() {
                 <TableCell className="font-mono text-muted-foreground">••••</TableCell>
                 <TableCell className="text-right">
                   <Button
+                    requires="PUT /account-codes/authorization-codes/:id"
                     variant="ghost"
                     size="sm"
                     aria-label={`Edit ${c.name}`}
@@ -216,6 +217,7 @@ function AuthorizationCodesCard() {
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <Button
+                    requires="DELETE /account-codes/authorization-codes/:id"
                     variant="ghost"
                     size="sm"
                     aria-label={`Delete ${c.name}`}
@@ -302,7 +304,7 @@ function MatterCodesCard() {
           <CardTitle>Client matter codes</CardTitle>
           <CardDescription>The clients or matters a call can be billed to.</CardDescription>
         </div>
-        <Button onClick={() => open(null)}>
+        <Button requires="POST /account-codes/matter-codes" onClick={() => open(null)}>
           <Plus className="mr-2 h-4 w-4" /> New Matter Code
         </Button>
       </CardHeader>
@@ -327,10 +329,11 @@ function MatterCodesCard() {
                 <TableCell className="font-mono">{c.code}</TableCell>
                 <TableCell className="text-sm">{c.description ?? '-'}</TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" aria-label={`Edit ${c.code}`} onClick={() => open(c)}>
+                  <Button requires="PUT /account-codes/matter-codes/:id" variant="ghost" size="sm" aria-label={`Edit ${c.code}`} onClick={() => open(c)}>
                     <Pencil className="h-4 w-4" />
                   </Button>
                   <Button
+                    requires="DELETE /account-codes/matter-codes/:id"
                     variant="ghost"
                     size="sm"
                     aria-label={`Delete ${c.code}`}

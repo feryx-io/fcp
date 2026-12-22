@@ -1,6 +1,6 @@
 // Every page in the navigation opens without an error (docs/DEEP_TESTING.md D7).
 import { readFileSync } from 'node:fs'
-import { test, expect, admin, person, signIn, settled, type Page, type Trouble } from './fixtures'
+import { test, expect, admin, person, tenantAdmin, readOnly, signIn, settled, type Account, type Page, type Trouble } from './fixtures'
 
 /**
  * The page drew something, and not the error boundary's apology; and every
@@ -32,24 +32,84 @@ async function opened(page: Page, troubles: Trouble[]) {
   for (const button of unnamed) troubles.push({ page: here, what: `a button without a name: ${button}` })
 }
 
-test('an administrator opens every page in the navigation', async ({ page, troubles }) => {
-  await signIn(page, admin())
+/**
+ * Sign in as `who` and open every page their navigation shows, each
+ * opening cleanly: no error, no request refused (a page asking for what
+ * the role may not read is a trouble). `check` runs on each page too.
+ * The pages shown.
+ */
+async function everyPage(
+  page: Page,
+  troubles: Trouble[],
+  who: Account,
+  check?: (href: string) => Promise<void>,
+): Promise<string[]> {
+  await signIn(page, who)
   await expect(page).toHaveURL(/\/admin/)
   await settled(page)
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
   const hrefs = await nav.locator('a').evaluateAll((links) =>
     links.map((a) => (a as HTMLAnchorElement).pathname),
   )
-  expect(hrefs.length).toBeGreaterThan(30)
   for (const href of hrefs) {
     await nav.locator(`a[href="${href}"]`).first().click()
     await expect(page).toHaveURL(new RegExp(`${href}$`))
     await settled(page)
     await opened(page, troubles)
+    await expect(page.getByText('You do not have access to this page.')).toHaveCount(0)
+    if (check) await check(href)
   }
+  return hrefs
+}
+
+test('an administrator opens every page in the navigation', async ({ page, troubles }) => {
+  const hrefs = await everyPage(page, troubles, admin())
+  expect(hrefs.length).toBeGreaterThan(30)
   await page.goto('/admin/settings')
   await settled(page)
   await opened(page, troubles)
+  expect(troubles, JSON.stringify(troubles, null, 2)).toEqual([])
+})
+
+// The UI by role (docs/DEEP_TESTING_2.md D7a, Q8): a role is shown what
+// `GET /auth/access` says it may read, and only the buttons for what it
+// may write.
+
+test('a tenant administrator opens every page their navigation shows', async ({ page, troubles }) => {
+  const hrefs = await everyPage(page, troubles, tenantAdmin())
+  expect(hrefs.length).toBeGreaterThan(30)
+  // None of the platform's own pages.
+  for (const href of ['/admin/configuration', '/admin/encryption', '/admin/snmp', '/admin/platform-trunks']) {
+    expect(hrefs).not.toContain(href)
+  }
+  // Opened by address, a platform page says so instead of failing.
+  await page.goto('/admin/configuration')
+  await settled(page)
+  await expect(page.getByText('You do not have access to this page.')).toBeVisible()
+  expect(troubles, JSON.stringify(troubles, null, 2)).toEqual([])
+})
+
+/** Buttons that make, change or remove something, by their names. */
+const WRITES = /^(add|new|create|delete|remove|edit|save|import|upload|buy|release|connect|disconnect|repair|rotate|reset|unlock|restore|purge|revoke|forget|run|back up|test|claim|assign|retrieve|hang up|unregister|override|synthesize|go live|end|invite)\b/i
+
+/** Buttons named like a write that only read: the route preview. */
+const READS_NAMED_LIKE_WRITES = ['/admin/routing: Test']
+
+test('a read-only person sees every page they may read and no button that writes', async ({ page, troubles }) => {
+  const writes: string[] = []
+  const hrefs = await everyPage(page, troubles, readOnly(), async (href) => {
+    const names = await page
+      .locator('main button:visible')
+      .evaluateAll((buttons) =>
+        buttons.map((b) => (b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '').trim()),
+      )
+    for (const name of names) {
+      if (WRITES.test(name) && !READS_NAMED_LIKE_WRITES.includes(`${href}: ${name}`)) writes.push(`${href}: ${name}`)
+    }
+  })
+  expect(hrefs.length).toBeGreaterThan(15)
+  expect(hrefs).not.toContain('/admin/tokens')
+  expect(writes, writes.join('\n')).toEqual([])
   expect(troubles, JSON.stringify(troubles, null, 2)).toEqual([])
 })
 

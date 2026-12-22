@@ -197,6 +197,7 @@ export function ApiTokensPage() {
           <div className="flex justify-end gap-1">
             {t.scope === 'admin' && (
               <Button
+                requires="POST /api-tokens/:id/rotate"
                 variant="ghost"
                 size="icon"
                 title="Rotate: a new secret, the old one working for a day"
@@ -210,6 +211,7 @@ export function ApiTokensPage() {
               </Button>
             )}
             <Button
+              requires="DELETE /api-tokens/:id"
               variant="ghost"
               size="icon"
               className="text-destructive hover:text-destructive"
@@ -240,7 +242,7 @@ export function ApiTokensPage() {
             </a>
           </p>
         </div>
-        <Button onClick={openCreate} disabled={grantable.length === 0}>
+        <Button requires="POST /api-tokens" onClick={openCreate} disabled={grantable.length === 0}>
           <Plus className="mr-2 h-4 w-4" />
           Create Token
         </Button>

@@ -178,11 +178,11 @@ function AlarmsTab() {
                 {!history && (
                   <TableCell className="text-right">
                     {a.acknowledged_at
-                      ? <Button size="sm" variant="ghost" aria-label={`Take the acknowledgement of ${a.alarm_id} away`}
+                      ? <Button requires="DELETE /system/snmp/alarms/:id/acknowledge" size="sm" variant="ghost" aria-label={`Take the acknowledgement of ${a.alarm_id} away`}
                           onClick={() => unacknowledge.mutate(a.id)}>
                           <Undo2 className="h-4 w-4" />
                         </Button>
-                      : <Button size="sm" variant="outline" aria-label={`Acknowledge ${a.alarm_id}`}
+                      : <Button requires="POST /system/snmp/alarms/:id/acknowledge" size="sm" variant="outline" aria-label={`Acknowledge ${a.alarm_id}`}
                           onClick={() => { setNote(''); setAcknowledging(a) }}>
                           <Check className="mr-1 h-4 w-4" /> Acknowledge
                         </Button>}
@@ -394,7 +394,7 @@ export function SnmpDestinations({ catalog, site }: { catalog?: SnmpCatalog; sit
               : 'The managers traps go to. With no filter, a destination is sent every alarm and typed notification, and the generic notification for events outside the quiet families (calls, media, registrations, presence). What happens at sites is sent only where asked for.'}
           </CardDescription>
         </div>
-        <Button onClick={() => { setError(null); setDraft({ ...EMPTY }) }}>
+        <Button requires={site ? 'POST /sites/:id/snmp/destinations' : 'POST /system/snmp/destinations'} onClick={() => { setError(null); setDraft({ ...EMPTY }) }}>
           <Plus className="mr-2 h-4 w-4" /> Add destination
         </Button>
       </CardHeader>
@@ -433,7 +433,7 @@ export function SnmpDestinations({ catalog, site }: { catalog?: SnmpCatalog; sit
                   <div className="flex justify-end gap-1">
                     {!site && (
                       <>
-                        <Button size="sm" variant="outline" aria-label={`Send a test trap to ${d.name}`}
+                        <Button requires="POST /system/snmp/destinations/:id/test" size="sm" variant="outline" aria-label={`Send a test trap to ${d.name}`}
                           disabled={test.isPending} onClick={() => test.mutate(d)}>
                           <Send className="mr-1 h-4 w-4" /> Test
                         </Button>
@@ -442,11 +442,11 @@ export function SnmpDestinations({ catalog, site }: { catalog?: SnmpCatalog; sit
                         </Button>
                       </>
                     )}
-                    <Button size="sm" variant="ghost" aria-label={`Edit ${d.name}`}
+                    <Button requires={site ? 'PUT /sites/:id/snmp/destinations/:destination' : 'PUT /system/snmp/destinations/:id'} size="sm" variant="ghost" aria-label={`Edit ${d.name}`}
                       onClick={() => { setError(null); setDraft(draftOf(d)) }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button size="sm" variant="ghost" aria-label={`Remove ${d.name}`}
+                    <Button requires={site ? 'DELETE /sites/:id/snmp/destinations/:destination' : 'DELETE /system/snmp/destinations/:id'} size="sm" variant="ghost" aria-label={`Remove ${d.name}`}
                       onClick={() => { if (window.confirm(`Remove ${d.name}? Its traps stop at once.`)) remove.mutate(d) }}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

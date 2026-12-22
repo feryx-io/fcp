@@ -99,7 +99,7 @@ function HuntGroupsCard() {
           <CardTitle>Hunt groups</CardTitle>
           <CardDescription>A hunt group's number is in the dial plan, beside extensions, queues and parking lots.</CardDescription>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyHunt(), members: '' }) }}>
+        <Button requires="POST /hunt-groups" onClick={() => { setError(null); setEditing({ id: null, req: emptyHunt(), members: '' }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Hunt Group
         </Button>
       </CardHeader>
@@ -140,6 +140,7 @@ function HuntGroupsCard() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Edit ${g.name}`}
+                    requires="PUT /hunt-groups/:id"
                     onClick={() => { setError(null); setEditing({ id: g.id, req: huntRequest(g), members: g.members.join(', ') }) }}
                   >
                     <Pencil className="h-4 w-4" />
@@ -148,6 +149,7 @@ function HuntGroupsCard() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Delete ${g.name}`}
+                    requires="DELETE /hunt-groups/:id"
                     onClick={() => { if (window.confirm(`Delete the hunt group ${g.extension}?`)) remove.mutate(g.id) }}
                   >
                     <Trash2 className="h-4 w-4" />
@@ -279,7 +281,7 @@ function PickupGroupsCard() {
           <CardTitle>Pickup groups</CardTitle>
           <CardDescription>An extension is in one pickup group at most.</CardDescription>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, name: '', members: '' }) }}>
+        <Button requires="POST /pickup-groups" onClick={() => { setError(null); setEditing({ id: null, name: '', members: '' }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Pickup Group
         </Button>
       </CardHeader>
@@ -308,6 +310,7 @@ function PickupGroupsCard() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Edit ${g.name}`}
+                    requires="PUT /pickup-groups/:id"
                     onClick={() => { setError(null); setEditing({ id: g.id, name: g.name, members: g.members.join(', ') }) }}
                   >
                     <Pencil className="h-4 w-4" />
@@ -316,6 +319,7 @@ function PickupGroupsCard() {
                     variant="ghost"
                     size="sm"
                     aria-label={`Delete ${g.name}`}
+                    requires="DELETE /pickup-groups/:id"
                     onClick={() => { if (window.confirm(`Delete the pickup group "${g.name}"?`)) remove.mutate(g.id) }}
                   >
                     <Trash2 className="h-4 w-4" />

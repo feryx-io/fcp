@@ -20,6 +20,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { emergency, locations, tenants } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type { AddressValidation, Location, CreateLocationRequest, NotifyContact } from '@/types'
 import { AddContactButton, EmergencyContacts, contactsToSave, newContact } from '@/components/EmergencyContacts'
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
@@ -58,6 +59,7 @@ type CreateForm = z.infer<typeof createSchema>
 type EditForm = z.infer<typeof editSchema>
 
 export function LocationsPage() {
+  const can = useCan()
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [editItem, setEditItem] = useState<Location | null>(null)
@@ -198,30 +200,38 @@ export function LocationsPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() =>
-                validateMutation.mutate({ id: row.original.id, name: row.original.name })
-              }
-            >
-              <ShieldCheck className="mr-2 h-4 w-4" />
-              Validate address
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete location "${row.original.name}"?`)) {
-                  deleteMutation.mutate(row.original.id)
+            {can('PATCH /locations/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {can('POST /locations/:id/e911/validate') && (
+              <DropdownMenuItem
+                onClick={() =>
+                  validateMutation.mutate({ id: row.original.id, name: row.original.name })
                 }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+              >
+                <ShieldCheck className="mr-2 h-4 w-4" />
+                Validate address
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /locations/:id') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm(`Delete location "${row.original.name}"?`)) {
+                      deleteMutation.mutate(row.original.id)
+                    }
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -424,11 +434,11 @@ export function LocationsPage() {
             <Download className="mr-2 h-4 w-4" />
             Export
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
+          <Button variant="outline" onClick={() => setImportOpen(true)} requires="POST /locations">
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
-          <Button onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setSiteContacts([]); setTellTenant(true); setCreateOpen(true) }}>
+          <Button requires="POST /locations" onClick={() => { createForm.reset({ tenant_id: effectiveTenantId }); setSiteContacts([]); setTellTenant(true); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Location
           </Button>
         </div>
@@ -715,6 +725,7 @@ function BulkImportDialog({
   const [fileError, setFileError] = useState<string | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
   const [overrideExisting, setOverrideExisting] = useState(false)
+  const can = useCan()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef(false)
 
@@ -994,6 +1005,7 @@ function BulkImportDialog({
                     id="override-existing"
                     checked={overrideExisting}
                     onCheckedChange={setOverrideExisting}
+                    disabled={!can('PATCH /locations/:id')}
                   />
                   <Label htmlFor="override-existing" className="text-sm cursor-pointer">
                     Override existing locations

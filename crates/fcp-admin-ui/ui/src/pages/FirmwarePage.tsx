@@ -55,7 +55,7 @@ export function FirmwarePage() {
             Point a vendor's models at an image, for a pilot set of phones first; their templates' firmware URL follows.
           </p>
         </div>
-        <Button onClick={() => setEditing('new')} disabled={images.length === 0}>
+        <Button onClick={() => setEditing('new')} disabled={images.length === 0} requires="POST /firmware/targets">
           <Plus className="mr-2 h-4 w-4" /> New target
         </Button>
       </div>
@@ -99,16 +99,18 @@ export function FirmwarePage() {
                         size="sm"
                         variant="outline"
                         disabled={rollOut.isPending}
+                        requires="PUT /firmware/targets/:id"
                         onClick={() => { if (confirm('Roll this image out to every matching phone?')) rollOut.mutate(t) }}
                       >
                         <Rocket className="mr-2 h-4 w-4" /> Roll out
                       </Button>
                     )}{' '}
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(t)}>Edit</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(t)} requires="PUT /firmware/targets/:id">Edit</Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       aria-label="Delete"
+                      requires="DELETE /firmware/targets/:id"
                       onClick={() => { if (confirm('Delete the target? Phones keep what they run.')) removeTarget.mutate(t.id) }}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -129,7 +131,7 @@ export function FirmwarePage() {
               <p className="text-sm text-muted-foreground">Uploaded by the platform administrator; every tenant can target them.</p>
             </div>
             {platformAdmin && (
-              <Button size="sm" variant="outline" onClick={() => setUploading(true)}>
+              <Button size="sm" variant="outline" onClick={() => setUploading(true)} requires="POST /firmware">
                 <Upload className="mr-2 h-4 w-4" /> Upload image
               </Button>
             )}
@@ -162,6 +164,7 @@ export function FirmwarePage() {
                         size="sm"
                         variant="ghost"
                         aria-label="Remove"
+                        requires="DELETE /firmware/:id"
                         onClick={() => { if (confirm(`Remove ${i.file_name}?`)) removeImage.mutate(i.id) }}
                       >
                         <Trash2 className="h-4 w-4" />

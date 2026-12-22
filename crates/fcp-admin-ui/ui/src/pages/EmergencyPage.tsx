@@ -18,6 +18,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog'
 import { emergency, locations } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type {
   ContactReadiness, EmergencyCall, EmergencyConfig, EmergencyNetwork,
   EmergencyNotification, UserReadiness,
@@ -194,7 +195,7 @@ function ConfigurationTab() {
               (Locations) are told first; a call contact may be allowed to listen in.
             </p>
           </div>
-          <AddContactButton onAdd={() => edit({ contacts: [...current.contacts, newContact()] })} />
+          <AddContactButton requires="PUT /emergency/config" onAdd={() => edit({ contacts: [...current.contacts, newContact()] })} />
         </div>
 
         <EmergencyContacts
@@ -275,6 +276,7 @@ function ConfigurationTab() {
       <div className="flex items-center gap-2">
         <Button
           disabled={!draft || save.isPending}
+          requires="PUT /emergency/config"
           onClick={() =>
             save.mutate({
               emergency_numbers: current.emergency_numbers,
@@ -435,6 +437,7 @@ function ReadinessTab() {
 /** The networks that place a device where it is. */
 function NetworksTab() {
   const queryClient = useQueryClient()
+  const can = useCan()
   const [createOpen, setCreateOpen] = useState(false)
   const [form, setForm] = useState({ cidr: '', location_id: '', name: '', priority: '0', applies_to: 'nomadic' })
   const [error, setError] = useState<string | null>(null)
@@ -491,6 +494,7 @@ function NetworksTab() {
         <Select
           value={row.original.applies_to}
           onValueChange={(v) => update.mutate({ id: row.original.id, applies_to: v })}
+          disabled={!can('PATCH /emergency/networks/:id')}
         >
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -512,6 +516,7 @@ function NetworksTab() {
           variant="ghost"
           size="icon"
           aria-label="Delete network"
+          requires="DELETE /emergency/networks/:id"
           onClick={() => {
             if (confirm(`Delete the network ${row.original.cidr}?`)) remove.mutate(row.original.id)
           }}
@@ -529,7 +534,7 @@ function NetworksTab() {
           A device seen on one of these ranges is placed at its site, so a phone that moves is
           dispatched to where it is. The most specific range wins, then the lowest priority.
         </p>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
+        <Button size="sm" onClick={() => setCreateOpen(true)} requires="POST /emergency/networks">
           <Plus className="mr-2 h-4 w-4" /> Add network
         </Button>
       </div>

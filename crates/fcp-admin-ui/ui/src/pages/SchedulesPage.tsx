@@ -80,7 +80,7 @@ export function SchedulesPage() {
             when it is closed.
           </p>
         </div>
-        <Button onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
+        <Button requires="POST /schedules" onClick={() => { setError(null); setEditing({ id: null, req: emptyRequest() }) }}>
           <Plus className="mr-2 h-4 w-4" /> New Schedule
         </Button>
       </div>
@@ -120,7 +120,7 @@ export function SchedulesPage() {
                   <TableCell className="text-sm">{s.holidays.length}</TableCell>
                   <TableCell className="text-sm">{s.timezone}</TableCell>
                   <TableCell className="text-right">
-                    <Button
+                    <Button requires="PUT /schedules/:id"
                       variant="ghost"
                       size="sm"
                       title="Edit"
@@ -134,7 +134,7 @@ export function SchedulesPage() {
                     >
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button
+                    <Button requires="DELETE /schedules/:id"
                       variant="ghost"
                       size="sm"
                       title="Delete"

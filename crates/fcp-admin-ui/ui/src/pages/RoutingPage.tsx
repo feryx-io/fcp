@@ -23,6 +23,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { locations, routing, trunks } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type { Location, RoutingRule, CreateRoutingRuleRequest, RoutePreview, RoutePreviewTrunk, SipTrunk } from '@/types'
 
 /** The list filter's two values besides a location. */
@@ -154,6 +155,7 @@ function formToRequest(f: RuleFormData): CreateRoutingRuleRequest {
 
 export function RoutingPage() {
   const queryClient = useQueryClient()
+  const can = useCan()
   const [createOpen, setCreateOpen] = useState(false)
   const [editRule, setEditRule] = useState<RoutingRule | null>(null)
   const [deleteRule, setDeleteRule] = useState<RoutingRule | null>(null)
@@ -168,9 +170,12 @@ export function RoutingPage() {
     queryFn: routing.list,
   })
 
+  // Asked only of someone who may read trunks: in an enterprise a tenant's
+  // administrator may not, and types a group's name instead.
   const { data: trunkList = [] } = useQuery({
     queryKey: ['trunks'],
     queryFn: trunks.list,
+    enabled: can('GET /trunks'),
   })
 
   // A rule may be for one location's callers (docs/TENANT_SCOPE.md §3.6).
@@ -302,18 +307,22 @@ export function RoutingPage() {
     },
     {
       id: 'actions',
-      cell: ({ row }) => (
+      cell: ({ row }) => can(['PATCH /routing/rules/:id', 'DELETE /routing/rules/:id']) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => openEdit(row.original)}>
-              <Pencil className="h-3.5 w-3.5 mr-2" /> Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem className="text-destructive" onClick={() => setDeleteRule(row.original)}>
-              <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete
-            </DropdownMenuItem>
+            {can('PATCH /routing/rules/:id') && (
+              <DropdownMenuItem onClick={() => openEdit(row.original)}>
+                <Pencil className="h-3.5 w-3.5 mr-2" /> Edit
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /routing/rules/:id') && (
+              <DropdownMenuItem className="text-destructive" onClick={() => setDeleteRule(row.original)}>
+                <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -333,7 +342,7 @@ export function RoutingPage() {
           <Button variant="outline" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
           </Button>
-          <Button onClick={() => { setError(null); createForm.reset(); setCreateOpen(true) }}>
+          <Button requires="POST /routing/rules" onClick={() => { setError(null); createForm.reset(); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Rule
           </Button>
         </div>

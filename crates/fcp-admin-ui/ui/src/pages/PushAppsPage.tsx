@@ -121,7 +121,7 @@ export function PushAppsPage() {
             <CardTitle>Apps</CardTitle>
             <CardDescription>One per Apple team or Firebase project. A key is never shown once saved.</CardDescription>
           </div>
-          <Button onClick={() => { setError(null); setForm(empty()) }}>
+          <Button requires="POST /system/push-apps" onClick={() => { setError(null); setForm(empty()) }}>
             <Plus className="mr-2 h-4 w-4" /> New App
           </Button>
         </CardHeader>
@@ -163,10 +163,10 @@ export function PushAppsPage() {
                       : <span className="text-sm text-muted-foreground">none</span>}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit ${appName(a)}`} onClick={() => { setError(null); setForm(fromApp(a)) }}>
+                    <Button requires="PUT /system/push-apps/:id" variant="ghost" size="sm" aria-label={`Edit ${appName(a)}`} onClick={() => { setError(null); setForm(fromApp(a)) }}>
                       <Pencil className="h-4 w-4" />
                     </Button>
-                    <Button
+                    <Button requires="DELETE /system/push-apps/:id"
                       variant="ghost"
                       size="sm"
                       aria-label={`Delete ${appName(a)}`}

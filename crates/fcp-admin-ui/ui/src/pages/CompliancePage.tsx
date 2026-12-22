@@ -318,7 +318,7 @@ function PolicyTab() {
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       <div className="flex items-center gap-3">
-        <Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving...' : 'Save policy'}</Button>
+        <Button requires="PUT /compliance/policy" type="submit" disabled={save.isPending}>{save.isPending ? 'Saving...' : 'Save policy'}</Button>
         {saved && <span className="text-sm text-muted-foreground">{saved}</span>}
       </div>
     </form>
@@ -370,7 +370,7 @@ function RetentionTab() {
         <p className="text-sm text-muted-foreground">
           The sweep runs daily under the policy; a run now deletes what is already past its days.
         </p>
-        <Button disabled={run.isPending} onClick={() => {
+        <Button requires="POST /compliance/retention/run" disabled={run.isPending} onClick={() => {
           if (confirm('Delete everything past its retention now? Held items are kept.')) run.mutate()
         }}>
           <Play className="mr-2 h-4 w-4" />{run.isPending ? 'Running...' : 'Run now'}
@@ -483,7 +483,7 @@ function HoldsTab() {
             <Eye className="h-4 w-4" />
           </Button>
           {row.original.active && (
-            <Button variant="ghost" size="icon" title="Release"
+            <Button requires="POST /compliance/holds/:id/release" variant="ghost" size="icon" title="Release"
               onClick={() => { setReleaseReason(''); setReleasing(row.original) }}>
               <Unlock className="h-4 w-4" />
             </Button>
@@ -499,7 +499,7 @@ function HoldsTab() {
         <label className="flex items-center gap-2 text-sm">
           <Switch checked={all} onCheckedChange={setAll} /> Show released holds
         </label>
-        <Button onClick={openPlace}><Plus className="mr-2 h-4 w-4" />Place hold</Button>
+        <Button requires="POST /compliance/holds" onClick={openPlace}><Plus className="mr-2 h-4 w-4" />Place hold</Button>
       </div>
       {holds.isLoading ? <Loading /> : holds.error ? <Failed error={holds.error} /> : (
         <DataTable columns={columns} data={holds.data ?? []} searchKey="matter" searchPlaceholder="Search matters..." />
@@ -767,7 +767,7 @@ function RequestDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 <p>Nothing has been erased yet. Confirm to do this:</p>
                 <ErasureTable report={r.preview} />
                 <div className="flex justify-end">
-                  <Button variant="destructive" disabled={confirm_.isPending} onClick={() => {
+                  <Button requires="POST /compliance/subject-requests/:id/confirm" variant="destructive" disabled={confirm_.isPending} onClick={() => {
                     if (confirm('Erase this person\'s data as shown? It cannot be undone.')) confirm_.mutate()
                   }}>
                     <Trash2 className="mr-2 h-4 w-4" />Confirm erasure
@@ -861,7 +861,7 @@ function RequestsTab() {
           A person's request for their data, or for it to be erased. An erasure shows what it would do and waits
           for a confirmation.
         </p>
-        <Button onClick={() => {
+        <Button requires="POST /compliance/subject-requests" onClick={() => {
           setKind('export'); setSubjects([]); setReference(''); setFormError(null); setFiling(true)
         }}>
           <Plus className="mr-2 h-4 w-4" />File request

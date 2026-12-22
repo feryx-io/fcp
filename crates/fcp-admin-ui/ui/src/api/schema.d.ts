@@ -805,6 +805,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/v1/auth/access */
+        get: operations["auth_session_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/refresh": {
         parameters: {
             query?: never;
@@ -9799,6 +9816,20 @@ export interface webhooks {
 }
 export interface components {
     schemas: {
+        /**
+         * @description What the caller may do: every route under `/api/v1` it may call, as
+         *     `METHOD path` with the route's template (`PUT /users/:username`), by
+         *     the table the API enforces (`route_permissions::ROUTES`). The admin UI
+         *     shows only what this allows (`docs/DEEP_TESTING_2.md` D7a, Q8).
+         */
+        AccessResponse: {
+            /** @description The caller is an administrator of some kind (the admin portal). */
+            admin: boolean;
+            /** @description The caller is the platform's administrator. */
+            platform_admin: boolean;
+            /** @description Every route the caller may call. */
+            routes: string[];
+        };
         /** @description The policy, written whole. */
         AccountCodePolicyRequest: {
             cmc: components["schemas"]["CodeRuleBody"];
@@ -24710,6 +24741,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthUserResponse"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    auth_session_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessResponse"];
                 };
             };
             /** @description An error */

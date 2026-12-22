@@ -103,7 +103,7 @@ export function DeviceCapturesDialog({ device, onClose }: { device: Device | nul
                   {new Date(a.until).toLocaleString()}
                   {a.reason && <span className="text-muted-foreground"> — {a.reason}</span>}
                 </span>
-                <Button variant="outline" size="sm" disabled={end.isPending} onClick={() => end.mutate(a.id)}>
+                <Button requires="DELETE /captures/allows/:id" variant="outline" size="sm" disabled={end.isPending} onClick={() => end.mutate(a.id)}>
                   End
                 </Button>
               </div>
@@ -128,11 +128,11 @@ export function DeviceCapturesDialog({ device, onClose }: { device: Device | nul
                 <Label htmlFor="capture-reason">Why</Label>
                 <Input id="capture-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="One-way audio from home" />
               </div>
-              <Button disabled={allow.isPending} onClick={() => allow.mutate('device')}>
+              <Button requires="POST /captures/allows" disabled={allow.isPending} onClick={() => allow.mutate('device')}>
                 Allow this app
               </Button>
               {owner && (
-                <Button variant="outline" disabled={allow.isPending} onClick={() => allow.mutate('owner')}>
+                <Button requires="POST /captures/allows" variant="outline" disabled={allow.isPending} onClick={() => allow.mutate('owner')}>
                   Allow {owner.username} on every app
                 </Button>
               )}
@@ -186,6 +186,7 @@ export function DeviceCapturesDialog({ device, onClose }: { device: Device | nul
                     <Download className="h-4 w-4" />
                   </Button>
                   <Button
+                    requires="DELETE /captures/:id"
                     variant="ghost"
                     size="icon"
                     aria-label="Remove"

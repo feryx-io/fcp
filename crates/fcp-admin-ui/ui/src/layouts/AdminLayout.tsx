@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { useAuthStore } from '@/stores/auth'
+import { useAccessStore, allows } from '@/stores/access'
 import { TenantContextPicker } from '@/components/TenantSelector'
 import { AppMark } from '@/components/AppMark'
 import { nextTheme, themeLabel, useThemeStore, type Theme } from '@/stores/theme'
@@ -27,72 +28,77 @@ interface NavItem {
   section?: string
   /** The platform's own, for a platform administrator only. */
   platformOnly?: boolean
+  /**
+   * The API route the page reads (any of a list): the page is shown only
+   * to someone who may call it (docs/DEEP_TESTING_2.md D7a).
+   */
+  reads?: string | string[]
 }
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
   // Management
-  { label: 'Users', href: '/admin/users', icon: Users, section: 'Management' },
-  { label: 'Groups', href: '/admin/groups', icon: UsersRound, section: 'Management' },
-  { label: 'Extensions', href: '/admin/extensions', icon: Phone, section: 'Management' },
-  { label: 'Devices', href: '/admin/devices', icon: MonitorSmartphone, section: 'Management' },
-  { label: 'Phone templates', href: '/admin/templates', icon: FileText, section: 'Management' },
-  { label: 'Firmware', href: '/admin/firmware', icon: Disc, section: 'Management' },
-  { label: 'Branding', href: '/admin/branding', icon: Palette, section: 'Management' },
-  { label: 'Phone Numbers', href: '/admin/phone-numbers', icon: Phone, section: 'Management' },
-  { label: 'Line Bindings', href: '/admin/line-bindings', icon: Link2, section: 'Management' },
-  { label: 'Tenants', href: '/admin/tenants', icon: Building2, section: 'Management' },
-  { label: 'Locations', href: '/admin/locations', icon: MapPin, section: 'Management' },
+  { label: 'Users', href: '/admin/users', icon: Users, section: 'Management', reads: 'GET /users' },
+  { label: 'Groups', href: '/admin/groups', icon: UsersRound, section: 'Management', reads: 'GET /groups' },
+  { label: 'Extensions', href: '/admin/extensions', icon: Phone, section: 'Management', reads: 'GET /extensions' },
+  { label: 'Devices', href: '/admin/devices', icon: MonitorSmartphone, section: 'Management', reads: 'GET /devices' },
+  { label: 'Phone templates', href: '/admin/templates', icon: FileText, section: 'Management', reads: 'GET /config-templates' },
+  { label: 'Firmware', href: '/admin/firmware', icon: Disc, section: 'Management', reads: 'GET /firmware' },
+  { label: 'Branding', href: '/admin/branding', icon: Palette, section: 'Management', reads: 'GET /branding' },
+  { label: 'Phone Numbers', href: '/admin/phone-numbers', icon: Phone, section: 'Management', reads: 'GET /phone-numbers' },
+  { label: 'Line Bindings', href: '/admin/line-bindings', icon: Link2, section: 'Management', reads: 'GET /line-bindings' },
+  { label: 'Tenants', href: '/admin/tenants', icon: Building2, section: 'Management', reads: 'GET /tenants' },
+  { label: 'Locations', href: '/admin/locations', icon: MapPin, section: 'Management', reads: 'GET /locations' },
   // Operations
-  { label: 'Registrations', href: '/admin/registrations', icon: MonitorSmartphone, section: 'Operations' },
-  { label: 'Active Calls', href: '/admin/calls', icon: PhoneCall, section: 'Operations' },
-  { label: 'Call History', href: '/admin/cdrs', icon: FileText, section: 'Operations' },
-  { label: 'Queues', href: '/admin/queues', icon: Headphones, section: 'Operations' },
-  { label: 'Conferences', href: '/admin/conferences', icon: Video, section: 'Operations' },
-  { label: 'Voicemail', href: '/admin/voicemail', icon: Voicemail, section: 'Operations' },
-  { label: 'Recordings', href: '/admin/recordings', icon: Disc, section: 'Operations' },
-  { label: 'Presence', href: '/admin/presence', icon: Radio, section: 'Operations' },
-  { label: 'Hoteling', href: '/admin/hoteling', icon: BedDouble, section: 'Operations' },
-  { label: 'Hunt & Pickup Groups', href: '/admin/call-groups', icon: Users, section: 'Operations' },
-  { label: 'Account Codes', href: '/admin/account-codes', icon: KeyRound, section: 'Operations' },
-  { label: 'Parking', href: '/admin/parking', icon: CircleParking, section: 'Operations' },
-  { label: 'Audio Prompts', href: '/admin/prompts', icon: FileAudio, section: 'Operations' },
-  { label: 'Speech', href: '/admin/speech', icon: Mic, section: 'Operations' },
+  { label: 'Registrations', href: '/admin/registrations', icon: MonitorSmartphone, section: 'Operations', reads: 'GET /registrations' },
+  { label: 'Active Calls', href: '/admin/calls', icon: PhoneCall, section: 'Operations', reads: 'GET /calls' },
+  { label: 'Call History', href: '/admin/cdrs', icon: FileText, section: 'Operations', reads: 'GET /cdrs' },
+  { label: 'Queues', href: '/admin/queues', icon: Headphones, section: 'Operations', reads: ['GET /queues', 'GET /queue-configs'] },
+  { label: 'Conferences', href: '/admin/conferences', icon: Video, section: 'Operations', reads: 'GET /conferences/meetings' },
+  { label: 'Voicemail', href: '/admin/voicemail', icon: Voicemail, section: 'Operations', reads: 'GET /voicemail/mailboxes' },
+  { label: 'Recordings', href: '/admin/recordings', icon: Disc, section: 'Operations', reads: 'GET /recordings' },
+  { label: 'Presence', href: '/admin/presence', icon: Radio, section: 'Operations', reads: ['GET /presence/people', 'GET /presence'] },
+  { label: 'Hoteling', href: '/admin/hoteling', icon: BedDouble, section: 'Operations', reads: 'GET /hoteling/sessions' },
+  { label: 'Hunt & Pickup Groups', href: '/admin/call-groups', icon: Users, section: 'Operations', reads: ['GET /hunt-groups', 'GET /pickup-groups'] },
+  { label: 'Account Codes', href: '/admin/account-codes', icon: KeyRound, section: 'Operations', reads: 'GET /account-codes/policy' },
+  { label: 'Parking', href: '/admin/parking', icon: CircleParking, section: 'Operations', reads: 'GET /parking/lots' },
+  { label: 'Audio Prompts', href: '/admin/prompts', icon: FileAudio, section: 'Operations', reads: 'GET /prompts' },
+  { label: 'Speech', href: '/admin/speech', icon: Mic, section: 'Operations', reads: ['GET /speech/settings', 'GET /system/speech'] },
   { label: 'Events', href: '/admin/events', icon: Activity, section: 'Operations' },
-  { label: 'Emergency', href: '/admin/emergency', icon: Siren, section: 'Operations' },
+  { label: 'Emergency', href: '/admin/emergency', icon: Siren, section: 'Operations', reads: 'GET /emergency/config' },
   // Advanced
-  { label: 'SIP Trunks', href: '/admin/trunks', icon: Server, section: 'Advanced' },
-  { label: 'Providers', href: '/admin/providers', icon: Cloud, section: 'Advanced' },
-  { label: 'Routing Rules', href: '/admin/routing', icon: Shield, section: 'Advanced' },
-  { label: 'Dial Plan', href: '/admin/dial-plan', icon: Hash, section: 'Advanced' },
-  { label: 'Schedules', href: '/admin/schedules', icon: CalendarClock, section: 'Advanced' },
-  { label: 'Classes of Service', href: '/admin/classes-of-service', icon: ShieldCheck, section: 'Advanced' },
-  { label: 'Least-Cost Routes', href: '/admin/lcr', icon: Coins, section: 'Advanced' },
-  { label: 'IVR Flows', href: '/admin/flows', icon: Workflow, section: 'Advanced' },
-  { label: 'Flow Traces', href: '/admin/flow-traces', icon: Activity, section: 'Advanced' },
-  { label: 'API Tokens', href: '/admin/tokens', icon: Key, section: 'Advanced' },
-  { label: 'Webhooks', href: '/admin/webhooks', icon: Webhook, section: 'Advanced' },
-  { label: 'Single Sign-On', href: '/admin/sso', icon: KeyRound, section: 'Advanced' },
+  { label: 'SIP Trunks', href: '/admin/trunks', icon: Server, section: 'Advanced', reads: 'GET /trunks' },
+  { label: 'Providers', href: '/admin/providers', icon: Cloud, section: 'Advanced', reads: ['GET /pstn/accounts', 'GET /system/pstn/accounts'] },
+  { label: 'Routing Rules', href: '/admin/routing', icon: Shield, section: 'Advanced', reads: 'GET /routing/rules' },
+  { label: 'Dial Plan', href: '/admin/dial-plan', icon: Hash, section: 'Advanced', reads: 'GET /dial-plan' },
+  { label: 'Schedules', href: '/admin/schedules', icon: CalendarClock, section: 'Advanced', reads: 'GET /schedules' },
+  { label: 'Classes of Service', href: '/admin/classes-of-service', icon: ShieldCheck, section: 'Advanced', reads: 'GET /classes-of-service' },
+  { label: 'Least-Cost Routes', href: '/admin/lcr', icon: Coins, section: 'Advanced', reads: 'GET /lcr-routes' },
+  { label: 'IVR Flows', href: '/admin/flows', icon: Workflow, section: 'Advanced', reads: 'GET /flows' },
+  { label: 'Flow Traces', href: '/admin/flow-traces', icon: Activity, section: 'Advanced', reads: 'GET /flow-traces' },
+  { label: 'API Tokens', href: '/admin/tokens', icon: Key, section: 'Advanced', reads: 'GET /api-tokens' },
+  { label: 'Webhooks', href: '/admin/webhooks', icon: Webhook, section: 'Advanced', reads: 'GET /webhooks' },
+  { label: 'Single Sign-On', href: '/admin/sso', icon: KeyRound, section: 'Advanced', reads: 'GET /identity-providers' },
   // System (docs/SERVICES.md §3)
-  { label: 'Services', href: '/admin/services', icon: HeartPulse, section: 'System', platformOnly: true },
-  { label: 'Cluster', href: '/admin/cluster', icon: Globe, section: 'System', platformOnly: true },
-  { label: 'Backups', href: '/admin/backups', icon: Archive, section: 'System' },
-  { label: 'Storage', href: '/admin/storage', icon: HardDrive, section: 'System' },
-  { label: 'Encryption', href: '/admin/encryption', icon: Lock, section: 'System', platformOnly: true },
-  { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, section: 'System', platformOnly: true },
-  { label: 'SNMP', href: '/admin/snmp', icon: RadioTower, section: 'System', platformOnly: true },
-  { label: 'Email', href: '/admin/email', icon: Mail, section: 'System' },
-  { label: 'Sites', href: '/admin/sites', icon: Cable, section: 'System' },
-  { label: 'Configuration', href: '/admin/configuration', icon: SlidersHorizontal, section: 'System', platformOnly: true },
-  { label: 'Platform Trunks', href: '/admin/platform-trunks', icon: Server, section: 'System', platformOnly: true },
-  { label: 'Header Rules', href: '/admin/header-rules', icon: FileText, section: 'System', platformOnly: true },
-  { label: 'Push Apps', href: '/admin/push-apps', icon: BellRing, section: 'System', platformOnly: true },
-  { label: 'SIPREC', href: '/admin/siprec', icon: Disc, section: 'System', platformOnly: true },
-  { label: 'Platform Webhooks', href: '/admin/platform-webhooks', icon: Webhook, section: 'System', platformOnly: true },
-  { label: 'Platform LCR', href: '/admin/platform-lcr', icon: Coins, section: 'System', platformOnly: true },
-  { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System' },
-  { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System' },
-  { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System' },
+  { label: 'Services', href: '/admin/services', icon: HeartPulse, section: 'System', platformOnly: true, reads: 'GET /system/services' },
+  { label: 'Cluster', href: '/admin/cluster', icon: Globe, section: 'System', platformOnly: true, reads: 'GET /cluster/nodes' },
+  { label: 'Backups', href: '/admin/backups', icon: Archive, section: 'System', reads: ['GET /system/backups/destinations', 'GET /backups'] },
+  { label: 'Storage', href: '/admin/storage', icon: HardDrive, section: 'System', reads: ['GET /system/storage/disks', 'GET /storage'] },
+  { label: 'Encryption', href: '/admin/encryption', icon: Lock, section: 'System', platformOnly: true, reads: 'GET /system/encryption' },
+  { label: 'Sign-in security', href: '/admin/sign-in-security', icon: ShieldAlert, section: 'System', platformOnly: true, reads: 'GET /system/sign-in-security' },
+  { label: 'SNMP', href: '/admin/snmp', icon: RadioTower, section: 'System', platformOnly: true, reads: 'GET /system/snmp/destinations' },
+  { label: 'Email', href: '/admin/email', icon: Mail, section: 'System', reads: ['GET /system/email/relay', 'GET /email/relay'] },
+  { label: 'Sites', href: '/admin/sites', icon: Cable, section: 'System', reads: 'GET /sites' },
+  { label: 'Configuration', href: '/admin/configuration', icon: SlidersHorizontal, section: 'System', platformOnly: true, reads: 'GET /system/settings' },
+  { label: 'Platform Trunks', href: '/admin/platform-trunks', icon: Server, section: 'System', platformOnly: true, reads: 'GET /system/trunks' },
+  { label: 'Header Rules', href: '/admin/header-rules', icon: FileText, section: 'System', platformOnly: true, reads: 'GET /system/header-rules' },
+  { label: 'Push Apps', href: '/admin/push-apps', icon: BellRing, section: 'System', platformOnly: true, reads: 'GET /system/push-apps' },
+  { label: 'SIPREC', href: '/admin/siprec', icon: Disc, section: 'System', platformOnly: true, reads: 'GET /system/siprec/servers' },
+  { label: 'Platform Webhooks', href: '/admin/platform-webhooks', icon: Webhook, section: 'System', platformOnly: true, reads: 'GET /system/webhooks' },
+  { label: 'Platform LCR', href: '/admin/platform-lcr', icon: Coins, section: 'System', platformOnly: true, reads: 'GET /system/lcr-routes' },
+  { label: 'Logs', href: '/admin/logs', icon: FileSearch, section: 'System', reads: 'GET /logs' },
+  { label: 'Audit Log', href: '/admin/audit', icon: ScrollText, section: 'System', reads: 'GET /audit-log' },
+  { label: 'Compliance', href: '/admin/compliance', icon: Scale, section: 'System', reads: ['GET /compliance/policy', 'GET /compliance/holds', 'GET /compliance/deletions'] },
 ]
 
 const themeIcon = (theme: Theme) => {
@@ -109,6 +115,8 @@ export function AdminLayout() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
   const { user, logout } = useAuthStore()
+  const routes = useAccessStore((s) => s.routes)
+  const can = (wanted: string | string[] | undefined) => allows(routes, wanted)
   const { theme, setTheme } = useThemeStore()
   const { connected, connect, disconnect } = useWebSocketStore()
   const [headerAvatarUrl, setHeaderAvatarUrl] = useState<string | null>(null)
@@ -143,7 +151,7 @@ export function AdminLayout() {
   let currentSection: string | null | undefined = undefined
   // A tenant's administrator never sees the platform's own pages.
   const platformAdmin = user?.role === 'super_admin'
-  navItems.filter((item) => platformAdmin || !item.platformOnly).forEach((item) => {
+  navItems.filter((item) => (platformAdmin || !item.platformOnly) && can(item.reads)).forEach((item) => {
     const section = item.section ?? null
     if (section !== currentSection) {
       sections.push({ label: section, items: [] })
@@ -151,6 +159,14 @@ export function AdminLayout() {
     }
     sections[sections.length - 1].items.push(item)
   })
+
+  // A page opened by its address that the person may not read: said so,
+  // rather than a page of refused requests.
+  const here = navItems
+    .filter((item) => item.href !== '/admin' && isActive(item.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]
+  const pageRefused =
+    here && ((here.platformOnly && !platformAdmin) || !can(here.reads)) ? here : undefined
 
   const ThemeIcon = themeIcon(theme)
   // A System page: where the restart banner is shown.
@@ -397,7 +413,16 @@ export function AdminLayout() {
           {/* Page content */}
           <main id="main-content" className="flex-1 overflow-y-auto p-4 md:p-6">
             {platformAdmin && systemPage && <RestartBanner />}
-            <Outlet />
+            {routes === null ? (
+              <p className="text-sm text-muted-foreground">Loading…</p>
+            ) : pageRefused ? (
+              <div className="rounded-md border p-6 text-sm" role="alert">
+                <p className="font-medium">You do not have access to this page.</p>
+                <p className="text-muted-foreground">Your role does not let you see {pageRefused.label}.</p>
+              </div>
+            ) : (
+              <Outlet />
+            )}
           </main>
         </div>
 

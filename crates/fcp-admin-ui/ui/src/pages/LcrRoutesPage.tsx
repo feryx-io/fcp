@@ -20,6 +20,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { lcrRoutes, trunks } from '@/api/endpoints'
+import { useCan } from '@/stores/access'
 import type { LcrRoute, CreateLcrRouteRequest, SipTrunk } from '@/types'
 
 interface RouteFormData {
@@ -73,6 +74,7 @@ export function LcrRoutesPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editRoute, setEditRoute] = useState<LcrRoute | null>(null)
   const [deleteRoute, setDeleteRoute] = useState<LcrRoute | null>(null)
+  const can = useCan()
   const [error, setError] = useState<string | null>(null)
 
   const createForm = useForm<RouteFormData>({ defaultValues })
@@ -153,12 +155,12 @@ export function LcrRoutesPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => { setError(null); editForm.reset(routeToForm(row.original)); setEditRoute(row.original) }}>
+            {can('PATCH /lcr-routes/:id') && <DropdownMenuItem onClick={() => { setError(null); editForm.reset(routeToForm(row.original)); setEditRoute(row.original) }}>
               <Pencil className="h-3.5 w-3.5 mr-2" /> Edit
-            </DropdownMenuItem>
-            <DropdownMenuItem className="text-destructive" onClick={() => { setError(null); setDeleteRoute(row.original) }}>
+            </DropdownMenuItem>}
+            {can('DELETE /lcr-routes/:id') && <DropdownMenuItem className="text-destructive" onClick={() => { setError(null); setDeleteRoute(row.original) }}>
               <Trash2 className="h-3.5 w-3.5 mr-2" /> Delete
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -176,7 +178,7 @@ export function LcrRoutesPage() {
           <Button variant="outline" onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} /> Refresh
           </Button>
-          <Button onClick={() => { setError(null); createForm.reset(); setCreateOpen(true) }}>
+          <Button onClick={() => { setError(null); createForm.reset(); setCreateOpen(true) }} requires="POST /lcr-routes">
             <Plus className="mr-2 h-4 w-4" /> Add Route
           </Button>
         </div>

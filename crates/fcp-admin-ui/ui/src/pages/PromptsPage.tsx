@@ -18,6 +18,7 @@ import {
 import { prompts, type PromptResponse, type CreatePromptRequest, type UpdatePromptRequest } from '@/api/endpoints'
 import { apiClient } from '@/api/client'
 import { useIsPlatformAdmin, useTenantListFilter } from '@/components/TenantSelector'
+import { useCan } from '@/stores/access'
 
 const CATEGORIES = ['system', 'ivr', 'voicemail', 'queue', 'greeting', 'moh', 'custom'] as const
 
@@ -72,6 +73,7 @@ export function PromptsPage() {
   const [formTtsVoice, setFormTtsVoice] = useState('af_heart')
   const [formSystem, setFormSystem] = useState(false)
   const isPlatformAdmin = useIsPlatformAdmin()
+  const can = useCan()
 
   // Edit form state
   const [editDescription, setEditDescription] = useState('')
@@ -324,7 +326,7 @@ export function PromptsPage() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {/* A system prompt is the platform's: a tenant overrides it. */}
-              {p.is_system && !p.overridden_by && (
+              {p.is_system && !p.overridden_by && can('POST /prompts/:id/override') && (
                 <DropdownMenuItem
                   onClick={() => overrideMutation.mutate(p.id)}
                   disabled={overrideMutation.isPending}
@@ -334,10 +336,12 @@ export function PromptsPage() {
               )}
               {(!p.is_system || isPlatformAdmin) && (
                 <>
-                  <DropdownMenuItem onClick={() => openEdit(p)}>
-                    <Pencil className="mr-2 h-4 w-4" /> Edit
-                  </DropdownMenuItem>
-                  {p.source_type === 'tts' && p.tts_text && (
+                  {can('PUT /prompts/:id') && (
+                    <DropdownMenuItem onClick={() => openEdit(p)}>
+                      <Pencil className="mr-2 h-4 w-4" /> Edit
+                    </DropdownMenuItem>
+                  )}
+                  {p.source_type === 'tts' && p.tts_text && can('POST /prompts/:id/synthesize') && (
                     <DropdownMenuItem
                       onClick={() => synthesizeMutation.mutate(p.id)}
                       disabled={synthesizeMutation.isPending}
@@ -346,15 +350,17 @@ export function PromptsPage() {
                       {synthesizeMutation.isPending ? 'Synthesizing...' : 'Synthesize Audio'}
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onClick={() => setUploadTarget(p)}>
-                    <Upload className="mr-2 h-4 w-4" /> Upload Audio
-                  </DropdownMenuItem>
+                  {can('POST /prompts/:id/audio') && (
+                    <DropdownMenuItem onClick={() => setUploadTarget(p)}>
+                      <Upload className="mr-2 h-4 w-4" /> Upload Audio
+                    </DropdownMenuItem>
+                  )}
                 </>
               )}
               {p.is_system && p.overridden_by && !isPlatformAdmin && (
                 <DropdownMenuItem disabled>Overridden by this tenant</DropdownMenuItem>
               )}
-              {!p.is_system && (
+              {!p.is_system && can('DELETE /prompts/:id') && (
                 <>
                   <DropdownMenuSeparator />
                   {p.overrides ? (
@@ -416,7 +422,7 @@ export function PromptsPage() {
               ))}
             </SelectContent>
           </Select>
-          <Button onClick={() => { resetForm(); setCreateError(null); setCreateOpen(true) }}>
+          <Button requires="POST /prompts" onClick={() => { resetForm(); setCreateError(null); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> New Prompt
           </Button>
         </div>

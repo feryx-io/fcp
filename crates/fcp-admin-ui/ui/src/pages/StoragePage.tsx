@@ -120,7 +120,7 @@ function LevelsCard() {
           {field('crit-gb', 'or GB free under', gb(draft.critical_free_bytes), (n) => setDraft({ ...draft, critical_free_bytes: n * 1024 ** 3 }))}
         </div>
         <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate(draft)} disabled={save.isPending}>Save levels</Button>
+          <Button requires="PUT /system/storage/levels" onClick={() => save.mutate(draft)} disabled={save.isPending}>Save levels</Button>
           {note && <span className="text-sm text-muted-foreground">{note}</span>}
         </div>
       </CardContent>

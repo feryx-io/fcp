@@ -57,6 +57,11 @@ export function ProvidersPage() {
   )
 }
 
+/** The route template a button needs, in the platform's or the tenant's
+ * account routes (`route_permissions.rs`). */
+const pstnRoute = (scope: PstnScope, method: string, rest = '') =>
+  `${method} ${scope === 'system' ? '/system' : ''}/pstn/accounts${rest}`
+
 function AccountsCard({ scope }: { scope: PstnScope }) {
   const queryClient = useQueryClient()
   const { selectedTenantId } = useTenantStore()
@@ -104,7 +109,7 @@ function AccountsCard({ scope }: { scope: PstnScope }) {
               : 'Accounts of your own. Credentials are checked with the provider and never shown again.'}
           </CardDescription>
         </div>
-        <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+        <Button requires={pstnRoute(scope, 'POST')} variant="outline" size="sm" onClick={() => setEditing('new')}>
           <Plus className="mr-2 h-4 w-4" /> Add account
         </Button>
       </CardHeader>
@@ -131,7 +136,7 @@ function AccountsCard({ scope }: { scope: PstnScope }) {
                     <TableCell>{statusBadge(a)}</TableCell>
                     <TableCell><ConnectionCell scope={scope} account={a} onSaid={report} /></TableCell>
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" aria-label={`Check ${a.name}`} onClick={() => check.mutate(a)}>
+                      <Button requires={pstnRoute(scope, 'POST', '/:id/check')} variant="ghost" size="icon" aria-label={`Check ${a.name}`} onClick={() => check.mutate(a)}>
                         <ShieldCheck className="h-4 w-4" />
                       </Button>
                       <Button variant="ghost" size="icon" aria-label={`Numbers on ${a.name}`} onClick={() => setHolding(a)}>
@@ -142,10 +147,10 @@ function AccountsCard({ scope }: { scope: PstnScope }) {
                           <Users className="h-4 w-4" />
                         </Button>
                       )}
-                      <Button variant="ghost" size="icon" aria-label={`Edit ${a.name}`} onClick={() => setEditing(a)}>
+                      <Button requires={pstnRoute(scope, 'PUT', '/:id')} variant="ghost" size="icon" aria-label={`Edit ${a.name}`} onClick={() => setEditing(a)}>
                         <Pencil className="h-4 w-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" aria-label={`Delete ${a.name}`}
+                      <Button requires={pstnRoute(scope, 'DELETE', '/:id')} variant="ghost" size="icon" aria-label={`Delete ${a.name}`}
                         onClick={() => { if (confirm(`Delete ${a.name}? Its connection must be removed first.`)) remove.mutate(a) }}>
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -210,7 +215,7 @@ function ConnectionCell({ scope, account, onSaid }: {
   const c = connection.data
   if (!c) {
     return (
-      <Button variant="outline" size="sm" disabled={act.isPending} onClick={() => act.mutate('connect')}>
+      <Button requires={pstnRoute(scope, 'POST', '/:id/connection')} variant="outline" size="sm" disabled={act.isPending} onClick={() => act.mutate('connect')}>
         <Cable className="mr-2 h-4 w-4" /> Connect
       </Button>
     )
@@ -220,11 +225,11 @@ function ConnectionCell({ scope, account, onSaid }: {
       {c.drift.length === 0
         ? <Badge variant="success">Connected</Badge>
         : <Badge variant="warning" title={c.drift.join('\n')}>Drifted ({c.drift.length})</Badge>}
-      <Button variant="ghost" size="icon" aria-label={`Repair ${account.name}'s connection`} disabled={act.isPending}
+      <Button requires={pstnRoute(scope, 'POST', '/:id/connection/repair')} variant="ghost" size="icon" aria-label={`Repair ${account.name}'s connection`} disabled={act.isPending}
         onClick={() => act.mutate('repair')}>
         <Wrench className="h-4 w-4" />
       </Button>
-      <Button variant="ghost" size="icon" aria-label={`Disconnect ${account.name}`} disabled={act.isPending}
+      <Button requires={pstnRoute(scope, 'DELETE', '/:id/connection')} variant="ghost" size="icon" aria-label={`Disconnect ${account.name}`} disabled={act.isPending}
         onClick={() => { if (confirm(`Remove ${account.name}'s connection? Calls stop until it is made again.`)) act.mutate('disconnect') }}>
         <Unplug className="h-4 w-4" />
       </Button>
@@ -372,7 +377,7 @@ function OffersDialog({ account, onClose }: { account: PstnAccount; onClose: () 
                   <TableCell>{o.may_buy ? 'Yes' : 'No'}</TableCell>
                   <TableCell>{o.max_numbers ?? 'No limit'}</TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" onClick={() => withdraw.mutate(o.tenant_id)}>Withdraw</Button>
+                    <Button requires="DELETE /system/pstn/accounts/:id/tenants/:tenant" variant="ghost" size="sm" onClick={() => withdraw.mutate(o.tenant_id)}>Withdraw</Button>
                   </TableCell>
                 </TableRow>
               ))}
@@ -400,7 +405,7 @@ function OffersDialog({ account, onClose }: { account: PstnAccount; onClose: () 
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>Close</Button>
-            <Button type="submit" disabled={!tenant || offer.isPending}>Offer</Button>
+            <Button requires="PUT /system/pstn/accounts/:id/tenants/:tenant" type="submit" disabled={!tenant || offer.isPending}>Offer</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -498,7 +503,7 @@ function NumbersDialog({ scope, account, onClose }: { scope: PstnScope; account:
         {said && <p role="status" className={`text-sm ${said.ok ? 'text-muted-foreground' : 'text-destructive'}`}>{said.text}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Close</Button>
-          <Button disabled={chosen.size === 0 || (scope === 'system' && !tenant) || (moving.length > 0 && !confirmMoves) || run.isPending}
+          <Button requires={pstnRoute(scope, 'POST', '/:id/numbers/import')} disabled={chosen.size === 0 || (scope === 'system' && !tenant) || (moving.length > 0 && !confirmMoves) || run.isPending}
             onClick={() => run.mutate()}>
             Import {chosen.size > 0 ? chosen.size : ''}
           </Button>

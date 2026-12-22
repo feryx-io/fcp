@@ -129,10 +129,11 @@ function LiveTab({ meeting }: { meeting: MeetingResponse }) {
         </span>
       </div>
       <div className="flex gap-2">
-        <Button disabled={phase !== 'practice' || live.isPending} onClick={() => { setError(null); live.mutate() }}>
+        <Button requires="POST /conferences/live/:room/webinar/live" disabled={phase !== 'practice' || live.isPending} onClick={() => { setError(null); live.mutate() }}>
           <Radio className="mr-2 h-4 w-4" /> Go live
         </Button>
         <Button
+          requires="POST /conferences/live/:room/webinar/end"
           variant="destructive"
           disabled={phase === 'ended' || end.isPending}
           onClick={() => { if (confirm('End the webinar? Everyone in it is released.')) { setError(null); end.mutate() } }}
@@ -273,6 +274,7 @@ function RtmpSection({ meeting }: { meeting: MeetingResponse }) {
       </div>
       <div className="flex gap-2 items-center">
         <Button
+          requires="PUT /conferences/meetings/:id/stream/rtmp"
           disabled={!url.trim() || (!key.trim() && !d?.key_set) || save.isPending}
           onClick={() => { setError(null); save.mutate() }}
         >
@@ -280,6 +282,7 @@ function RtmpSection({ meeting }: { meeting: MeetingResponse }) {
         </Button>
         {d?.url && (
           <Button
+            requires="DELETE /conferences/meetings/:id/stream/rtmp"
             variant="ghost"
             className="text-destructive"
             disabled={remove.isPending}
@@ -382,7 +385,7 @@ function HlsSection({ meeting }: { meeting: MeetingResponse }) {
               ))}
             </SelectContent>
           </Select>
-          <Button disabled={mint.isPending} onClick={() => { setError(null); mint.mutate() }}>
+          <Button requires="POST /conferences/meetings/:id/stream/links" disabled={mint.isPending} onClick={() => { setError(null); mint.mutate() }}>
             <Tv className="mr-2 h-4 w-4" /> Make a link
           </Button>
         </div>
@@ -451,7 +454,7 @@ function RegistrantsTab({ meeting }: { meeting: MeetingResponse }) {
       <div className="grid grid-cols-[1fr_1fr_auto] gap-2 items-end">
         <div><Label>Name</Label><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ann Lee" /></div>
         <div><Label>Email</Label><Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" /></div>
-        <Button disabled={!name.trim() || register.isPending} onClick={() => { setError(null); register.mutate() }}>
+        <Button requires="POST /conferences/meetings/:id/registrants" disabled={!name.trim() || register.isPending} onClick={() => { setError(null); register.mutate() }}>
           <UserPlus className="mr-2 h-4 w-4" /> Register
         </Button>
       </div>
@@ -490,15 +493,16 @@ function RegistrantsTab({ meeting }: { meeting: MeetingResponse }) {
               <td className="text-right space-x-1">
                 {!r.revoked_at && (
                   <>
-                    <Button size="sm" variant="ghost" onClick={() => remint.mutate({ rid: r.id, who: r.name })}>
+                    <Button requires="POST /conferences/meetings/:id/registrants/:rid/token" size="sm" variant="ghost" onClick={() => remint.mutate({ rid: r.id, who: r.name })}>
                       <LinkIcon className="mr-1 h-3 w-3" /> New link
                     </Button>
                     {meeting.streaming === 'hls' && (
-                      <Button size="sm" variant="ghost" onClick={() => { setError(null); watchLink.mutate({ rid: r.id, who: r.name }) }}>
+                      <Button requires="POST /conferences/meetings/:id/registrants/:rid/stream-link" size="sm" variant="ghost" onClick={() => { setError(null); watchLink.mutate({ rid: r.id, who: r.name }) }}>
                         <Tv className="mr-1 h-3 w-3" /> Watch link
                       </Button>
                     )}
                     <Button
+                      requires="DELETE /conferences/meetings/:id/registrants/:rid"
                       size="sm"
                       variant="ghost"
                       className="text-destructive"

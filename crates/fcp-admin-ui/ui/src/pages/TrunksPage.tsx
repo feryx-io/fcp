@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { lcrRoutes, platformTrunks, trunks, sites, tenants } from '@/api/endpoints'
 import { useEffectiveTenantId, useIsPlatformAdmin } from '@/components/TenantSelector'
+import { useCan } from '@/stores/access'
 import type { SipTrunk, CreateTrunkRequest, TrunkStatsResponse } from '@/types'
 
 const healthBadge = (status: string) => {
@@ -253,6 +254,7 @@ export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
   const queryClient = useQueryClient()
   const api = platform ? platformTrunks : trunks
   const listKey = platform ? 'platform-trunks' : 'trunks'
+  const trunkRoutes = platform ? '/system/trunks' : '/trunks'
   const [createOpen, setCreateOpen] = useState(false)
   const [editTrunk, setEditTrunk] = useState<SipTrunk | null>(null)
   const [deleteTrunk, setDeleteTrunk] = useState<SipTrunk | null>(null)
@@ -350,7 +352,7 @@ export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
             <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button onClick={() => { createForm.reset(); setCreateOpen(true) }}>
+          <Button requires={`POST ${trunkRoutes}`} onClick={() => { createForm.reset(); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Trunk
           </Button>
         </div>
@@ -364,7 +366,7 @@ export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
         <div className="flex flex-col h-48 items-center justify-center text-muted-foreground gap-4">
           <Server className="h-12 w-12 opacity-30" />
           <p>No SIP trunks configured yet</p>
-          <Button onClick={() => { createForm.reset(); setCreateOpen(true) }}>
+          <Button requires={`POST ${trunkRoutes}`} onClick={() => { createForm.reset(); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Create Your First Trunk
           </Button>
         </div>
@@ -374,6 +376,7 @@ export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
             <TrunkCard
               key={trunk.id}
               trunk={trunk}
+              platform={platform}
               onSelect={() => setDetailTrunk(trunk)}
               onEdit={() => openEdit(trunk)}
               onDelete={() => setDeleteTrunk(trunk)}
@@ -462,8 +465,10 @@ export function TrunksPage({ platform = false }: { platform?: boolean } = {}) {
   )
 }
 
-function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTest, onViewCdrs }: {
+function TrunkCard({ trunk, platform = false, onSelect, onEdit, onDelete, onToggle, onClone, onTest, onViewCdrs }: {
   trunk: SipTrunk
+  /** A platform trunk: its writes are under /system/trunks. */
+  platform?: boolean
   onSelect: () => void
   onEdit: () => void
   onDelete: () => void
@@ -473,6 +478,7 @@ function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTes
   onTest?: () => void
   onViewCdrs: () => void
 }) {
+  const trunkRoutes = platform ? '/system/trunks' : '/trunks'
   return (
     <Card className={`hover:border-primary/30 transition-colors ${!trunk.enabled ? 'opacity-60' : ''}`}>
       <CardHeader className="pb-2">
@@ -530,7 +536,7 @@ function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTes
           </div>
           <div className="flex items-center gap-1">
             {onTest && (
-              <Button variant="ghost" size="icon" className="h-7 w-7" title="Test connectivity" onClick={(e) => { e.stopPropagation(); onTest() }}>
+              <Button requires="POST /trunks/:id/test" variant="ghost" size="icon" className="h-7 w-7" title="Test connectivity" onClick={(e) => { e.stopPropagation(); onTest() }}>
                 <Zap className="h-3.5 w-3.5" />
               </Button>
             )}
@@ -538,17 +544,17 @@ function TrunkCard({ trunk, onSelect, onEdit, onDelete, onToggle, onClone, onTes
               <History className="h-3.5 w-3.5" />
             </Button>
             {onClone && (
-              <Button variant="ghost" size="icon" className="h-7 w-7" title="Clone" onClick={(e) => { e.stopPropagation(); onClone() }}>
+              <Button requires="POST /trunks/:id/clone" variant="ghost" size="icon" className="h-7 w-7" title="Clone" onClick={(e) => { e.stopPropagation(); onClone() }}>
                 <Copy className="h-3.5 w-3.5" />
               </Button>
             )}
-            <Button variant="ghost" size="icon" className="h-7 w-7" title={trunk.enabled ? 'Disable' : 'Enable'} onClick={(e) => { e.stopPropagation(); onToggle() }}>
+            <Button requires={`PATCH ${trunkRoutes}/:id`} variant="ghost" size="icon" className="h-7 w-7" title={trunk.enabled ? 'Disable' : 'Enable'} onClick={(e) => { e.stopPropagation(); onToggle() }}>
               {trunk.enabled ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={(e) => { e.stopPropagation(); onEdit() }}>
+            <Button requires={`PATCH ${trunkRoutes}/:id`} variant="ghost" size="icon" className="h-7 w-7" title="Edit" onClick={(e) => { e.stopPropagation(); onEdit() }}>
               <Pencil className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete" onClick={(e) => { e.stopPropagation(); onDelete() }}>
+            <Button requires={`DELETE ${trunkRoutes}/:id`} variant="ghost" size="icon" className="h-7 w-7 text-destructive" title="Delete" onClick={(e) => { e.stopPropagation(); onDelete() }}>
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -702,7 +708,7 @@ function TrunkDetailView({ trunk, stats, onEdit, platform = false }: { trunk: Si
       )}
 
       <div className="flex justify-end">
-        <Button onClick={onEdit}>
+        <Button requires={platform ? 'PATCH /system/trunks/:id' : 'PATCH /trunks/:id'} onClick={onEdit}>
           <Pencil className="mr-2 h-4 w-4" /> Edit Trunk
         </Button>
       </div>
@@ -1100,6 +1106,7 @@ function Field({ label, value, badge }: {
 function PlatformTrunksCard() {
   const tenantId = useEffectiveTenantId()
   const isPlatformAdmin = useIsPlatformAdmin()
+  const can = useCan()
   const queryClient = useQueryClient()
   const { data: tenant } = useQuery({
     queryKey: ['tenant', tenantId],
@@ -1127,7 +1134,7 @@ function PlatformTrunksCard() {
           <Switch
             aria-label="Platform trunks as a fallback"
             checked={on}
-            disabled={fallback.isPending}
+            disabled={fallback.isPending || !can('PUT /tenants/:id')}
             onCheckedChange={(v) => fallback.mutate(v)}
           />
         ) : (

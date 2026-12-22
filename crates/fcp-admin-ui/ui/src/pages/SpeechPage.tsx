@@ -173,11 +173,11 @@ export function SpeechPage() {
         </div>
         <div className="flex gap-2">
           {settings.data?.configured && (
-            <Button variant="outline" onClick={() => { if (confirm("Go back to the platform's defaults?")) reset.mutate() }}>
+            <Button requires="DELETE /speech/settings" variant="outline" onClick={() => { if (confirm("Go back to the platform's defaults?")) reset.mutate() }}>
               <RotateCcw className="mr-2 h-4 w-4" /> Defaults
             </Button>
           )}
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button requires="PUT /speech/settings" onClick={() => save.mutate()} disabled={save.isPending}>
             <Save className="mr-2 h-4 w-4" /> {saved ? 'Saved' : 'Save'}
           </Button>
         </div>
@@ -226,7 +226,12 @@ export function SpeechPage() {
             <CardTitle>Voices by language</CardTitle>
             <CardDescription>A language spoken in another voice: `es` for every Spanish, or `es-MX` alone.</CardDescription>
           </div>
-          <Button variant="outline" size="sm" onClick={() => setExtra((x) => [...x, { language: '', voice: '' }])}>
+          <Button
+            variant="outline"
+            size="sm"
+            requires="PUT /speech/settings"
+            onClick={() => setExtra((x) => [...x, { language: '', voice: '' }])}
+          >
             <Plus className="mr-2 h-4 w-4" /> Add
           </Button>
         </CardHeader>

@@ -166,6 +166,7 @@ export function ActiveCallsPage() {
           <div className="flex items-center gap-1">
             {isActive && (
               <Button
+                requires="POST /calls/:call_id/hold"
                 variant="ghost"
                 size="icon"
                 title="Hold the caller"
@@ -176,6 +177,7 @@ export function ActiveCallsPage() {
             )}
             {isHeld && (
               <Button
+                requires="POST /calls/:call_id/resume"
                 variant="ghost"
                 size="icon"
                 title="Resume"
@@ -186,6 +188,7 @@ export function ActiveCallsPage() {
             )}
             {isActive && call.media_anchored && (
               <Button
+                requires={['POST /calls/:call_id/monitor', 'POST /calls/:call_id/whisper', 'POST /calls/:call_id/barge']}
                 variant="ghost"
                 size="icon"
                 title="Supervise"
@@ -200,6 +203,7 @@ export function ActiveCallsPage() {
             )}
             {(isActive || isHeld) && (
               <Button
+                requires="POST /calls/:call_id/transfer"
                 variant="ghost"
                 size="icon"
                 title="Transfer"
@@ -220,6 +224,7 @@ export function ActiveCallsPage() {
               <FileText className="h-4 w-4" />
             </Button>
             <Button
+              requires="POST /calls/:call_id/hangup"
               variant="ghost"
               size="icon"
               title="Hangup"

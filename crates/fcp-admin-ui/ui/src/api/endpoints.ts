@@ -24,6 +24,7 @@ import type {
   TotpEnrollment,
   TotpStatus,
   User,
+  Access,
   Group,
   GroupRequest,
   GroupMember,
@@ -191,6 +192,8 @@ import type {
 
 // Auth
 export const auth = {
+  /** What the signed-in person may call, by the table the API enforces (docs/DEEP_TESTING_2.md D7a). */
+  access: () => apiClient.get<Access>('/auth/access'),
   /** Where a login signs in: the tenant its email domain is, and the ways in. */
   discover: (login: string) => apiClient.post<DiscoverResponse>('/auth/discover', { login }),
   login: (data: LoginRequest) => apiClient.post<LoginResponse>('/auth/login', data),

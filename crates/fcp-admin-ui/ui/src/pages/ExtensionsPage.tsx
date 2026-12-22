@@ -19,6 +19,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { extensions, users, locations, devices, phoneNumbers, tenants } from '@/api/endpoints'
 import type { Extension, CreateExtensionRequest, UpdateExtensionRequest, User, Location } from '@/types'
+import { useCan } from '@/stores/access'
 import { TenantField, useEffectiveTenantId, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
 
 const TARGET_TYPES = [
@@ -58,6 +59,7 @@ export function ExtensionsPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [editItem, setEditItem] = useState<Extension | null>(null)
   const queryClient = useQueryClient()
+  const can = useCan()
 
   const { data: rawItems = [], isLoading } = useQuery({
     queryKey: ['extensions'],
@@ -199,22 +201,28 @@ export function ExtensionsPage() {
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive"
-              onClick={() => {
-                if (confirm(`Delete extension "${row.original.number}"?`)) {
-                  deleteMutation.mutate({ number: row.original.number, locationId: row.original.location_id })
-                }
-              }}
-            >
-              <Trash2 className="mr-2 h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
+            {can('PATCH /extensions/:number') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {can('DELETE /extensions/:number') && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive"
+                  onClick={() => {
+                    if (confirm(`Delete extension "${row.original.number}"?`)) {
+                      deleteMutation.mutate({ number: row.original.number, locationId: row.original.location_id })
+                    }
+                  }}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -284,11 +292,11 @@ export function ExtensionsPage() {
             <Download className="mr-2 h-4 w-4" />
             Export
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
+          <Button variant="outline" onClick={() => setImportOpen(true)} requires="POST /extensions">
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
-          <Button onClick={() => { createForm.reset({ number: '', target_type: '', target_id: '', description: '', location_id: '', tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
+          <Button requires="POST /extensions" onClick={() => { createForm.reset({ number: '', target_type: '', target_id: '', description: '', location_id: '', tenant_id: effectiveTenantId }); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Extension
           </Button>
         </div>
@@ -656,6 +664,7 @@ function BulkImportDialog({
   const [fileError, setFileError] = useState<string | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
   const [overrideExisting, setOverrideExisting] = useState(false)
+  const can = useCan()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef(false)
 
@@ -920,6 +929,7 @@ function BulkImportDialog({
                     id="override-existing"
                     checked={overrideExisting}
                     onCheckedChange={setOverrideExisting}
+                    disabled={!can('PATCH /extensions/:number')}
                   />
                   <Label htmlFor="override-existing" className="text-sm cursor-pointer">
                     Override existing extensions

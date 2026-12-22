@@ -192,6 +192,7 @@ export function SitesPage() {
       cell: ({ row }) => canManage ? (
         <div className="flex items-center gap-1 justify-end">
           <Button
+            requires="POST /sites/:id/enrollment-token"
             variant="ghost" size="icon" title="New enrollment token"
             disabled={row.original.status === 'disabled' || tokenMutation.isPending}
             onClick={() => tokenMutation.mutate(row.original.id)}
@@ -199,15 +200,15 @@ export function SitesPage() {
             <KeyRound className="h-4 w-4" />
           </Button>
           {row.original.status === 'disabled' ? (
-            <Button variant="ghost" size="icon" title="Enable" onClick={() => enableMutation.mutate(row.original.id)}>
+            <Button requires="POST /sites/:id/enable" variant="ghost" size="icon" title="Enable" onClick={() => enableMutation.mutate(row.original.id)}>
               <Power className="h-4 w-4" />
             </Button>
           ) : (
-            <Button variant="ghost" size="icon" title="Disable: its certificate and secret are refused" onClick={() => disableMutation.mutate(row.original.id)}>
+            <Button requires="POST /sites/:id/disable" variant="ghost" size="icon" title="Disable: its certificate and secret are refused" onClick={() => disableMutation.mutate(row.original.id)}>
               <PowerOff className="h-4 w-4" />
             </Button>
           )}
-          <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" title="Delete" onClick={() => setDeleting(row.original)}>
+          <Button requires="DELETE /sites/:id" variant="ghost" size="icon" className="text-destructive hover:text-destructive" title="Delete" onClick={() => setDeleting(row.original)}>
             <Trash2 className="h-4 w-4" />
           </Button>
         </div>
@@ -229,7 +230,7 @@ export function SitesPage() {
           </p>
         </div>
         {canManage ? (
-          <Button onClick={() => { reset(); setCreateOpen(true) }}>
+          <Button requires="POST /sites" onClick={() => { reset(); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" />
             New Site
           </Button>

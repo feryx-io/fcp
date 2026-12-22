@@ -184,7 +184,7 @@ function AssetPicker({
             <X className="h-4 w-4" />
           </Button>
         )}
-        <Button size="sm" variant="outline" type="button" className="shrink-0"
+        <Button requires="POST /branding/assets" size="sm" variant="outline" type="button" className="shrink-0"
           title={`Upload the ${label.toLowerCase()}`} aria-label={`Upload the ${label.toLowerCase()}`}
           onClick={() => input.current?.click()}>
           <Upload className="h-4 w-4" />
@@ -285,13 +285,14 @@ export function BrandingPage() {
         <div className="flex gap-2">
           {brand && (
             <Button
+              requires="DELETE /branding"
               variant="outline"
               onClick={() => { if (confirm('Remove the brand? The apps show their own again.')) remove.mutate() }}
             >
               <Trash2 className="mr-2 h-4 w-4" /> Remove
             </Button>
           )}
-          <Button onClick={() => save.mutate()} disabled={save.isPending || !form.app_name.trim()}>
+          <Button requires="PUT /branding" onClick={() => save.mutate()} disabled={save.isPending || !form.app_name.trim()}>
             <Save className="mr-2 h-4 w-4" /> {saved ? 'Saved' : 'Save'}
           </Button>
         </div>
@@ -381,7 +382,7 @@ export function BrandingPage() {
                 <CardTitle>Ringtones</CardTitle>
                 <CardDescription>Ogg, MP3 or WAV, at most 5 MB each and eight in all.</CardDescription>
               </div>
-              <Button size="sm" variant="outline" onClick={() => audioInput.current?.click()}
+              <Button requires="POST /branding/assets" size="sm" variant="outline" onClick={() => audioInput.current?.click()}
                 disabled={form.ringtones.length >= 8}>
                 <Plus className="mr-2 h-4 w-4" /> Add
               </Button>
@@ -530,7 +531,7 @@ export function BrandingPage() {
                   <TableCell className="text-xs">{(a.size / 1024).toFixed(1)} KB</TableCell>
                   <TableCell className="font-mono text-xs">{a.sha256.slice(0, 16)}…</TableCell>
                   <TableCell className="text-right">
-                    <Button size="sm" variant="ghost" aria-label="Delete"
+                    <Button requires="DELETE /branding/assets/:sha256" size="sm" variant="ghost" aria-label="Delete"
                       disabled={inUse.has(a.sha256)}
                       title={inUse.has(a.sha256) ? 'In use: remove it from the brand and save first' : 'Delete this file'}
                       onClick={() => { if (confirm('Delete this file?')) removeAsset.mutate(a.sha256) }}>

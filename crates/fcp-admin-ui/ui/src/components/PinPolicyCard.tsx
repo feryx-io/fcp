@@ -109,9 +109,9 @@ export function PinPolicyCard() {
       <CardContent className="space-y-4">
         <PolicyFields prefix="pin" draft={draft} set={setDraft} />
         <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>Save PIN policy</Button>
+          <Button requires="PUT /voicemail/pin-policy" onClick={() => save.mutate()} disabled={save.isPending}>Save PIN policy</Button>
           {current.data && !current.data.inherited && (
-            <Button variant="outline" onClick={() => inherit.mutate()} disabled={inherit.isPending}>
+            <Button requires="DELETE /voicemail/pin-policy" variant="outline" onClick={() => inherit.mutate()} disabled={inherit.isPending}>
               Use the platform's
             </Button>
           )}
@@ -146,7 +146,7 @@ export function PlatformPinPolicyCard() {
       <CardContent className="space-y-4">
         <PolicyFields prefix="platform-pin" draft={draft} set={setDraft} />
         <div className="flex items-center gap-3">
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>Save platform default</Button>
+          <Button requires="PUT /system/voicemail/pin-policy" onClick={() => save.mutate()} disabled={save.isPending}>Save platform default</Button>
           {note && <span className="text-sm text-muted-foreground" role="status">{note}</span>}
         </div>
       </CardContent>

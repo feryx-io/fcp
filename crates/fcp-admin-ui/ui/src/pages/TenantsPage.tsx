@@ -19,6 +19,7 @@ import { tenants, prompts, DEFAULT_TENANT_ID } from '@/api/endpoints'
 import type { Tenant, CreateTenantRequest, DestinationClass, DestinationOverride } from '@/types'
 import { formatDateTime } from '@/lib/utils'
 import { useIsPlatformAdmin } from '@/components/TenantSelector'
+import { useCan } from '@/stores/access'
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required').max(255),
@@ -104,6 +105,7 @@ export function TenantsPage() {
   const [editItem, setEditItem] = useState<Tenant | null>(null)
   const queryClient = useQueryClient()
   const isPlatformAdmin = useIsPlatformAdmin()
+  const can = useCan()
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ['tenants'],
@@ -189,17 +191,19 @@ export function TenantsPage() {
     },
     {
       id: 'actions',
-      cell: ({ row }) => (
+      cell: ({ row }) => can(['PUT /tenants/:id', 'DELETE /tenants/:id']) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Actions"><MoreHorizontal className="h-4 w-4" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => setEditItem(row.original)}>
-              <Pencil className="mr-2 h-4 w-4" />
-              Edit
-            </DropdownMenuItem>
-            {isPlatformAdmin && row.original.id !== DEFAULT_TENANT_ID && (
+            {can('PUT /tenants/:id') && (
+              <DropdownMenuItem onClick={() => setEditItem(row.original)}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
+              </DropdownMenuItem>
+            )}
+            {isPlatformAdmin && row.original.id !== DEFAULT_TENANT_ID && can('DELETE /tenants/:id') && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -368,7 +372,7 @@ export function TenantsPage() {
           </p>
         </div>
         {isPlatformAdmin && (
-          <Button onClick={() => { createForm.reset(); setCreateOpen(true) }}>
+          <Button requires="POST /tenants" onClick={() => { createForm.reset(); setCreateOpen(true) }}>
             <Plus className="mr-2 h-4 w-4" /> Add Tenant
           </Button>
         )}

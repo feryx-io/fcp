@@ -163,6 +163,7 @@ export interface SystemHealth {
 }
 
 export type AuthUser = S['AuthUserResponse']
+export type Access = S['AccessResponse']
 
 export type LoginRequest = S['LoginRequest']
 

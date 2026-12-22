@@ -25,6 +25,7 @@ import { users, locations, tenants } from '@/api/endpoints'
 import type { User, CreateUserRequest, UpdateUserRequest, Location } from '@/types'
 import { TenantField, useEffectiveTenantId, useIsPlatformAdmin, useTenantListFilter, useShowTenantColumn } from '@/components/TenantSelector'
 import { CallingDialog } from '@/components/CallingDialog'
+import { useCan } from '@/stores/access'
 import { formatDateTime } from '@/lib/utils'
 
 /** The display name a user has of their own: empty when it only reads as
@@ -112,6 +113,7 @@ const statusBadgeVariant = (status: string) => {
 
 export function UsersPage() {
   const isPlatformAdmin = useIsPlatformAdmin()
+  const can = useCan()
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [editUser, setEditUser] = useState<User | null>(null)
@@ -291,7 +293,12 @@ export function UsersPage() {
       : []),
     {
       id: 'actions',
-      cell: ({ row }) => (
+      cell: ({ row }) => can([
+        'POST /users/:username/restore', 'POST /users/:username/purge', 'PUT /users/:username',
+        'PUT /users/:username/password', 'PUT /users/:username/calling', 'PUT /users/:username/digest-password',
+        'DELETE /users/:username/digest-password', 'POST /users/:username/unlock', 'POST /users/:username/pin/unlock',
+        'DELETE /users/:username',
+      ]) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="Actions">
@@ -301,11 +308,13 @@ export function UsersPage() {
           <DropdownMenuContent align="end">
             {row.original.account_status === 'deprovisioned' ? (
               <>
-                <DropdownMenuItem onClick={() => restoreMutation.mutate(row.original.username)}>
-                  <Undo2 className="mr-2 h-4 w-4" />
-                  Restore
-                </DropdownMenuItem>
-                {isPlatformAdmin && (
+                {can('POST /users/:username/restore') && (
+                  <DropdownMenuItem onClick={() => restoreMutation.mutate(row.original.username)}>
+                    <Undo2 className="mr-2 h-4 w-4" />
+                    Restore
+                  </DropdownMenuItem>
+                )}
+                {isPlatformAdmin && can('POST /users/:username/purge') && (
                   <DropdownMenuItem
                     className="text-destructive"
                     onClick={() => {
@@ -321,46 +330,56 @@ export function UsersPage() {
               </>
             ) : (
               <>
-                <DropdownMenuItem onClick={() => setEditUser(row.original)}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setPasswordUser(row.original)}>
-                  <KeyRound className="mr-2 h-4 w-4" />
-                  Change Password
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setCallingUser(row.original)}>
-                  <Phone className="mr-2 h-4 w-4" />
-                  Calling Settings
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setDigestUser(row.original)}>
-                  <Phone className="mr-2 h-4 w-4" />
-                  Set Digest Credentials
-                </DropdownMenuItem>
-                {row.original.account_status === 'locked' && (
+                {can('PUT /users/:username') && (
+                  <DropdownMenuItem onClick={() => setEditUser(row.original)}>
+                    <Pencil className="mr-2 h-4 w-4" />
+                    Edit
+                  </DropdownMenuItem>
+                )}
+                {can('PUT /users/:username/password') && (
+                  <DropdownMenuItem onClick={() => setPasswordUser(row.original)}>
+                    <KeyRound className="mr-2 h-4 w-4" />
+                    Change Password
+                  </DropdownMenuItem>
+                )}
+                {can('PUT /users/:username/calling') && (
+                  <DropdownMenuItem onClick={() => setCallingUser(row.original)}>
+                    <Phone className="mr-2 h-4 w-4" />
+                    Calling Settings
+                  </DropdownMenuItem>
+                )}
+                {can(['PUT /users/:username/digest-password', 'DELETE /users/:username/digest-password']) && (
+                  <DropdownMenuItem onClick={() => setDigestUser(row.original)}>
+                    <Phone className="mr-2 h-4 w-4" />
+                    Set Digest Credentials
+                  </DropdownMenuItem>
+                )}
+                {row.original.account_status === 'locked' && can('POST /users/:username/unlock') && (
                   <DropdownMenuItem onClick={() => unlockMutation.mutate(row.original.username)}>
                     <LockOpen className="mr-2 h-4 w-4" />
                     Unlock Account
                   </DropdownMenuItem>
                 )}
-                {row.original.hoteling_pin_locked && (
+                {row.original.hoteling_pin_locked && can('POST /users/:username/pin/unlock') && (
                   <DropdownMenuItem onClick={() => unlockPinMutation.mutate(row.original.username)}>
                     <LockOpen className="mr-2 h-4 w-4" />
                     Unlock Hoteling PIN
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive"
-                  onClick={() => {
-                    if (confirm(`Delete user "${row.original.username}"? They are suspended now and purged when the tenant's grace period ends; until then they can be restored.`)) {
-                      deleteMutation.mutate(row.original.username)
-                    }
-                  }}
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete
-                </DropdownMenuItem>
+                {can('DELETE /users/:username') && <DropdownMenuSeparator />}
+                {can('DELETE /users/:username') && (
+                  <DropdownMenuItem
+                    className="text-destructive"
+                    onClick={() => {
+                      if (confirm(`Delete user "${row.original.username}"? They are suspended now and purged when the tenant's grace period ends; until then they can be restored.`)) {
+                        deleteMutation.mutate(row.original.username)
+                      }
+                    }}
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Delete
+                  </DropdownMenuItem>
+                )}
               </>
             )}
           </DropdownMenuContent>
@@ -381,11 +400,11 @@ export function UsersPage() {
             <Download className="mr-2 h-4 w-4" />
             Export
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
+          <Button requires="POST /users" variant="outline" onClick={() => setImportOpen(true)}>
             <Upload className="mr-2 h-4 w-4" />
             Bulk Import
           </Button>
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button requires="POST /users" onClick={() => setCreateOpen(true)}>
             <Plus className="mr-2 h-4 w-4" />
             Add User
           </Button>
@@ -1396,6 +1415,7 @@ function DigestCredentialsDialog({
           </div>
           <div className="flex justify-between">
             <Button
+              requires="DELETE /users/:username/digest-password"
               type="button"
               variant="outline"
               className="text-destructive"

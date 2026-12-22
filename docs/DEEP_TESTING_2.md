@@ -869,6 +869,48 @@ posted to chat. It found no new faults.
 that. It stays judged, so the 24-hour run (D6c) shows whether the cap
 holds.
 
+### D7a. The UI by role (v0.25.855)
+
+D7 is split three ways:
+- **D7a:** the UI by role (Q8), with the pages opened as a tenant
+  administrator and a read-only person.
+- **D7b:** the forms of §2.4's twelve pages, each checked through the
+  API.
+- **D7c:** the WebRTC join page in Firefox (Q7), and the TUI by role.
+
+What D7a adds:
+
+- **`GET /api/v1/auth/access`** lists every route the caller may call,
+  as `METHOD template`. It answers from the same table `enforce` applies
+  (`route_permissions::allowed_routes`, through the new `allows`).
+  `route_matrix.rs` checks it for every role in all three deployment
+  modes: it lists exactly what the table gives each role, and the
+  matrix already proves the API answers by the table.
+- **The admin UI asks it** at each new access token
+  (`stores/access.ts`).
+  - The navigation shows only pages whose read route the person may
+    call.
+  - A page opened by address that the person may not read says so,
+    instead of a page of refused requests.
+  - The admin UI's write buttons and menu items are drawn only for
+    those who may call their write: `Button`'s `requires` (248 of
+    them) and `useCan()` (391 route strings in all). A script checks
+    every string against the table.
+- **Playwright** (`pages.spec.ts`) now also opens every page as a
+  tenant administrator and as a read-only person:
+  - No page may ask for something its role is refused.
+  - A read-only person may see no button that writes.
+
+The second role's runs found pages asking for what the role may not
+read:
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| Every button showed to every role (the first pass's open S3). | S3 | Fixed: as above. |
+| In an enterprise, a tenant administrator's Routing page asked for `GET /trunks`, which the role is refused there by design, and failed with a 403. | S3 | Fixed: asked only of someone who may read trunks. |
+| A read-only person's Devices page asked for `GET /provisioning/key`, the tenant's provisioning secret, and failed with a 403. | S3 | Fixed: the provisioning URL card is shown only to someone who may read the key. |
+| Buttons that only edit a draft (Speech's language rows, Emergency's contacts) showed to people who could not save. | S4 | Gated on the save's route. |
+
 CI found the load's own mistakes, not the server's:
 - The first attendee could arrive before `*95` had taken the webinar
   live. The host now waits until the room tells it, by `fcp-qa`, that

@@ -81,5 +81,6 @@ test('a tenant administrator has no Encryption page', async ({ page }) => {
   await expect(nav.getByRole('link', { name: 'Encryption', exact: true })).toHaveCount(0)
   await page.goto('/admin/encryption')
   await settled(page)
-  await expect(page.getByText("Encryption is the platform administrator's.")).toBeVisible()
+  // The layout says so for every page a role may not read (D7a).
+  await expect(page.getByText('You do not have access to this page.')).toBeVisible()
 })

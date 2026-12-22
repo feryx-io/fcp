@@ -175,6 +175,7 @@ pub fn router() -> Router<ApiState> {
     let user_routes = Router::new()
         // Auth session endpoints that require a valid JWT
         .route("/auth/me", get(auth_session::me))
+        .route("/auth/access", get(auth_session::access))
         .route("/auth/app/approve", post(app_auth::approve))
         .route("/auth/app/sessions", post(app_auth::create_session))
         // Self-service (end-user portal)

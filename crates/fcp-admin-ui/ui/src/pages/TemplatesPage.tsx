@@ -88,7 +88,7 @@ export function TemplatesPage() {
             What a phone is given when it fetches its file. A device that names none gets its vendor's template whose model pattern matches it.
           </p>
         </div>
-        <Button onClick={() => { setPreview(null); setDraft({ ...EMPTY }) }}>
+        <Button requires="POST /config-templates" onClick={() => { setPreview(null); setDraft({ ...EMPTY }) }}>
           <Plus className="mr-2 h-4 w-4" /> New template
         </Button>
       </div>
@@ -99,6 +99,7 @@ export function TemplatesPage() {
           <div className="flex flex-wrap gap-2">
             {library.map((l) => (
               <Button
+                requires="POST /config-templates/library/:vendor"
                 key={l.name}
                 variant="outline"
                 size="sm"
@@ -137,8 +138,9 @@ export function TemplatesPage() {
               <TableCell className="font-mono text-xs">{t.model_pattern || 'any'}</TableCell>
               <TableCell className="text-sm text-muted-foreground">{t.description}</TableCell>
               <TableCell className="whitespace-nowrap text-right">
-                <Button variant="ghost" size="icon" aria-label="Edit" onClick={() => edit(t)}><Pencil className="h-4 w-4" /></Button>
+                <Button requires="PATCH /config-templates/:id" variant="ghost" size="icon" aria-label="Edit" onClick={() => edit(t)}><Pencil className="h-4 w-4" /></Button>
                 <Button
+                  requires="POST /config-templates/:id/resync"
                   variant="ghost"
                   size="icon"
                   aria-label="Tell its phones to fetch again"
@@ -149,6 +151,7 @@ export function TemplatesPage() {
                   <RefreshCw className="h-4 w-4" />
                 </Button>
                 <Button
+                  requires="DELETE /config-templates/:id"
                   variant="ghost"
                   size="icon"
                   aria-label="Delete"

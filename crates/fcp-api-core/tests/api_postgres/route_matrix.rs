@@ -1345,15 +1345,48 @@ async fn role_matrix(mode: DeploymentMode) {
         let username = format!("role-{}", name.replace('_', "-"));
         app.create_user_with_role(&username, name).await;
         let jwt = session(&app, &username).await;
+        // What the admin UI is told the role may call (D7a): the table's
+        // answer for every route, Open ones included.
+        let access = app
+            .send_as(&jwt, Method::GET, "/api/v1/auth/access", None)
+            .await;
+        assert_eq!(access.status, StatusCode::OK, "{}", access.text);
+        assert_eq!(
+            access.json["admin"],
+            json!(*role != UserRole::EndUser),
+            "{name}"
+        );
+        assert_eq!(
+            access.json["platform_admin"],
+            json!(*role == UserRole::SuperAdmin),
+            "{name}"
+        );
+        let listed: BTreeSet<String> = access.json["routes"]
+            .as_array()
+            .expect("routes")
+            .iter()
+            .map(|r| r.as_str().unwrap().to_string())
+            .collect();
         for (m, template, gate) in ROUTES {
-            if *gate == Gate::Open || bound_elsewhere(template) {
-                continue;
-            }
             let allowed = match gate {
                 Gate::Open => true,
                 Gate::AnyAdmin => *role != UserRole::EndUser,
                 Gate::Needs(p) => roles_have_permission(&[*role], *p, mode),
             };
+            if listed.contains(&format!("{m} {template}")) != allowed {
+                wrong.push(format!(
+                    "{name}: /auth/access {} {m} {template}, which the table {}",
+                    if allowed { "leaves out" } else { "lists" },
+                    if allowed {
+                        "gives the role"
+                    } else {
+                        "does not"
+                    }
+                ));
+            }
+            if *gate == Gate::Open || bound_elsewhere(template) {
+                continue;
+            }
             // Ids that name nothing: the gate decides before the handler
             // looks, and nothing is changed.
             let path = concrete(template, |_| Some("no-such-thing-0d3".into()))
