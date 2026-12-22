@@ -214,6 +214,9 @@ struct Inner {
     /// The realm to challenge a REGISTER with before accepting it; unset
     /// (the default) takes every REGISTER as it comes.
     challenge_realm: std::sync::Mutex<Option<String>>,
+    /// The name the server's TLS certificate is checked against, whatever
+    /// the request names ([`Phone::set_tls_server_name`]).
+    tls_name: Arc<OnceLock<String>>,
     /// The account a new INVITE must prove with a digest, as a carrier's
     /// termination does ([`Phone::challenge_invites`]); unset takes every
     /// INVITE.
@@ -660,6 +663,7 @@ struct PhoneDispatcher {
 struct PhoneTls {
     pool: Arc<sip_transport::pool::TlsPool>,
     client: Arc<tokio_rustls::rustls::ClientConfig>,
+    name: Arc<OnceLock<String>>,
 }
 
 #[async_trait]
@@ -675,9 +679,13 @@ impl TransportDispatcher for PhoneDispatcher {
                     .tls
                     .as_ref()
                     .ok_or_else(|| anyhow!("this phone was not made for TLS"))?;
-                let server_name = ctx
-                    .server_name()
-                    .map(str::to_string)
+                // A name this phone was given comes first: its requests
+                // name the tenant's domain, which the certificate need not.
+                let server_name = tls
+                    .name
+                    .get()
+                    .cloned()
+                    .or_else(|| ctx.server_name().map(str::to_string))
                     .unwrap_or_else(|| ctx.peer().ip().to_string());
                 tls.pool
                     .send_tls(ctx.peer(), server_name, Arc::clone(&tls.client), payload)
@@ -922,6 +930,75 @@ impl Phone {
         .await
     }
 
+    /// As [`Phone::behind_nat`], over SIPS to `server` under the CAs in
+    /// `ca_pem`: a desk phone on TLS behind a router, without RFC 5626
+    /// outbound. Its connection leaves from the address the kernel picks
+    /// toward `server`; bind at that address so its RTP comes from where
+    /// its SIP does, as both do through a router.
+    pub async fn behind_nat_tls(
+        bind: &str,
+        advertised: std::net::IpAddr,
+        username: &str,
+        password: &str,
+        realm: &str,
+        server: SocketAddr,
+        ca_pem: &std::path::Path,
+    ) -> Result<Self> {
+        Self::build(
+            bind,
+            username,
+            username,
+            password,
+            realm,
+            server,
+            Some(ca_pem),
+            None,
+            None,
+            Some(advertised),
+        )
+        .await
+    }
+
+    /// A phone out on the internet, as a deployed stack's phones are
+    /// (`docs/DEEP_TESTING_2.md` D8a): over SIPS to `server`, checking its
+    /// certificate is `server_name`'s under the CAs in `ca_pem`, and
+    /// bound at every address so its media can leave the machine. It names
+    /// `advertised` in its Contact and SDP, the address it has here; a
+    /// router between it and the server rewrites nothing, so the server
+    /// finds it by where its packets come from, as it does any phone
+    /// behind NAT.
+    pub async fn outside(
+        username: &str,
+        password: &str,
+        domain: &str,
+        server: SocketAddr,
+        server_name: &str,
+        ca_pem: &std::path::Path,
+        advertised: std::net::IpAddr,
+    ) -> Result<Self> {
+        let phone = Self::build(
+            "0.0.0.0:0",
+            username,
+            username,
+            password,
+            domain,
+            server,
+            Some(ca_pem),
+            None,
+            None,
+            Some(advertised),
+        )
+        .await?;
+        phone.set_tls_server_name(server_name);
+        Ok(phone)
+    }
+
+    /// The name a TLS server's certificate is checked against, in place of
+    /// the host each request names.
+    pub fn set_tls_server_name(&self, name: &str) {
+        let _ = self.inner.tls_name.set(name.to_string());
+    }
+
     /// A phone app (`docs/PUSH.md`): over SIPS as [`Phone::new_tls`],
     /// naming its `instance` in each REGISTER (RFC 5626 `+sip.instance`),
     /// with the push address [`Phone::set_push`] gives it, and able to
@@ -989,6 +1066,7 @@ impl Phone {
 
         // The inbound channel: the socket, and any TLS connection, feed it.
         let (tx, mut rx) = mpsc::channel::<InboundPacket>(256);
+        let tls_name = Arc::new(OnceLock::new());
         let tls = match tls_ca {
             Some(ca) => {
                 let pool = Arc::new(sip_transport::pool::TlsPool::new());
@@ -996,6 +1074,7 @@ impl Phone {
                 Some(PhoneTls {
                     pool,
                     client: crate::tls::client_config(ca)?,
+                    name: Arc::clone(&tls_name),
                 })
             }
             None => None,
@@ -1017,6 +1096,7 @@ impl Phone {
             uas: OnceLock::new(),
             registrations: std::sync::Mutex::new(Vec::new()),
             challenge_realm: std::sync::Mutex::new(None),
+            tls_name,
             invite_account: std::sync::Mutex::new(None),
             invite_usernames: std::sync::Mutex::new(Vec::new()),
             uac: OnceLock::new(),

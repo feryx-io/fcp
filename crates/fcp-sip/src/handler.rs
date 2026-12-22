@@ -3122,6 +3122,24 @@ impl SipMessageHandler {
 
     /// Learn one leg's RTP address from its first packet from `source`,
     /// rather than its SDP, on an anchored call.
+    /// Where a caller behind NAT was seen, when its INVITE's SDP names an
+    /// address only its own network reaches (`crate::nat`): its RTP must
+    /// be learned from there, by a node that keeps the call's media.
+    fn caller_behind_nat(
+        &self,
+        call_id: &fcp_b2bua_core::CallId,
+        request: &sip_core::Request,
+    ) -> Option<std::net::IpAddr> {
+        self.call_manager
+            .get_call(call_id)
+            .and_then(|c| c.a_leg.contact)
+            .map(|peer| peer.ip())
+            .filter(|peer| {
+                crate::body::request_sdp(request)
+                    .is_some_and(|sdp| crate::nat::learns_media_address(&sdp, *peer))
+            })
+    }
+
     async fn latch_leg(
         &self,
         call_id: &fcp_b2bua_core::CallId,
@@ -5446,15 +5464,7 @@ impl SipMessageHandler {
         };
 
         // Where a caller behind NAT was seen: its RTP is learned from there.
-        let caller_behind_nat = self
-            .call_manager
-            .get_call(call_id)
-            .and_then(|c| c.a_leg.contact)
-            .map(|peer| peer.ip())
-            .filter(|peer| {
-                crate::body::request_sdp(request)
-                    .is_some_and(|sdp| crate::nat::learns_media_address(&sdp, *peer))
-            });
+        let caller_behind_nat = self.caller_behind_nat(call_id, request);
 
         // Extract codecs from A-leg SDP
         let a_leg_codecs = if let Some(sdp) = crate::body::request_sdp(request) {
@@ -7798,7 +7808,13 @@ impl SipMessageHandler {
                                                 // RTP must flow directly between the phone and
                                                 // the conference server so that the conference
                                                 // server's audio bridge handles mixing, DTMF
-                                                // detection (PIN entry), and recording.
+                                                // detection (PIN entry), and recording. Not for
+                                                // a caller behind NAT: its SDP names an address
+                                                // the conference server cannot reach, so the
+                                                // node keeps its media and learns where it is
+                                                // (`docs/DEEP_TESTING_2.md` D8a).
+                                                let behind_nat =
+                                                    self.caller_behind_nat(&call_id, request);
                                                 let old_session = self
                                                     .call_manager
                                                     .get_call(&call_id)
@@ -7808,14 +7824,17 @@ impl SipMessageHandler {
                                                         } else {
                                                             None
                                                         }
-                                                    });
-                                                let _ = self.call_manager.update_call(
-                                                    &call_id,
-                                                    |call| {
-                                                        call.media_anchored = false;
-                                                        call.media_session_id = None;
-                                                    },
-                                                );
+                                                    })
+                                                    .filter(|_| behind_nat.is_none());
+                                                if behind_nat.is_none() {
+                                                    let _ = self.call_manager.update_call(
+                                                        &call_id,
+                                                        |call| {
+                                                            call.media_anchored = false;
+                                                            call.media_session_id = None;
+                                                        },
+                                                    );
+                                                }
                                                 // Tear down the pre-allocated media session
                                                 if let (Some(session_id), Some(mm)) =
                                                     (old_session, &self.media_manager)
@@ -7826,7 +7845,11 @@ impl SipMessageHandler {
                                                         debug!(call_id = %call_id, error = %e, "Failed to terminate pre-allocated media session (may already be gone)");
                                                     }
                                                 }
-                                                info!(call_id = %call_id, "Media anchoring disabled for conference call — RTP flows directly to conference server");
+                                                if let Some(seen) = behind_nat {
+                                                    info!(call_id = %call_id, %seen, "Conference call keeps its media at the node: the caller is behind NAT");
+                                                } else {
+                                                    info!(call_id = %call_id, "Media anchoring disabled for conference call — RTP flows directly to conference server");
+                                                }
                                             }
                                             Err(e) => {
                                                 warn!(call_id = %call_id, error = %e, "Failed to create conference binding");
@@ -10348,9 +10371,17 @@ impl SipMessageHandler {
                     {
                         warn!(call_id = %call_id, error = %e, "Could not relay the callee's video");
                     }
-                    // A callee behind NAT answers from where it was rung.
-                    if let Some(rung) = crate::nat::uri_address(&target.to_string())
-                        .filter(|rung| crate::nat::learns_media_address(original_sdp, *rung))
+                    // A callee behind NAT answers from where it was rung:
+                    // down its connection, the connection's far end (a TLS
+                    // phone registered from behind NAT keeps the Contact
+                    // it sent, its LAN address); else the address rung.
+                    let rung = winning_flow_token
+                        .as_deref()
+                        .and_then(|token| self.flow_registry.lookup(token))
+                        .map(|flow| flow.peer_addr.ip())
+                        .or_else(|| crate::nat::uri_address(&target.to_string()));
+                    if let Some(rung) =
+                        rung.filter(|rung| crate::nat::learns_media_address(original_sdp, *rung))
                     {
                         self.latch_leg(&call_id, fcp_media::backend::Leg::B, rung)
                             .await;

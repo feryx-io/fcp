@@ -1024,3 +1024,54 @@ is refused before any form is shown.
 | The TUI's tenant keys (`a`, `e`, `d`) checked no permission at all. | S3 | Fixed with the rest. |
 | In Line Bindings, `d` deleted the selected binding at once, with no confirmation and no permission check. | S3 | Fixed: checked, and `d` must be pressed twice. |
 | The TUI's header named a user and role it made up ("admin", super administrator). | — | It says what the token is: platform administrator, administrator or user. |
+
+### D8a. The D8 server from outside (v0.25.858)
+
+`crates/fcp-testkit/tests/d8.rs` checks the D8 server the way a
+customer's phones and an operator reach it: by its public name, through
+this machine's NAT and Google's. `deploy/gcp-d8/smoke.sh <domain>` runs
+it. The script reads the admin's static token from the VM over IAP SSH
+into its own environment and never prints it. The test skips unless
+`FCP_D8_DOMAIN` and `FCP_D8_TOKEN` are set.
+
+What one run does:
+- **A tenant of its own.** `d8-smoke` claims `smoke.<domain>`. It holds
+  three users (2901, 2902, and 2903 with a mailbox), a flow on a number
+  that plays an uploaded 1,200 Hz prompt, and room 2990. The first run
+  makes them and later runs reuse them. Each run sets new random
+  passwords, so none is kept anywhere.
+- **Two phones over TLS.** The test kit's new `Phone::outside` binds
+  every address, names its LAN address as a phone behind a router does,
+  and checks the certificate against the server's name under the public
+  roots.
+- **A call between them**, with a tone each way.
+- **The flow**, heard playing its prompt.
+- **Voicemail.** The call to 2903 leaves a message. The test finds it
+  through the API and deletes it.
+- **The room**, with both phones talking at once.
+- **The admin's API.** It reads twelve tenant lists, the services, the
+  cluster and the SNMP catalog. It checks both phones are among the
+  registrations and that the calls left records.
+- **An SNMP test trap.** A v2c destination points at a listener the test
+  starts on the VM over IAP SSH. The listener must receive a trap
+  carrying the destination's community, and the destination is deleted
+  after.
+- **Nothing left behind.** The phones unregister at the end.
+
+Every failure is collected, so one run reports all of them.
+
+The first runs against D8 (v0.25.838) passed everything except audio.
+Registration over TLS, the flow (once the phone sent RTP, as every
+phone does), the API round and the SNMP trap all worked. These findings
+came out of it:
+
+| Finding | Severity | Dealt with |
+|---|---|---|
+| The test kit's TLS phone checked the certificate against the host each request named. A phone in a tenant's own domain (`smoke.d8.feryx.io`) at a server whose certificate is `d8.feryx.io` could not connect. | Test kit | Fixed: `Phone::set_tls_server_name`. |
+| A TLS phone behind NAT without RFC 5626 outbound had no audio either way when called. The registrar keeps such a phone's Contact as sent, a LAN address, and reaches it down its connection. The callee's leg was judged by that Contact, so it never learned the phone's address: the node sent the audio to the LAN address and refused what came from the router ("Rejected RTP packet … leg b (not its peer)"). A desk phone on TLS behind a router is the common case. Anvil uses outbound, so the hand sessions never hit it. | S2 | Fixed: the callee answering down a connection is judged by where the connection comes from. `srtp.rs` `tls_phones_behind_nat_hear_each_other` failed both ways before the fix. |
+| A phone behind NAT that dialled a room through the call manager heard nothing. The call manager drops its media from every room call so that the conference server meets the phone directly, but the phone's SDP names a LAN address the conference server cannot reach. | S2 | Fixed: a caller behind NAT keeps its media at the node, which learns where it is. A PIN entered by RFC 2833 still reaches the room. `rooms.rs` `a_phone_behind_nat_is_heard_in_a_room_and_hears_it` failed (0 packets to Alice) before the fix. |
+| Voicemail refused every call in a tenant other than the default ("no tenant context could be derived from SIP addressing"). | S2 | Already fixed on main by D6, which names the caller's tenant on a forward to the voicemail server. D8 ran v0.25.838, from before it. |
+
+The suite is green against D8 only after D8 is upgraded to a release
+with these fixes. Until then it reports the two audio findings and the
+voicemail refusal.

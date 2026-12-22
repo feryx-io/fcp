@@ -1,7 +1,8 @@
 //! SDES-SRTP toward a softphone (`docs/SOFTPHONE.md` phase A5): a device
 //! registered over TLS is offered `RTP/SAVP` with the node's key for the
 //! call, a device of the same user registered over UDP is offered plain RTP,
-//! and the encrypting device's answer is taken. Skipped without
+//! and the encrypting device's answer is taken. A TLS phone behind NAT is
+//! heard and hears whichever end of the call it is. Skipped without
 //! `FCP_TEST_DATABASE_URL`.
 
 use fcp_testkit::certs::ClusterCa;
@@ -285,4 +286,79 @@ async fn keepalives_over_tls_leave_the_connection_carrying_sip() {
     );
     stack.service.stop().await;
     stack.db.drop_db().await;
+}
+
+/// A desk phone on TLS behind a router, without RFC 5626 outbound, names
+/// its LAN address in its Contact and SDP. Rung down its connection, it
+/// answers from the router's address: its RTP is learned from there, as a
+/// caller's is. Found by D8a from outside D8 (`docs/DEEP_TESTING_2.md`
+/// D8a): the callee's leg was read off the Contact the registrar keeps for
+/// a TLS phone, a LAN address, so the node sent its audio to that address
+/// and refused what came from the router.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tls_phones_behind_nat_hear_each_other() {
+    let Some(Stack {
+        service,
+        seed,
+        db,
+        tls,
+        ca,
+        _dir,
+        ..
+    }) = stack().await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = seed.user("alice", "alice-pw", "1001").await;
+    let bob = seed.user("bob", "bob-pw", "1002").await;
+    // Each names an address it is not at; both connect from 127.0.0.1.
+    let lan: std::net::IpAddr = "127.0.0.9".parse().unwrap();
+    let phone = |user: &fcp_testkit::seed::SeededUser| {
+        let (ca, user) = (ca.ca_path.clone(), user.clone());
+        async move {
+            Phone::behind_nat_tls(
+                "127.0.0.1:0",
+                lan,
+                &user.username,
+                &user.password,
+                REALM,
+                tls,
+                &ca,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let (alice_phone, bob_phone) = (phone(&alice).await, phone(&bob).await);
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+
+    let call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        let logs = service.kill().await;
+        panic!("Bob's phone did not ring\n{logs}");
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    call.answered(SOON).await.expect("answered");
+    call.media().play_tone(440.0, 3000);
+    bob_call.media().play_tone(880.0, 3000);
+    let bob_hears = bob_call.media().heard(440, SOON).await;
+    let alice_hears = call.media().heard(880, SOON).await;
+    if !(bob_hears && alice_hears) {
+        let (a, b) = (
+            call.media().packets_received(),
+            bob_call.media().packets_received(),
+        );
+        let logs = service.kill().await;
+        panic!(
+            "Bob (the callee) hears Alice: {bob_hears} ({b} packets); \
+             Alice hears Bob: {alice_hears} ({a} packets)\n{logs}"
+        );
+    }
+    call.hangup().await.unwrap();
+    assert!(bob_call.ended(SOON).await);
+
+    service.stop().await;
+    db.drop_db().await;
 }
