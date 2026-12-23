@@ -166,8 +166,28 @@ impl Repo {
             args.push(p.display().to_string());
         }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = self.run(&refs).await?;
-        summary(&out)
+        let out = self
+            .command(&refs)
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .context("restic backup")?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            // Exit 3: the snapshot was made, some files unread. A file a
+            // service removed between restic listing and reading it (a CDR
+            // spool segment shipped, a temporary file) was not lost; it
+            // is no longer there to keep. Anything else unread fails the run.
+            if out.status.code() == Some(3) && only_vanished(&stderr) {
+                tracing::info!(
+                    unread = %tail(&stderr),
+                    "Backups: files went away while being read; the snapshot holds the rest"
+                );
+            } else {
+                bail!("restic backup failed: {}", tail(&stderr));
+            }
+        }
+        summary(&String::from_utf8_lossy(&out.stdout))
     }
 
     /// Keep what retention says for snapshots tagged `tag`, and prune.
@@ -282,6 +302,31 @@ impl Repo {
 }
 
 /// The last lines of what a tool said, for an error.
+/// Whether every error `backup --json` wrote to stderr is a file that
+/// went away while it was being read (and there is at least one).
+pub fn only_vanished(stderr: &str) -> bool {
+    let mut any = false;
+    for line in stderr.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            // restic's closing "Warning: at least one source file could
+            // not be read" is plain text.
+            if line.starts_with("Warning: at least one source file could not be read") {
+                continue;
+            }
+            return false;
+        };
+        if v["message_type"] != "error" {
+            continue;
+        }
+        let message = v["error"]["message"].as_str().unwrap_or_default();
+        if !message.ends_with("no such file or directory") {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 fn tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(4)..].join(" | ")
@@ -313,5 +358,22 @@ mod tests {
         let s = super::summary(out).unwrap();
         assert_eq!((s.snapshot_id.as_str(), s.data_added), ("ab12cd34", 1234));
         assert!(super::summary("{}").is_err());
+    }
+
+    /// The soak's backups failed twice on a CDR spool segment shipped
+    /// while restic read the volume: a file gone is not a file lost.
+    #[test]
+    fn only_files_that_went_away_are_forgiven() {
+        let gone = r#"{"message_type":"error","error":{"message":"lstat /data/call-manager/cdr-spool/open/eb9f.json: no such file or directory"},"during":"archival","item":"/data/call-manager/cdr-spool/open/eb9f.json"}
+Warning: at least one source file could not be read
+"#;
+        assert!(super::only_vanished(gone));
+        let denied = r#"{"message_type":"error","error":{"message":"open /data/x: permission denied"},"during":"archival","item":"/data/x"}
+Warning: at least one source file could not be read
+"#;
+        assert!(!super::only_vanished(denied));
+        assert!(!super::only_vanished(&format!("{gone}{denied}")));
+        assert!(!super::only_vanished("Fatal: unable to open repository"));
+        assert!(!super::only_vanished(""));
     }
 }
