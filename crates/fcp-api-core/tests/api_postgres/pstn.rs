@@ -156,12 +156,13 @@ async fn provider_accounts_are_kept_checked_and_offered() {
     assert!(!keyed.text.contains("key-secret"), "{}", keyed.text);
 
     // A check: failing once Twilio stops taking the key, in its words;
-    // unchecked when Twilio cannot answer; ok again.
+    // unchecked when Twilio cannot answer; ok again. A key may not read
+    // the account itself, so the check names none.
     let check = format!("{one}/check");
     let ok = app.admin(Method::POST, &check, None).await;
     assert_eq!(ok.status, StatusCode::OK, "{}", ok.text);
     assert_eq!(ok.json["account"]["status"], "ok");
-    assert_eq!(ok.json["info"]["name"], "Stand-in");
+    assert!(ok.json["info"]["name"].is_null(), "{}", ok.text);
     twilio.refuse_next(401, 20003, "Authenticate");
     let failing = app.admin(Method::POST, &check, None).await;
     assert_eq!(
@@ -169,9 +170,12 @@ async fn provider_accounts_are_kept_checked_and_offered() {
         "{}",
         failing.text
     );
-    assert_eq!(
-        failing.json["account"]["status_reason"],
-        "Twilio: Authenticate"
+    let reason = failing.json["account"]["status_reason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        reason.starts_with("Twilio: Authenticate. The API key SKplatformkey was refused"),
+        "{reason}"
     );
     assert!(failing.json["info"].is_null());
     twilio.refuse_next(503, 20503, "Service Unavailable");

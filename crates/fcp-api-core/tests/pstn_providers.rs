@@ -114,7 +114,28 @@ async fn twilio_does_what_fcp_asks() {
             secret: "key-secret".into(),
         },
     );
-    keyed.check().await.unwrap();
+    // Checked on trunks and numbers: Twilio refuses an API key the
+    // account itself, as the stand-in does.
+    assert_eq!(keyed.check().await.unwrap().name, None);
+    // A Restricted key has no trunking permissions, and is told why.
+    t.accept_restricted_key("SKrestricted", "restricted-secret");
+    let restricted = provider(
+        &twilio_config(&t),
+        &PstnCredentials::Twilio {
+            account_sid: SID.into(),
+            api_key_sid: Some("SKrestricted".into()),
+            secret: "restricted-secret".into(),
+        },
+    );
+    let e = restricted.check().await.unwrap_err();
+    assert!(e.refused_credentials());
+    assert!(
+        e.message
+            .contains("SKrestricted was refused Elastic SIP Trunking")
+            && e.message.contains("Standard key"),
+        "{}",
+        e.message
+    );
 
     // A throttled request is waited out; a refusal is reported as said.
     t.throttle(2);

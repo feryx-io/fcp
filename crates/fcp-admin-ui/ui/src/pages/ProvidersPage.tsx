@@ -131,7 +131,10 @@ function AccountsCard({ scope }: { scope: PstnScope }) {
               <TableBody>
                 {own.map((a) => (
                   <TableRow key={a.id}>
-                    <TableCell className="font-medium">{a.name}</TableCell>
+                    <TableCell className="font-medium">
+                      {a.name}
+                      {a.account_ref && <div className="text-xs font-normal text-muted-foreground">{a.account_ref}</div>}
+                    </TableCell>
                     <TableCell>{providerLabel(a.provider)}</TableCell>
                     <TableCell>{statusBadge(a)}</TableCell>
                     <TableCell><ConnectionCell scope={scope} account={a} onSaid={report} /></TableCell>
@@ -244,11 +247,18 @@ function AccountDialog({ scope, account, onDone, onCancel }: {
   const [name, setName] = useState(account?.name ?? '')
   const [sid, setSid] = useState('')
   const [token, setToken] = useState('')
+  // Twilio: a Standard API key (recommended), or the account's Auth Token.
+  const [twilioAuth, setTwilioAuth] = useState<'key' | 'token'>(
+    account && !account.account_ref?.includes('(key ') ? 'token' : 'key')
+  const [keySid, setKeySid] = useState('')
+  const [keySecret, setKeySecret] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [countries, setCountries] = useState((account?.settings?.allowed_countries ?? ['US', 'CA']).join(', '))
   const [tls, setTls] = useState(account?.settings?.tls ?? true)
   const [error, setError] = useState<string | null>(null)
-  const typed = provider === 'twilio' ? sid.trim() !== '' || token.trim() !== '' : apiKey.trim() !== ''
+  const typed = provider === 'twilio'
+    ? [sid, token, keySid, keySecret].some((v) => v.trim() !== '')
+    : apiKey.trim() !== ''
   const save = useMutation({
     mutationFn: () => {
       const body: PstnAccountInput = {
@@ -260,9 +270,11 @@ function AccountDialog({ scope, account, onDone, onCancel }: {
       }
       if (!account) body.provider = provider
       if (!account || typed) {
-        body.credentials = provider === 'twilio'
-          ? { account_sid: sid.trim(), auth_token: token.trim() }
-          : { api_key: apiKey.trim() }
+        body.credentials = provider !== 'twilio'
+          ? { api_key: apiKey.trim() }
+          : twilioAuth === 'key'
+            ? { account_sid: sid.trim(), api_key_sid: keySid.trim(), api_key_secret: keySecret.trim() }
+            : { account_sid: sid.trim(), auth_token: token.trim() }
       }
       return account ? pstn.update(scope, account.id, body) : pstn.create(scope, body)
     },
@@ -304,10 +316,40 @@ function AccountDialog({ scope, account, onDone, onCancel }: {
                   placeholder={account ? 'Kept' : 'AC…'} onChange={(e) => setSid(e.target.value)} />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="pstn-token">Auth token</Label>
-                <Input id="pstn-token" type="password" value={token} required={!account || sid.trim() !== ''} autoComplete="off"
-                  placeholder={account ? 'Kept' : ''} onChange={(e) => setToken(e.target.value)} />
+                <Label htmlFor="pstn-auth">Sign in with</Label>
+                <Select value={twilioAuth} onValueChange={(v) => setTwilioAuth(v as 'key' | 'token')}>
+                  <SelectTrigger id="pstn-auth" aria-label="Sign in with"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="key">An API key (recommended)</SelectItem>
+                    <SelectItem value="token">The Auth Token</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {twilioAuth === 'key'
+                    ? 'A Standard key, which cannot reach the account itself or its keys. A Restricted key cannot manage SIP trunks, so it is refused.'
+                    : 'The Auth Token opens the whole account. An API key can be revoked on its own.'}
+                </p>
               </div>
+              {twilioAuth === 'key' ? (
+                <>
+                  <div className="space-y-1">
+                    <Label htmlFor="pstn-key-sid">API key SID</Label>
+                    <Input id="pstn-key-sid" value={keySid} required={!account || sid.trim() !== ''} autoComplete="off"
+                      placeholder={account ? 'Kept' : 'SK…'} onChange={(e) => setKeySid(e.target.value)} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="pstn-key-secret">API key secret</Label>
+                    <Input id="pstn-key-secret" type="password" value={keySecret} required={!account || sid.trim() !== '' || keySid.trim() !== ''} autoComplete="off"
+                      placeholder={account ? 'Kept' : ''} onChange={(e) => setKeySecret(e.target.value)} />
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-1">
+                  <Label htmlFor="pstn-token">Auth token</Label>
+                  <Input id="pstn-token" type="password" value={token} required={!account || sid.trim() !== ''} autoComplete="off"
+                    placeholder={account ? 'Kept' : ''} onChange={(e) => setToken(e.target.value)} />
+                </div>
+              )}
             </>
           ) : (
             <div className="space-y-1">

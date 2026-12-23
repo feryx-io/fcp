@@ -134,6 +134,25 @@ as for redirection accounts. A check reads the account (Twilio `GET
 Accounts/{Sid}`, Telnyx `GET /v2/balance`) and says what is wrong in the
 provider's own words.
 
+**Twilio: an API key, not the Auth Token** (v0.25.863). The Auth Token opens
+the whole account, and it can only be rotated, never taken back on its own.
+The admin UI offers a Twilio API key first. Twilio has three kinds:
+
+- **Main:** the same as the Auth Token.
+- **Standard:** everything but the account itself and its keys (`/Accounts`,
+  `/Keys`). This is the one to use.
+- **Restricted:** only the permissions it is given. It does not work for
+  FCP, because Twilio has no permissions for the Elastic SIP Trunking API
+  (`trunking.twilio.com`), so it cannot make, look at or repair a
+  connection. Its permission list also has no reading of addresses, and no
+  credentials inside a credential list.
+
+A Standard key may not read `Accounts/{Sid}`, so an account given an API key
+is checked on what FCP does with it: listing the trunks (`GET /v1/Trunks`),
+then the numbers (`GET IncomingPhoneNumbers`). A key refused either says so,
+and names the Standard key. The account's name is not known with a key; the
+UI shows its SIDs (`AC… (key SK…)`) instead.
+
 A **platform account** is the operator's, offered to tenants the way the
 platform's speech providers are (Q1). The platform administrator sets, per
 tenant:
