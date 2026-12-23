@@ -504,14 +504,24 @@ async fn handle_packet(
 
         // ACK doesn't create a transaction
         if req.method() == &Method::Ack {
-            if let Some(branch) = request_branch_id(&req) {
-                let key = TransactionKey::new(branch, Method::Invite, true);
-                transaction_mgr.ack_received(&key).await;
+            let absorbed = match request_branch_id(&req) {
+                Some(branch) => {
+                    let key = TransactionKey::new(branch, Method::Invite, true);
+                    transaction_mgr.ack_received(&key).await
+                }
+                None => false,
+            };
+            if !absorbed {
+                transaction_mgr.success_ack_received(&req).await;
             }
             return;
         }
 
         let handle = transaction_mgr.receive_request(req.clone(), ctx).await;
+        // The transaction layer answers a retransmission itself.
+        if handle.is_retransmission() {
+            return;
+        }
 
         let registrar = Arc::clone(registrar);
         let admission = Arc::clone(admission);

@@ -176,6 +176,8 @@ struct Inner {
     uac: OnceLock<Arc<IntegratedUAC>>,
     /// Answer every INVITE at once, rather than ringing until told.
     auto_answer: std::sync::atomic::AtomicBool,
+    /// Shared with the dispatcher: 2xx responses to an INVITE to lose.
+    lose_answers: Arc<std::sync::atomic::AtomicUsize>,
     /// On a REFER: dial the Refer-To, report with NOTIFY, drop the old
     /// leg on success — what a phone does on a blind transfer.
     follow_refers: std::sync::atomic::AtomicBool,
@@ -658,12 +660,48 @@ pub struct Phone {
 struct PhoneDispatcher {
     socket: Arc<UdpSocket>,
     tls: Option<PhoneTls>,
+    /// 2xx responses to an INVITE still to be lost on UDP
+    /// ([`Phone::lose_next_answers`]).
+    lose_answers: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// A 2xx response to an INVITE: what [`Phone::lose_next_answers`] loses.
+fn is_invite_answer(payload: &[u8]) -> bool {
+    if !payload.starts_with(b"SIP/2.0 2") {
+        return false;
+    }
+    let text = String::from_utf8_lossy(payload);
+    text.lines()
+        .take_while(|line| !line.is_empty())
+        .any(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.starts_with("cseq:") && lower.trim_end().ends_with(" invite")
+        })
 }
 
 struct PhoneTls {
     pool: Arc<sip_transport::pool::TlsPool>,
     client: Arc<tokio_rustls::rustls::ClientConfig>,
     name: Arc<OnceLock<String>>,
+}
+
+impl PhoneDispatcher {
+    /// One of the answers [`Phone::lose_next_answers`] asked to lose, if
+    /// any are left.
+    fn take_lost_answer(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut left = self.lose_answers.load(Relaxed);
+        while left > 0 {
+            match self
+                .lose_answers
+                .compare_exchange_weak(left, left - 1, Relaxed, Relaxed)
+            {
+                Ok(_) => return true,
+                Err(now) => left = now,
+            }
+        }
+        false
+    }
 }
 
 #[async_trait]
@@ -692,6 +730,10 @@ impl TransportDispatcher for PhoneDispatcher {
                     .await
             }
             _ => {
+                if is_invite_answer(&payload) && self.take_lost_answer() {
+                    debug!("a 2xx to an INVITE lost on purpose");
+                    return Ok(());
+                }
                 self.socket.send_to(&payload, ctx.peer()).await?;
                 Ok(())
             }
@@ -1081,9 +1123,11 @@ impl Phone {
         };
         let tls_pool = tls.as_ref().map(|t| Arc::clone(&t.pool));
         let transport_param = if tls.is_some() { ";transport=tls" } else { "" };
+        let lose_answers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let dispatcher: Arc<dyn TransportDispatcher> = Arc::new(PhoneDispatcher {
             socket: Arc::clone(&socket),
             tls,
+            lose_answers: Arc::clone(&lose_answers),
         });
         let tm = Arc::new(TransactionManager::new(Arc::clone(&dispatcher)));
 
@@ -1101,6 +1145,7 @@ impl Phone {
             invite_usernames: std::sync::Mutex::new(Vec::new()),
             uac: OnceLock::new(),
             auto_answer: std::sync::atomic::AtomicBool::new(false),
+            lose_answers,
             follow_refers: std::sync::atomic::AtomicBool::new(false),
             silent: std::sync::atomic::AtomicBool::new(false),
             server,
@@ -1185,6 +1230,15 @@ impl Phone {
             _socket: socket,
             tls_pool,
         })
+    }
+
+    /// Lose the next `count` 2xx responses to an INVITE this phone sends
+    /// over UDP, as a burst at the server's socket would: the stack must
+    /// send its 2xx again until the ACK (RFC 3261 §13.3.1.4).
+    pub fn lose_next_answers(&self, count: usize) {
+        self.inner
+            .lose_answers
+            .store(count, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Answer every incoming call as it arrives.
@@ -2531,7 +2585,12 @@ async fn handle_packet(
         if req.method() == &sip_core::Method::Ack {
             if let Some(branch) = request_branch_id(&req) {
                 let key = TransactionKey::new(branch, sip_core::Method::Invite, true);
-                let _ = tm.ack_received(&key).await;
+                if !tm.ack_received(&key).await {
+                    // The ACK to a 2xx this phone sent: stop sending it again.
+                    tm.success_ack_received(&req).await;
+                }
+            } else {
+                tm.success_ack_received(&req).await;
             }
             return;
         }

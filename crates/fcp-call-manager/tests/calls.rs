@@ -980,6 +980,43 @@ async fn the_callee_can_hang_up() {
     stack.finish().await;
 }
 
+/// A callee's 200 lost on the way, as the soak saw during a burst at the
+/// node's socket (`docs/DEEP_TESTING_2.md` D6c): the callee sends it again
+/// until the ACK (RFC 3261 §13.3.1.4), so the call is up rather than
+/// ringing for 30 s and failing 480.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_whose_answer_is_lost_is_answered_by_its_repeat() {
+    let stack = stack_or_skip!();
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let alice_phone = stack.phone(&alice).await;
+    let bob_phone = stack.phone(&bob).await;
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+
+    // The first 200 and its first repeat (T1 later) never arrive.
+    bob_phone.lose_next_answers(2);
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let bob_call = bob_phone
+        .incoming(SOON)
+        .await
+        .expect("Bob's phone rings")
+        .answer()
+        .await
+        .unwrap();
+    if let Err(e) = alice_call.answered(SOON).await {
+        let why = format!("the repeated 200 did not answer the call: {e}");
+        stack.fail(&why, &alice_phone).await;
+    }
+
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    assert!(alice_call.ended(SOON).await, "Alice's call ends");
+    let cdr = stack.cdrs(1, SOON).await.remove(0);
+    assert_eq!(cdr["disposition"], "Answered", "{cdr}");
+
+    stack.finish().await;
+}
+
 /// #335: a node on a cloud VM whose public address is NAT at the edge
 /// advertises an address this host does not reach (TEST-NET-3 here). A
 /// phone on the same host was sent that address in Contact and SDP, so its

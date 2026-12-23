@@ -93,7 +93,22 @@ there is no migrate step. Postgres runs with `max_connections=400`: each
 service's pool may hold up to its `storage.max_connections` (50 by
 default), so Postgres's own 100 was exhausted under load and a backup's
 dump turned away. A deployment that adds call managers or conference
-servers on one database counts their pools against this limit too. Records go from the call manager and the
+servers on one database counts their pools against this limit too.
+
+Each SIP service asks for a 4 MiB UDP receive buffer, but Linux grants at
+most `net.core.rmem_max`, about 200 KiB by default: some ninety small
+datagrams. The replies to a room's fan-out arrive together, and a full
+buffer drops whatever else arrives with them, a call's answer among them.
+The setting belongs to the host, not the containers. Raise it there, and
+persist it in `/etc/sysctl.d/`:
+
+```sh
+sudo sysctl -w net.core.rmem_max=8388608
+```
+
+A service that is granted less logs a warning naming the setting.
+
+Records go from the call manager and the
 conference server to the Redis stream, and `fcp-jobs` stores them
 (`docs/CDR_PIPELINE.md`). Prometheus gets its configuration from the
 compose file itself, so its bearer tokens come from the same `.env`; it

@@ -111,7 +111,22 @@ impl InboundMessageHandler for GatewayInboundHandler {
         if let Some(request) = sip_parse::parse_request(&payload) {
             let method = request.method().clone();
             if method == Method::Ack {
-                // ACKs to our responses need no transaction work here.
+                // An ACK ends the resending of the final it acknowledges: a
+                // 3xx-6xx by its INVITE's branch, a 2xx by its dialog
+                // (RFC 3261 §17.2.1, §13.3.1.4). Nothing else here needs it.
+                let absorbed = match sip_transaction::request_branch_id(&request) {
+                    Some(branch) => {
+                        let key =
+                            sip_transaction::TransactionKey::new(branch, Method::Invite, true);
+                        self.transaction_manager.ack_received(&key).await
+                    }
+                    None => false,
+                };
+                if !absorbed {
+                    self.transaction_manager
+                        .success_ack_received(&request)
+                        .await;
+                }
                 return Ok(());
             }
             let ctx = TransportContext::new(transport, peer, stream);
@@ -119,6 +134,10 @@ impl InboundMessageHandler for GatewayInboundHandler {
                 .transaction_manager
                 .receive_request(request.clone(), ctx)
                 .await;
+            // The transaction layer answers a retransmission itself.
+            if handle.is_retransmission() {
+                return Ok(());
+            }
             let call_id = request
                 .headers()
                 .get("Call-ID")
