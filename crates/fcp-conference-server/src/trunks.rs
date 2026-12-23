@@ -285,6 +285,9 @@ impl TrunkManager {
                 .map(|h| h.node_id.clone())
                 .filter(|id| *id == self.node_id || is_conference(id));
             self.handler.set_stage_node(&room, stage.as_deref());
+            if stage.is_none() {
+                self.handler.reclaim_stage(&room);
+            }
             tree_peers(&self.node_id, stage.as_deref(), peers)
         };
 

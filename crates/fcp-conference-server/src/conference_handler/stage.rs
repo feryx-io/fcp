@@ -350,6 +350,33 @@ impl ConferenceCallHandler {
         });
     }
 
+    /// `key`'s webinar has no live stage while hosts or panelists are here:
+    /// the stage went with its node, perhaps while one of them was being
+    /// moved here and before this node saw it go, so that their claim was
+    /// sent back to the gone node. They take the stage again. The trunk
+    /// manager calls this on every pass that finds no stage.
+    pub fn reclaim_stage(&self, key: &RoomKey) {
+        if !self.is_webinar_room(key) {
+            return;
+        }
+        let Some(calls) = self.room_sessions.get(key).map(|c| c.clone()) else {
+            return;
+        };
+        let on_stage: Vec<(String, ConferenceRole)> = calls
+            .iter()
+            .filter_map(|id| self.sessions.get(id))
+            .filter(|s| {
+                s.trunk_peer.is_none()
+                    && matches!(s.role, ConferenceRole::Host | ConferenceRole::Panelist)
+            })
+            .map(|s| (s.call_id.clone(), s.role))
+            .collect();
+        for (call_id, role) in on_stage {
+            info!(room = %key.room, call_id, "The webinar has no stage: a host or panelist here takes it");
+            self.take_the_stage(key, &call_id, role);
+        }
+    }
+
     /// Refer `call_id` to the stage. The REFER may come before the leg's
     /// dialog is confirmed, so it is tried again for a few seconds.
     async fn move_to_stage(&self, key: &RoomKey, call_id: &str, stage: &ClusterMember) {
