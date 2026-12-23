@@ -58,6 +58,12 @@ A minimal PBX is Postgres, Redis, `fcp-events-server`, `fcp-admin` and
   (`.venv/bin/python3` in the local file). Without it the TTS server
   refuses to start, and the call manager and IVR run without speech.
 
+On Linux, raise `net.core.rmem_max` to at least 8 MiB
+(`sudo sysctl -w net.core.rmem_max=8388608`, persisted in `/etc/sysctl.d/`).
+Every SIP service asks for a 4 MiB UDP receive buffer, so that a burst of
+replies does not drop a call's answer. The default allows about 200 KiB, and
+a service granted less logs a warning naming the setting.
+
 ## 3. Build
 
 ```bash

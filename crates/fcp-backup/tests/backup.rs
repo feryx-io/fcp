@@ -1623,7 +1623,9 @@ async fn a_restore_killed_at_each_step_is_put_right_when_the_service_returns() {
                 .json()
                 .await
                 .unwrap();
-            if job["state"] != "running" {
+            // The service picks up the cut-short restore just after it
+            // starts listening: until then there is no restore to report.
+            if job["state"].is_string() && job["state"] != "running" {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;

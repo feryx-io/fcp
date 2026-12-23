@@ -21533,6 +21533,12 @@ impl InboundMessageHandler for SipMessageHandler {
                         return Ok(());
                     }
                 }
+                // The ACK for a 2xx: the transaction layer stops sending the
+                // 2xx again (RFC 3261 §13.3.1.4). One repeated for a 2xx
+                // already acknowledged was handled the first time.
+                if self.transaction_manager.success_ack_received(&req).await {
+                    return Ok(());
+                }
                 // As every request, its lines name its call and tenant.
                 let _span = tracing::info_span!(
                     "sip",
@@ -21560,6 +21566,12 @@ impl InboundMessageHandler for SipMessageHandler {
                 .transaction_manager
                 .receive_request(req.clone(), ctx)
                 .await;
+            // A retransmission is the transaction layer's to answer: handled
+            // again, a repeated INVITE after its 2xx was a second call.
+            if handle.is_retransmission() {
+                debug!(method = %req.method().as_str(), "retransmission absorbed");
+                return Ok(());
+            }
 
             // Handle request and send response(s), inside a span whose
             // tenant and call are recorded once known, so every line of

@@ -129,6 +129,11 @@ impl RoomSitting {
 }
 
 impl ConferenceCallHandler {
+    /// Whether `key`'s room is a webinar's, by its sitting.
+    pub(super) fn is_webinar_room(&self, key: &RoomKey) -> bool {
+        self.sittings.get(key).is_some_and(|s| s.webinar)
+    }
+
     /// A caller is joining `key`'s room of `meeting`: the room's sitting
     /// begins if it has not.
     pub(super) fn sitting_begin(&self, key: &RoomKey, meeting: &Meeting) {
