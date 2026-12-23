@@ -784,8 +784,12 @@ async fn platform_setting(admin: &Admin, key: &str, value: serde_json::Value) {
             .or_else(|| listed.as_array())
             .cloned()
             .unwrap_or_default();
-        let admins: Vec<&serde_json::Value> =
-            services.iter().filter(|s| s["kind"] == "admin").collect();
+        // The cloud's own admins: a site's (`site_id` set, reported up its
+        // link) keeps the site's settings, not these.
+        let admins: Vec<&serde_json::Value> = services
+            .iter()
+            .filter(|s| s["kind"] == "admin" && s["site_id"].is_null())
+            .collect();
         if !admins.is_empty()
             && admins
                 .iter()
