@@ -768,8 +768,20 @@ Then the leg upgrades the stack in place to the night's images and runs
 A release that no longer starts or upgrades fails its leg, as Q5 asks.
 The nightly's own leg, from the last good nightly, is unchanged.
 
-Not yet in a leg: a site configured before the upgrade. The site stack
-runs only after the cloud's upgrade, in the `stack` job.
+Each leg also sets up a site on the release (v0.25.861): the release's
+site project and images, enrolled to the release's cloud, checked by
+`compose_site.rs` as the `stack` job checks it. The site is backed up
+with the cloud, then upgraded after it, as `SITE_SETUP.md` §7 says, and
+`a_site_set_up_before_the_upgrade_carries_on` checks the following:
+
+- its link comes back on the certificate it enrolled with, and its call
+  manager is on this release;
+- the user made before the upgrade still registers;
+- an extension and a user made in the cloud afterwards reach the site;
+- a call between them at the site is heard, and its record is shipped
+  up to the cloud;
+- the site's admin still refuses what the cloud owns, and the site is
+  in step.
 
 ### D6a. The soak's new loads (v0.25.849)
 
