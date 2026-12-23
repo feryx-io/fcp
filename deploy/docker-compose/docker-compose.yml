@@ -132,6 +132,10 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: fcp-postgres
+    # Every service's pool may hold up to its `storage.max_connections`
+    # (50 by default), far past Postgres's own 100: the 24-hour soak saw
+    # 3,903 connections refused, backups among them.
+    command: ["postgres", "-c", "max_connections=400"]
     environment:
       POSTGRES_USER: fcp
       # Written by the `secrets` service, so .env may name it in a secret

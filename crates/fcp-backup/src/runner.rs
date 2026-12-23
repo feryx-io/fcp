@@ -8,10 +8,21 @@ use fcp_core::backup::{BackupDestination, BackupRun, BackupRunKind, BackupStore,
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::process::Command;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::config::BackupConfig;
 use crate::restic::Repo;
+
+/// How many times a dump is tried while the database has no connection
+/// free, and how long between.
+const DUMP_ATTEMPTS: u32 = 5;
+const DUMP_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Whether a dump failed because the database had no connection free.
+fn database_full(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}");
+    text.contains("too many clients already") || text.contains("remaining connection slots")
+}
 
 pub struct Ctx {
     /// Read per run and per request: what a run uses is live
@@ -225,32 +236,39 @@ pub async fn carry_out(ctx: &Ctx, dest: &BackupDestination, run: &BackupRun) -> 
     let run_tag = format!("run:{}", run.id);
     let mut out = Outcome::default();
 
-    // The database, streamed: never on this service's disk.
-    let mut dump = Command::new(&ctx.config().backup.pg_dump);
-    // As backup.sh dumps, so restore.sh takes it.
-    dump.args([
-        "--format=custom",
-        "--no-owner",
-        "--no-privileges",
-        "--no-password",
-    ])
-    .arg(format!("--dbname={}", ctx.config().storage.database_url));
-    let db = repo
-        .backup_stdin(
-            "fcp.dump",
-            &[
-                "fcp".into(),
-                "part:db".into(),
-                run_tag.clone(),
-                release.clone(),
-            ]
-            .into_iter()
-            .chain(kek.clone())
-            .collect::<Vec<String>>(),
-            &host,
-            dump,
-        )
-        .await?;
+    // The database, streamed: never on this service's disk. A database
+    // with every connection taken is waited for a while (the soak's
+    // backups found the stack's pools holding all of them at times).
+    let db_tags = [
+        "fcp".to_string(),
+        "part:db".into(),
+        run_tag.clone(),
+        release.clone(),
+    ]
+    .into_iter()
+    .chain(kek.clone())
+    .collect::<Vec<String>>();
+    let mut attempt = 1;
+    let db = loop {
+        let mut dump = Command::new(&ctx.config().backup.pg_dump);
+        // As backup.sh dumps, so restore.sh takes it.
+        dump.args([
+            "--format=custom",
+            "--no-owner",
+            "--no-privileges",
+            "--no-password",
+        ])
+        .arg(format!("--dbname={}", ctx.config().storage.database_url));
+        match repo.backup_stdin("fcp.dump", &db_tags, &host, dump).await {
+            Ok(db) => break db,
+            Err(e) if attempt < DUMP_ATTEMPTS && database_full(&e) => {
+                warn!(attempt, error = %e, "Backups: the database has no connection free; trying again");
+                tokio::time::sleep(DUMP_RETRY).await;
+                attempt += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    };
     out.snapshots.push(db.snapshot_id.clone());
     out.bytes_added += db.data_added;
 
@@ -309,5 +327,22 @@ fn human(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{v:.1} {}", UNITS[u])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Only a database out of connections is waited for.
+    #[test]
+    fn a_full_database_is_told_from_other_failures() {
+        let full = anyhow::anyhow!(
+            "the dump failed: pg_dump: error: connection to server at \"postgres\" (172.18.0.2), port 5432 failed: FATAL:  sorry, too many clients already"
+        );
+        assert!(super::database_full(&full));
+        let reserved = anyhow::anyhow!("FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute");
+        assert!(super::database_full(&reserved));
+        let wrong =
+            anyhow::anyhow!("the dump failed: password authentication failed for user \"fcp\"");
+        assert!(!super::database_full(&wrong));
     }
 }

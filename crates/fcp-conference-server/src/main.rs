@@ -1914,15 +1914,17 @@ async fn run() -> Result<()> {
         );
     }
 
-    // 24a. Spawn session timer reaper (RFC 4028): always running, at half
-    // `session_expires_secs` as it is at each pass, and idle while that is
-    // 0 (live, `docs/LIVE_SETTINGS.md` L3).
+    // 24a. Spawn session timer reaper (RFC 4028): always running, every
+    // quarter of `session_expires_secs` as it is at each pass (at most
+    // 30 s), so a session this server refreshes is refreshed near half its
+    // interval and an expired one ended soon after; idle while that is 0
+    // (live, `docs/LIVE_SETTINGS.md` L3).
     {
         let reaper_handler = Arc::clone(&conference_handler);
         tokio::spawn(supervise_task("session-reaper", async move {
             loop {
                 let expires = reaper_handler.conference_config.read().session_expires_secs;
-                let interval = Duration::from_secs(expires / 2).max(Duration::from_secs(30));
+                let interval = Duration::from_secs((expires / 4).clamp(1, 30));
                 tokio::time::sleep(interval).await;
                 if reaper_handler.conference_config.read().session_expires_secs > 0 {
                     reaper_handler.reap_expired_sessions().await;

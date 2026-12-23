@@ -209,6 +209,12 @@ pub struct ParticipantSession {
     pub srtp_context: Option<Arc<tokio::sync::RwLock<SrtpContext>>>,
     /// Last session refresh time (for RFC 4028 session timer reaping)
     pub last_refreshed: Instant,
+    /// The session timer as answered (RFC 4028): none for a call that
+    /// was given none, and who refreshes it.
+    pub session_timer: Option<SessionTimer>,
+    /// The SDP this server last answered the call with, offered again
+    /// when it refreshes the session itself.
+    pub local_sdp: Option<String>,
     /// The video leg (second socket pair, its own SRTP, the room's
     /// source and subscription), when the caller negotiated video.
     pub video: Option<VideoLeg>,
@@ -3756,6 +3762,8 @@ impl ConferenceCallHandler {
                 caller_id: Some(destination.to_string()),
                 srtp_context: None,
                 last_refreshed: Instant::now(),
+                session_timer: None,
+                local_sdp: None,
                 video: None,
                 content: None,
                 content_sends: true,
@@ -4083,19 +4091,33 @@ impl ConferenceCallHandler {
         if session_expires_secs == 0 {
             return; // Session timers disabled
         }
-        let max_age = Duration::from_secs(session_expires_secs);
-
-        let expired: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|entry| {
-                // Trunks carry no session timer; the trunk reconciler
-                // tears them down when the peer is gone.
-                entry.value().trunk_peer.is_none()
-                    && entry.value().last_refreshed.elapsed() > max_age
-            })
-            .map(|entry| entry.key().clone())
-            .collect();
+        // Trunks carry no session timer (the trunk reconciler tears them
+        // down when the peer is gone), and nor does a call given none.
+        let mut expired = Vec::new();
+        let mut due = Vec::new();
+        for entry in self.sessions.iter() {
+            let session = entry.value();
+            let Some(timer) = session
+                .session_timer
+                .filter(|_| session.trunk_peer.is_none())
+            else {
+                continue;
+            };
+            let age = session.last_refreshed.elapsed();
+            if timer.we_refresh {
+                // Refreshed at half the interval (RFC 4028 §10).
+                if age >= Duration::from_secs(timer.secs / 2) {
+                    due.push(entry.key().clone());
+                }
+            } else if age > Duration::from_secs(timer.secs) {
+                expired.push(entry.key().clone());
+            }
+        }
+        for call_id in due {
+            if !self.refresh_session(&call_id).await {
+                expired.push(call_id);
+            }
+        }
 
         for call_id in &expired {
             let dialog = self.sessions.get(call_id).map(|session| {
@@ -4123,6 +4145,49 @@ impl ConferenceCallHandler {
 
         if !expired.is_empty() {
             info!(count = expired.len(), "Reaped expired conference sessions");
+        }
+    }
+
+    /// Refresh a session this server is the refresher of, by re-INVITE
+    /// with the SDP it last answered (every phone takes a re-INVITE; not
+    /// every phone takes UPDATE). Whether the session lives: a refusal,
+    /// or no answer, ends it as an expiry would (RFC 4028 §10); a glare
+    /// (491) is tried again at the next pass.
+    async fn refresh_session(&self, call_id: &str) -> bool {
+        let Some((mut dialog, timer, sdp)) = self
+            .sessions
+            .get(call_id)
+            .and_then(|s| Some((s.dialog.clone(), s.session_timer?, s.local_sdp.clone())))
+        else {
+            return true;
+        };
+        let secs = u32::try_from(timer.secs).unwrap_or(u32::MAX);
+        match self
+            .uac
+            .refresh_session(&mut dialog, secs, "uas", false, sdp.as_deref())
+            .await
+        {
+            Ok(response) if response.start_line().code() / 100 == 2 => {
+                if let Some(mut session) = self.sessions.get_mut(call_id) {
+                    session.dialog = dialog;
+                    session.last_refreshed = Instant::now();
+                }
+                debug!(call_id = %call_id, "Session refreshed");
+                true
+            }
+            Ok(response) if response.start_line().code() == 491 => true,
+            Ok(response) => {
+                warn!(
+                    call_id = %call_id,
+                    code = response.start_line().code(),
+                    "Session refresh refused"
+                );
+                false
+            }
+            Err(e) => {
+                warn!(call_id = %call_id, error = %e, "Session refresh failed");
+                false
+            }
         }
     }
 
@@ -6186,6 +6251,8 @@ impl ConferenceCallHandler {
                 caller_id: None,
                 srtp_context,
                 last_refreshed: Instant::now(),
+                session_timer: None,
+                local_sdp: None,
                 video,
                 content,
                 content_sends: true,
@@ -6999,34 +7066,18 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                 .push("Recv-Info", fcp_core::CHAT_INFO_PACKAGE);
         }
 
-        // 8b. RFC 4028: Add Session-Expires and Min-SE headers if session timers are enabled
-        if conf.session_expires_secs > 0 {
-            // Check if client requested a Session-Expires (from their INVITE)
-            let client_se = sip_parse::header(request.headers(), "Session-Expires").and_then(|v| {
-                v.as_str()
-                    .split(';')
-                    .next()
-                    .and_then(|n| n.trim().parse::<u64>().ok())
-            });
-            let min_se: u64 = conf.min_session_expires_secs;
-
-            let negotiated_se = match client_se {
-                Some(requested) if requested < min_se => {
-                    // Client's value is too small — but we already sent 200 OK;
-                    // use our configured value (proper 422 would require intercepting earlier)
-                    conf.session_expires_secs
-                }
-                Some(requested) => requested.min(conf.session_expires_secs),
-                None => conf.session_expires_secs,
-            };
-
-            let _ = response.headers_mut().push(
-                "Session-Expires",
-                format!("{};refresher=uac", negotiated_se),
-            );
-            let _ = response.headers_mut().push("Min-SE", min_se.to_string());
-            let _ = response.headers_mut().push("Require", "timer");
+        // 8b. RFC 4028: the session timer, answered as §9 says. A caller
+        // that cannot refresh is refreshed by this server.
+        let session_timer = session_timer_answer(
+            conf.session_expires_secs,
+            conf.min_session_expires_secs,
+            request,
+        );
+        if let Some(timer) = session_timer {
+            answer_session_timer(&mut response, timer, conf.min_session_expires_secs);
         }
+        let local_sdp = Some(String::from_utf8_lossy(response.body()).into_owned())
+            .filter(|sdp| !sdp.is_empty());
 
         // 9. Send 200 OK. From here until its session is stored, the call
         // is joining: a BYE is taken, and the join undone when it is done.
@@ -8099,6 +8150,8 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                     caller_id: caller_id.clone(),
                     srtp_context: srtp_context.clone(),
                     last_refreshed: Instant::now(),
+                    session_timer,
+                    local_sdp: local_sdp.clone(),
                     video: pending_video.take(),
                     content: pending_content.take(),
                     content_sends: true,
@@ -8426,6 +8479,8 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                 caller_id,
                 srtp_context,
                 last_refreshed: Instant::now(),
+                session_timer,
+                local_sdp,
                 video,
                 content,
                 content_sends: true,
@@ -8889,27 +8944,16 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             .create_ok(request, Some(&sdp_answer))
             .map_err(|e| anyhow::anyhow!("Failed to create 200 OK for re-INVITE: {}", e))?;
 
-        // RFC 4028: Add Session-Expires and Min-SE headers on re-INVITE 200 OK
-        if conf.session_expires_secs > 0 {
-            let client_se = sip_parse::header(request.headers(), "Session-Expires").and_then(|v| {
-                v.as_str()
-                    .split(';')
-                    .next()
-                    .and_then(|n| n.trim().parse::<u64>().ok())
-            });
-            let min_se: u64 = conf.min_session_expires_secs;
-            let negotiated_se = match client_se {
-                Some(requested) if requested < min_se => conf.session_expires_secs,
-                Some(requested) => requested.min(conf.session_expires_secs),
-                None => conf.session_expires_secs,
-            };
-            let _ = response.headers_mut().push(
-                "Session-Expires",
-                format!("{};refresher=uac", negotiated_se),
-            );
-            let _ = response.headers_mut().push("Min-SE", min_se.to_string());
-            let _ = response.headers_mut().push("Require", "timer");
+        // RFC 4028: the session timer again, as the refresh names it.
+        session.session_timer = session_timer_answer(
+            conf.session_expires_secs,
+            conf.min_session_expires_secs,
+            request,
+        );
+        if let Some(timer) = session.session_timer {
+            answer_session_timer(&mut response, timer, conf.min_session_expires_secs);
         }
+        session.local_sdp = Some(sdp_answer.clone());
 
         self.handler_latency.record(
             &self.handler_latency.reinvite_count,
@@ -9043,26 +9087,14 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
                 .map_err(|e| anyhow::anyhow!("Failed to create 200 OK for UPDATE: {}", e))?
         };
 
-        // RFC 4028: Add Session-Expires and Min-SE headers on UPDATE 200 OK
-        if conf.session_expires_secs > 0 {
-            let client_se = sip_parse::header(request.headers(), "Session-Expires").and_then(|v| {
-                v.as_str()
-                    .split(';')
-                    .next()
-                    .and_then(|n| n.trim().parse::<u64>().ok())
-            });
-            let min_se: u64 = conf.min_session_expires_secs;
-            let negotiated_se = match client_se {
-                Some(requested) if requested < min_se => conf.session_expires_secs,
-                Some(requested) => requested.min(conf.session_expires_secs),
-                None => conf.session_expires_secs,
-            };
-            let _ = response.headers_mut().push(
-                "Session-Expires",
-                format!("{};refresher=uac", negotiated_se),
-            );
-            let _ = response.headers_mut().push("Min-SE", min_se.to_string());
-            let _ = response.headers_mut().push("Require", "timer");
+        // RFC 4028: the session timer again, as the refresh names it.
+        session.session_timer = session_timer_answer(
+            conf.session_expires_secs,
+            conf.min_session_expires_secs,
+            request,
+        );
+        if let Some(timer) = session.session_timer {
+            answer_session_timer(&mut response, timer, conf.min_session_expires_secs);
         }
 
         Ok(response)
@@ -10618,6 +10650,103 @@ fn content_change(sends: bool, share_again: bool) -> ContentChange {
     }
 }
 
+/// A session's timer (RFC 4028) as it was answered: its interval, and
+/// whether this server refreshes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionTimer {
+    pub secs: u64,
+    pub we_refresh: bool,
+}
+
+/// Whether a request's `Supported` or `Require` names `option`.
+fn names_option(request: &sip_core::Request, option: &str) -> bool {
+    request.headers().iter().any(|h| {
+        let name = h.name();
+        (name.eq_ignore_ascii_case("Supported")
+            || name.eq_ignore_ascii_case("k")
+            || name.eq_ignore_ascii_case("Require"))
+            && h.value()
+                .split(',')
+                .any(|t| t.trim().eq_ignore_ascii_case(option))
+    })
+}
+
+/// The session timer a room answers `request` with (RFC 4028 §9), given
+/// its own interval and Min-SE; none when its own interval is 0. The
+/// caller's interval when it asked for one at or above both Min-SEs, no
+/// longer than the room's own; the caller's refresher when it named one.
+/// A caller that does not support the timer cannot be its refresher, so
+/// the room is (§9: the UAS MUST then set `refresher=uas`); one that does
+/// and named none refreshes it itself.
+pub(crate) fn session_timer_answer(
+    own: u64,
+    min_se: u64,
+    request: &sip_core::Request,
+) -> Option<SessionTimer> {
+    if own == 0 {
+        return None;
+    }
+    let supports = names_option(request, "timer");
+    let floor = sip_parse::header(request.headers(), "Min-SE")
+        .and_then(|v| v.split(';').next()?.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+        .max(min_se);
+    let asked = sip_parse::header(request.headers(), "Session-Expires")
+        .or_else(|| sip_parse::header(request.headers(), "x"));
+    let mut secs = own.max(floor);
+    let mut refresher = None;
+    if let Some(asked) = asked {
+        let mut parts = asked.split(';');
+        if let Some(n) = parts.next().and_then(|d| d.trim().parse::<u64>().ok()) {
+            if n >= floor {
+                secs = n.min(own).max(floor);
+            }
+        }
+        refresher = parts
+            .filter_map(|p| p.split_once('='))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("refresher"))
+            .map(|(_, value)| value.trim().eq_ignore_ascii_case("uas"));
+    }
+    let we_refresh = if supports {
+        refresher.unwrap_or(false)
+    } else {
+        true
+    };
+    Some(SessionTimer { secs, we_refresh })
+}
+
+/// Put `timer` on a 2xx: `Session-Expires` with its refresher, `Min-SE`,
+/// `Supported: timer`, and `Require: timer` only when the caller
+/// refreshes (RFC 4028 §9: never to a caller that does not support it).
+pub(crate) fn answer_session_timer(
+    response: &mut sip_core::Response,
+    timer: SessionTimer,
+    min_se: u64,
+) {
+    let refresher = if timer.we_refresh { "uas" } else { "uac" };
+    let _ = response.headers_mut().push(
+        "Session-Expires",
+        format!("{};refresher={refresher}", timer.secs),
+    );
+    let _ = response.headers_mut().push("Min-SE", min_se.to_string());
+    let supported = sip_parse::header(response.headers(), "Supported").map(|v| v.to_string());
+    match supported {
+        Some(v) if v.split(',').any(|t| t.trim().eq_ignore_ascii_case("timer")) => {}
+        Some(v) => {
+            response.headers_mut().remove("Supported");
+            let _ = response
+                .headers_mut()
+                .push("Supported", format!("{v}, timer"));
+        }
+        None => {
+            let _ = response.headers_mut().push("Supported", "timer");
+        }
+    }
+    if !timer.we_refresh {
+        let _ = response.headers_mut().push("Require", "timer");
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -10890,5 +11019,122 @@ mod tests {
         assert_eq!(dtmf_digit_to_char(&DtmfDigit::Nine), Some('9'));
         assert_eq!(dtmf_digit_to_char(&DtmfDigit::Star), Some('*'));
         assert_eq!(dtmf_digit_to_char(&DtmfDigit::Hash), None);
+    }
+
+    fn invite_with(headers: &[(&str, &str)]) -> sip_core::Request {
+        let mut raw = String::from(
+            "INVITE sip:8000@127.0.0.1 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bKtimer\r\n\
+             From: <sip:alice@e2e.local>;tag=caller\r\n\
+             To: <sip:8000@127.0.0.1>\r\n\
+             Call-ID: timer@127.0.0.1\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:alice@127.0.0.1:5070>\r\n\
+             Max-Forwards: 70\r\n",
+        );
+        for (name, value) in headers {
+            raw.push_str(&format!("{name}: {value}\r\n"));
+        }
+        raw.push_str("Content-Length: 0\r\n\r\n");
+        sip_parse::parse_request(&bytes::Bytes::from(raw)).expect("parses")
+    }
+
+    /// The soak found a webinar's host ended after 45 minutes: the room
+    /// answered a phone that does not support the timer with
+    /// `Require: timer; refresher=uac`, then ended the call it never
+    /// refreshed. RFC 4028 §9: such a caller cannot be the refresher, so
+    /// the room is; one that supports it refreshes unless it asks the room
+    /// to; the interval is the caller's within the room's and both Min-SEs.
+    #[test]
+    fn the_session_timer_is_answered_as_rfc_4028_says() {
+        let answer = |h: &[(&str, &str)]| super::session_timer_answer(1800, 90, &invite_with(h));
+        let timer = |secs, we_refresh| Some(super::SessionTimer { secs, we_refresh });
+        assert_eq!(
+            answer(&[]),
+            timer(1800, true),
+            "no support: the room refreshes"
+        );
+        assert_eq!(
+            answer(&[("Supported", "100rel")]),
+            timer(1800, true),
+            "100rel alone is no support"
+        );
+        assert_eq!(
+            answer(&[("Session-Expires", "600;refresher=uac")]),
+            timer(600, true),
+            "a refresher named without support is not taken"
+        );
+        assert_eq!(
+            answer(&[("Supported", "100rel, timer")]),
+            timer(1800, false)
+        );
+        assert_eq!(
+            answer(&[
+                ("Supported", "timer"),
+                ("Session-Expires", "600;refresher=uas")
+            ]),
+            timer(600, true)
+        );
+        assert_eq!(
+            answer(&[("Supported", "timer"), ("Session-Expires", "7200")]),
+            timer(1800, false),
+            "no longer than the room's"
+        );
+        assert_eq!(
+            answer(&[("Supported", "timer"), ("Session-Expires", "30")]),
+            timer(1800, false),
+            "under Min-SE: the room's own"
+        );
+        assert_eq!(
+            answer(&[
+                ("Supported", "timer"),
+                ("Session-Expires", "300"),
+                ("Min-SE", "400")
+            ]),
+            timer(1800, false)
+        );
+        assert_eq!(super::session_timer_answer(0, 90, &invite_with(&[])), None);
+    }
+
+    /// `Require: timer` only to a caller that refreshes; `Supported: timer`
+    /// always, once.
+    #[test]
+    fn a_session_timer_is_put_on_the_answer() {
+        let request = invite_with(&[]);
+        let me = sip_core::SipUri::parse("sip:conference@127.0.0.1").unwrap();
+        let uas = UserAgentServer::new(me.clone(), me);
+        let header = |r: &sip_core::Response, n: &str| {
+            sip_parse::header(r.headers(), n).map(|v| v.to_string())
+        };
+        let mut ours = uas.create_ok(&request, None).unwrap();
+        super::answer_session_timer(
+            &mut ours,
+            super::SessionTimer {
+                secs: 1800,
+                we_refresh: true,
+            },
+            90,
+        );
+        assert_eq!(
+            header(&ours, "Session-Expires").as_deref(),
+            Some("1800;refresher=uas")
+        );
+        assert_eq!(header(&ours, "Require"), None);
+        assert!(header(&ours, "Supported").is_some_and(|v| v.contains("timer")));
+        let mut theirs = uas.create_ok(&request, None).unwrap();
+        super::answer_session_timer(
+            &mut theirs,
+            super::SessionTimer {
+                secs: 600,
+                we_refresh: false,
+            },
+            90,
+        );
+        assert_eq!(
+            header(&theirs, "Session-Expires").as_deref(),
+            Some("600;refresher=uac")
+        );
+        assert_eq!(header(&theirs, "Require").as_deref(), Some("timer"));
+        assert_eq!(header(&theirs, "Min-SE").as_deref(), Some("90"));
     }
 }

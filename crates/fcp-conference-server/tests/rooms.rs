@@ -1077,6 +1077,83 @@ async fn a_room_is_reached_through_the_call_manager() {
     stack.finish().await;
 }
 
+/// A phone that does not support session timers stays in a room past
+/// the room's session interval, dialing it directly or through the call
+/// manager: the room refreshes such a call itself, by re-INVITE (RFC 4028
+/// §9 makes it the refresher), and ends only a call that answers no
+/// refresh. Found by the 24-hour soak (`docs/DEEP_TESTING_2.md` D6c): the
+/// room answered `Require: timer; refresher=uac` to a phone that never
+/// said it supports the timer, and hung up on the webinar's host after
+/// 45 minutes, leaving the audience a silent stage for the other 23 hours.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_caller_without_session_timers_is_refreshed_not_hung_up_on() {
+    let Some(stack) = Stack::start_conference(
+        r#"trusted_edges = ["127.0.0.1"]"#,
+        60,
+        "session_expires_secs = 8\nmin_session_expires_secs = 2",
+    )
+    .await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    stack.seed.meeting(ROOM, None, None).await;
+    let cm = stack.start_call_manager().await;
+    let alice_user = stack.seed.user("alice", "alice-pw", "1001").await;
+
+    let bob = stack.phone("bob").await;
+    let bob_call = join(&stack, &bob).await;
+    let alice = Phone::new(&alice_user.username, &alice_user.password, REALM, cm)
+        .await
+        .unwrap();
+    assert_eq!(alice.register().await.unwrap(), 200);
+    let alice_call = alice.call(ROOM).await.unwrap();
+    if let Err(e) = alice_call.answered(Duration::from_secs(10)).await {
+        stack
+            .fail(
+                &format!("Alice was not put through to the room: {e}"),
+                &alice,
+            )
+            .await;
+    }
+    stack.wait_participants(2).await;
+
+    // Refreshed near half the interval, both ways in.
+    let refreshed = |e: &PhoneEvent| matches!(e, PhoneEvent::ReInvite { .. });
+    assert!(
+        bob.expect(Duration::from_secs(12), refreshed)
+            .await
+            .is_some(),
+        "the room refreshes the call of a phone that dialed it"
+    );
+    assert!(
+        alice
+            .expect(Duration::from_secs(12), refreshed)
+            .await
+            .is_some(),
+        "the room refreshes a call through the call manager"
+    );
+
+    // Three intervals on, both are still in and still heard.
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    stack.wait_participants(2).await;
+    alice_call.media().play_tone(440.0, 1500);
+    assert!(
+        bob_call.media().heard(440, SOON).await,
+        "Bob still hears Alice"
+    );
+    bob_call.media().play_tone(880.0, 1500);
+    assert!(
+        alice_call.media().heard(880, SOON).await,
+        "Alice still hears Bob"
+    );
+
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    stack.finish().await;
+}
+
 /// A phone behind NAT that dials a room through the call manager is heard
 /// and hears: it names its LAN address in its SDP, which the conference
 /// server cannot reach, so the call manager keeps the call's media and

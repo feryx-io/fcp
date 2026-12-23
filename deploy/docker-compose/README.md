@@ -89,7 +89,11 @@ refused with 403 and a carrier's call on a trunk is evaluated as the
 trunk's tenant's. The file is watched; edit it in place.
 
 Migrations run inside every binary that opens Postgres, at its startup;
-there is no migrate step. Records go from the call manager and the
+there is no migrate step. Postgres runs with `max_connections=400`: each
+service's pool may hold up to its `storage.max_connections` (50 by
+default), so Postgres's own 100 was exhausted under load and a backup's
+dump turned away. A deployment that adds call managers or conference
+servers on one database counts their pools against this limit too. Records go from the call manager and the
 conference server to the Redis stream, and `fcp-jobs` stores them
 (`docs/CDR_PIPELINE.md`). Prometheus gets its configuration from the
 compose file itself, so its bearer tokens come from the same `.env`; it
