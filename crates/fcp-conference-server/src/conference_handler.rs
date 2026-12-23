@@ -265,14 +265,18 @@ pub struct LegRecord {
     pub to_uri: Option<String>,
     /// The node a migrated participant came from.
     pub migrated_from: Option<String>,
+    /// `call_id` was named in `X-FCP-Call-Id`: a call manager's or a
+    /// gateway's call, which can be moved here again by it.
+    pub from_call_manager: bool,
 }
 
 impl LegRecord {
     /// A leg that arrived with `request`.
     pub fn from_request(request: &sip_core::Request, migrated_from: Option<String>) -> Self {
-        let call_id = sip_parse::header(request.headers(), fcp_core::CALL_ID_HEADER)
-            .and_then(|v| v.as_str().trim().parse::<fcp_core::CallId>().ok())
-            .unwrap_or_default();
+        let named = sip_parse::header(request.headers(), fcp_core::CALL_ID_HEADER)
+            .and_then(|v| v.as_str().trim().parse::<fcp_core::CallId>().ok());
+        let from_call_manager = named.is_some();
+        let call_id = named.unwrap_or_default();
         let from_uri = request
             .headers()
             .get_smol("From")
@@ -284,6 +288,7 @@ impl LegRecord {
             from_uri,
             to_uri: None,
             migrated_from,
+            from_call_manager,
         }
     }
 
@@ -294,6 +299,7 @@ impl LegRecord {
             from_uri,
             to_uri,
             migrated_from: None,
+            from_call_manager: false,
         }
     }
 }
@@ -332,7 +338,23 @@ pub trait RoomRegistry: Send + Sync {
 
     /// Give up a webinar's stage, if this node holds it.
     async fn release_stage(&self, _tenant_id: &str, _room_number: &str) {}
+
+    /// Keep each caller's migration ticket, by the call it came on, for
+    /// `ttl`: what the call manager moves them with if this node dies.
+    async fn keep_rescue_tickets(
+        &self,
+        _tenant_id: &str,
+        _room_number: &str,
+        _tickets: Vec<(String, String)>,
+        _ttl: Duration,
+    ) {
+    }
 }
+
+/// How long a caller's kept migration ticket lasts (§ `keep_rescue_tickets`):
+/// kept again on every registry refresh (at most 30 s apart) and when they
+/// join.
+const RESCUE_TICKET_TTL: Duration = Duration::from_secs(120);
 
 /// What a room hears when the tenant asks for a recording announcement
 /// and names no prompt of its own.
@@ -1105,6 +1127,91 @@ impl ConferenceCallHandler {
         *self.room_registry.write().unwrap() = Some(registry);
     }
 
+    /// The ticket that admits `s` on another node as the participant they
+    /// are here, until `expires_at` (Unix seconds).
+    fn migration_ticket(&self, s: &ParticipantSession, expires_at: u64) -> Result<MigrationTicket> {
+        let room = self
+            .bridge
+            .get_room(&s.room_key())
+            .map_err(|e| anyhow::anyhow!("room {}: {e}", s.room_number))?;
+        let meta = room.get_participant_metadata(&s.participant_id).ok();
+        let video_on = room
+            .video()
+            .and_then(|v| v.participant(&s.participant_id))
+            .map(|i| i.state.name() != "disabled")
+            .unwrap_or(true);
+        Ok(MigrationTicket {
+            version: fcp_core::migration_ticket::MIGRATION_TICKET_VERSION,
+            tenant_id: s.tenant_id,
+            room_number: s.room_number.clone(),
+            participant_id: s.participant_id.clone(),
+            display_name: s.display_name.clone(),
+            caller_id: s.caller_id.clone(),
+            is_host: s.is_host,
+            listener: room.is_listener(&s.participant_id),
+            muted: meta
+                .as_ref()
+                .is_some_and(|m| m.state == forge_mixer::ParticipantState::Muted),
+            gain: meta.as_ref().map(|m| m.gain).unwrap_or(1.0),
+            video: video_on,
+            token_join: s.floor_notices,
+            registrant: s.registrant.clone(),
+            from_node: self.node_id.clone(),
+            expires_at,
+            nonce: MigrationTicket::new_nonce(),
+        })
+    }
+
+    /// Keep a migration ticket in the cluster for each caller in `key`'s
+    /// room on this node who came through a call manager, so that if this
+    /// node dies the call manager moves them into the room on another as
+    /// who they were: a host or a panelist keeps their role, and nobody is
+    /// asked for the PIN again (`docs/DEEP_TESTING_2.md` D5b). A webinar's
+    /// audience is left out: a listener rejoins as a listener whatever it
+    /// says, and there may be thousands.
+    pub async fn keep_rescue_tickets(&self, key: &RoomKey) {
+        let Some(registry) = self.room_registry.read().unwrap().clone() else {
+            return;
+        };
+        let Some(secret) = self.cluster_secrets().current() else {
+            return;
+        };
+        let expires_at = SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            .saturating_add(RESCUE_TICKET_TTL.as_secs());
+        let listening = self.bridge.get_room(key).ok();
+        let tickets: Vec<(String, String)> = self
+            .sessions
+            .iter()
+            .filter(|s| {
+                s.room_key() == *key
+                    && s.trunk_peer.is_none()
+                    && !s.is_dial_out
+                    && s.record.from_call_manager
+                    && !listening
+                        .as_ref()
+                        .is_some_and(|room| room.is_listener(&s.participant_id))
+            })
+            .filter_map(|s| {
+                let ticket = self.migration_ticket(&s, expires_at).ok()?;
+                Some((
+                    s.record.call_id.as_uuid().to_string(),
+                    ticket.mint(secret.as_bytes()),
+                ))
+            })
+            .collect();
+        registry
+            .keep_rescue_tickets(
+                &key.tenant.to_string(),
+                &key.room,
+                tickets,
+                RESCUE_TICKET_TTL,
+            )
+            .await;
+    }
+
     /// Local participants of a room that count towards placement: real
     /// callers only, not the `__…` virtual participants (audio feedback,
     /// AI, inter-node trunks).
@@ -1308,36 +1415,7 @@ impl ConferenceCallHandler {
                 .sessions
                 .get(call_id)
                 .with_context(|| format!("no session for {call_id}"))?;
-            let room = self
-                .bridge
-                .get_room(&s.room_key())
-                .map_err(|e| anyhow::anyhow!("room {}: {e}", s.room_number))?;
-            let meta = room.get_participant_metadata(&s.participant_id).ok();
-            let video_on = room
-                .video()
-                .and_then(|v| v.participant(&s.participant_id))
-                .map(|i| i.state.name() != "disabled")
-                .unwrap_or(true);
-            let ticket = MigrationTicket {
-                version: fcp_core::migration_ticket::MIGRATION_TICKET_VERSION,
-                tenant_id: s.tenant_id,
-                room_number: s.room_number.clone(),
-                participant_id: s.participant_id.clone(),
-                display_name: s.display_name.clone(),
-                caller_id: s.caller_id.clone(),
-                is_host: s.is_host,
-                listener: room.is_listener(&s.participant_id),
-                muted: meta
-                    .as_ref()
-                    .is_some_and(|m| m.state == forge_mixer::ParticipantState::Muted),
-                gain: meta.as_ref().map(|m| m.gain).unwrap_or(1.0),
-                video: video_on,
-                token_join: s.floor_notices,
-                registrant: s.registrant.clone(),
-                from_node: self.node_id.clone(),
-                expires_at: MigrationTicket::expiry_from_now(),
-                nonce: MigrationTicket::new_nonce(),
-            };
+            let ticket = self.migration_ticket(&s, MigrationTicket::expiry_from_now())?;
             (
                 s.dialog.clone(),
                 s.room_number.clone(),
@@ -8366,6 +8444,10 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
             },
         );
         joining.undo_if_hung_up(self);
+        // A webinar's audience is never kept (see `keep_rescue_tickets`).
+        if role != ConferenceRole::Attendee {
+            self.keep_rescue_tickets(&key).await;
+        }
         self.qa_joined(&key, &meeting, &qa_call, qa_notices);
         self.chat_joined(&key, &meeting, &qa_call, chat_notices);
         self.webinar_joined(&key, &qa_call, &qa_pid);

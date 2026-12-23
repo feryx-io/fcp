@@ -52,6 +52,14 @@ From then on, while suspended:
   no phone;
 - the API tokens they made are refused.
 
+A suspended user's phones cannot reach 911 either: refused at
+registration, they hold no registration and can place no call at all.
+That is the decision (`docs/DEEP_TESTING_2.md` D4): Kari's Law asks that
+a phone able to call out reach 911 without a prefix, and a suspended
+user's phone cannot call out. A phone that must reach 911 whoever is
+suspended — a lobby or a common-area phone — is a device of its own with
+its own credentials, owned by a user who stays active.
+
 Resuming publishes `user.enabled`. Phones register again by themselves.
 
 A call manager remembers credentials for up to a minute. The admin's

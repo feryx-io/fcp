@@ -247,6 +247,14 @@ first sample is written (`docs/COMPLIANCE_FOLLOWUPS.md` §8):
 | `recording_consent_on_failure` | `record` (default): an announcement that cannot be played does not stop the recording, which says `failed`. `skip`: nothing is recorded, and the record says `refused` |
 | `recording_notice_interval_secs` | A 175 ms 1400 Hz beep to the parties every this many seconds while a call or room is recorded (at least 5), for regimes that require a continuing notice. `null`: none |
 
+**A party who joins a recorded call is told too.** Someone transferred into
+the call, a retriever of a parked one, or anyone else who takes a leg of a
+call while it is recorded hears the tenant's announcement on their own leg;
+the party already there does not hear it again. A tenant with only the
+notice beep gives the joiner one beep at once. The recording goes on
+meanwhile, so the announcement to the joiner is in it
+(`docs/DEEP_TESTING_2.md` D4). A room tells a late joiner itself, as before.
+
 **What records a call.** All of these go through the same step on the call
 manager — the prompt played to both parties and awaited, then the recorder,
 its row and the call's record:

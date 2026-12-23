@@ -337,6 +337,13 @@ pub trait BackupStore: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Delete runs that finished more than `older_than` ago, keeping each
+    /// destination's last good run of each kind; answers how many went.
+    async fn sweep_backup_runs(&self, older_than: std::time::Duration) -> anyhow::Result<u64> {
+        let _ = older_than;
+        Ok(0)
+    }
+
     /// When `destination` was last found overdue, with the last success it
     /// was overdue from: noticed once per lapse (B4).
     async fn overdue_notice(
@@ -469,6 +476,11 @@ pub fn schedule_due(
 }
 
 /// How often a destination's data is read back.
+/// How long a finished run is kept (`docs/DEEP_TESTING_2.md` D6a, the
+/// owner's answer): a year, but never a destination's last good run of
+/// each kind, which says when it last succeeded.
+pub const RUNS_KEPT: std::time::Duration = std::time::Duration::from_secs(365 * 24 * 3600);
+
 pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
 
 /// Whether a scheduled destination is overdue at `now`: no good backup in

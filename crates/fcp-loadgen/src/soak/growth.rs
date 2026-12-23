@@ -70,13 +70,14 @@ pub const EXPECTED_GROWTH: &[(&str, &str)] = &[
     ),
     (
         "table/backup_runs",
-        "a row per backup and check: a backup's history, never deleted \
-         (docs/DEEP_TESTING_2.md §9 D6a asks the owner)",
+        "a row per backup and check: a backup's history, swept by fcp-backup \
+         after a year, each destination's last good run kept \
+         (docs/DEEP_TESTING_2.md §9 D6a)",
     ),
     (
         "table/settings_history",
         "a row per setting changed, kept so a change can be reverted, never \
-         deleted (docs/DEEP_TESTING_2.md §9 D6a asks the owner)",
+         deleted, as the audit log is (docs/DEEP_TESTING_2.md §9 D6a)",
     ),
     ("table/balance_transactions", "a ledger row per rated call"),
     (

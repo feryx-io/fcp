@@ -317,6 +317,20 @@ pub trait ConferenceNodeSelector: Send + Sync {
         let _ = host;
         false
     }
+
+    /// The migration ticket the conference node that held the caller on
+    /// `call_id` kept for them, taken once: moved with it, they join the
+    /// room on another node as who they were (`docs/DEEP_TESTING_2.md`
+    /// D5b). `None` when none was kept.
+    async fn rescue_ticket(
+        &self,
+        tenant_id: &fcp_core::TenantId,
+        room_number: &str,
+        call_id: &uuid::Uuid,
+    ) -> Option<String> {
+        let _ = (tenant_id, room_number, call_id);
+        None
+    }
 }
 
 /// What a video meeting asks of a conference node: the SDP names of the
@@ -21097,9 +21111,10 @@ impl SipMessageHandler {
     /// (`docs/DEEP_TESTING.md` D5b). A conference node killed outright
     /// drains nothing and refers nobody, and a conference call's media
     /// does not pass through this node, so without this its callers sit
-    /// on dead air for as long as they will hold. The caller joins the
-    /// room afresh: a PIN room asks for its PIN again. The call manager
-    /// runs this on a tick.
+    /// on dead air for as long as they will hold. The caller rejoins with
+    /// the ticket the dead node kept for them, as who they were there; a
+    /// caller it kept none for joins afresh, and a PIN room asks again.
+    /// The call manager runs this on a tick.
     pub async fn rescue_conference_calls(self: &Arc<Self>) {
         let Some(selector) = self.conference_node_selector.clone() else {
             return;
@@ -21141,11 +21156,16 @@ impl SipMessageHandler {
             if self.conference_migrations.insert(call.id, ()).is_some() {
                 continue;
             }
+            // As who they were there, when the node kept their ticket.
+            let ticket = selector
+                .rescue_ticket(&call.tenant_id, &room, call.id.as_uuid())
+                .await;
             warn!(
                 call_id = %call.id,
                 room = %room,
                 from = %host,
                 to = %target.as_str(),
+                with_ticket = ticket.is_some(),
                 "A caller's conference node has gone; moving them to another"
             );
             let ctx = ConferenceMigration {
@@ -21162,7 +21182,7 @@ impl SipMessageHandler {
                 call_id: call.id,
                 old_b_dialog,
                 target,
-                ticket: None,
+                ticket,
                 old_node_gone: true,
             };
             let this = Arc::clone(self);

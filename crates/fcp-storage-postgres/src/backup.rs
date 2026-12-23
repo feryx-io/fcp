@@ -196,6 +196,24 @@ impl BackupStore for PostgresStorage {
         row.as_ref().map(run_from).transpose()
     }
 
+    async fn sweep_backup_runs(&self, older_than: std::time::Duration) -> anyhow::Result<u64> {
+        let swept = sqlx::query(
+            "DELETE FROM backup_runs
+              WHERE state IN ('succeeded', 'failed')
+                AND COALESCE(finished_at, requested_at) < NOW() - make_interval(secs => $1)
+                AND id NOT IN (
+                    SELECT DISTINCT ON (destination_id, kind) id FROM backup_runs
+                     WHERE state = 'succeeded'
+                     ORDER BY destination_id, kind, finished_at DESC NULLS LAST
+                )",
+        )
+        .bind(older_than.as_secs_f64())
+        .execute(self.writes())
+        .await?
+        .rows_affected();
+        Ok(swept)
+    }
+
     async fn finish_backup_run(&self, run: &BackupRun) -> anyhow::Result<()> {
         sqlx::query(
             "UPDATE backup_runs SET state = $2, finished_at = $3, snapshots = $4,

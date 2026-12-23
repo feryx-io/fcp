@@ -1411,6 +1411,22 @@ async fn run() -> Result<()> {
                 }
             }
 
+            async fn keep_rescue_tickets(
+                &self,
+                tenant_id: &str,
+                room_number: &str,
+                tickets: Vec<(String, String)>,
+                ttl: std::time::Duration,
+            ) {
+                if let Err(e) = self
+                    .registry
+                    .keep_rescue_tickets(tenant_id, room_number, &tickets, ttl.as_secs())
+                    .await
+                {
+                    warn!(error = %e, room = %room_number, "Callers' migration tickets not kept; a node failure would ask them to join afresh");
+                }
+            }
+
             async fn release_stage(&self, tenant_id: &str, room_number: &str) {
                 if let Err(e) = self.registry.release_stage(tenant_id, room_number).await {
                     warn!(error = %e, room = %room_number, "The webinar's stage could not be given up");
@@ -1478,6 +1494,7 @@ async fn run() -> Result<()> {
                     {
                         warn!(error = %e, room = %key, "Conference registry refresh failed");
                     }
+                    refresh_handler.keep_rescue_tickets(&key).await;
                 }
             }
         });

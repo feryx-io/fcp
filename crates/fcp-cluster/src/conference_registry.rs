@@ -194,6 +194,56 @@ impl ConferenceRegistry {
         Ok(())
     }
 
+    fn rescue_key(&self, tenant_id: &str, room_number: &str, call_id: &str) -> String {
+        self.storage.key(&format!(
+            "cluster:conference:{tenant_id}:{room_number}:rescue:{call_id}"
+        ))
+    }
+
+    /// Keep each participant's migration ticket, by the call it came on,
+    /// for `ttl_secs`: what lets the call manager move a caller off this
+    /// node, if it dies, into the room on another as the participant they
+    /// were — a host still a host, with no PIN asked again
+    /// (`docs/DEEP_TESTING_2.md` D5b). Kept again before they lapse.
+    pub async fn keep_rescue_tickets(
+        &self,
+        tenant_id: &str,
+        room_number: &str,
+        tickets: &[(String, String)],
+        ttl_secs: u64,
+    ) -> anyhow::Result<()> {
+        if tickets.is_empty() {
+            return Ok(());
+        }
+        let mut pipe = redis::pipe();
+        for (call_id, ticket) in tickets {
+            pipe.set_ex(
+                self.rescue_key(tenant_id, room_number, call_id),
+                ticket,
+                ttl_secs,
+            )
+            .ignore();
+        }
+        let mut conn = self.storage.connection();
+        let _: () = pipe.query_async(&mut conn).await?;
+        Ok(())
+    }
+
+    /// Take the migration ticket kept for `call_id` in a room, once.
+    pub async fn take_rescue_ticket(
+        &self,
+        tenant_id: &str,
+        room_number: &str,
+        call_id: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let mut conn = self.storage.connection();
+        let ticket: Option<String> = redis::cmd("GETDEL")
+            .arg(self.rescue_key(tenant_id, room_number, call_id))
+            .query_async(&mut conn)
+            .await?;
+        Ok(ticket)
+    }
+
     /// Drop this node from a room regardless of count.
     pub async fn leave_room(&self, tenant_id: &str, room_number: &str) -> anyhow::Result<()> {
         self.set_participants(tenant_id, room_number, 0).await

@@ -1615,7 +1615,8 @@ async fn a_video_webinar_s_edge_forwards_the_stage_s_composite() {
 
 /// A webinar's stage node killed with its edges up
 /// (`docs/DEEP_TESTING_2.md` D5, `docs/WEBINARS.md` W5): the host is moved
-/// off the dead node and is still the host, the node they land on claims
+/// off the dead node and is still the host, with no PIN asked again, the
+/// node they land on claims
 /// the stage, the other edge trunks to it, the webinar stays live with the
 /// audience where it was, and the attendees hear the host again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1700,11 +1701,10 @@ async fn a_webinar_s_stage_killed_moves_the_stage_and_the_audience_hears_on() {
         let why = format!("the host was never moved off the dead stage\n--- killed ---\n{killed}");
         cluster.fail(&why, &host).await;
     }
-    // Joined afresh, the room asks for the PIN again (`DEEP_TESTING.md`
-    // D5b): the host gives it, as they would.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    dial_digits(&host_call, "9999").await;
-    // Where the host landed claims the stage, and is the host's.
+    // Moved with the ticket the dead stage kept for them, the host is not
+    // asked for the PIN again (`DEEP_TESTING_2.md` D5b: until they gave it,
+    // nobody held the stage and the audience heard silence). Where they
+    // landed claims the stage, and is the host's.
     let deadline = tokio::time::Instant::now() + A_WHILE;
     let new_stage = loop {
         let mut found = None;
