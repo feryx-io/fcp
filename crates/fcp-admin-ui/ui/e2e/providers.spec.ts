@@ -13,7 +13,8 @@ test.afterEach(async ({ troubles }) => {
 
 const twilio = () => {
   const [sid, token] = (process.env.FCP_UI_TWILIO ?? '').split(':')
-  return { sid, token }
+  const [keySid, keySecret] = (process.env.FCP_UI_TWILIO_KEY ?? '').split(':')
+  return { sid, token, keySid, keySecret }
 }
 
 async function openProviders(page: import('@playwright/test').Page) {
@@ -30,18 +31,21 @@ test("a platform administrator connects Twilio, offers it, and a tenant's number
   await openProviders(page)
   await expect(page.getByRole('heading', { name: 'Providers', exact: true })).toBeVisible()
 
-  // The platform's Twilio account: its credentials checked, never shown.
+  // The platform's Twilio account, by a Standard API key (the dialog's
+  // default): its credentials checked, never shown, the key named.
   await page.getByRole('button', { name: 'Add account' }).first().click()
   await page.locator('#pstn-name').fill('Platform Twilio')
   await page.locator('#pstn-sid').fill(twilio().sid)
-  await page.locator('#pstn-token').fill(twilio().token)
+  await page.locator('#pstn-key-sid').fill(twilio().keySid)
+  await page.locator('#pstn-key-secret').fill(twilio().keySecret)
   await page.getByRole('button', { name: 'Save' }).click()
   const accounts = page.getByRole('table', { name: 'Platform accounts' })
   const row = accounts.getByRole('row').filter({ hasText: 'Platform Twilio' })
   await expect(row).toBeVisible()
+  await expect(row).toContainText(`(key ${twilio().keySid})`)
   const listed = await (await api.get('/api/v1/system/pstn/accounts')).json()
   const account = listed.data.find((a: { name: string }) => a.name === 'Platform Twilio')
-  expect(JSON.stringify(listed)).not.toContain(twilio().token)
+  expect(JSON.stringify(listed)).not.toContain(twilio().keySecret)
 
   // Connected in one step, then checked.
   await row.getByRole('button', { name: 'Connect', exact: true }).click()
@@ -49,6 +53,20 @@ test("a platform administrator connects Twilio, offers it, and a tenant's number
   await row.getByRole('button', { name: 'Check Platform Twilio' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'Platform Twilio works' })).toBeVisible()
   await expect(row.getByText('Working')).toBeVisible()
+
+  // Connected and checked on the key; then its credentials changed to the
+  // Auth Token, never shown either, and checked again.
+  await row.getByRole('button', { name: 'Edit Platform Twilio' }).click()
+  await page.getByRole('combobox', { name: 'Sign in with' }).click()
+  await page.getByRole('option', { name: 'The Auth Token' }).click()
+  await page.locator('#pstn-sid').fill(twilio().sid)
+  await page.locator('#pstn-token').fill(twilio().token)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(row).not.toContainText('(key ')
+  const relisted = await (await api.get('/api/v1/system/pstn/accounts')).json()
+  expect(JSON.stringify(relisted)).not.toContain(twilio().token)
+  await row.getByRole('button', { name: 'Check Platform Twilio' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Platform Twilio works (Stand-in)' })).toBeVisible()
 
   // Offered to the default tenant, for at most two numbers.
   await row.getByRole('button', { name: 'Tenants of Platform Twilio' }).click()

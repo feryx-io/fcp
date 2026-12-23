@@ -190,6 +190,8 @@ struct TwilioState {
     account_sid: String,
     /// The Basic credentials accepted: (user, password).
     secrets: Mutex<Vec<(String, String)>>,
+    /// API keys refused the trunking API, as a Restricted key is.
+    restricted: Mutex<Vec<String>>,
     data: Mutex<TwilioData>,
 }
 
@@ -326,6 +328,7 @@ impl StandInTwilio {
         let state = Arc::new(TwilioState {
             account_sid: account_sid.to_string(),
             secrets: Mutex::new(vec![(account_sid.to_string(), auth_token.to_string())]),
+            restricted: Mutex::new(Vec::new()),
             data: Mutex::new(TwilioData::default()),
         });
         let app = Router::new()
@@ -341,6 +344,17 @@ impl StandInTwilio {
 
     pub fn account_sid(&self) -> &str {
         &self.state.account_sid
+    }
+
+    /// Accept an API key as a Restricted key: Twilio's Restricted keys have
+    /// no permissions for the Elastic SIP Trunking API, so it is refused there.
+    pub fn accept_restricted_key(&self, key_sid: &str, secret: &str) {
+        self.accept_api_key(key_sid, secret);
+        self.state
+            .restricted
+            .lock()
+            .unwrap()
+            .push(key_sid.to_string());
     }
 
     /// Accept an API key (`SK…`) and its secret as well.
@@ -509,11 +523,21 @@ async fn twilio_route(
     if let Some((status, code, message)) = d.faults.refuse_next.take() {
         return twilio_error(status, code.parse().unwrap_or(20001), &message);
     }
-    match basic_of(&headers) {
-        Some(pair) if s.secrets.lock().unwrap().contains(&pair) => {}
+    let user = match basic_of(&headers) {
+        Some(pair) if s.secrets.lock().unwrap().contains(&pair) => pair.0,
         _ => return twilio_error(401, 20003, "Authenticate"),
-    }
+    };
     let acct = s.account_sid.clone();
+    // Twilio's API keys: none but a Main key reads the account itself, and
+    // a Restricted key has no trunking permissions (20003 Permission Denied).
+    if user.starts_with("SK") {
+        if path.trim_end_matches(".json") == format!("/2010-04-01/Accounts/{acct}") {
+            return twilio_error(401, 20003, "Permission Denied");
+        }
+        if path.starts_with("/v1/Trunks") && s.restricted.lock().unwrap().contains(&user) {
+            return twilio_error(401, 20003, "Permission Denied");
+        }
+    }
     let q = query(&uri);
     let f = form(&body);
     let segs: Vec<&str> = path.trim_matches('/').split('/').collect();

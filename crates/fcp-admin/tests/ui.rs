@@ -30,6 +30,9 @@ const PASSWORD: &str = "Ui-test-pass-2026!";
 /// The stand-in providers' credentials (providers.spec.ts).
 const TWILIO_SID: &str = "ACui00000000000000000000000000000";
 const TWILIO_TOKEN: &str = "ui-twilio-auth-token";
+/// A Standard API key on that account (providers.spec.ts signs in with it).
+const TWILIO_KEY_SID: &str = "SKstandinkey0000000000000000000000";
+const TWILIO_KEY_SECRET: &str = "stand-in-key-secret";
 const TELNYX_KEY: &str = "KEYui-telnyx-key";
 const SNMP_COMMUNITY: &str = "ui-noc";
 
@@ -278,6 +281,7 @@ async fn the_admin_ui_works_in_a_browser() {
         fcp_testkit::pstn::TwilioAvailable::us_local("+15125550602", "Austin", "TX"),
     ]);
     twilio.price("US", "local", "1.15");
+    twilio.accept_api_key(TWILIO_KEY_SID, TWILIO_KEY_SECRET);
     twilio.own("+15125550650", None);
     // A manager standing in for the NOC (snmp.spec.ts): the page's test
     // trap must reach it.
@@ -459,6 +463,10 @@ format = "compact"
             .env("FCP_UI_READ_ONLY", read_only)
             .env("FCP_UI_SERVICES", if redis.is_some() { "1" } else { "" })
             .env("FCP_UI_TWILIO", format!("{TWILIO_SID}:{TWILIO_TOKEN}"))
+            .env(
+                "FCP_UI_TWILIO_KEY",
+                format!("{TWILIO_KEY_SID}:{TWILIO_KEY_SECRET}"),
+            )
             .env("FCP_UI_TELNYX", TELNYX_KEY)
             .env("FCP_UI_SNMP", &snmp_manager)
             .output()

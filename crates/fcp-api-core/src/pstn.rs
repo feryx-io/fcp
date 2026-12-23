@@ -627,6 +627,44 @@ impl Twilio {
         }
     }
 
+    /// An API key's check. A Standard key may not read the account itself
+    /// (`/Accounts`), so it is checked on what FCP does with it: Elastic SIP
+    /// trunks and the account's numbers. A Restricted key cannot pass: Twilio
+    /// has no permissions for the trunking API.
+    async fn check_key(&self) -> Result<PstnAccountInfo, PstnError> {
+        let key = self.user.clone();
+        let refused = |what: &'static str| {
+            let key = key.clone();
+            move |e: PstnError| {
+                if e.refused_credentials() {
+                    PstnError {
+                        status: e.status,
+                        message: format!(
+                            "{}. The API key {key} was refused {what}: check its secret, and that it \
+                             is a Standard key (a Restricted key cannot manage Elastic SIP trunks)",
+                            e.message
+                        ),
+                    }
+                } else {
+                    e
+                }
+            }
+        };
+        self.http
+            .send(self.get(&self.trunk("?PageSize=1")))
+            .await
+            .map_err(refused("Elastic SIP Trunking"))?;
+        self.http
+            .send(self.get(&self.account("/IncomingPhoneNumbers.json?PageSize=1")))
+            .await
+            .map_err(refused("the account's phone numbers"))?;
+        Ok(PstnAccountInfo {
+            name: None,
+            balance: None,
+            currency: None,
+        })
+    }
+
     /// Every item of a 2010-04-01 list, page by page.
     async fn all(&self, first: &str, key: &str) -> Result<Vec<Value>, PstnError> {
         let mut items = Vec::new();
@@ -700,6 +738,9 @@ impl PstnProvider for Twilio {
     }
 
     async fn check(&self) -> Result<PstnAccountInfo, PstnError> {
+        if self.user != self.account_sid {
+            return self.check_key().await;
+        }
         let v = self.http.send(self.get(&self.account(".json"))).await?;
         match v["status"].as_str() {
             Some("active") | None => {}
