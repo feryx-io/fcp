@@ -12,8 +12,8 @@ use dashmap::DashMap;
 use sip_core::{Request, Response, SipUri};
 use sip_dialog::{Dialog, DialogManager};
 use sip_transaction::{
-    request_branch_id, ServerTransactionHandle, TransactionKey, TransactionManager,
-    TransportContext, TransportDispatcher,
+    ServerTransactionHandle, TransactionKey, TransactionManager, TransportContext,
+    TransportDispatcher,
 };
 use sip_transport::InboundPacket;
 use sip_uac::integrated::IntegratedUAC;
@@ -178,6 +178,8 @@ struct Inner {
     auto_answer: std::sync::atomic::AtomicBool,
     /// Shared with the dispatcher: 2xx responses to an INVITE to lose.
     lose_answers: Arc<std::sync::atomic::AtomicUsize>,
+    /// Shared with the dispatcher: send no ACK while set.
+    withhold_acks: Arc<std::sync::atomic::AtomicBool>,
     /// On a REFER: dial the Refer-To, report with NOTIFY, drop the old
     /// leg on success — what a phone does on a blind transfer.
     follow_refers: std::sync::atomic::AtomicBool,
@@ -663,6 +665,8 @@ struct PhoneDispatcher {
     /// 2xx responses to an INVITE still to be lost on UDP
     /// ([`Phone::lose_next_answers`]).
     lose_answers: Arc<std::sync::atomic::AtomicUsize>,
+    /// ACKs lost on UDP while set ([`Phone::withhold_acks`]).
+    withhold_acks: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A 2xx response to an INVITE: what [`Phone::lose_next_answers`] loses.
@@ -732,6 +736,14 @@ impl TransportDispatcher for PhoneDispatcher {
             _ => {
                 if is_invite_answer(&payload) && self.take_lost_answer() {
                     debug!("a 2xx to an INVITE lost on purpose");
+                    return Ok(());
+                }
+                if payload.starts_with(b"ACK ")
+                    && self
+                        .withhold_acks
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    debug!("an ACK lost on purpose");
                     return Ok(());
                 }
                 self.socket.send_to(&payload, ctx.peer()).await?;
@@ -1124,10 +1136,12 @@ impl Phone {
         let tls_pool = tls.as_ref().map(|t| Arc::clone(&t.pool));
         let transport_param = if tls.is_some() { ";transport=tls" } else { "" };
         let lose_answers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let withhold_acks = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatcher: Arc<dyn TransportDispatcher> = Arc::new(PhoneDispatcher {
             socket: Arc::clone(&socket),
             tls,
             lose_answers: Arc::clone(&lose_answers),
+            withhold_acks: Arc::clone(&withhold_acks),
         });
         let tm = Arc::new(TransactionManager::new(Arc::clone(&dispatcher)));
 
@@ -1146,6 +1160,7 @@ impl Phone {
             uac: OnceLock::new(),
             auto_answer: std::sync::atomic::AtomicBool::new(false),
             lose_answers,
+            withhold_acks,
             follow_refers: std::sync::atomic::AtomicBool::new(false),
             silent: std::sync::atomic::AtomicBool::new(false),
             server,
@@ -1239,6 +1254,16 @@ impl Phone {
         self.inner
             .lose_answers
             .store(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Send no ACK over UDP while `yes`: a caller whose ACKs are all lost,
+    /// or who never heard the 200 it would acknowledge. The answering side
+    /// sends its 2xx again for 64·T1 and should then end the call with a
+    /// BYE (RFC 3261 §13.3.1.4).
+    pub fn withhold_acks(&self, yes: bool) {
+        self.inner
+            .withhold_acks
+            .store(yes, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Answer every incoming call as it arrives.
@@ -2583,8 +2608,8 @@ async fn handle_packet(
             ctx = ctx.with_udp_socket(Some(Arc::clone(socket)));
         }
         if req.method() == &sip_core::Method::Ack {
-            if let Some(branch) = request_branch_id(&req) {
-                let key = TransactionKey::new(branch, sip_core::Method::Invite, true);
+            if let Some(key) = TransactionKey::from_request(&req, true) {
+                let key = key.with_method(sip_core::Method::Invite);
                 if !tm.ack_received(&key).await {
                     // The ACK to a 2xx this phone sent: stop sending it again.
                     tm.success_ack_received(&req).await;
@@ -2611,6 +2636,72 @@ async fn handle_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An INVITE sent again after it was answered, as a caller does whose
+    /// 200 OK was lost, is the same call: the phone rings once, and the
+    /// repeat is answered with the same 200 OK, the same To tag.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_invite_sent_again_rings_once_and_gets_the_same_answer() {
+        let placeholder: SocketAddr = "127.0.0.1:5060".parse().unwrap();
+        let b = Phone::new("b", "x", "test.local", placeholder)
+            .await
+            .unwrap();
+        let caller = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let here = caller.local_addr().unwrap();
+        let sdp = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
+                   m=audio 40000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
+        let invite = format!(
+            "INVITE sip:b@{to} SIP/2.0\r\n\
+             Via: SIP/2.0/UDP {here};branch=z9hG4bK-sent-again\r\n\
+             Max-Forwards: 70\r\n\
+             From: <sip:a@test.local>;tag=caller\r\n\
+             To: <sip:b@test.local>\r\n\
+             Call-ID: sent-again@test.local\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:a@{here}>\r\n\
+             Content-Type: application/sdp\r\n\
+             Content-Length: {len}\r\n\r\n{sdp}",
+            to = b.local_addr,
+            len = sdp.len(),
+        );
+        // The To tag of the next 200 OK the caller hears.
+        async fn answer_tag(socket: &UdpSocket) -> String {
+            let mut buf = vec![0u8; 65_535];
+            loop {
+                let (n, _) =
+                    tokio::time::timeout(Duration::from_secs(3), socket.recv_from(&mut buf))
+                        .await
+                        .expect("a response")
+                        .unwrap();
+                let response = sip_parse::parse_response(&bytes::Bytes::copy_from_slice(&buf[..n]))
+                    .expect("a response");
+                if response.code() == 200 {
+                    let to = sip_parse::header(response.headers(), "To")
+                        .unwrap()
+                        .to_string();
+                    return to.split(";tag=").nth(1).expect("a To tag").to_string();
+                }
+            }
+        }
+
+        caller
+            .send_to(invite.as_bytes(), b.local_addr)
+            .await
+            .unwrap();
+        let incoming = b.incoming(Duration::from_secs(3)).await.expect("b rings");
+        let _call = incoming.answer().await.unwrap();
+        let first = answer_tag(&caller).await;
+
+        caller
+            .send_to(invite.as_bytes(), b.local_addr)
+            .await
+            .unwrap();
+        assert_eq!(answer_tag(&caller).await, first, "the same answer again");
+        assert!(
+            b.incoming(Duration::from_millis(500)).await.is_none(),
+            "the repeat rang the phone again"
+        );
+    }
 
     /// Two phones on loopback calling each other directly, no server:
     /// a refusal and an answer both reach the caller.

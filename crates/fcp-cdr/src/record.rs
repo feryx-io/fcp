@@ -38,6 +38,9 @@ pub enum SystemCause {
     /// The call reached the longest a call may last (`[calls]
     /// max_call_duration_secs`).
     MaxDuration,
+    /// The caller never acknowledged the answer: the 200 OK was sent for
+    /// 64·T1 and no ACK came (RFC 3261 §13.3.1.4).
+    AnswerNotAcknowledged,
     /// Anything else the platform decided.
     Other,
 }
@@ -45,7 +48,9 @@ pub enum SystemCause {
 impl SystemCause {
     fn hangup_cause(self) -> HangupCause {
         match self {
-            SystemCause::SessionExpired => HangupCause::Timeout,
+            SystemCause::SessionExpired | SystemCause::AnswerNotAcknowledged => {
+                HangupCause::Timeout
+            }
             _ => HangupCause::NormalClearing,
         }
     }

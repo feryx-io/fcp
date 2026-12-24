@@ -18,7 +18,7 @@ use fcp_sip::registrar::FcpRegistrar;
 use sip_core::Method;
 use sip_observe::{set_transport_metrics, TracingTransportMetrics};
 use sip_parse::{parse_request, parse_response};
-use sip_transaction::{request_branch_id, TransactionKey, TransactionManager, TransportContext};
+use sip_transaction::{TransactionKey, TransactionManager, TransportContext};
 use sip_transport::InboundPacket;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -504,10 +504,11 @@ async fn handle_packet(
 
         // ACK doesn't create a transaction
         if req.method() == &Method::Ack {
-            let absorbed = match request_branch_id(&req) {
-                Some(branch) => {
-                    let key = TransactionKey::new(branch, Method::Invite, true);
-                    transaction_mgr.ack_received(&key).await
+            let absorbed = match TransactionKey::from_request(&req, true) {
+                Some(key) => {
+                    transaction_mgr
+                        .ack_received(&key.with_method(Method::Invite))
+                        .await
                 }
                 None => false,
             };

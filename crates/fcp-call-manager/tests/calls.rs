@@ -1017,6 +1017,48 @@ async fn a_call_whose_answer_is_lost_is_answered_by_its_repeat() {
     stack.finish().await;
 }
 
+/// A caller who never ACKs the answer, because every ACK is lost or the
+/// 200 never reached it: the node sends its 200 for 64·T1 and then ends
+/// the call with a BYE to both legs (RFC 3261 §13.3.1.4), rather than
+/// leaving the callee talking to nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_whose_answer_is_never_acknowledged_is_hung_up() {
+    let stack = stack_or_skip!();
+    let alice = stack.seed.user("alice", "alice-pw", "1001").await;
+    let bob = stack.seed.user("bob", "bob-pw", "1002").await;
+    let alice_phone = stack.phone(&alice).await;
+    let bob_phone = stack.phone(&bob).await;
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+
+    alice_phone.withhold_acks(true);
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let bob_call = bob_phone
+        .incoming(SOON)
+        .await
+        .expect("Bob's phone rings")
+        .answer()
+        .await
+        .unwrap();
+    alice_call.answered(SOON).await.unwrap();
+
+    // Not before 64·T1: a late ACK could still come.
+    assert!(
+        !bob_call.ended(Duration::from_secs(25)).await,
+        "the call was ended before the 200 OK's 64·T1"
+    );
+    if !bob_call.ended(Duration::from_secs(15)).await {
+        stack
+            .fail("Bob's call was not ended for want of an ACK", &alice_phone)
+            .await;
+    }
+    assert!(alice_call.ended(SOON).await, "Alice's call ends too");
+    let cdr = stack.cdrs(1, SOON).await.remove(0);
+    assert_eq!(cdr["hangup_cause"], "Timeout", "{cdr}");
+
+    stack.finish().await;
+}
+
 /// #335: a node on a cloud VM whose public address is NAT at the edge
 /// advertises an address this host does not reach (TEST-NET-3 here). A
 /// phone on the same host was sent that address in Contact and SDP, so its
