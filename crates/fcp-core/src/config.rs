@@ -37,9 +37,17 @@ pub fn is_secret_key(key: &str) -> bool {
         && !k.starts_with("disable_")
 }
 
+/// `url` as it may be logged or shown: the password of a
+/// `scheme://user:password@host…` URL replaced by `***`, anything else as
+/// it was. Every database, Redis or other URL a log line or an error names
+/// goes through here.
+pub fn url_for_log(url: &str) -> String {
+    mask_url_password(url).unwrap_or_else(|| url.to_string())
+}
+
 /// The password in a `scheme://user:password@host…` URL replaced by
-/// `***`; any other string as it was.
-pub(crate) fn mask_url_password(s: &str) -> Option<String> {
+/// `***`; `None` for a string with none.
+pub fn mask_url_password(s: &str) -> Option<String> {
     let (scheme, rest) = s.split_once("://")?;
     if scheme.is_empty()
         || !scheme
@@ -1842,5 +1850,10 @@ mod masking_tests {
         assert_eq!(mask_url_password("redis://redis:6379"), None);
         assert_eq!(mask_url_password("http://host/a:b@c"), None);
         assert_eq!(mask_url_password("sip:alice@example.com"), None);
+        assert_eq!(
+            url_for_log("postgresql://fcp:s3cr3t@postgres:5432/fcp"),
+            "postgresql://fcp:***@postgres:5432/fcp"
+        );
+        assert_eq!(url_for_log("redis://redis:6379"), "redis://redis:6379");
     }
 }

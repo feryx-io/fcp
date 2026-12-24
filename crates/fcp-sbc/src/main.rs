@@ -179,7 +179,10 @@ async fn run() -> Result<()> {
                     pg_storage.clone() as Arc<dyn fcp_core::sign_in_security::SignInSecurityStore>
                 ),
         );
-        info!(db = %sbc_config.storage.database_url, "CDR storage initialized");
+        info!(
+            db = %fcp_core::config::url_for_log(&sbc_config.storage.database_url),
+            "CDR storage initialized"
+        );
         (
             Some(storage),
             fcp_storage_postgres::ReplicaHealth::of(pg_storage),
