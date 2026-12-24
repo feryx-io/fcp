@@ -25,6 +25,10 @@ is the link's, outward, over TLS.
   and opens SIP 5090 (UDP and TCP), SIPS 5091, WSS 5092, HTTP 18084 and
   RTP 12000–12999; the admin publishes 18080, Postgres 15432 and Redis
   16379 (both on every interface; put the host behind a firewall).
+  On Linux, raise the host's `net.core.rmem_max` to 8 MiB and keep it in
+  `/etc/sysctl.d/` (`deploy/docker-compose/README.md`): the call manager
+  asks for a 4 MiB receive buffer on its SIP port, and Linux's default
+  of about 200 KiB drops a burst, a call's answer among it.
 - **From the cloud's operator**: the three addresses the site connects
   to — the admin's enroll listener (`8446` in the compose cloud), its
   link listener (`8447`) and the SBC's SIP-over-TLS listener (`5079`,

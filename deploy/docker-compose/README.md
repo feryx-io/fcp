@@ -103,8 +103,12 @@ The setting belongs to the host, not the containers. Raise it there, and
 persist it in `/etc/sysctl.d/`:
 
 ```sh
-sudo sysctl -w net.core.rmem_max=8388608
+echo 'net.core.rmem_max = 8388608' | sudo tee /etc/sysctl.d/90-fcp-sip-udp.conf
+sudo sysctl -p /etc/sysctl.d/90-fcp-sip-udp.conf
 ```
+
+CI's stack, upgrade and soak jobs and the D8 server (`deploy/gcp-d8`) set
+it the same way.
 
 A service that is granted less logs a warning naming the setting.
 
