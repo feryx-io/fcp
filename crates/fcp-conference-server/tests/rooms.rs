@@ -515,6 +515,31 @@ async fn a_participant_holds_and_resumes_by_re_invite() {
 /// welcome message plays in between); a BYE then found nothing, was
 /// answered 481, and the participant joined afterwards and stayed
 /// (`docs/DEEP_TESTING.md` D2c, #318).
+/// A participant who never ACKs the answer (every ACK lost, or the 200
+/// never heard): the room sends its 200 for 64·T1, then ends the call with
+/// a BYE and lets the participant go (RFC 3261 §13.3.1.4), rather than
+/// keeping a seat for someone who is not there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_participant_who_never_acknowledges_the_answer_is_let_go() {
+    let stack = stack_or_skip!();
+    stack.seed.meeting(ROOM, None, None).await;
+    let alice = stack.phone("alice").await;
+    alice.withhold_acks(true);
+    let call = join(&stack, &alice).await;
+    stack.wait_participants(1).await;
+
+    assert!(
+        !call.ended(Duration::from_secs(25)).await,
+        "let go before the 200 OK's 64·T1"
+    );
+    if !call.ended(Duration::from_secs(15)).await {
+        stack
+            .fail("the room never ended the unacknowledged call", &alice)
+            .await;
+    }
+    stack.wait_participants(0).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_caller_who_hangs_up_on_the_answer_leaves_nobody_behind() {
     let stack = stack_or_skip!();

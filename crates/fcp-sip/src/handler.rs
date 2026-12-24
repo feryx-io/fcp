@@ -14236,11 +14236,18 @@ impl SipMessageHandler {
         let serving = Arc::clone(&self.serving);
         crate::spawn_here(async move {
             while let Some(success) = unacknowledged.recv().await {
-                let Some(call_id) = call_for_unacknowledged(&cm, &success) else {
-                    debug!(sip_call_id = %success.call_id, "an unacknowledged 2xx of no call here");
+                let Some(handler) = serving.get() else {
                     continue;
                 };
-                let Some(handler) = serving.get() else {
+                let Some(call_id) = call_for_unacknowledged(&cm, &success) else {
+                    // A room's participants are the conference handler's.
+                    let ended = match &handler.conference_handler {
+                        Some(rooms) => rooms.answer_not_acknowledged(&success).await,
+                        None => false,
+                    };
+                    if !ended {
+                        debug!(sip_call_id = %success.call_id, "an unacknowledged 2xx of no call here");
+                    }
                     continue;
                 };
                 warn!(

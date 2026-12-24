@@ -47,6 +47,16 @@ pub trait ConferenceHandler: Send + Sync {
         false
     }
 
+    /// A 2xx this node sent was never ACKed (RFC 3261 §13.3.1.4). When it
+    /// opened one of the room's dialogs, the participant's call is ended
+    /// with a BYE and `true` returned; `false` leaves it to the node.
+    async fn answer_not_acknowledged(
+        &self,
+        _success: &sip_transaction::UnacknowledgedSuccess,
+    ) -> bool {
+        false
+    }
+
     /// Handle a mid-dialog re-INVITE for a conference participant.
     ///
     /// Processes codec changes, hold/resume, and IP address updates.
