@@ -6423,6 +6423,40 @@ impl TrunkVideoPlan {
 
 #[async_trait::async_trait]
 impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
+    async fn answer_not_acknowledged(
+        &self,
+        success: &sip_transaction::UnacknowledgedSuccess,
+    ) -> bool {
+        let found = self.sessions.iter().find_map(|entry| {
+            let id = entry.value().dialog.id();
+            (id.call_id() == success.call_id.as_str()
+                && Some(id.local_tag()) == success.to_tag.as_deref())
+            .then(|| (entry.key().clone(), entry.value().dialog.clone()))
+        });
+        let Some((call_id, dialog)) = found else {
+            return false;
+        };
+        warn!(
+            call_id = %call_id,
+            "a participant never acknowledged the answer; ending their call"
+        );
+        match tokio::time::timeout(BYE_TIMEOUT, self.uac.bye(&dialog)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                warn!(call_id = %call_id, error = %e, "BYE to an unacknowledged participant failed")
+            }
+            Err(_) => warn!(call_id = %call_id, "BYE to an unacknowledged participant timed out"),
+        }
+        self.remove_session_for(
+            &call_id,
+            fcp_sip::TerminationReason::system(
+                fcp_sip::SystemCause::AnswerNotAcknowledged,
+                "The answer was never acknowledged",
+            ),
+        );
+        true
+    }
+
     async fn can_handle(&self, request: &sip_core::Request, peer: SocketAddr) -> bool {
         // A trunk INVITE names its tenant in a header and is authorized by
         // the peer certificate; handle_invite does that. Deciding here by
