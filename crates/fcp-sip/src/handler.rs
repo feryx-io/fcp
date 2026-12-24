@@ -1204,6 +1204,9 @@ impl SipMessageHandler {
         // Start session timer event loop
         this.spawn_session_timer_listener();
 
+        // Calls whose answer was never ACKed
+        this.spawn_unacknowledged_listener();
+
         // Start session timer health monitor
         this.spawn_session_timer_monitor();
 
@@ -14222,6 +14225,43 @@ impl SipMessageHandler {
         });
     }
 
+    /// A 2xx to an INVITE this node sent and nobody ACKed for 64·T1: the
+    /// dialog is up here alone, and RFC 3261 §13.3.1.4 says the session
+    /// should be ended with a BYE. Until it was, the call stayed up with a
+    /// caller who may never have heard the answer, and a callee talking to
+    /// nobody, until the session timer or the callee's patience ended it.
+    fn spawn_unacknowledged_listener(&self) {
+        let mut unacknowledged = self.transaction_manager.unacknowledged_successes();
+        let cm = self.call_manager.clone();
+        let serving = Arc::clone(&self.serving);
+        crate::spawn_here(async move {
+            while let Some(success) = unacknowledged.recv().await {
+                let Some(call_id) = call_for_unacknowledged(&cm, &success) else {
+                    debug!(sip_call_id = %success.call_id, "an unacknowledged 2xx of no call here");
+                    continue;
+                };
+                let Some(handler) = serving.get() else {
+                    continue;
+                };
+                warn!(
+                    call_id = %call_id,
+                    sip_call_id = %success.call_id,
+                    "the answer was never acknowledged; ending the call"
+                );
+                if let Err(e) = handler.hangup_call_by_id_saying(
+                    &call_id,
+                    fcp_cdr::TerminationReason::system(
+                        fcp_cdr::SystemCause::AnswerNotAcknowledged,
+                        "The answer was never acknowledged",
+                    ),
+                    Some(NO_ACK_REASON),
+                ) {
+                    warn!(error = %e, call_id = %call_id, "ending an unacknowledged call failed");
+                }
+            }
+        });
+    }
+
     /// Spawns a background task to monitor session timer health.
     ///
     /// This task periodically checks the session timer manager state and logs
@@ -21523,12 +21563,8 @@ impl InboundMessageHandler for SipMessageHandler {
                 // absorbs — the one for a 2xx — is the B2BUA's. Without this
                 // every challenged INVITE over UDP had its 401 resent until
                 // Timer H.
-                if let Some(branch) = sip_transaction::request_branch_id(&req) {
-                    let key = sip_transaction::TransactionKey::new(
-                        branch.as_str(),
-                        sip_core::Method::Invite,
-                        true,
-                    );
+                if let Some(key) = sip_transaction::TransactionKey::from_request(&req, true) {
+                    let key = key.with_method(sip_core::Method::Invite);
                     if self.transaction_manager.ack_received(&key).await {
                         return Ok(());
                     }
@@ -22420,6 +22456,37 @@ async fn handle_session_expired(
         &dialog_id,
     );
     Ok(())
+}
+
+/// The `Reason` on the BYEs of a call whose answer was never ACKed
+/// (RFC 3326).
+const NO_ACK_REASON: &str = "SIP;cause=408;text=\"no ACK for the answer\"";
+
+/// The call holding the dialog a 2xx never ACKed opened: on either leg, the
+/// leg's own tag being the one this node put on the 2xx. The A leg for a
+/// call this node answered, either for a re-INVITE it answered.
+fn call_for_unacknowledged(
+    call_manager: &fcp_b2bua_core::CallManager,
+    success: &sip_transaction::UnacknowledgedSuccess,
+) -> Option<fcp_b2bua_core::CallId> {
+    let is_it = |dialog: &sip_dialog::Dialog| {
+        let id = dialog.id();
+        id.call_id() == success.call_id.as_str()
+            && Some(id.local_tag()) == success.to_tag.as_deref()
+            && success
+                .from_tag
+                .as_deref()
+                .is_none_or(|tag| tag == id.remote_tag())
+    };
+    call_manager.all_calls().into_iter().find_map(|call| {
+        let on_a = call.a_leg.dialog.as_ref().is_some_and(is_it);
+        let on_b = call
+            .b_leg
+            .as_ref()
+            .and_then(|b| b.dialog.as_ref())
+            .is_some_and(is_it);
+        (on_a || on_b).then_some(call.id)
+    })
 }
 
 /// The `Reason` on the BYEs of a call whose session expired (RFC 3326).

@@ -114,11 +114,11 @@ impl InboundMessageHandler for GatewayInboundHandler {
                 // An ACK ends the resending of the final it acknowledges: a
                 // 3xx-6xx by its INVITE's branch, a 2xx by its dialog
                 // (RFC 3261 §17.2.1, §13.3.1.4). Nothing else here needs it.
-                let absorbed = match sip_transaction::request_branch_id(&request) {
-                    Some(branch) => {
-                        let key =
-                            sip_transaction::TransactionKey::new(branch, Method::Invite, true);
-                        self.transaction_manager.ack_received(&key).await
+                let absorbed = match sip_transaction::TransactionKey::from_request(&request, true) {
+                    Some(key) => {
+                        self.transaction_manager
+                            .ack_received(&key.with_method(Method::Invite))
+                            .await
                     }
                     None => false,
                 };
