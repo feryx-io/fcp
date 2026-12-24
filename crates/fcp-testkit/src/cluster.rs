@@ -139,7 +139,19 @@ impl Node {
     /// contains `name`.
     pub async fn find(&self, room: &str, name: &str) -> Option<String> {
         for pid in self.participants(room).await {
-            let p = self.participant(room, &pid).await;
+            // A participant listed a moment ago may have left since (a
+            // dead node's trunk is let go): skip it rather than fail.
+            let Ok((200, body)) = http_get(&loopback(
+                self.http,
+                &format!("/conferences/{room}/participants/{pid}"),
+            ))
+            .await
+            else {
+                continue;
+            };
+            let Ok(p) = serde_json::from_str::<serde_json::Value>(&body) else {
+                continue;
+            };
             let caller = p["caller_id"].as_str().unwrap_or("");
             let display = p["display_name"].as_str().unwrap_or("");
             if caller.contains(name) || display.contains(name) {
