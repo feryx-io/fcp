@@ -51,6 +51,7 @@ jobs:
           - events
           - call-manager
           - conference
+          - conference-rtmp
           - webrtc-gw
           - media
           - jobs

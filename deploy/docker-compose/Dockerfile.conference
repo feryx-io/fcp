@@ -2,8 +2,11 @@
 #
 # Rooms carry video in VP8 (the system libvpx) and H.264 (OpenH264, built
 # from source): the codecs a browser through the gateway and a softphone
-# send (docs/SOFTPHONE_VIDEO.md §2.6). The builder is trixie, as the
-# runtime is, so the libvpx linked is the one installed.
+# send (docs/SOFTPHONE_VIDEO.md §2.6). Rooms record their video as WebM or
+# MP4 and stream a webinar as HLS (`recording-webm`, `recording-mp4`; Opus
+# built from source). Pushing a webinar to an RTMP service is
+# `Dockerfile.conference-rtmp`'s, apart for AAC's patents. The builder is
+# trixie, as the runtime is, so the libvpx linked is the one installed.
 FROM rust:1.98-trixie AS builder
 
 # Install build dependencies (clang for libvpx's bindings, nasm for
@@ -27,7 +30,7 @@ COPY crates ./crates
 COPY external ./external
 
 # Build fcp-conference in release mode
-RUN cargo build --release -p fcp-conference-server --features video-vpx,video-openh264,fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
+RUN cargo build --release -p fcp-conference-server --features video-vpx,video-openh264,recording-webm,recording-mp4,fcp-storage-postgres/aws-kms,fcp-storage-postgres/gcp-kms
 
 # Runtime stage
 FROM debian:trixie-slim
