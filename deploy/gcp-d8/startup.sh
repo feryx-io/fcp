@@ -2,6 +2,10 @@
 # First boot of the D8 server: Docker (from Docker's repository, for the
 # compose plugin) and certbot.
 set -euo pipefail
+# Every boot: the SIP port's receive buffer may grow past Linux's ~200 KiB,
+# or a burst is dropped by the kernel (deploy/docker-compose/README.md).
+echo 'net.core.rmem_max = 8388608' > /etc/sysctl.d/90-fcp-sip-udp.conf
+sysctl -q -p /etc/sysctl.d/90-fcp-sip-udp.conf
 [ -f /var/lib/fcp-d8-ready ] && exit 0
 apt-get update
 apt-get install -y ca-certificates curl gnupg certbot openssl jq

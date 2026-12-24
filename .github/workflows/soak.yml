@@ -83,6 +83,11 @@ jobs:
           sed -i '/^\[cdr\]/a retain_hours = 1' configs/fcp-jobs.toml
           grep -A2 '^\[cdr\]' configs/fcp-jobs.toml
           docker compose config --quiet
+      # As a deployment's host should be (deploy/docker-compose/README.md):
+      # the kernel caps a socket's receive buffer at rmem_max, and a burst
+      # at the SIP port past it is dropped.
+      - name: The host's UDP receive buffer
+        run: sudo sysctl -w net.core.rmem_max=8388608
       - name: Pull and start the stack
         run: |
           docker compose pull --quiet
