@@ -493,6 +493,30 @@ mod tenant_keying_tests {
 }
 
 #[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    #[test]
+    fn a_host_found_down_is_remembered_until_it_answers() {
+        let trunk = TrunkConfig {
+            name: "carrier".into(),
+            hosts: vec!["a".into(), "b".into()],
+            ..Default::default()
+        };
+        let monitor = TrunkHealthMonitor::new(std::slice::from_ref(&trunk));
+        let key = trunk.key();
+        assert!(monitor.hosts_down(&key).is_empty());
+        monitor.record_host(&key, "a", false);
+        monitor.record_host(&key, "b", true);
+        assert_eq!(monitor.hosts_down(&key), vec!["a".to_string()]);
+        assert!(monitor.host_is_down(&key, "a"));
+        assert!(!monitor.host_is_down(&key, "b"));
+        monitor.record_host(&key, "a", true);
+        assert!(monitor.hosts_down(&key).is_empty());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -811,29 +835,5 @@ mod tests {
         assert!(monitor.is_admin_disabled("carrier-a"));
         monitor.admin_enable("carrier-a");
         assert!(!monitor.is_admin_disabled("carrier-a"));
-    }
-}
-
-#[cfg(test)]
-mod host_tests {
-    use super::*;
-
-    #[test]
-    fn a_host_found_down_is_remembered_until_it_answers() {
-        let trunk = TrunkConfig {
-            name: "carrier".into(),
-            hosts: vec!["a".into(), "b".into()],
-            ..Default::default()
-        };
-        let monitor = TrunkHealthMonitor::new(std::slice::from_ref(&trunk));
-        let key = trunk.key();
-        assert!(monitor.hosts_down(&key).is_empty());
-        monitor.record_host(&key, "a", false);
-        monitor.record_host(&key, "b", true);
-        assert_eq!(monitor.hosts_down(&key), vec!["a".to_string()]);
-        assert!(monitor.host_is_down(&key, "a"));
-        assert!(!monitor.host_is_down(&key, "b"));
-        monitor.record_host(&key, "a", true);
-        assert!(monitor.hosts_down(&key).is_empty());
     }
 }

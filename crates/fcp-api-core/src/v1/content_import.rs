@@ -834,24 +834,6 @@ async fn move_trunks(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_the_store_keeps_alike_is_alike() {
-        let file: Trunk =
-            serde_json::from_value(json!({"name": "carrier", "hosts": ["10.0.0.1"]})).unwrap();
-        let mut stored = file.clone();
-        stored.id = TrunkId::platform("carrier");
-        stored.used_by = vec!["call-manager".into()];
-        stored.register_expiry = Some(3600);
-        assert!(differences(&file, &stored).is_empty());
-        stored.hosts = vec!["10.0.0.2".into()];
-        assert_eq!(differences(&file, &stored), vec!["hosts"]);
-    }
-}
-
-#[cfg(test)]
 mod queue_tests {
     use super::*;
 
@@ -2091,4 +2073,22 @@ async fn move_emergency_numbers(
         )));
     }
     Ok(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_store_keeps_alike_is_alike() {
+        let file: Trunk =
+            serde_json::from_value(json!({"name": "carrier", "hosts": ["10.0.0.1"]})).unwrap();
+        let mut stored = file.clone();
+        stored.id = TrunkId::platform("carrier");
+        stored.used_by = vec!["call-manager".into()];
+        stored.register_expiry = Some(3600);
+        assert!(differences(&file, &stored).is_empty());
+        stored.hosts = vec!["10.0.0.2".into()];
+        assert_eq!(differences(&file, &stored), vec!["hosts"]);
+    }
 }

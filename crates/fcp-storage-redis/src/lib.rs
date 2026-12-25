@@ -73,22 +73,36 @@ fn connection_config() -> redis::aio::ConnectionManagerConfig {
 impl RedisStorage {
     /// Create a new Redis storage connection.
     pub async fn new(config: RedisConfig) -> Result<Self> {
-        let client = redis::Client::open(config.url.as_str())
-            .with_context(|| format!("Failed to create Redis client for {}", config.url))?;
+        let client = redis::Client::open(config.url.as_str()).with_context(|| {
+            format!(
+                "Failed to create Redis client for {}",
+                fcp_core::config::url_for_log(&config.url)
+            )
+        })?;
 
         let conn =
             redis::aio::ConnectionManager::new_with_config(client.clone(), connection_config())
                 .await
-                .with_context(|| format!("Failed to connect to Redis at {}", config.url))?;
+                .with_context(|| {
+                    format!(
+                        "Failed to connect to Redis at {}",
+                        fcp_core::config::url_for_log(&config.url)
+                    )
+                })?;
 
         // Validate connectivity with a PING before returning
         let mut test_conn = conn.clone();
         let _: String = redis::cmd("PING")
             .query_async(&mut test_conn)
             .await
-            .with_context(|| format!("Redis health check failed at {}", config.url))?;
+            .with_context(|| {
+                format!(
+                    "Redis health check failed at {}",
+                    fcp_core::config::url_for_log(&config.url)
+                )
+            })?;
 
-        info!(url = %config.url, prefix = %config.key_prefix, "Redis storage connected");
+        info!(url = %fcp_core::config::url_for_log(&config.url), prefix = %config.key_prefix, "Redis storage connected");
 
         Ok(Self {
             client,

@@ -2440,799 +2440,6 @@ pub fn negotiate_codecs(offer: &[String], answer: &[String]) -> Result<Vec<Strin
     Ok(negotiated)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pcmu() -> SdpCodecInfo {
-        SdpCodecInfo {
-            payload_type: 0,
-            encoding_name: "PCMU".into(),
-            clock_rate: 8000,
-        }
-    }
-
-    #[test]
-    fn offer_with_audio_video_and_srtp_round_trips() {
-        let audio_key = SrtpOffer::generate().unwrap();
-        let video_key = SrtpOffer::generate().unwrap();
-        let codecs = [
-            SdpCodecInfo {
-                payload_type: 9,
-                encoding_name: "G722".into(),
-                clock_rate: 8000,
-            },
-            pcmu(),
-        ];
-        let offer = construct_offer(&OfferOptions {
-            server_ip: "10.0.0.5",
-            origin_id: "42",
-            session_name: "gateway",
-            audio: AudioOfferSection {
-                rtp_port: 20000,
-                codecs: &codecs,
-                telephone_event: Some((101, 8000)),
-                srtp: Some(&audio_key.sdp),
-                ptime_ms: Some(20),
-            },
-            video: Some(VideoOfferSection {
-                rtp_port: 20002,
-                payload_type: 96,
-                codec: VideoCodec::H264,
-                fmtp: Some(
-                    "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
-                ),
-                feedback: true,
-                srtp: Some(&video_key.sdp),
-                simulcast: None,
-                transport_cc: None,
-            }),
-            content: None,
-        })
-        .unwrap();
-        for needle in [
-            "o=fcp 42",
-            "c=IN IP4 10.0.0.5\r\n",
-            "m=audio 20000 RTP/SAVP 9 0 101\r\n",
-            "a=rtpmap:9 G722/8000\r\n",
-            "a=rtpmap:101 telephone-event/8000\r\n",
-            "a=fmtp:101 0-16\r\n",
-            "a=ptime:20\r\n",
-            "m=video 20002 RTP/SAVPF 96\r\n",
-            "a=rtpmap:96 H264/90000\r\n",
-            "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n",
-            "a=rtcp-fb:96 nack pli\r\n",
-            "a=rtcp-fb:96 goog-remb\r\n",
-        ] {
-            assert!(offer.contains(needle), "missing {needle:?} in {offer}");
-        }
-        assert_eq!(offer.matches("a=sendrecv\r\n").count(), 2);
-        // Each section carries its own key, and the parsers read them back.
-        let audio_crypto = parse_sdes_crypto(&offer);
-        let video_crypto = parse_video_sdes_crypto(&offer);
-        assert_eq!(audio_crypto.len(), 1);
-        assert_eq!(video_crypto.len(), 1);
-        assert_ne!(audio_crypto[0].key_params, video_crypto[0].key_params);
-        assert_eq!(audio_crypto[0].suite, SrtpOffer::SUITE);
-        let parsed = parse_sdp_codecs(&offer);
-        assert_eq!(parsed[0].encoding_name, "G722");
-        let video = parse_video_offer(&offer).unwrap();
-        assert_eq!(video.port, 20002);
-        assert_eq!(video.codecs[0].payload_type, 96);
-        assert_eq!(video.codecs[0].codec, VideoCodec::H264);
-        assert!(video.feedback && video.crypto);
-        assert_eq!(remote_video_endpoint(&offer).unwrap().port(), 20002);
-    }
-
-    #[test]
-    fn offer_without_srtp_or_video_is_plain_avp() {
-        let codecs = [pcmu()];
-        let offer = construct_offer(&OfferOptions {
-            server_ip: "10.0.0.5",
-            origin_id: "1",
-            session_name: "call",
-            audio: AudioOfferSection {
-                rtp_port: 30000,
-                codecs: &codecs,
-                telephone_event: None,
-                srtp: None,
-                ptime_ms: None,
-            },
-            video: None,
-            content: None,
-        })
-        .unwrap();
-        assert!(offer.contains("m=audio 30000 RTP/AVP 0\r\n"), "{offer}");
-        assert!(!offer.contains("m=video"), "{offer}");
-        assert!(!offer.contains("a=crypto"), "{offer}");
-        assert!(parse_video_offer(&offer).is_none());
-        assert!(construct_offer(&OfferOptions {
-            server_ip: "10.0.0.5",
-            origin_id: "1",
-            session_name: "call",
-            audio: AudioOfferSection {
-                rtp_port: 30000,
-                codecs: &[],
-                telephone_event: None,
-                srtp: None,
-                ptime_ms: None,
-            },
-            video: None,
-            content: None,
-        })
-        .is_err());
-    }
-
-    #[test]
-    fn srtp_offer_accepts_the_peers_key_and_refuses_a_changed_suite() {
-        let ours = SrtpOffer::generate().unwrap();
-        let (_, their_b64) = generate_srtp_key_material().unwrap();
-        let answer = SdesCryptoLine {
-            tag: 1,
-            suite: SrtpOffer::SUITE.to_string(),
-            key_params: format!("inline:{their_b64}"),
-        };
-        let ctx = ours.clone().accept(&answer).unwrap();
-        assert!(ctx.is_enabled());
-        let changed = SdesCryptoLine {
-            suite: "AES_CM_128_HMAC_SHA1_32".to_string(),
-            ..answer
-        };
-        assert!(ours.accept(&changed).is_err());
-    }
-
-    #[test]
-    fn test_rewrite_sdp_for_anchoring() {
-        let original = r#"v=0
-o=- 123456 123456 IN IP4 192.168.1.100
-s=Test Call
-c=IN IP4 192.168.1.100
-t=0 0
-m=audio 10000 RTP/AVP 0 8 101
-a=rtpmap:0 PCMU/8000
-a=rtpmap:8 PCMA/8000
-a=rtpmap:101 telephone-event/8000
-"#;
-
-        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
-
-        // Check that connection address was replaced
-        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
-        assert!(!rewritten.contains("c=IN IP4 192.168.1.100"));
-
-        // The origin names the node, keeping the session's id and version;
-        // the caller's address appears nowhere.
-        assert!(rewritten.contains("o=- 123456 123456 IN IP4 10.0.0.5\r\n"));
-        assert!(!rewritten.contains("192.168.1.100"), "{rewritten}");
-
-        // Check that media port was replaced
-        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
-        assert!(!rewritten.contains("m=audio 10000 RTP/AVP"));
-
-        // Check that codecs are preserved
-        assert!(rewritten.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(rewritten.contains("a=rtpmap:8 PCMA/8000"));
-    }
-
-    #[test]
-    fn test_rewrite_sdp_media_level_connection() {
-        let original = r#"v=0
-o=- 123456 123456 IN IP4 192.168.1.100
-s=Test
-t=0 0
-m=audio 10000 RTP/AVP 0
-c=IN IP4 192.168.1.100
-a=rtpmap:0 PCMU/8000
-"#;
-
-        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
-
-        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
-        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
-    }
-
-    #[test]
-    fn test_rewrite_sdp_ipv6() {
-        let original = r#"v=0
-o=- 123456 123456 IN IP6 ::1
-s=Test
-c=IN IP6 2001:db8::1
-t=0 0
-m=audio 10000 RTP/AVP 0
-a=rtpmap:0 PCMU/8000
-"#;
-
-        let rewritten = rewrite_sdp_for_anchoring(original, "2001:db8::5", 20000, None);
-
-        assert!(rewritten.contains("c=IN IP6 2001:db8::5"));
-        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
-    }
-
-    #[test]
-    fn test_extract_codecs_from_sdp() {
-        let sdp = r#"v=0
-o=- 123456 123456 IN IP4 192.168.1.100
-s=Test
-c=IN IP4 192.168.1.100
-t=0 0
-m=audio 10000 RTP/AVP 0 8 101
-a=rtpmap:0 PCMU/8000
-a=rtpmap:8 PCMA/8000
-a=rtpmap:101 telephone-event/8000
-a=ptime:20
-"#;
-
-        let codecs = extract_codecs_from_sdp(sdp);
-        assert_eq!(codecs.len(), 2);
-        assert_eq!(codecs[0], "PCMU");
-        assert_eq!(codecs[1], "PCMA");
-        // telephone-event should be filtered out
-    }
-
-    #[test]
-    fn test_extract_codecs_opus() {
-        let sdp = r#"v=0
-o=- 123456 123456 IN IP4 192.168.1.100
-s=Test
-c=IN IP4 192.168.1.100
-t=0 0
-m=audio 10000 RTP/AVP 111 0
-a=rtpmap:111 opus/48000/2
-a=rtpmap:0 PCMU/8000
-"#;
-
-        let codecs = extract_codecs_from_sdp(sdp);
-        assert_eq!(codecs.len(), 2);
-        assert_eq!(codecs[0], "opus");
-        assert_eq!(codecs[1], "PCMU");
-    }
-
-    #[test]
-    fn test_extract_codecs_empty() {
-        let sdp = "v=0\ns=Test\n";
-        let codecs = extract_codecs_from_sdp(sdp);
-        assert_eq!(codecs.len(), 0);
-    }
-
-    #[test]
-    fn test_codec_negotiation() {
-        let offer = vec!["PCMU".to_string(), "opus".to_string(), "G722".to_string()];
-        let answer = vec!["PCMA".to_string(), "opus".to_string()];
-
-        let result = negotiate_codecs(&offer, &answer).unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], "opus");
-    }
-
-    #[test]
-    fn test_codec_negotiation_no_match() {
-        let offer = vec!["PCMU".to_string()];
-        let answer = vec!["opus".to_string()];
-
-        let result = negotiate_codecs(&offer, &answer);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_codec_negotiation_case_insensitive() {
-        let offer = vec!["pcmu".to_string()];
-        let answer = vec!["PCMU".to_string()];
-
-        let result = negotiate_codecs(&offer, &answer).unwrap();
-        assert_eq!(result.len(), 1);
-    }
-
-    #[test]
-    fn test_parse_sdp_codecs_basic() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 192.168.1.100\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 192.168.1.100\r\n\
-                    t=0 0\r\n\
-                    m=audio 10000 RTP/AVP 0 8 101\r\n\
-                    a=rtpmap:0 PCMU/8000\r\n\
-                    a=rtpmap:8 PCMA/8000\r\n\
-                    a=rtpmap:101 telephone-event/8000\r\n\
-                    a=fmtp:101 0-15\r\n";
-
-        let codecs = parse_sdp_codecs(sdp);
-        assert_eq!(codecs.len(), 2);
-        assert_eq!(codecs[0].encoding_name, "PCMU");
-        assert_eq!(codecs[0].payload_type, 0);
-        assert_eq!(codecs[0].clock_rate, 8000);
-        assert_eq!(codecs[1].encoding_name, "PCMA");
-        assert_eq!(codecs[1].payload_type, 8);
-        assert_eq!(codecs[1].clock_rate, 8000);
-    }
-
-    #[test]
-    fn test_parse_sdp_codecs_dynamic() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 10.0.0.1\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 10.0.0.1\r\n\
-                    t=0 0\r\n\
-                    m=audio 5000 RTP/AVP 9 111\r\n\
-                    a=rtpmap:9 G722/16000\r\n\
-                    a=rtpmap:111 opus/48000/2\r\n";
-
-        let codecs = parse_sdp_codecs(sdp);
-        assert_eq!(codecs.len(), 2);
-        assert_eq!(codecs[0].encoding_name, "G722");
-        assert_eq!(codecs[0].payload_type, 9);
-        assert_eq!(codecs[0].clock_rate, 16000);
-        assert_eq!(codecs[1].encoding_name, "opus");
-        assert_eq!(codecs[1].payload_type, 111);
-        assert_eq!(codecs[1].clock_rate, 48000);
-    }
-
-    #[test]
-    fn test_parse_sdp_codecs_static_no_rtpmap() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 10.0.0.1\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 10.0.0.1\r\n\
-                    t=0 0\r\n\
-                    m=audio 5000 RTP/AVP 0 8\r\n";
-
-        let codecs = parse_sdp_codecs(sdp);
-        assert_eq!(codecs.len(), 2);
-        assert_eq!(codecs[0].encoding_name, "PCMU");
-        assert_eq!(codecs[0].payload_type, 0);
-        assert_eq!(codecs[0].clock_rate, 8000);
-        assert_eq!(codecs[1].encoding_name, "PCMA");
-        assert_eq!(codecs[1].payload_type, 8);
-        assert_eq!(codecs[1].clock_rate, 8000);
-    }
-
-    #[test]
-    fn test_extract_telephone_event_pt() {
-        let sdp_with = "v=0\r\n\
-                         o=- 123 1 IN IP4 10.0.0.1\r\n\
-                         s=Test\r\n\
-                         c=IN IP4 10.0.0.1\r\n\
-                         t=0 0\r\n\
-                         m=audio 5000 RTP/AVP 0 101\r\n\
-                         a=rtpmap:0 PCMU/8000\r\n\
-                         a=rtpmap:101 telephone-event/8000\r\n";
-
-        assert_eq!(extract_telephone_event_pt(sdp_with), Some(101));
-
-        let sdp_without = "v=0\r\n\
-                            o=- 123 1 IN IP4 10.0.0.1\r\n\
-                            s=Test\r\n\
-                            c=IN IP4 10.0.0.1\r\n\
-                            t=0 0\r\n\
-                            m=audio 5000 RTP/AVP 0\r\n\
-                            a=rtpmap:0 PCMU/8000\r\n";
-
-        assert_eq!(extract_telephone_event_pt(sdp_without), None);
-    }
-
-    #[test]
-    fn test_parse_sdes_crypto_basic() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 10.0.0.1\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 10.0.0.1\r\n\
-                    t=0 0\r\n\
-                    m=audio 5000 RTP/SAVP 0\r\n\
-                    a=rtpmap:0 PCMU/8000\r\n\
-                    a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:dGVzdGtleW1hdGVyaWFsMTIzNDU2Nzg5MA==\r\n";
-
-        let crypto = parse_sdes_crypto(sdp);
-        assert_eq!(crypto.len(), 1);
-        assert_eq!(crypto[0].tag, 1);
-        assert_eq!(crypto[0].suite, "AES_CM_128_HMAC_SHA1_80");
-        assert!(crypto[0].key_params.starts_with("inline:"));
-    }
-
-    #[test]
-    fn test_parse_sdes_crypto_multiple() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 10.0.0.1\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 10.0.0.1\r\n\
-                    t=0 0\r\n\
-                    m=audio 5000 RTP/SAVP 0\r\n\
-                    a=rtpmap:0 PCMU/8000\r\n\
-                    a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:aWZpdGtleW1hdGVyaWFsMTIzNDU2Nzg5MA==\r\n\
-                    a=crypto:2 AES_CM_128_HMAC_SHA1_32 inline:c2Vjb25ka2V5bWF0ZXJpYWwxMjM0NTY3OA==\r\n";
-
-        let crypto = parse_sdes_crypto(sdp);
-        assert_eq!(crypto.len(), 2);
-        assert_eq!(crypto[0].tag, 1);
-        assert_eq!(crypto[0].suite, "AES_CM_128_HMAC_SHA1_80");
-        assert_eq!(crypto[1].tag, 2);
-        assert_eq!(crypto[1].suite, "AES_CM_128_HMAC_SHA1_32");
-    }
-
-    #[test]
-    fn test_parse_sdes_crypto_none() {
-        let sdp = "v=0\r\n\
-                    o=- 123 1 IN IP4 10.0.0.1\r\n\
-                    s=Test\r\n\
-                    c=IN IP4 10.0.0.1\r\n\
-                    t=0 0\r\n\
-                    m=audio 5000 RTP/AVP 0\r\n\
-                    a=rtpmap:0 PCMU/8000\r\n";
-
-        let crypto = parse_sdes_crypto(sdp);
-        assert!(crypto.is_empty());
-    }
-
-    #[test]
-    fn test_decode_sdes_key_params() {
-        // 16-byte key + 14-byte salt = 30 bytes for AES_CM_128
-        let key_bytes = [0x01u8; 16];
-        let salt_bytes = [0x02u8; 14];
-        let mut combined = Vec::new();
-        combined.extend_from_slice(&key_bytes);
-        combined.extend_from_slice(&salt_bytes);
-        let b64 = general_purpose::STANDARD.encode(&combined);
-        let key_params = format!("inline:{}", b64);
-
-        let (key, salt, profile) =
-            decode_sdes_key_params(&key_params, "AES_CM_128_HMAC_SHA1_80").unwrap();
-        assert_eq!(key.len(), 16);
-        assert_eq!(salt.len(), 14);
-        assert_eq!(key, key_bytes);
-        assert_eq!(salt, salt_bytes);
-        assert_eq!(profile, SrtpProfile::Aes128CmHmacSha1_80);
-    }
-
-    #[test]
-    fn test_decode_sdes_key_params_with_lifetime() {
-        let key_bytes = [0xAAu8; 16];
-        let salt_bytes = [0xBBu8; 14];
-        let mut combined = Vec::new();
-        combined.extend_from_slice(&key_bytes);
-        combined.extend_from_slice(&salt_bytes);
-        let b64 = general_purpose::STANDARD.encode(&combined);
-        // Lifetime suffix after |
-        let key_params = format!("inline:{}|2^31", b64);
-
-        let (key, salt, _profile) =
-            decode_sdes_key_params(&key_params, "AES_CM_128_HMAC_SHA1_80").unwrap();
-        assert_eq!(key, key_bytes);
-        assert_eq!(salt, salt_bytes);
-    }
-
-    #[test]
-    fn test_decode_sdes_key_params_bad_prefix() {
-        let result = decode_sdes_key_params("notinline:abc", "AES_CM_128_HMAC_SHA1_80");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_sdes_suite_to_profile() {
-        assert_eq!(
-            sdes_suite_to_profile("AES_CM_128_HMAC_SHA1_80"),
-            Some(SrtpProfile::Aes128CmHmacSha1_80)
-        );
-        assert_eq!(
-            sdes_suite_to_profile("AES_CM_128_HMAC_SHA1_32"),
-            Some(SrtpProfile::Aes128CmHmacSha1_32)
-        );
-        assert_eq!(
-            sdes_suite_to_profile("AEAD_AES_128_GCM"),
-            Some(SrtpProfile::AeadAes128Gcm)
-        );
-        assert_eq!(
-            sdes_suite_to_profile("AEAD_AES_256_GCM"),
-            Some(SrtpProfile::AeadAes256Gcm)
-        );
-        assert_eq!(sdes_suite_to_profile("UNKNOWN_SUITE"), None);
-    }
-
-    #[test]
-    fn test_generate_srtp_key_material() {
-        let (material, b64) = generate_srtp_key_material().unwrap();
-        assert_eq!(material.master_key.len(), 16);
-        assert_eq!(material.master_salt.len(), 14);
-        assert_eq!(material.profile, SrtpProfile::Aes128CmHmacSha1_80);
-        // Base64 of 30 bytes = 40 chars
-        assert_eq!(b64.len(), 40);
-
-        // Verify round-trip: decode the base64 back
-        let decoded = general_purpose::STANDARD.decode(&b64).unwrap();
-        assert_eq!(decoded.len(), 30);
-        assert_eq!(&decoded[..16], &material.master_key[..]);
-        assert_eq!(&decoded[16..], &material.master_salt[..]);
-    }
-
-    #[test]
-    fn a_trunk_that_takes_no_rfc_2833_is_offered_none() {
-        let sdp = "v=0\r\n\
-                   o=- 123 1 IN IP4 192.168.1.100\r\n\
-                   s=Test\r\n\
-                   c=IN IP4 192.168.1.100\r\n\
-                   t=0 0\r\n\
-                   m=audio 10000 RTP/AVP 0 8 101\r\n\
-                   a=rtpmap:0 PCMU/8000\r\n\
-                   a=rtpmap:8 PCMA/8000\r\n\
-                   a=rtpmap:101 telephone-event/8000\r\n\
-                   a=fmtp:101 0-15\r\n\
-                   a=sendrecv\r\n";
-
-        let without = drop_telephone_event(sdp);
-        assert!(
-            without.contains("m=audio 10000 RTP/AVP 0 8\r\n"),
-            "{without}"
-        );
-        assert!(!without.contains("telephone-event"), "{without}");
-        assert!(!without.contains("a=fmtp:101"), "{without}");
-        assert!(without.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(without.contains("a=rtpmap:8 PCMA/8000"));
-        assert!(without.contains("a=sendrecv"), "the rest is untouched");
-
-        // An offer that never had it is left exactly as it is.
-        assert_eq!(drop_telephone_event(&without), without);
-    }
-
-    #[test]
-    fn test_filter_sdp_codecs_basic() {
-        let sdp = "v=0\r\n\
-                   o=- 123 1 IN IP4 192.168.1.100\r\n\
-                   s=Test\r\n\
-                   c=IN IP4 192.168.1.100\r\n\
-                   t=0 0\r\n\
-                   m=audio 10000 RTP/AVP 9 0 8 101\r\n\
-                   a=rtpmap:9 G722/8000\r\n\
-                   a=rtpmap:0 PCMU/8000\r\n\
-                   a=rtpmap:8 PCMA/8000\r\n\
-                   a=rtpmap:101 telephone-event/8000\r\n\
-                   a=fmtp:101 0-15\r\n";
-
-        // Filter to only G722
-        let filtered = filter_sdp_codecs(sdp, &["G722"]);
-
-        // Should have G722 and telephone-event only
-        assert!(filtered.contains("m=audio 10000 RTP/AVP 9 101"));
-        assert!(filtered.contains("a=rtpmap:9 G722/8000"));
-        assert!(filtered.contains("a=rtpmap:101 telephone-event/8000"));
-        assert!(filtered.contains("a=fmtp:101 0-15"));
-        // Should NOT have PCMU or PCMA
-        assert!(!filtered.contains("a=rtpmap:0 PCMU"));
-        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
-    }
-
-    #[test]
-    fn test_filter_sdp_codecs_with_fallback() {
-        let sdp = "v=0\r\n\
-                   o=- 123 1 IN IP4 192.168.1.100\r\n\
-                   s=Test\r\n\
-                   c=IN IP4 192.168.1.100\r\n\
-                   t=0 0\r\n\
-                   m=audio 10000 RTP/AVP 9 0 8 101\r\n\
-                   a=rtpmap:9 G722/8000\r\n\
-                   a=rtpmap:0 PCMU/8000\r\n\
-                   a=rtpmap:8 PCMA/8000\r\n\
-                   a=rtpmap:101 telephone-event/8000\r\n";
-
-        // Filter to G722 + PCMU fallback
-        let filtered = filter_sdp_codecs(sdp, &["G722", "PCMU"]);
-
-        // Should have G722, PCMU, and telephone-event
-        assert!(filtered.contains("m=audio 10000 RTP/AVP 9 0 101"));
-        assert!(filtered.contains("a=rtpmap:9 G722/8000"));
-        assert!(filtered.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(filtered.contains("a=rtpmap:101 telephone-event/8000"));
-        // Should NOT have PCMA
-        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
-    }
-
-    #[test]
-    fn test_filter_sdp_codecs_case_insensitive() {
-        let sdp = "v=0\r\n\
-                   o=- 123 1 IN IP4 192.168.1.100\r\n\
-                   s=Test\r\n\
-                   c=IN IP4 192.168.1.100\r\n\
-                   t=0 0\r\n\
-                   m=audio 10000 RTP/AVP 0 8\r\n\
-                   a=rtpmap:0 PCMU/8000\r\n\
-                   a=rtpmap:8 PCMA/8000\r\n";
-
-        // Filter with lowercase
-        let filtered = filter_sdp_codecs(sdp, &["pcmu"]);
-
-        assert!(filtered.contains("m=audio 10000 RTP/AVP 0"));
-        assert!(filtered.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
-    }
-
-    #[test]
-    fn test_filter_sdp_codecs_preserves_other_lines() {
-        let sdp = "v=0\r\n\
-                   o=- 123 1 IN IP4 192.168.1.100\r\n\
-                   s=Test Call\r\n\
-                   c=IN IP4 192.168.1.100\r\n\
-                   t=0 0\r\n\
-                   m=audio 10000 RTP/AVP 0\r\n\
-                   a=rtpmap:0 PCMU/8000\r\n\
-                   a=ptime:20\r\n\
-                   a=sendrecv\r\n";
-
-        let filtered = filter_sdp_codecs(sdp, &["PCMU"]);
-
-        // All non-codec lines should be preserved
-        assert!(filtered.contains("v=0"));
-        assert!(filtered.contains("o=- 123 1 IN IP4 192.168.1.100"));
-        assert!(filtered.contains("s=Test Call"));
-        assert!(filtered.contains("c=IN IP4 192.168.1.100"));
-        assert!(filtered.contains("a=ptime:20"));
-        assert!(filtered.contains("a=sendrecv"));
-    }
-
-    // ── SRTP SDP rewriting tests ─────────────────────────────────────────
-
-    /// A plain anchored offer made secure for a device the node keys:
-    /// `RTP/SAVP` and our key, nothing else changed.
-    #[test]
-    fn with_sdes_secures_the_audio_section_only() {
-        let plain = "v=0\r\nc=IN IP4 10.0.0.5\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\nm=video 0 RTP/AVP 96\r\n";
-        let ctx = SrtpSdpContext {
-            local_key_b64: "inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz".into(),
-            suite: "AES_CM_128_HMAC_SHA1_80".into(),
-            tag: 1,
-        };
-        let secure = with_sdes(plain, &ctx);
-        assert!(
-            secure.contains(
-                "m=audio 20000 RTP/SAVP 0 101\r\na=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"
-            ),
-            "{secure}"
-        );
-        assert!(secure.contains("m=video 0 RTP/AVP 96"), "{secure}");
-        assert_eq!(parse_sdes_crypto(&secure).len(), 1);
-    }
-
-    #[test]
-    fn an_answering_key_takes_the_offers_tag_and_keeps_our_suite() {
-        let offered = SdesCryptoLine {
-            tag: 7,
-            suite: "AES_CM_128_HMAC_SHA1_80".into(),
-            key_params: "inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz".into(),
-        };
-        let ours = SrtpOffer::answering(&offered).unwrap();
-        assert_eq!(ours.sdp.tag, 7);
-        assert!(ours.clone().accept(&offered).is_ok());
-        let other = SdesCryptoLine {
-            suite: "F8_128_HMAC_SHA1_80".into(),
-            ..offered
-        };
-        assert!(SrtpOffer::answering(&other).is_err());
-    }
-
-    /// An encrypted caller's offer, sent on to a leg the node does not key:
-    /// plain RTP, and the caller's key nowhere in it.
-    #[test]
-    fn an_unkeyed_anchored_leg_is_plain_and_carries_no_key() {
-        let original = "v=0\r\n\
-                         o=- 123 1 IN IP4 192.168.1.100\r\n\
-                         s=Test\r\n\
-                         c=IN IP4 192.168.1.100\r\n\
-                         t=0 0\r\n\
-                         m=audio 10000 RTP/SAVP 0 101\r\n\
-                         a=rtpmap:0 PCMU/8000\r\n\
-                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz\r\n";
-        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
-        assert!(
-            rewritten.contains("m=audio 20000 RTP/AVP 0 101"),
-            "{rewritten}"
-        );
-        assert!(
-            !rewritten.contains("a=crypto"),
-            "the caller's key leaked: {rewritten}"
-        );
-        assert!(parse_sdes_crypto(&rewritten).is_empty());
-    }
-
-    #[test]
-    fn test_rewrite_sdp_strips_and_injects_crypto() {
-        let original = "v=0\r\n\
-                         o=- 123 1 IN IP4 192.168.1.100\r\n\
-                         s=Test\r\n\
-                         c=IN IP4 192.168.1.100\r\n\
-                         t=0 0\r\n\
-                         m=audio 10000 RTP/AVP 0 8\r\n\
-                         a=rtpmap:0 PCMU/8000\r\n\
-                         a=rtpmap:8 PCMA/8000\r\n\
-                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:oldkey123\r\n";
-
-        let ctx = SrtpSdpContext {
-            local_key_b64: "inline:newkey456".into(),
-            suite: "AES_CM_128_HMAC_SHA1_80".into(),
-            tag: 1,
-        };
-        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, Some(&ctx));
-
-        // Protocol should be RTP/SAVP
-        assert!(rewritten.contains("m=audio 20000 RTP/SAVP 0 8"));
-        // Old crypto line stripped
-        assert!(!rewritten.contains("inline:oldkey123"));
-        // New crypto line injected
-        assert!(rewritten.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:newkey456"));
-        // Connection address updated
-        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
-        // Codecs preserved
-        assert!(rewritten.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(rewritten.contains("a=rtpmap:8 PCMA/8000"));
-    }
-
-    /// Without a key of the node's, an existing crypto line is dropped: the
-    /// node terminates each leg's media, so one leg's key is never the
-    /// other's.
-    #[test]
-    fn test_rewrite_sdp_none_context_drops_crypto() {
-        let original = "v=0\r\n\
-                         o=- 123 1 IN IP4 192.168.1.100\r\n\
-                         s=Test\r\n\
-                         c=IN IP4 192.168.1.100\r\n\
-                         t=0 0\r\n\
-                         m=audio 10000 RTP/AVP 0\r\n\
-                         a=rtpmap:0 PCMU/8000\r\n\
-                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:existingkey\r\n";
-
-        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
-
-        // Protocol stays RTP/AVP (no SRTP)
-        assert!(rewritten.contains("m=audio 20000 RTP/AVP 0"));
-        // The peer's key is not passed on, and none is injected.
-        assert_eq!(rewritten.matches("a=crypto:").count(), 0, "{rewritten}");
-    }
-
-    #[test]
-    fn test_construct_answer_with_srtp() {
-        let offer = "v=0\r\n\
-                      o=- 123 1 IN IP4 192.168.1.100\r\n\
-                      s=Test\r\n\
-                      c=IN IP4 192.168.1.100\r\n\
-                      t=0 0\r\n\
-                      m=audio 10000 RTP/AVP 0 101\r\n\
-                      a=rtpmap:0 PCMU/8000\r\n\
-                      a=rtpmap:101 telephone-event/8000\r\n\
-                      a=fmtp:101 0-16\r\n";
-
-        let ctx = SrtpSdpContext {
-            local_key_b64: "inline:answersrtpkey".into(),
-            suite: "AES_CM_128_HMAC_SHA1_80".into(),
-            tag: 1,
-        };
-        let answer = construct_answer_for_a_leg(offer, "10.0.0.5", 20000, Some(&ctx));
-
-        // Protocol should be RTP/SAVP
-        assert!(answer.contains("m=audio 20000 RTP/SAVP"));
-        // Crypto line present
-        assert!(answer.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:answersrtpkey"));
-        // Codec and TE preserved
-        assert!(answer.contains("a=rtpmap:0 PCMU/8000"));
-        assert!(answer.contains("a=rtpmap:101 telephone-event/8000"));
-    }
-
-    #[test]
-    fn test_construct_answer_without_srtp() {
-        let offer = "v=0\r\n\
-                      o=- 123 1 IN IP4 192.168.1.100\r\n\
-                      s=Test\r\n\
-                      c=IN IP4 192.168.1.100\r\n\
-                      t=0 0\r\n\
-                      m=audio 10000 RTP/AVP 0 101\r\n\
-                      a=rtpmap:0 PCMU/8000\r\n\
-                      a=rtpmap:101 telephone-event/8000\r\n\
-                      a=fmtp:101 0-16\r\n";
-
-        let answer = construct_answer_for_a_leg(offer, "10.0.0.5", 20000, None);
-
-        // Protocol should stay RTP/AVP
-        assert!(answer.contains("m=audio 20000 RTP/AVP"));
-        // No crypto line
-        assert!(!answer.contains("a=crypto:"));
-        // Codec preserved
-        assert!(answer.contains("a=rtpmap:0 PCMU/8000"));
-    }
-}
-
 #[test]
 fn test_polycom_filter_preserves_telephone_event() {
     let polycom_sdp = "v=0\r\no=- 1774033578 1774033578 IN IP4 192.168.1.12\r\ns=Polycom IP Phone\r\nc=IN IP4 192.168.1.12\r\nt=0 0\r\na=sendrecv\r\nm=audio 2236 RTP/AVP 0 9 102 8 18 127\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:9 G722/8000\r\na=rtpmap:102 G7221/16000\r\na=fmtp:102 bitrate=32000\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:18 G729/8000\r\na=fmtp:18 annexb=no\r\na=rtpmap:127 telephone-event/8000\r\n";
@@ -4181,5 +3388,798 @@ mod ensure_audio_codecs_tests {
         assert!(sdp.contains("m=audio 4000 RTP/AVP 0 96 97\r\n"), "{sdp}");
         assert!(sdp.contains("a=rtpmap:97 opus/48000/2"), "{sdp}");
         assert_eq!(ensure_audio_codecs(pcmu, &["PCMU"]), pcmu);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pcmu() -> SdpCodecInfo {
+        SdpCodecInfo {
+            payload_type: 0,
+            encoding_name: "PCMU".into(),
+            clock_rate: 8000,
+        }
+    }
+
+    #[test]
+    fn offer_with_audio_video_and_srtp_round_trips() {
+        let audio_key = SrtpOffer::generate().unwrap();
+        let video_key = SrtpOffer::generate().unwrap();
+        let codecs = [
+            SdpCodecInfo {
+                payload_type: 9,
+                encoding_name: "G722".into(),
+                clock_rate: 8000,
+            },
+            pcmu(),
+        ];
+        let offer = construct_offer(&OfferOptions {
+            server_ip: "10.0.0.5",
+            origin_id: "42",
+            session_name: "gateway",
+            audio: AudioOfferSection {
+                rtp_port: 20000,
+                codecs: &codecs,
+                telephone_event: Some((101, 8000)),
+                srtp: Some(&audio_key.sdp),
+                ptime_ms: Some(20),
+            },
+            video: Some(VideoOfferSection {
+                rtp_port: 20002,
+                payload_type: 96,
+                codec: VideoCodec::H264,
+                fmtp: Some(
+                    "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+                ),
+                feedback: true,
+                srtp: Some(&video_key.sdp),
+                simulcast: None,
+                transport_cc: None,
+            }),
+            content: None,
+        })
+        .unwrap();
+        for needle in [
+            "o=fcp 42",
+            "c=IN IP4 10.0.0.5\r\n",
+            "m=audio 20000 RTP/SAVP 9 0 101\r\n",
+            "a=rtpmap:9 G722/8000\r\n",
+            "a=rtpmap:101 telephone-event/8000\r\n",
+            "a=fmtp:101 0-16\r\n",
+            "a=ptime:20\r\n",
+            "m=video 20002 RTP/SAVPF 96\r\n",
+            "a=rtpmap:96 H264/90000\r\n",
+            "a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f\r\n",
+            "a=rtcp-fb:96 nack pli\r\n",
+            "a=rtcp-fb:96 goog-remb\r\n",
+        ] {
+            assert!(offer.contains(needle), "missing {needle:?} in {offer}");
+        }
+        assert_eq!(offer.matches("a=sendrecv\r\n").count(), 2);
+        // Each section carries its own key, and the parsers read them back.
+        let audio_crypto = parse_sdes_crypto(&offer);
+        let video_crypto = parse_video_sdes_crypto(&offer);
+        assert_eq!(audio_crypto.len(), 1);
+        assert_eq!(video_crypto.len(), 1);
+        assert_ne!(audio_crypto[0].key_params, video_crypto[0].key_params);
+        assert_eq!(audio_crypto[0].suite, SrtpOffer::SUITE);
+        let parsed = parse_sdp_codecs(&offer);
+        assert_eq!(parsed[0].encoding_name, "G722");
+        let video = parse_video_offer(&offer).unwrap();
+        assert_eq!(video.port, 20002);
+        assert_eq!(video.codecs[0].payload_type, 96);
+        assert_eq!(video.codecs[0].codec, VideoCodec::H264);
+        assert!(video.feedback && video.crypto);
+        assert_eq!(remote_video_endpoint(&offer).unwrap().port(), 20002);
+    }
+
+    #[test]
+    fn offer_without_srtp_or_video_is_plain_avp() {
+        let codecs = [pcmu()];
+        let offer = construct_offer(&OfferOptions {
+            server_ip: "10.0.0.5",
+            origin_id: "1",
+            session_name: "call",
+            audio: AudioOfferSection {
+                rtp_port: 30000,
+                codecs: &codecs,
+                telephone_event: None,
+                srtp: None,
+                ptime_ms: None,
+            },
+            video: None,
+            content: None,
+        })
+        .unwrap();
+        assert!(offer.contains("m=audio 30000 RTP/AVP 0\r\n"), "{offer}");
+        assert!(!offer.contains("m=video"), "{offer}");
+        assert!(!offer.contains("a=crypto"), "{offer}");
+        assert!(parse_video_offer(&offer).is_none());
+        assert!(construct_offer(&OfferOptions {
+            server_ip: "10.0.0.5",
+            origin_id: "1",
+            session_name: "call",
+            audio: AudioOfferSection {
+                rtp_port: 30000,
+                codecs: &[],
+                telephone_event: None,
+                srtp: None,
+                ptime_ms: None,
+            },
+            video: None,
+            content: None,
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn srtp_offer_accepts_the_peers_key_and_refuses_a_changed_suite() {
+        let ours = SrtpOffer::generate().unwrap();
+        let (_, their_b64) = generate_srtp_key_material().unwrap();
+        let answer = SdesCryptoLine {
+            tag: 1,
+            suite: SrtpOffer::SUITE.to_string(),
+            key_params: format!("inline:{their_b64}"),
+        };
+        let ctx = ours.clone().accept(&answer).unwrap();
+        assert!(ctx.is_enabled());
+        let changed = SdesCryptoLine {
+            suite: "AES_CM_128_HMAC_SHA1_32".to_string(),
+            ..answer
+        };
+        assert!(ours.accept(&changed).is_err());
+    }
+
+    #[test]
+    fn test_rewrite_sdp_for_anchoring() {
+        let original = r#"v=0
+o=- 123456 123456 IN IP4 192.168.1.100
+s=Test Call
+c=IN IP4 192.168.1.100
+t=0 0
+m=audio 10000 RTP/AVP 0 8 101
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:101 telephone-event/8000
+"#;
+
+        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
+
+        // Check that connection address was replaced
+        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
+        assert!(!rewritten.contains("c=IN IP4 192.168.1.100"));
+
+        // The origin names the node, keeping the session's id and version;
+        // the caller's address appears nowhere.
+        assert!(rewritten.contains("o=- 123456 123456 IN IP4 10.0.0.5\r\n"));
+        assert!(!rewritten.contains("192.168.1.100"), "{rewritten}");
+
+        // Check that media port was replaced
+        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
+        assert!(!rewritten.contains("m=audio 10000 RTP/AVP"));
+
+        // Check that codecs are preserved
+        assert!(rewritten.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(rewritten.contains("a=rtpmap:8 PCMA/8000"));
+    }
+
+    #[test]
+    fn test_rewrite_sdp_media_level_connection() {
+        let original = r#"v=0
+o=- 123456 123456 IN IP4 192.168.1.100
+s=Test
+t=0 0
+m=audio 10000 RTP/AVP 0
+c=IN IP4 192.168.1.100
+a=rtpmap:0 PCMU/8000
+"#;
+
+        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
+
+        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
+        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
+    }
+
+    #[test]
+    fn test_rewrite_sdp_ipv6() {
+        let original = r#"v=0
+o=- 123456 123456 IN IP6 ::1
+s=Test
+c=IN IP6 2001:db8::1
+t=0 0
+m=audio 10000 RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+"#;
+
+        let rewritten = rewrite_sdp_for_anchoring(original, "2001:db8::5", 20000, None);
+
+        assert!(rewritten.contains("c=IN IP6 2001:db8::5"));
+        assert!(rewritten.contains("m=audio 20000 RTP/AVP"));
+    }
+
+    #[test]
+    fn test_extract_codecs_from_sdp() {
+        let sdp = r#"v=0
+o=- 123456 123456 IN IP4 192.168.1.100
+s=Test
+c=IN IP4 192.168.1.100
+t=0 0
+m=audio 10000 RTP/AVP 0 8 101
+a=rtpmap:0 PCMU/8000
+a=rtpmap:8 PCMA/8000
+a=rtpmap:101 telephone-event/8000
+a=ptime:20
+"#;
+
+        let codecs = extract_codecs_from_sdp(sdp);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[0], "PCMU");
+        assert_eq!(codecs[1], "PCMA");
+        // telephone-event should be filtered out
+    }
+
+    #[test]
+    fn test_extract_codecs_opus() {
+        let sdp = r#"v=0
+o=- 123456 123456 IN IP4 192.168.1.100
+s=Test
+c=IN IP4 192.168.1.100
+t=0 0
+m=audio 10000 RTP/AVP 111 0
+a=rtpmap:111 opus/48000/2
+a=rtpmap:0 PCMU/8000
+"#;
+
+        let codecs = extract_codecs_from_sdp(sdp);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[0], "opus");
+        assert_eq!(codecs[1], "PCMU");
+    }
+
+    #[test]
+    fn test_extract_codecs_empty() {
+        let sdp = "v=0\ns=Test\n";
+        let codecs = extract_codecs_from_sdp(sdp);
+        assert_eq!(codecs.len(), 0);
+    }
+
+    #[test]
+    fn test_codec_negotiation() {
+        let offer = vec!["PCMU".to_string(), "opus".to_string(), "G722".to_string()];
+        let answer = vec!["PCMA".to_string(), "opus".to_string()];
+
+        let result = negotiate_codecs(&offer, &answer).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0], "opus");
+    }
+
+    #[test]
+    fn test_codec_negotiation_no_match() {
+        let offer = vec!["PCMU".to_string()];
+        let answer = vec!["opus".to_string()];
+
+        let result = negotiate_codecs(&offer, &answer);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_codec_negotiation_case_insensitive() {
+        let offer = vec!["pcmu".to_string()];
+        let answer = vec!["PCMU".to_string()];
+
+        let result = negotiate_codecs(&offer, &answer).unwrap();
+        assert_eq!(result.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_sdp_codecs_basic() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 192.168.1.100\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 192.168.1.100\r\n\
+                    t=0 0\r\n\
+                    m=audio 10000 RTP/AVP 0 8 101\r\n\
+                    a=rtpmap:0 PCMU/8000\r\n\
+                    a=rtpmap:8 PCMA/8000\r\n\
+                    a=rtpmap:101 telephone-event/8000\r\n\
+                    a=fmtp:101 0-15\r\n";
+
+        let codecs = parse_sdp_codecs(sdp);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[0].encoding_name, "PCMU");
+        assert_eq!(codecs[0].payload_type, 0);
+        assert_eq!(codecs[0].clock_rate, 8000);
+        assert_eq!(codecs[1].encoding_name, "PCMA");
+        assert_eq!(codecs[1].payload_type, 8);
+        assert_eq!(codecs[1].clock_rate, 8000);
+    }
+
+    #[test]
+    fn test_parse_sdp_codecs_dynamic() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 10.0.0.1\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 10.0.0.1\r\n\
+                    t=0 0\r\n\
+                    m=audio 5000 RTP/AVP 9 111\r\n\
+                    a=rtpmap:9 G722/16000\r\n\
+                    a=rtpmap:111 opus/48000/2\r\n";
+
+        let codecs = parse_sdp_codecs(sdp);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[0].encoding_name, "G722");
+        assert_eq!(codecs[0].payload_type, 9);
+        assert_eq!(codecs[0].clock_rate, 16000);
+        assert_eq!(codecs[1].encoding_name, "opus");
+        assert_eq!(codecs[1].payload_type, 111);
+        assert_eq!(codecs[1].clock_rate, 48000);
+    }
+
+    #[test]
+    fn test_parse_sdp_codecs_static_no_rtpmap() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 10.0.0.1\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 10.0.0.1\r\n\
+                    t=0 0\r\n\
+                    m=audio 5000 RTP/AVP 0 8\r\n";
+
+        let codecs = parse_sdp_codecs(sdp);
+        assert_eq!(codecs.len(), 2);
+        assert_eq!(codecs[0].encoding_name, "PCMU");
+        assert_eq!(codecs[0].payload_type, 0);
+        assert_eq!(codecs[0].clock_rate, 8000);
+        assert_eq!(codecs[1].encoding_name, "PCMA");
+        assert_eq!(codecs[1].payload_type, 8);
+        assert_eq!(codecs[1].clock_rate, 8000);
+    }
+
+    #[test]
+    fn test_extract_telephone_event_pt() {
+        let sdp_with = "v=0\r\n\
+                         o=- 123 1 IN IP4 10.0.0.1\r\n\
+                         s=Test\r\n\
+                         c=IN IP4 10.0.0.1\r\n\
+                         t=0 0\r\n\
+                         m=audio 5000 RTP/AVP 0 101\r\n\
+                         a=rtpmap:0 PCMU/8000\r\n\
+                         a=rtpmap:101 telephone-event/8000\r\n";
+
+        assert_eq!(extract_telephone_event_pt(sdp_with), Some(101));
+
+        let sdp_without = "v=0\r\n\
+                            o=- 123 1 IN IP4 10.0.0.1\r\n\
+                            s=Test\r\n\
+                            c=IN IP4 10.0.0.1\r\n\
+                            t=0 0\r\n\
+                            m=audio 5000 RTP/AVP 0\r\n\
+                            a=rtpmap:0 PCMU/8000\r\n";
+
+        assert_eq!(extract_telephone_event_pt(sdp_without), None);
+    }
+
+    #[test]
+    fn test_parse_sdes_crypto_basic() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 10.0.0.1\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 10.0.0.1\r\n\
+                    t=0 0\r\n\
+                    m=audio 5000 RTP/SAVP 0\r\n\
+                    a=rtpmap:0 PCMU/8000\r\n\
+                    a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:dGVzdGtleW1hdGVyaWFsMTIzNDU2Nzg5MA==\r\n";
+
+        let crypto = parse_sdes_crypto(sdp);
+        assert_eq!(crypto.len(), 1);
+        assert_eq!(crypto[0].tag, 1);
+        assert_eq!(crypto[0].suite, "AES_CM_128_HMAC_SHA1_80");
+        assert!(crypto[0].key_params.starts_with("inline:"));
+    }
+
+    #[test]
+    fn test_parse_sdes_crypto_multiple() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 10.0.0.1\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 10.0.0.1\r\n\
+                    t=0 0\r\n\
+                    m=audio 5000 RTP/SAVP 0\r\n\
+                    a=rtpmap:0 PCMU/8000\r\n\
+                    a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:aWZpdGtleW1hdGVyaWFsMTIzNDU2Nzg5MA==\r\n\
+                    a=crypto:2 AES_CM_128_HMAC_SHA1_32 inline:c2Vjb25ka2V5bWF0ZXJpYWwxMjM0NTY3OA==\r\n";
+
+        let crypto = parse_sdes_crypto(sdp);
+        assert_eq!(crypto.len(), 2);
+        assert_eq!(crypto[0].tag, 1);
+        assert_eq!(crypto[0].suite, "AES_CM_128_HMAC_SHA1_80");
+        assert_eq!(crypto[1].tag, 2);
+        assert_eq!(crypto[1].suite, "AES_CM_128_HMAC_SHA1_32");
+    }
+
+    #[test]
+    fn test_parse_sdes_crypto_none() {
+        let sdp = "v=0\r\n\
+                    o=- 123 1 IN IP4 10.0.0.1\r\n\
+                    s=Test\r\n\
+                    c=IN IP4 10.0.0.1\r\n\
+                    t=0 0\r\n\
+                    m=audio 5000 RTP/AVP 0\r\n\
+                    a=rtpmap:0 PCMU/8000\r\n";
+
+        let crypto = parse_sdes_crypto(sdp);
+        assert!(crypto.is_empty());
+    }
+
+    #[test]
+    fn test_decode_sdes_key_params() {
+        // 16-byte key + 14-byte salt = 30 bytes for AES_CM_128
+        let key_bytes = [0x01u8; 16];
+        let salt_bytes = [0x02u8; 14];
+        let mut combined = Vec::new();
+        combined.extend_from_slice(&key_bytes);
+        combined.extend_from_slice(&salt_bytes);
+        let b64 = general_purpose::STANDARD.encode(&combined);
+        let key_params = format!("inline:{}", b64);
+
+        let (key, salt, profile) =
+            decode_sdes_key_params(&key_params, "AES_CM_128_HMAC_SHA1_80").unwrap();
+        assert_eq!(key.len(), 16);
+        assert_eq!(salt.len(), 14);
+        assert_eq!(key, key_bytes);
+        assert_eq!(salt, salt_bytes);
+        assert_eq!(profile, SrtpProfile::Aes128CmHmacSha1_80);
+    }
+
+    #[test]
+    fn test_decode_sdes_key_params_with_lifetime() {
+        let key_bytes = [0xAAu8; 16];
+        let salt_bytes = [0xBBu8; 14];
+        let mut combined = Vec::new();
+        combined.extend_from_slice(&key_bytes);
+        combined.extend_from_slice(&salt_bytes);
+        let b64 = general_purpose::STANDARD.encode(&combined);
+        // Lifetime suffix after |
+        let key_params = format!("inline:{}|2^31", b64);
+
+        let (key, salt, _profile) =
+            decode_sdes_key_params(&key_params, "AES_CM_128_HMAC_SHA1_80").unwrap();
+        assert_eq!(key, key_bytes);
+        assert_eq!(salt, salt_bytes);
+    }
+
+    #[test]
+    fn test_decode_sdes_key_params_bad_prefix() {
+        let result = decode_sdes_key_params("notinline:abc", "AES_CM_128_HMAC_SHA1_80");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_sdes_suite_to_profile() {
+        assert_eq!(
+            sdes_suite_to_profile("AES_CM_128_HMAC_SHA1_80"),
+            Some(SrtpProfile::Aes128CmHmacSha1_80)
+        );
+        assert_eq!(
+            sdes_suite_to_profile("AES_CM_128_HMAC_SHA1_32"),
+            Some(SrtpProfile::Aes128CmHmacSha1_32)
+        );
+        assert_eq!(
+            sdes_suite_to_profile("AEAD_AES_128_GCM"),
+            Some(SrtpProfile::AeadAes128Gcm)
+        );
+        assert_eq!(
+            sdes_suite_to_profile("AEAD_AES_256_GCM"),
+            Some(SrtpProfile::AeadAes256Gcm)
+        );
+        assert_eq!(sdes_suite_to_profile("UNKNOWN_SUITE"), None);
+    }
+
+    #[test]
+    fn test_generate_srtp_key_material() {
+        let (material, b64) = generate_srtp_key_material().unwrap();
+        assert_eq!(material.master_key.len(), 16);
+        assert_eq!(material.master_salt.len(), 14);
+        assert_eq!(material.profile, SrtpProfile::Aes128CmHmacSha1_80);
+        // Base64 of 30 bytes = 40 chars
+        assert_eq!(b64.len(), 40);
+
+        // Verify round-trip: decode the base64 back
+        let decoded = general_purpose::STANDARD.decode(&b64).unwrap();
+        assert_eq!(decoded.len(), 30);
+        assert_eq!(&decoded[..16], &material.master_key[..]);
+        assert_eq!(&decoded[16..], &material.master_salt[..]);
+    }
+
+    #[test]
+    fn a_trunk_that_takes_no_rfc_2833_is_offered_none() {
+        let sdp = "v=0\r\n\
+                   o=- 123 1 IN IP4 192.168.1.100\r\n\
+                   s=Test\r\n\
+                   c=IN IP4 192.168.1.100\r\n\
+                   t=0 0\r\n\
+                   m=audio 10000 RTP/AVP 0 8 101\r\n\
+                   a=rtpmap:0 PCMU/8000\r\n\
+                   a=rtpmap:8 PCMA/8000\r\n\
+                   a=rtpmap:101 telephone-event/8000\r\n\
+                   a=fmtp:101 0-15\r\n\
+                   a=sendrecv\r\n";
+
+        let without = drop_telephone_event(sdp);
+        assert!(
+            without.contains("m=audio 10000 RTP/AVP 0 8\r\n"),
+            "{without}"
+        );
+        assert!(!without.contains("telephone-event"), "{without}");
+        assert!(!without.contains("a=fmtp:101"), "{without}");
+        assert!(without.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(without.contains("a=rtpmap:8 PCMA/8000"));
+        assert!(without.contains("a=sendrecv"), "the rest is untouched");
+
+        // An offer that never had it is left exactly as it is.
+        assert_eq!(drop_telephone_event(&without), without);
+    }
+
+    #[test]
+    fn test_filter_sdp_codecs_basic() {
+        let sdp = "v=0\r\n\
+                   o=- 123 1 IN IP4 192.168.1.100\r\n\
+                   s=Test\r\n\
+                   c=IN IP4 192.168.1.100\r\n\
+                   t=0 0\r\n\
+                   m=audio 10000 RTP/AVP 9 0 8 101\r\n\
+                   a=rtpmap:9 G722/8000\r\n\
+                   a=rtpmap:0 PCMU/8000\r\n\
+                   a=rtpmap:8 PCMA/8000\r\n\
+                   a=rtpmap:101 telephone-event/8000\r\n\
+                   a=fmtp:101 0-15\r\n";
+
+        // Filter to only G722
+        let filtered = filter_sdp_codecs(sdp, &["G722"]);
+
+        // Should have G722 and telephone-event only
+        assert!(filtered.contains("m=audio 10000 RTP/AVP 9 101"));
+        assert!(filtered.contains("a=rtpmap:9 G722/8000"));
+        assert!(filtered.contains("a=rtpmap:101 telephone-event/8000"));
+        assert!(filtered.contains("a=fmtp:101 0-15"));
+        // Should NOT have PCMU or PCMA
+        assert!(!filtered.contains("a=rtpmap:0 PCMU"));
+        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
+    }
+
+    #[test]
+    fn test_filter_sdp_codecs_with_fallback() {
+        let sdp = "v=0\r\n\
+                   o=- 123 1 IN IP4 192.168.1.100\r\n\
+                   s=Test\r\n\
+                   c=IN IP4 192.168.1.100\r\n\
+                   t=0 0\r\n\
+                   m=audio 10000 RTP/AVP 9 0 8 101\r\n\
+                   a=rtpmap:9 G722/8000\r\n\
+                   a=rtpmap:0 PCMU/8000\r\n\
+                   a=rtpmap:8 PCMA/8000\r\n\
+                   a=rtpmap:101 telephone-event/8000\r\n";
+
+        // Filter to G722 + PCMU fallback
+        let filtered = filter_sdp_codecs(sdp, &["G722", "PCMU"]);
+
+        // Should have G722, PCMU, and telephone-event
+        assert!(filtered.contains("m=audio 10000 RTP/AVP 9 0 101"));
+        assert!(filtered.contains("a=rtpmap:9 G722/8000"));
+        assert!(filtered.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(filtered.contains("a=rtpmap:101 telephone-event/8000"));
+        // Should NOT have PCMA
+        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
+    }
+
+    #[test]
+    fn test_filter_sdp_codecs_case_insensitive() {
+        let sdp = "v=0\r\n\
+                   o=- 123 1 IN IP4 192.168.1.100\r\n\
+                   s=Test\r\n\
+                   c=IN IP4 192.168.1.100\r\n\
+                   t=0 0\r\n\
+                   m=audio 10000 RTP/AVP 0 8\r\n\
+                   a=rtpmap:0 PCMU/8000\r\n\
+                   a=rtpmap:8 PCMA/8000\r\n";
+
+        // Filter with lowercase
+        let filtered = filter_sdp_codecs(sdp, &["pcmu"]);
+
+        assert!(filtered.contains("m=audio 10000 RTP/AVP 0"));
+        assert!(filtered.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(!filtered.contains("a=rtpmap:8 PCMA"));
+    }
+
+    #[test]
+    fn test_filter_sdp_codecs_preserves_other_lines() {
+        let sdp = "v=0\r\n\
+                   o=- 123 1 IN IP4 192.168.1.100\r\n\
+                   s=Test Call\r\n\
+                   c=IN IP4 192.168.1.100\r\n\
+                   t=0 0\r\n\
+                   m=audio 10000 RTP/AVP 0\r\n\
+                   a=rtpmap:0 PCMU/8000\r\n\
+                   a=ptime:20\r\n\
+                   a=sendrecv\r\n";
+
+        let filtered = filter_sdp_codecs(sdp, &["PCMU"]);
+
+        // All non-codec lines should be preserved
+        assert!(filtered.contains("v=0"));
+        assert!(filtered.contains("o=- 123 1 IN IP4 192.168.1.100"));
+        assert!(filtered.contains("s=Test Call"));
+        assert!(filtered.contains("c=IN IP4 192.168.1.100"));
+        assert!(filtered.contains("a=ptime:20"));
+        assert!(filtered.contains("a=sendrecv"));
+    }
+
+    // ── SRTP SDP rewriting tests ─────────────────────────────────────────
+
+    /// A plain anchored offer made secure for a device the node keys:
+    /// `RTP/SAVP` and our key, nothing else changed.
+    #[test]
+    fn with_sdes_secures_the_audio_section_only() {
+        let plain = "v=0\r\nc=IN IP4 10.0.0.5\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\nm=video 0 RTP/AVP 96\r\n";
+        let ctx = SrtpSdpContext {
+            local_key_b64: "inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz".into(),
+            suite: "AES_CM_128_HMAC_SHA1_80".into(),
+            tag: 1,
+        };
+        let secure = with_sdes(plain, &ctx);
+        assert!(
+            secure.contains(
+                "m=audio 20000 RTP/SAVP 0 101\r\na=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"
+            ),
+            "{secure}"
+        );
+        assert!(secure.contains("m=video 0 RTP/AVP 96"), "{secure}");
+        assert_eq!(parse_sdes_crypto(&secure).len(), 1);
+    }
+
+    #[test]
+    fn an_answering_key_takes_the_offers_tag_and_keeps_our_suite() {
+        let offered = SdesCryptoLine {
+            tag: 7,
+            suite: "AES_CM_128_HMAC_SHA1_80".into(),
+            key_params: "inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz".into(),
+        };
+        let ours = SrtpOffer::answering(&offered).unwrap();
+        assert_eq!(ours.sdp.tag, 7);
+        assert!(ours.clone().accept(&offered).is_ok());
+        let other = SdesCryptoLine {
+            suite: "F8_128_HMAC_SHA1_80".into(),
+            ..offered
+        };
+        assert!(SrtpOffer::answering(&other).is_err());
+    }
+
+    /// An encrypted caller's offer, sent on to a leg the node does not key:
+    /// plain RTP, and the caller's key nowhere in it.
+    #[test]
+    fn an_unkeyed_anchored_leg_is_plain_and_carries_no_key() {
+        let original = "v=0\r\n\
+                         o=- 123 1 IN IP4 192.168.1.100\r\n\
+                         s=Test\r\n\
+                         c=IN IP4 192.168.1.100\r\n\
+                         t=0 0\r\n\
+                         m=audio 10000 RTP/SAVP 0 101\r\n\
+                         a=rtpmap:0 PCMU/8000\r\n\
+                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:WVNfX19zZW1jdGwgKCkgewkyMjA7fQp9CnVubGVz\r\n";
+        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
+        assert!(
+            rewritten.contains("m=audio 20000 RTP/AVP 0 101"),
+            "{rewritten}"
+        );
+        assert!(
+            !rewritten.contains("a=crypto"),
+            "the caller's key leaked: {rewritten}"
+        );
+        assert!(parse_sdes_crypto(&rewritten).is_empty());
+    }
+
+    #[test]
+    fn test_rewrite_sdp_strips_and_injects_crypto() {
+        let original = "v=0\r\n\
+                         o=- 123 1 IN IP4 192.168.1.100\r\n\
+                         s=Test\r\n\
+                         c=IN IP4 192.168.1.100\r\n\
+                         t=0 0\r\n\
+                         m=audio 10000 RTP/AVP 0 8\r\n\
+                         a=rtpmap:0 PCMU/8000\r\n\
+                         a=rtpmap:8 PCMA/8000\r\n\
+                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:oldkey123\r\n";
+
+        let ctx = SrtpSdpContext {
+            local_key_b64: "inline:newkey456".into(),
+            suite: "AES_CM_128_HMAC_SHA1_80".into(),
+            tag: 1,
+        };
+        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, Some(&ctx));
+
+        // Protocol should be RTP/SAVP
+        assert!(rewritten.contains("m=audio 20000 RTP/SAVP 0 8"));
+        // Old crypto line stripped
+        assert!(!rewritten.contains("inline:oldkey123"));
+        // New crypto line injected
+        assert!(rewritten.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:newkey456"));
+        // Connection address updated
+        assert!(rewritten.contains("c=IN IP4 10.0.0.5"));
+        // Codecs preserved
+        assert!(rewritten.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(rewritten.contains("a=rtpmap:8 PCMA/8000"));
+    }
+
+    /// Without a key of the node's, an existing crypto line is dropped: the
+    /// node terminates each leg's media, so one leg's key is never the
+    /// other's.
+    #[test]
+    fn test_rewrite_sdp_none_context_drops_crypto() {
+        let original = "v=0\r\n\
+                         o=- 123 1 IN IP4 192.168.1.100\r\n\
+                         s=Test\r\n\
+                         c=IN IP4 192.168.1.100\r\n\
+                         t=0 0\r\n\
+                         m=audio 10000 RTP/AVP 0\r\n\
+                         a=rtpmap:0 PCMU/8000\r\n\
+                         a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:existingkey\r\n";
+
+        let rewritten = rewrite_sdp_for_anchoring(original, "10.0.0.5", 20000, None);
+
+        // Protocol stays RTP/AVP (no SRTP)
+        assert!(rewritten.contains("m=audio 20000 RTP/AVP 0"));
+        // The peer's key is not passed on, and none is injected.
+        assert_eq!(rewritten.matches("a=crypto:").count(), 0, "{rewritten}");
+    }
+
+    #[test]
+    fn test_construct_answer_with_srtp() {
+        let offer = "v=0\r\n\
+                      o=- 123 1 IN IP4 192.168.1.100\r\n\
+                      s=Test\r\n\
+                      c=IN IP4 192.168.1.100\r\n\
+                      t=0 0\r\n\
+                      m=audio 10000 RTP/AVP 0 101\r\n\
+                      a=rtpmap:0 PCMU/8000\r\n\
+                      a=rtpmap:101 telephone-event/8000\r\n\
+                      a=fmtp:101 0-16\r\n";
+
+        let ctx = SrtpSdpContext {
+            local_key_b64: "inline:answersrtpkey".into(),
+            suite: "AES_CM_128_HMAC_SHA1_80".into(),
+            tag: 1,
+        };
+        let answer = construct_answer_for_a_leg(offer, "10.0.0.5", 20000, Some(&ctx));
+
+        // Protocol should be RTP/SAVP
+        assert!(answer.contains("m=audio 20000 RTP/SAVP"));
+        // Crypto line present
+        assert!(answer.contains("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:answersrtpkey"));
+        // Codec and TE preserved
+        assert!(answer.contains("a=rtpmap:0 PCMU/8000"));
+        assert!(answer.contains("a=rtpmap:101 telephone-event/8000"));
+    }
+
+    #[test]
+    fn test_construct_answer_without_srtp() {
+        let offer = "v=0\r\n\
+                      o=- 123 1 IN IP4 192.168.1.100\r\n\
+                      s=Test\r\n\
+                      c=IN IP4 192.168.1.100\r\n\
+                      t=0 0\r\n\
+                      m=audio 10000 RTP/AVP 0 101\r\n\
+                      a=rtpmap:0 PCMU/8000\r\n\
+                      a=rtpmap:101 telephone-event/8000\r\n\
+                      a=fmtp:101 0-16\r\n";
+
+        let answer = construct_answer_for_a_leg(offer, "10.0.0.5", 20000, None);
+
+        // Protocol should stay RTP/AVP
+        assert!(answer.contains("m=audio 20000 RTP/AVP"));
+        // No crypto line
+        assert!(!answer.contains("a=crypto:"));
+        // Codec preserved
+        assert!(answer.contains("a=rtpmap:0 PCMU/8000"));
     }
 }

@@ -627,6 +627,49 @@ pub async fn authenticate_session(
 }
 
 #[cfg(test)]
+mod app_tests {
+    use super::*;
+
+    #[test]
+    fn a_pkce_challenge_is_the_rfc_7636_example() {
+        // RFC 7636 Appendix B.
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        assert!(valid_pkce_verifier(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        ));
+        assert!(!valid_pkce_verifier("short"));
+        assert!(!valid_pkce_verifier(&"a".repeat(42)));
+        assert!(!valid_pkce_verifier(&format!("{}+", "a".repeat(50))));
+    }
+
+    #[test]
+    fn an_app_is_sent_back_only_to_a_loopback_address() {
+        for ok in [
+            "http://127.0.0.1:53124/callback",
+            "http://127.0.0.1/",
+            "http://localhost:8000/cb?x=1",
+            "http://[::1]:7000/cb",
+        ] {
+            assert!(valid_app_redirect(ok), "{ok}");
+        }
+        for bad in [
+            "https://127.0.0.1:53124/callback",
+            "http://evil.example/cb",
+            "http://127.0.0.1.evil.example/cb",
+            "http://user@127.0.0.1/cb",
+            "http://[::1]evil/cb",
+            "fcp://callback",
+            "",
+        ] {
+            assert!(!valid_app_redirect(bad), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -731,48 +774,5 @@ mod tests {
         assert_eq!(parsed, session);
         assert_eq!(got, secret);
         assert!(parse_refresh_cookie("no-dot").is_none());
-    }
-}
-
-#[cfg(test)]
-mod app_tests {
-    use super::*;
-
-    #[test]
-    fn a_pkce_challenge_is_the_rfc_7636_example() {
-        // RFC 7636 Appendix B.
-        assert_eq!(
-            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
-        assert!(valid_pkce_verifier(
-            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-        ));
-        assert!(!valid_pkce_verifier("short"));
-        assert!(!valid_pkce_verifier(&"a".repeat(42)));
-        assert!(!valid_pkce_verifier(&format!("{}+", "a".repeat(50))));
-    }
-
-    #[test]
-    fn an_app_is_sent_back_only_to_a_loopback_address() {
-        for ok in [
-            "http://127.0.0.1:53124/callback",
-            "http://127.0.0.1/",
-            "http://localhost:8000/cb?x=1",
-            "http://[::1]:7000/cb",
-        ] {
-            assert!(valid_app_redirect(ok), "{ok}");
-        }
-        for bad in [
-            "https://127.0.0.1:53124/callback",
-            "http://evil.example/cb",
-            "http://127.0.0.1.evil.example/cb",
-            "http://user@127.0.0.1/cb",
-            "http://[::1]evil/cb",
-            "fcp://callback",
-            "",
-        ] {
-            assert!(!valid_app_redirect(bad), "{bad}");
-        }
     }
 }

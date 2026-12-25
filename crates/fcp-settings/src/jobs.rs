@@ -373,26 +373,6 @@ fn load_config_from_file(path: &Path) -> Result<JobsConfig> {
     Ok(config)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default_config() {
-        let config = JobsConfig::default();
-        assert_eq!(config.redis.url, "redis://127.0.0.1:6379");
-        assert_eq!(config.workers.count, num_cpus::get());
-        assert_eq!(config.retry.max_retries, 5);
-    }
-
-    #[test]
-    fn test_load_default_config() {
-        // Should not fail when no config file exists
-        let result = load_config(None);
-        assert!(result.is_ok());
-    }
-}
-
 /// The `[cdr]` section.
 #[crate::section]
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
@@ -614,5 +594,25 @@ impl Default for CdrArchiveConfig {
             key_prefix: archive_default_key_prefix(),
             region: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_config() {
+        let config = JobsConfig::default();
+        assert_eq!(config.redis.url, "redis://127.0.0.1:6379");
+        assert_eq!(config.workers.count, num_cpus::get());
+        assert_eq!(config.retry.max_retries, 5);
+    }
+
+    #[test]
+    fn test_load_default_config() {
+        // Should not fail when no config file exists
+        let result = load_config(None);
+        assert!(result.is_ok());
     }
 }

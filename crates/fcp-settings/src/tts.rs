@@ -306,7 +306,7 @@ fn default_device() -> String {
 /// [`fcp_media::stt::SttProviderConfig`] —
 /// `[stt.providers.deepgram] type = "deepgram"` and so on.
 #[crate::section]
-#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SttSection {
     /// The recognizer (a key of `providers`) a request naming none is sent to,
@@ -328,6 +328,19 @@ pub struct SttSection {
     )]
     #[serde(default)]
     pub providers: std::collections::BTreeMap<String, fcp_media::stt::SttProviderConfig>,
+}
+
+/// Written out, not derived: a file with no `[stt]` at all takes this,
+/// and a derived one would leave the language empty, which a provider
+/// told the language (Deepgram) refuses.
+impl Default for SttSection {
+    fn default() -> Self {
+        Self {
+            default_provider: None,
+            language: default_language(),
+            providers: Default::default(),
+        }
+    }
 }
 
 impl SttSection {
@@ -589,5 +602,18 @@ model = "small"
             "[stt.providers.x]\ntype = \"deepgram\"\napi_key = \"k\"\nvoice = \"v\"\n"
         )
         .is_err());
+    }
+
+    /// A file with no `[stt]` is heard in the default language, as one with
+    /// an empty `[stt]` is: D8 sent Deepgram an empty language.
+    #[test]
+    fn no_stt_section_is_heard_in_the_default_language() {
+        let none: TtsServerConfig =
+            fcp_core::config::parse_toml("[auth]\ntokens = [\"t\"]\n").unwrap();
+        let empty: TtsServerConfig =
+            fcp_core::config::parse_toml("[auth]\ntokens = [\"t\"]\n[stt]\n").unwrap();
+        assert_eq!(none.stt.language, "en-US");
+        assert_eq!(empty.stt.language, none.stt.language);
+        assert_eq!(SttSection::default().language, "en-US");
     }
 }

@@ -287,76 +287,6 @@ pub trait AuthBlockControl: Send + Sync {
     fn set_rules(&self, rules: &[SourceRule]);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settings_are_checked_and_read_from_toml() {
-        assert!(SipBlockSettings::default().validate().is_ok());
-        let off = SipBlockSettings::from_toml(0, 900);
-        assert!(!off.enabled && off.validate().is_ok());
-        let short = SipBlockSettings {
-            window_secs: 5,
-            ..SipBlockSettings::default()
-        };
-        assert!(short.validate().is_err());
-        let long = SipBlockSettings {
-            block_secs: 90_000,
-            ..SipBlockSettings::default()
-        };
-        assert!(long.validate().is_err());
-        let once = SipBlockSettings {
-            deny_after_blocks: 1,
-            ..SipBlockSettings::default()
-        };
-        assert!(once.validate().is_err());
-        // A row stored before escalation reads with its defaults.
-        let old: SipBlockSettings = serde_json::from_str(
-            r#"{"enabled":true,"max_failures":20,"window_secs":60,"block_secs":900,"cluster_wide":true}"#,
-        )
-        .unwrap();
-        assert_eq!(old, SipBlockSettings::default());
-    }
-
-    #[test]
-    fn a_repeat_block_doubles_up_to_a_day() {
-        let s = SipBlockSettings::default();
-        assert_eq!(s.block_secs_for(0), 900);
-        assert_eq!(s.block_secs_for(1), 1800);
-        assert_eq!(s.block_secs_for(2), 3600);
-        assert_eq!(s.block_secs_for(7), 86_400);
-        assert_eq!(s.block_secs_for(40), 86_400);
-        let flat = SipBlockSettings {
-            escalate: false,
-            ..s.clone()
-        };
-        assert_eq!(flat.block_secs_for(5), 900);
-        assert!(!s.denies_after(2) && s.denies_after(3));
-        let never = SipBlockSettings {
-            deny_after_blocks: 0,
-            ..s
-        };
-        assert!(!never.denies_after(50));
-    }
-
-    #[test]
-    fn a_rule_matches_its_network_until_it_expires() {
-        let now = SystemTime::now();
-        let rule = SourceRule {
-            network: "203.0.113.0/24".parse().unwrap(),
-            action: RuleAction::Allow,
-            expires_at: Some(unix(now) + 60),
-        };
-        assert!(rule.matches("203.0.113.9".parse().unwrap(), now));
-        assert!(!rule.matches("198.51.100.9".parse().unwrap(), now));
-        assert!(!rule.matches(
-            "203.0.113.9".parse().unwrap(),
-            now + std::time::Duration::from_secs(61)
-        ));
-    }
-}
-
 /// How the web and API lock an account that keeps failing sign-in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -674,4 +604,74 @@ pub trait SignInSecurityStore: Send + Sync {
 pub struct SignInSecurityDown {
     pub settings: SignInSecuritySettings,
     pub rules: Vec<StoredRule>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_checked_and_read_from_toml() {
+        assert!(SipBlockSettings::default().validate().is_ok());
+        let off = SipBlockSettings::from_toml(0, 900);
+        assert!(!off.enabled && off.validate().is_ok());
+        let short = SipBlockSettings {
+            window_secs: 5,
+            ..SipBlockSettings::default()
+        };
+        assert!(short.validate().is_err());
+        let long = SipBlockSettings {
+            block_secs: 90_000,
+            ..SipBlockSettings::default()
+        };
+        assert!(long.validate().is_err());
+        let once = SipBlockSettings {
+            deny_after_blocks: 1,
+            ..SipBlockSettings::default()
+        };
+        assert!(once.validate().is_err());
+        // A row stored before escalation reads with its defaults.
+        let old: SipBlockSettings = serde_json::from_str(
+            r#"{"enabled":true,"max_failures":20,"window_secs":60,"block_secs":900,"cluster_wide":true}"#,
+        )
+        .unwrap();
+        assert_eq!(old, SipBlockSettings::default());
+    }
+
+    #[test]
+    fn a_repeat_block_doubles_up_to_a_day() {
+        let s = SipBlockSettings::default();
+        assert_eq!(s.block_secs_for(0), 900);
+        assert_eq!(s.block_secs_for(1), 1800);
+        assert_eq!(s.block_secs_for(2), 3600);
+        assert_eq!(s.block_secs_for(7), 86_400);
+        assert_eq!(s.block_secs_for(40), 86_400);
+        let flat = SipBlockSettings {
+            escalate: false,
+            ..s.clone()
+        };
+        assert_eq!(flat.block_secs_for(5), 900);
+        assert!(!s.denies_after(2) && s.denies_after(3));
+        let never = SipBlockSettings {
+            deny_after_blocks: 0,
+            ..s
+        };
+        assert!(!never.denies_after(50));
+    }
+
+    #[test]
+    fn a_rule_matches_its_network_until_it_expires() {
+        let now = SystemTime::now();
+        let rule = SourceRule {
+            network: "203.0.113.0/24".parse().unwrap(),
+            action: RuleAction::Allow,
+            expires_at: Some(unix(now) + 60),
+        };
+        assert!(rule.matches("203.0.113.9".parse().unwrap(), now));
+        assert!(!rule.matches("198.51.100.9".parse().unwrap(), now));
+        assert!(!rule.matches(
+            "203.0.113.9".parse().unwrap(),
+            now + std::time::Duration::from_secs(61)
+        ));
+    }
 }

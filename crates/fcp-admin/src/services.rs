@@ -1275,200 +1275,6 @@ fn label(v: &str) -> String {
         .replace('\n', "\\n")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn record(id: &str, state: ServiceState) -> ServiceRecord {
-        ServiceRecord {
-            id: id.into(),
-            kind: "voicemail".into(),
-            host: "h".into(),
-            version: "1".into(),
-            started_at: 0,
-            region: None,
-            member: false,
-            http_address: None,
-            sip_address: None,
-            public_url: None,
-            state,
-            checks: Vec::new(),
-            load: BTreeMap::new(),
-            disks: Vec::new(),
-            process: None,
-            certificates: Vec::new(),
-            beat_at: 0,
-            settings: None,
-            restarting: false,
-        }
-    }
-
-    fn apply(known: &mut Vec<ServiceInstance>, out: &[(ServiceInstance, Option<Change>)]) {
-        for (i, _) in out {
-            known.retain(|k| !(k.id == i.id && k.site_id == i.site_id));
-            known.push(i.clone());
-        }
-    }
-
-    fn with_settings(
-        state: ServiceState,
-        started_at: u64,
-        pending: &[&str],
-        restarting: bool,
-    ) -> ServiceRecord {
-        let mut r = record("reg", state);
-        r.started_at = started_at;
-        r.restarting = restarting;
-        r.settings = Some(fcp_core::service_health::SettingsStatus {
-            version: 7,
-            source: "admin".into(),
-            pending_restart: pending.iter().map(|k| k.to_string()).collect(),
-            ..Default::default()
-        });
-        r
-    }
-
-    fn json(r: &ServiceRecord) -> serde_json::Value {
-        serde_json::to_value(r).unwrap()
-    }
-
-    #[test]
-    fn a_restart_is_said_pending_once_and_completed_when_back() {
-        let serving = ServiceState::Serving;
-        let none = with_settings(serving, 100, &[], false);
-        let one = with_settings(serving, 100, &["sip.tcp_bind"], false);
-        // First reported: pending, with the key.
-        assert_eq!(
-            restart_change(Some(&json(&none)), &one),
-            Some(RestartChange::Pending {
-                version: 7,
-                keys: vec!["sip.tcp_bind".into()],
-                new_keys: vec!["sip.tcp_bind".into()],
-            })
-        );
-        // A node first seen with a key waiting is a change too.
-        assert!(matches!(
-            restart_change(None, &one),
-            Some(RestartChange::Pending { .. })
-        ));
-        // The same keys still waiting: said once.
-        assert_eq!(restart_change(Some(&json(&one)), &one), None);
-        // A second key: a new change.
-        let two = with_settings(serving, 100, &["sip.tcp_bind", "sip.udp_bind"], false);
-        assert_eq!(
-            restart_change(Some(&json(&one)), &two),
-            Some(RestartChange::Pending {
-                version: 7,
-                keys: vec!["sip.tcp_bind".into(), "sip.udp_bind".into()],
-                new_keys: vec!["sip.udp_bind".into()],
-            })
-        );
-        // Cleared without a restart (the change reverted): nothing.
-        assert_eq!(restart_change(Some(&json(&two)), &none), None);
-        // Leaving: nothing yet.
-        let leaving = with_settings(ServiceState::Stopping, 100, &["sip.tcp_bind"], true);
-        assert_eq!(restart_change(Some(&json(&one)), &leaving), None);
-        // A new process with none waiting: completed, asked for.
-        let back = with_settings(serving, 200, &[], false);
-        assert_eq!(
-            restart_change(Some(&json(&leaving)), &back),
-            Some(RestartChange::Completed {
-                version: Some(7),
-                keys: vec!["sip.tcp_bind".into()],
-                requested: true,
-            })
-        );
-        // Restarted by its operator: completed, not asked for.
-        assert_eq!(
-            restart_change(Some(&json(&one)), &back),
-            Some(RestartChange::Completed {
-                version: Some(7),
-                keys: vec!["sip.tcp_bind".into()],
-                requested: false,
-            })
-        );
-        // An ordinary restart with nothing waiting: nothing.
-        assert_eq!(restart_change(Some(&json(&none)), &back), None);
-        // Asked to restart with nothing waiting: completed when back.
-        let asked = with_settings(ServiceState::Restarting, 100, &[], true);
-        assert!(matches!(
-            restart_change(Some(&json(&asked)), &back),
-            Some(RestartChange::Completed {
-                requested: true,
-                ..
-            })
-        ));
-    }
-
-    #[test]
-    fn a_service_is_seen_lost_back_and_stopped() {
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_000);
-        let mut known = Vec::new();
-
-        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t0);
-        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }), "first seen");
-        apply(&mut known, &out);
-
-        let out = reconcile(&known, None, &[record("vm", ServiceState::Degraded)], t0);
-        assert_eq!(out[0].1, None, "still up: nothing said");
-        apply(&mut known, &out);
-
-        let t1 = t0 + Duration::from_secs(5);
-        let out = reconcile(&known, None, &[], t1);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].1, Some(Change::Down));
-        assert_eq!(out[0].0.down_since, Some(t1));
-        assert!(!out[0].0.stopped, "lost, not stopped");
-        apply(&mut known, &out);
-        assert!(
-            reconcile(&known, None, &[], t1).is_empty(),
-            "said down once"
-        );
-
-        let t2 = t1 + Duration::from_secs(60);
-        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t2);
-        assert_eq!(
-            out[0].1,
-            Some(Change::Up {
-                down_secs: Some(60)
-            })
-        );
-        assert_eq!(out[0].0.first_seen, t0, "first seen is kept");
-        apply(&mut known, &out);
-
-        let out = reconcile(&known, None, &[record("vm", ServiceState::Stopping)], t2);
-        assert_eq!(out[0].1, Some(Change::Down), "stopping is down at once");
-        assert!(out[0].0.stopped);
-        apply(&mut known, &out);
-        let out = reconcile(&known, None, &[], t2 + Duration::from_secs(15));
-        assert!(out.is_empty(), "its beacon expiring says nothing more");
-    }
-
-    #[test]
-    fn scopes_are_apart() {
-        let t0 = UNIX_EPOCH + Duration::from_secs(1_000);
-        let mut known = Vec::new();
-        let out = reconcile(&known, None, &[record("cm", ServiceState::Serving)], t0);
-        apply(&mut known, &out);
-        // A site's heartbeat without the platform's call manager says
-        // nothing about it.
-        let out = reconcile(
-            &known,
-            Some("site-1"),
-            &[record("cm", ServiceState::Serving)],
-            t0,
-        );
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].0.site_id.as_deref(), Some("site-1"));
-        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }));
-        apply(&mut known, &out);
-        assert_eq!(known.len(), 2);
-        assert!(reconcile(&known, Some("site-1"), &[], t0)
-            .iter()
-            .all(|(i, _)| i.site_id.as_deref() == Some("site-1")));
-    }
-}
-
 // ── Storage (docs/STORAGE_MONITORING.md T1) ─────────────────────────────────
 
 /// One filesystem on one host, with every service that writes to it.
@@ -2227,4 +2033,198 @@ async fn storage_sites(
         Order::Ascending,
         |v| v.site_id.clone(),
     )?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: &str, state: ServiceState) -> ServiceRecord {
+        ServiceRecord {
+            id: id.into(),
+            kind: "voicemail".into(),
+            host: "h".into(),
+            version: "1".into(),
+            started_at: 0,
+            region: None,
+            member: false,
+            http_address: None,
+            sip_address: None,
+            public_url: None,
+            state,
+            checks: Vec::new(),
+            load: BTreeMap::new(),
+            disks: Vec::new(),
+            process: None,
+            certificates: Vec::new(),
+            beat_at: 0,
+            settings: None,
+            restarting: false,
+        }
+    }
+
+    fn apply(known: &mut Vec<ServiceInstance>, out: &[(ServiceInstance, Option<Change>)]) {
+        for (i, _) in out {
+            known.retain(|k| !(k.id == i.id && k.site_id == i.site_id));
+            known.push(i.clone());
+        }
+    }
+
+    fn with_settings(
+        state: ServiceState,
+        started_at: u64,
+        pending: &[&str],
+        restarting: bool,
+    ) -> ServiceRecord {
+        let mut r = record("reg", state);
+        r.started_at = started_at;
+        r.restarting = restarting;
+        r.settings = Some(fcp_core::service_health::SettingsStatus {
+            version: 7,
+            source: "admin".into(),
+            pending_restart: pending.iter().map(|k| k.to_string()).collect(),
+            ..Default::default()
+        });
+        r
+    }
+
+    fn json(r: &ServiceRecord) -> serde_json::Value {
+        serde_json::to_value(r).unwrap()
+    }
+
+    #[test]
+    fn a_restart_is_said_pending_once_and_completed_when_back() {
+        let serving = ServiceState::Serving;
+        let none = with_settings(serving, 100, &[], false);
+        let one = with_settings(serving, 100, &["sip.tcp_bind"], false);
+        // First reported: pending, with the key.
+        assert_eq!(
+            restart_change(Some(&json(&none)), &one),
+            Some(RestartChange::Pending {
+                version: 7,
+                keys: vec!["sip.tcp_bind".into()],
+                new_keys: vec!["sip.tcp_bind".into()],
+            })
+        );
+        // A node first seen with a key waiting is a change too.
+        assert!(matches!(
+            restart_change(None, &one),
+            Some(RestartChange::Pending { .. })
+        ));
+        // The same keys still waiting: said once.
+        assert_eq!(restart_change(Some(&json(&one)), &one), None);
+        // A second key: a new change.
+        let two = with_settings(serving, 100, &["sip.tcp_bind", "sip.udp_bind"], false);
+        assert_eq!(
+            restart_change(Some(&json(&one)), &two),
+            Some(RestartChange::Pending {
+                version: 7,
+                keys: vec!["sip.tcp_bind".into(), "sip.udp_bind".into()],
+                new_keys: vec!["sip.udp_bind".into()],
+            })
+        );
+        // Cleared without a restart (the change reverted): nothing.
+        assert_eq!(restart_change(Some(&json(&two)), &none), None);
+        // Leaving: nothing yet.
+        let leaving = with_settings(ServiceState::Stopping, 100, &["sip.tcp_bind"], true);
+        assert_eq!(restart_change(Some(&json(&one)), &leaving), None);
+        // A new process with none waiting: completed, asked for.
+        let back = with_settings(serving, 200, &[], false);
+        assert_eq!(
+            restart_change(Some(&json(&leaving)), &back),
+            Some(RestartChange::Completed {
+                version: Some(7),
+                keys: vec!["sip.tcp_bind".into()],
+                requested: true,
+            })
+        );
+        // Restarted by its operator: completed, not asked for.
+        assert_eq!(
+            restart_change(Some(&json(&one)), &back),
+            Some(RestartChange::Completed {
+                version: Some(7),
+                keys: vec!["sip.tcp_bind".into()],
+                requested: false,
+            })
+        );
+        // An ordinary restart with nothing waiting: nothing.
+        assert_eq!(restart_change(Some(&json(&none)), &back), None);
+        // Asked to restart with nothing waiting: completed when back.
+        let asked = with_settings(ServiceState::Restarting, 100, &[], true);
+        assert!(matches!(
+            restart_change(Some(&json(&asked)), &back),
+            Some(RestartChange::Completed {
+                requested: true,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_service_is_seen_lost_back_and_stopped() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_000);
+        let mut known = Vec::new();
+
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t0);
+        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }), "first seen");
+        apply(&mut known, &out);
+
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Degraded)], t0);
+        assert_eq!(out[0].1, None, "still up: nothing said");
+        apply(&mut known, &out);
+
+        let t1 = t0 + Duration::from_secs(5);
+        let out = reconcile(&known, None, &[], t1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].1, Some(Change::Down));
+        assert_eq!(out[0].0.down_since, Some(t1));
+        assert!(!out[0].0.stopped, "lost, not stopped");
+        apply(&mut known, &out);
+        assert!(
+            reconcile(&known, None, &[], t1).is_empty(),
+            "said down once"
+        );
+
+        let t2 = t1 + Duration::from_secs(60);
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t2);
+        assert_eq!(
+            out[0].1,
+            Some(Change::Up {
+                down_secs: Some(60)
+            })
+        );
+        assert_eq!(out[0].0.first_seen, t0, "first seen is kept");
+        apply(&mut known, &out);
+
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Stopping)], t2);
+        assert_eq!(out[0].1, Some(Change::Down), "stopping is down at once");
+        assert!(out[0].0.stopped);
+        apply(&mut known, &out);
+        let out = reconcile(&known, None, &[], t2 + Duration::from_secs(15));
+        assert!(out.is_empty(), "its beacon expiring says nothing more");
+    }
+
+    #[test]
+    fn scopes_are_apart() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_000);
+        let mut known = Vec::new();
+        let out = reconcile(&known, None, &[record("cm", ServiceState::Serving)], t0);
+        apply(&mut known, &out);
+        // A site's heartbeat without the platform's call manager says
+        // nothing about it.
+        let out = reconcile(
+            &known,
+            Some("site-1"),
+            &[record("cm", ServiceState::Serving)],
+            t0,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0.site_id.as_deref(), Some("site-1"));
+        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }));
+        apply(&mut known, &out);
+        assert_eq!(known.len(), 2);
+        assert!(reconcile(&known, Some("site-1"), &[], t0)
+            .iter()
+            .all(|(i, _)| i.site_id.as_deref() == Some("site-1")));
+    }
 }

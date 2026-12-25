@@ -5848,51 +5848,6 @@ fn main_menu_text(new_count: usize, saved_count: usize) -> String {
     text
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_menu_offers_only_what_there_is() {
-        assert_eq!(
-            super::main_menu_text(0, 0),
-            "You have no messages. Press 0 for mailbox options. Press star to exit."
-        );
-        assert_eq!(
-            super::main_menu_text(1, 0),
-            "You have 1 new message. Press 1 for new messages. Press 0 for mailbox options. \
-             Press star to exit."
-        );
-        assert_eq!(
-            super::main_menu_text(0, 2),
-            "You have no new messages, and 2 saved messages. Press 2 for saved messages. \
-             Press 0 for mailbox options. Press star to exit."
-        );
-        assert_eq!(
-            super::main_menu_text(3, 1),
-            "You have 3 new messages and 1 saved message. Press 1 for new messages. \
-             Press 2 for saved messages. Press 0 for mailbox options. Press star to exit."
-        );
-    }
-
-    use super::*;
-    use fcp_flow::InMemoryFlowStore;
-
-    #[tokio::test]
-    async fn test_flow_routing() {
-        let store = Arc::new(InMemoryFlowStore::new());
-        let handler = FlowCallHandler::new(store, None, None);
-
-        handler
-            .add_route("+15551234567".to_string(), "test-flow".to_string())
-            .await;
-
-        let flow_id = handler.get_flow_for_did("+15551234567").await;
-        assert_eq!(flow_id, Some("test-flow".to_string()));
-
-        let no_route = handler.get_flow_for_did("+15559999999").await;
-        assert_eq!(no_route, None);
-    }
-}
-
 /// The transport a SIP URI names: `sips:` is TLS, else its `transport`
 /// parameter, else UDP.
 pub(crate) fn transport_of(uri: &sip_core::SipUri) -> sip_transaction::fsm::TransportKind {
@@ -6186,5 +6141,50 @@ mod flow_tenant_tests {
         );
         flow.tenant_id = Some("garbage".into());
         assert!(!flow_belongs_to(&flow, &tenant));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_menu_offers_only_what_there_is() {
+        assert_eq!(
+            super::main_menu_text(0, 0),
+            "You have no messages. Press 0 for mailbox options. Press star to exit."
+        );
+        assert_eq!(
+            super::main_menu_text(1, 0),
+            "You have 1 new message. Press 1 for new messages. Press 0 for mailbox options. \
+             Press star to exit."
+        );
+        assert_eq!(
+            super::main_menu_text(0, 2),
+            "You have no new messages, and 2 saved messages. Press 2 for saved messages. \
+             Press 0 for mailbox options. Press star to exit."
+        );
+        assert_eq!(
+            super::main_menu_text(3, 1),
+            "You have 3 new messages and 1 saved message. Press 1 for new messages. \
+             Press 2 for saved messages. Press 0 for mailbox options. Press star to exit."
+        );
+    }
+
+    use super::*;
+    use fcp_flow::InMemoryFlowStore;
+
+    #[tokio::test]
+    async fn test_flow_routing() {
+        let store = Arc::new(InMemoryFlowStore::new());
+        let handler = FlowCallHandler::new(store, None, None);
+
+        handler
+            .add_route("+15551234567".to_string(), "test-flow".to_string())
+            .await;
+
+        let flow_id = handler.get_flow_for_did("+15551234567").await;
+        assert_eq!(flow_id, Some("test-flow".to_string()));
+
+        let no_route = handler.get_flow_for_did("+15559999999").await;
+        assert_eq!(no_route, None);
     }
 }

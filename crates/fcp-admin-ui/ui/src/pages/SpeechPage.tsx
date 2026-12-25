@@ -52,6 +52,10 @@ export function SpeechPage() {
   const [recognizer, setRecognizer] = useState('')
   const [recognitionLanguage, setRecognitionLanguage] = useState('')
   const [heard, setHeard] = useState<string | null>(null)
+  // Try it's own outcome, shown under its button: the page's banner is
+  // a screen away from it (D8b).
+  const [hearing, setHearing] = useState(false)
+  const [hearError, setHearError] = useState<string | null>(null)
   const [recording, setRecording] = useState<MediaRecorder | null>(null)
   const [text, setText] = useState('Thank you for calling. How can we help you today?')
   const [error, setError] = useState<string | null>(null)
@@ -126,14 +130,17 @@ export function SpeechPage() {
   // Try it (docs/TENANT_RECOGNITION.md R2b): a recording, made here or
   // chosen, heard by the recognizer chosen above, saved or not.
   const hearIt = async (blob: Blob) => {
+    setHearError(null)
+    setHeard(null)
+    setHearing(true)
     try {
-      setError(null)
-      setHeard(null)
       const wav = await toWav16k(blob)
       const r = await speech.recognize(wav, recognizer || undefined, recognitionLanguage || undefined)
       setHeard(r.text || '(nothing heard)')
     } catch (e) {
-      setError(`The recording could not be heard: ${(e as Error).message}`)
+      setHearError(`The recording could not be heard: ${(e as Error).message}`)
+    } finally {
+      setHearing(false)
     }
   }
   const record = async () => {
@@ -156,7 +163,7 @@ export function SpeechPage() {
       // At most ten seconds.
       setTimeout(() => { if (recorder.state === 'recording') recorder.stop() }, 10_000)
     } catch (e) {
-      setError(`The microphone could not be used: ${(e as Error).message}`)
+      setHearError(`The microphone could not be used: ${(e as Error).message}`)
     }
   }
 
@@ -291,14 +298,25 @@ export function SpeechPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => void record()}>
+            <Button variant="outline" onClick={() => void record()} disabled={hearing}>
               {recording ? <><Square className="mr-2 h-4 w-4" /> Stop</> : <><Mic className="mr-2 h-4 w-4" /> Try it</>}
             </Button>
             <Label htmlFor="speech-recognize-file" className="text-sm text-muted-foreground">or a recording:</Label>
             <input id="speech-recognize-file" type="file" accept="audio/*" className="text-sm"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void hearIt(f); e.target.value = '' }} />
           </div>
+          {recording && (
+            <p className="text-sm text-muted-foreground" role="status">
+              Listening — speak, then press Stop (it stops by itself after ten seconds).
+            </p>
+          )}
+          {hearing && <p className="text-sm text-muted-foreground" role="status">Hearing it…</p>}
           {heard !== null && <p className="rounded border p-3 text-sm" aria-label="Heard">{heard}</p>}
+          {hearError && (
+            <p className="rounded border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+              {hearError}
+            </p>
+          )}
         </CardContent>
       </Card>
 

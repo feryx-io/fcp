@@ -396,8 +396,30 @@ type ProviderForm = {
 }
 
 const emptyProvider = (): ProviderForm => ({
-  id: null, purpose: 'tts', name: '', type: 'openai', settings: '{}', key: '', secrets: [],
+  id: null, purpose: 'tts', name: '', type: '', settings: '{}', key: '', secrets: [],
 })
+
+/** The types the TTS server makes for each purpose (fcp-media's
+ *  `TtsProviderConfig` and `SttProviderConfig`): picked, never typed, so a
+ *  key cannot be filed under a type that does the other job (D8b). */
+const PROVIDER_TYPES: Record<'tts' | 'stt', { value: string; label: string }[]> = {
+  tts: [
+    { value: 'openai', label: 'OpenAI' },
+    { value: 'elevenlabs', label: 'ElevenLabs' },
+    { value: 'azure', label: 'Azure' },
+    { value: 'aws_polly', label: 'Amazon Polly' },
+    { value: 'google_cloud', label: 'Google Cloud' },
+    { value: 'piper', label: 'Piper (on the server)' },
+    { value: 'local', label: 'Local' },
+    { value: 'remote', label: 'Remote' },
+  ],
+  stt: [
+    { value: 'deepgram', label: 'Deepgram' },
+    { value: 'openai', label: 'OpenAI' },
+    { value: 'local', label: 'Local (faster-whisper)' },
+    { value: 'remote', label: 'Remote' },
+  ],
+}
 
 export function PlatformProviders() {
   const queryClient = useQueryClient()
@@ -413,6 +435,8 @@ export function PlatformProviders() {
       } catch {
         throw new Error('The settings are not JSON')
       }
+      if (!f.type.trim()) throw new Error('Pick the provider\'s type')
+      if (!f.name.trim()) throw new Error('Name the provider')
       const entry: Record<string, unknown> = { ...extra, type: f.type.trim() }
       if (f.key) entry.api_key = f.key
       const req = { purpose: f.purpose, name: f.name, entry }
@@ -510,7 +534,11 @@ export function PlatformProviders() {
                     className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                     disabled={!!form.id}
                     value={form.purpose}
-                    onChange={(e) => setForm({ ...form, purpose: e.target.value as 'tts' | 'stt' })}
+                    onChange={(e) => {
+                      const purpose = e.target.value as 'tts' | 'stt'
+                      const fits = PROVIDER_TYPES[purpose].some((t) => t.value === form.type)
+                      setForm({ ...form, purpose, type: fits ? form.type : '' })
+                    }}
                   >
                     <option value="tts">Speaks (TTS)</option>
                     <option value="stt">Hears (STT)</option>
@@ -522,7 +550,18 @@ export function PlatformProviders() {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="pp-type">Type</Label>
-                  <Input id="pp-type" placeholder="piper, openai, deepgram…" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
+                  <select
+                    id="pp-type"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={form.type}
+                    onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  >
+                    <option value="" disabled>Pick one</option>
+                    {PROVIDER_TYPES[form.purpose].map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    {form.type && !PROVIDER_TYPES[form.purpose].some((t) => t.value === form.type) && (
+                      <option value={form.type}>{form.type}</option>
+                    )}
+                  </select>
                 </div>
               </div>
               <div className="space-y-2">

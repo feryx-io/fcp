@@ -710,7 +710,10 @@ impl PostgresStorage {
     /// The pools (nothing connected yet) and the keys a key ring is loaded
     /// with.
     async fn build(config: &PostgresConfig) -> Result<(Self, Keys)> {
-        info!("Connecting to PostgreSQL at {}", config.connection_string);
+        info!(
+            "Connecting to PostgreSQL at {}",
+            fcp_core::config::url_for_log(&config.connection_string)
+        );
         let options = PgConnectOptions::from_str(&config.connection_string)
             .context("Invalid PostgreSQL connection string")?;
         let primary = PgPoolOptions::new()

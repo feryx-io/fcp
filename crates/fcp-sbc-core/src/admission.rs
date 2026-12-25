@@ -1061,145 +1061,6 @@ impl NodeAdmission for AdmissionController {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_default() {
-        let cfg = AdmissionConfig::default();
-        assert_eq!(cfg.max_cps, 100);
-        assert_eq!(cfg.max_concurrent_calls, 1000);
-        assert_eq!(cfg.max_concurrent_registrations, 5000);
-        assert!(cfg.per_trunk_cps.is_empty());
-        assert_eq!(cfg.overload_action, AdmissionAction::Reject);
-        assert_eq!(cfg.retry_after_secs, 5);
-    }
-
-    #[test]
-    fn test_validate_valid() {
-        assert!(AdmissionConfig::default().validate().is_ok());
-    }
-
-    #[test]
-    fn test_validate_with_trunk_limits() {
-        let cfg = AdmissionConfig {
-            per_trunk_cps: vec![
-                TrunkCpsLimit {
-                    trunk_name: "carrier-a".into(),
-                    max_cps: 50,
-                },
-                TrunkCpsLimit {
-                    trunk_name: "carrier-b".into(),
-                    max_cps: 30,
-                },
-            ],
-            ..Default::default()
-        };
-        assert!(cfg.validate().is_ok());
-    }
-
-    #[test]
-    fn test_validate_excessive_cps() {
-        let cfg = AdmissionConfig {
-            max_cps: 100_001,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_cps"));
-    }
-
-    #[test]
-    fn test_validate_excessive_concurrent_calls() {
-        let cfg = AdmissionConfig {
-            max_concurrent_calls: 1_000_001,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("max_concurrent_calls"));
-    }
-
-    #[test]
-    fn test_validate_retry_after_too_low() {
-        let cfg = AdmissionConfig {
-            retry_after_secs: 0,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("retry_after_secs"));
-    }
-
-    #[test]
-    fn test_validate_retry_after_too_high() {
-        let cfg = AdmissionConfig {
-            retry_after_secs: 3601,
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("retry_after_secs"));
-    }
-
-    #[test]
-    fn test_validate_empty_trunk_name() {
-        let cfg = AdmissionConfig {
-            per_trunk_cps: vec![TrunkCpsLimit {
-                trunk_name: String::new(),
-                max_cps: 10,
-            }],
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("trunk_name"));
-    }
-
-    #[test]
-    fn test_validate_crlf_trunk_name() {
-        let cfg = AdmissionConfig {
-            per_trunk_cps: vec![TrunkCpsLimit {
-                trunk_name: "bad\r\nname".into(),
-                max_cps: 10,
-            }],
-            ..Default::default()
-        };
-        let err = cfg.validate().unwrap_err();
-        assert!(err.contains("CR/LF"));
-    }
-
-    #[test]
-    fn test_validate_boundary_values() {
-        let mut cfg = AdmissionConfig {
-            max_cps: 100_000,
-            ..Default::default()
-        };
-        assert!(cfg.validate().is_ok());
-
-        // Exactly 1,000,000 concurrent calls is valid
-        cfg.max_concurrent_calls = 1_000_000;
-        assert!(cfg.validate().is_ok());
-
-        // Retry-After boundaries
-        cfg.retry_after_secs = 1;
-        assert!(cfg.validate().is_ok());
-        cfg.retry_after_secs = 3600;
-        assert!(cfg.validate().is_ok());
-    }
-
-    #[test]
-    fn test_serde_roundtrip() {
-        let cfg = AdmissionConfig {
-            per_trunk_cps: vec![TrunkCpsLimit {
-                trunk_name: "carrier-a".into(),
-                max_cps: 50,
-            }],
-            overload_action: AdmissionAction::Queue,
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&cfg).unwrap();
-        let deserialized: AdmissionConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(cfg, deserialized);
-    }
-}
-
-#[cfg(test)]
 mod controller_tests {
     use super::*;
 
@@ -1954,5 +1815,144 @@ impl AdmissionSection {
             cfg.drain_register_expiry_secs = secs;
         }
         cfg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default() {
+        let cfg = AdmissionConfig::default();
+        assert_eq!(cfg.max_cps, 100);
+        assert_eq!(cfg.max_concurrent_calls, 1000);
+        assert_eq!(cfg.max_concurrent_registrations, 5000);
+        assert!(cfg.per_trunk_cps.is_empty());
+        assert_eq!(cfg.overload_action, AdmissionAction::Reject);
+        assert_eq!(cfg.retry_after_secs, 5);
+    }
+
+    #[test]
+    fn test_validate_valid() {
+        assert!(AdmissionConfig::default().validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_with_trunk_limits() {
+        let cfg = AdmissionConfig {
+            per_trunk_cps: vec![
+                TrunkCpsLimit {
+                    trunk_name: "carrier-a".into(),
+                    max_cps: 50,
+                },
+                TrunkCpsLimit {
+                    trunk_name: "carrier-b".into(),
+                    max_cps: 30,
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn test_validate_excessive_cps() {
+        let cfg = AdmissionConfig {
+            max_cps: 100_001,
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("max_cps"));
+    }
+
+    #[test]
+    fn test_validate_excessive_concurrent_calls() {
+        let cfg = AdmissionConfig {
+            max_concurrent_calls: 1_000_001,
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("max_concurrent_calls"));
+    }
+
+    #[test]
+    fn test_validate_retry_after_too_low() {
+        let cfg = AdmissionConfig {
+            retry_after_secs: 0,
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("retry_after_secs"));
+    }
+
+    #[test]
+    fn test_validate_retry_after_too_high() {
+        let cfg = AdmissionConfig {
+            retry_after_secs: 3601,
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("retry_after_secs"));
+    }
+
+    #[test]
+    fn test_validate_empty_trunk_name() {
+        let cfg = AdmissionConfig {
+            per_trunk_cps: vec![TrunkCpsLimit {
+                trunk_name: String::new(),
+                max_cps: 10,
+            }],
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("trunk_name"));
+    }
+
+    #[test]
+    fn test_validate_crlf_trunk_name() {
+        let cfg = AdmissionConfig {
+            per_trunk_cps: vec![TrunkCpsLimit {
+                trunk_name: "bad\r\nname".into(),
+                max_cps: 10,
+            }],
+            ..Default::default()
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("CR/LF"));
+    }
+
+    #[test]
+    fn test_validate_boundary_values() {
+        let mut cfg = AdmissionConfig {
+            max_cps: 100_000,
+            ..Default::default()
+        };
+        assert!(cfg.validate().is_ok());
+
+        // Exactly 1,000,000 concurrent calls is valid
+        cfg.max_concurrent_calls = 1_000_000;
+        assert!(cfg.validate().is_ok());
+
+        // Retry-After boundaries
+        cfg.retry_after_secs = 1;
+        assert!(cfg.validate().is_ok());
+        cfg.retry_after_secs = 3600;
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn test_serde_roundtrip() {
+        let cfg = AdmissionConfig {
+            per_trunk_cps: vec![TrunkCpsLimit {
+                trunk_name: "carrier-a".into(),
+                max_cps: 50,
+            }],
+            overload_action: AdmissionAction::Queue,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&cfg).unwrap();
+        let deserialized: AdmissionConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(cfg, deserialized);
     }
 }

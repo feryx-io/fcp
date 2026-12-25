@@ -1370,6 +1370,20 @@ fn load_config_from_file(path: &Path) -> Result<AdminConfig> {
     Ok(config)
 }
 
+/// `[backup]`: where `fcp-backup`'s API is.
+#[crate::section]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupServiceSection {
+    /// The backup service's API (`http://fcp-backup:8096`).
+    #[setting(platform, live, format = "url")]
+    pub url: String,
+    /// Its `[http] token`; `FCP_ADMIN_BACKUP_TOKEN` wins.
+    #[setting(platform, live, secret)]
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1450,18 +1464,4 @@ mod tests {
         config.api.auth_token = Some("secret".to_string());
         assert!(validate_config(&config).is_ok());
     }
-}
-
-/// `[backup]`: where `fcp-backup`'s API is.
-#[crate::section]
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BackupServiceSection {
-    /// The backup service's API (`http://fcp-backup:8096`).
-    #[setting(platform, live, format = "url")]
-    pub url: String,
-    /// Its `[http] token`; `FCP_ADMIN_BACKUP_TOKEN` wins.
-    #[setting(platform, live, secret)]
-    #[serde(default)]
-    pub token: Option<String>,
 }

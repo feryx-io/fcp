@@ -218,6 +218,11 @@ pub mod redact {
                     "$1 ***",
                 ),
                 (Regex::new(r"enc:v1:[^\s,;'}\]]+").unwrap(), "enc:v1:***"),
+                // `postgresql://user:password@host`: a URL's password.
+                (
+                    Regex::new(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]*):[^\s/@]+@").unwrap(),
+                    "$1:***@",
+                ),
             ]
         })
     }
@@ -229,7 +234,10 @@ pub mod redact {
     fn may_hold_secret(text: &str) -> bool {
         static ANY: OnceLock<Regex> = OnceLock::new();
         ANY.get_or_init(|| {
-            Regex::new(r"(?i)token|passw|secret|api_?key|pin|bearer|basic|digest|enc:v1:").unwrap()
+            Regex::new(
+                r"(?i)token|passw|secret|api_?key|pin|bearer|basic|digest|enc:v1:|://[^\s/@]*@",
+            )
+            .unwrap()
         })
         .is_match(text)
     }
@@ -808,6 +816,21 @@ mod tests {
         );
         assert_eq!(scrub("key enc:v1:abc:def== used"), "key enc:v1:*** used");
         assert_eq!(scrub("client_secret: hunter22"), "client_secret: ***");
+        // A URL's password, however the line names the URL.
+        assert_eq!(
+            scrub("Connecting to PostgreSQL at postgresql://fcp:s3cr3t-pw@postgres:5432/fcp"),
+            "Connecting to PostgreSQL at postgresql://fcp:***@postgres:5432/fcp"
+        );
+        assert_eq!(
+            scrub("url=redis://:hunter2@redis:6379/1 prefix=fcp:"),
+            "url=redis://:***@redis:6379/1 prefix=fcp:"
+        );
+        // A user without a password, and an address, are left alone.
+        assert_eq!(scrub("sip:alice@example.com"), "sip:alice@example.com");
+        assert_eq!(
+            scrub("fetched https://alice@example.com/x"),
+            "fetched https://alice@example.com/x"
+        );
         // Ordinary words are left alone.
         assert_eq!(
             scrub("tokens refreshed for 3 users"),

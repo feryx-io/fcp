@@ -6434,6 +6434,90 @@ impl WebhookStore for DynStorage {
 }
 
 #[cfg(test)]
+mod registration_read_tests {
+    use super::*;
+
+    #[test]
+    fn a_read_is_counted_under_the_reason_it_was_made_for() {
+        // The global is shared, so this asserts on deltas rather than on
+        // absolute values: another test in the binary may have counted too.
+        let reads = RegistrationReads::default();
+        assert_eq!(reads.counts(), (0, 0, 0));
+        assert_eq!(reads.total(), 0);
+
+        reads.note(RegistrationRead::Direct);
+        reads.note(RegistrationRead::Alias);
+        reads.note(RegistrationRead::Alias);
+        reads.note(RegistrationRead::Housekeeping);
+
+        assert_eq!(reads.counts(), (1, 2, 1));
+        assert_eq!(reads.total(), 4, "every round trip counts once");
+    }
+
+    #[test]
+    fn the_series_carry_the_reason_and_the_labels() {
+        let reads = RegistrationReads::default();
+        reads.note(RegistrationRead::Direct);
+        reads.note(RegistrationRead::Alias);
+
+        let body = reads.prometheus("node=\"cm-1\"");
+        assert!(body.contains("# TYPE fcp_registration_reads_total counter"));
+        assert!(
+            body.contains("fcp_registration_reads_total{node=\"cm-1\",reason=\"direct\"} 1"),
+            "{body}"
+        );
+        assert!(
+            body.contains("fcp_registration_reads_total{node=\"cm-1\",reason=\"alias\"} 1"),
+            "{body}"
+        );
+        // A reason with no reads is still published, so a graph does not
+        // start existing only once something goes wrong.
+        assert!(body.contains("reason=\"housekeeping\"} 0"), "{body}");
+    }
+
+    #[test]
+    fn the_series_are_well_formed_without_labels() {
+        let body = RegistrationReads::default().prometheus("");
+        assert!(
+            body.contains("fcp_registration_reads_total{reason=\"direct\"} 0"),
+            "{body}"
+        );
+        assert!(!body.contains("{,"), "no stray separator: {body}");
+        assert!(
+            body.contains("fcp_registration_cache_hits_total 0"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_cached_lookup_is_not_a_round_trip() {
+        let reads = RegistrationReads::default();
+        reads.note(RegistrationRead::Direct);
+        reads.note_cached();
+        reads.note_cached();
+
+        assert_eq!(reads.cached(), 2);
+        assert_eq!(
+            reads.total(),
+            1,
+            "the total is round trips to the store; a cache hit made none"
+        );
+        let body = reads.prometheus("node=\"cm-1\"");
+        assert!(
+            body.contains("fcp_registration_cache_hits_total{node=\"cm-1\"} 2"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn the_global_is_one_counter() {
+        let before = RegistrationReads::global().total();
+        RegistrationReads::global().note(RegistrationRead::Direct);
+        assert_eq!(RegistrationReads::global().total(), before + 1);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
@@ -6559,89 +6643,5 @@ mod tests {
 
         // Cleanup
         tokio::fs::remove_dir_all(temp_dir).await.ok();
-    }
-}
-
-#[cfg(test)]
-mod registration_read_tests {
-    use super::*;
-
-    #[test]
-    fn a_read_is_counted_under_the_reason_it_was_made_for() {
-        // The global is shared, so this asserts on deltas rather than on
-        // absolute values: another test in the binary may have counted too.
-        let reads = RegistrationReads::default();
-        assert_eq!(reads.counts(), (0, 0, 0));
-        assert_eq!(reads.total(), 0);
-
-        reads.note(RegistrationRead::Direct);
-        reads.note(RegistrationRead::Alias);
-        reads.note(RegistrationRead::Alias);
-        reads.note(RegistrationRead::Housekeeping);
-
-        assert_eq!(reads.counts(), (1, 2, 1));
-        assert_eq!(reads.total(), 4, "every round trip counts once");
-    }
-
-    #[test]
-    fn the_series_carry_the_reason_and_the_labels() {
-        let reads = RegistrationReads::default();
-        reads.note(RegistrationRead::Direct);
-        reads.note(RegistrationRead::Alias);
-
-        let body = reads.prometheus("node=\"cm-1\"");
-        assert!(body.contains("# TYPE fcp_registration_reads_total counter"));
-        assert!(
-            body.contains("fcp_registration_reads_total{node=\"cm-1\",reason=\"direct\"} 1"),
-            "{body}"
-        );
-        assert!(
-            body.contains("fcp_registration_reads_total{node=\"cm-1\",reason=\"alias\"} 1"),
-            "{body}"
-        );
-        // A reason with no reads is still published, so a graph does not
-        // start existing only once something goes wrong.
-        assert!(body.contains("reason=\"housekeeping\"} 0"), "{body}");
-    }
-
-    #[test]
-    fn the_series_are_well_formed_without_labels() {
-        let body = RegistrationReads::default().prometheus("");
-        assert!(
-            body.contains("fcp_registration_reads_total{reason=\"direct\"} 0"),
-            "{body}"
-        );
-        assert!(!body.contains("{,"), "no stray separator: {body}");
-        assert!(
-            body.contains("fcp_registration_cache_hits_total 0"),
-            "{body}"
-        );
-    }
-
-    #[test]
-    fn a_cached_lookup_is_not_a_round_trip() {
-        let reads = RegistrationReads::default();
-        reads.note(RegistrationRead::Direct);
-        reads.note_cached();
-        reads.note_cached();
-
-        assert_eq!(reads.cached(), 2);
-        assert_eq!(
-            reads.total(),
-            1,
-            "the total is round trips to the store; a cache hit made none"
-        );
-        let body = reads.prometheus("node=\"cm-1\"");
-        assert!(
-            body.contains("fcp_registration_cache_hits_total{node=\"cm-1\"} 2"),
-            "{body}"
-        );
-    }
-
-    #[test]
-    fn the_global_is_one_counter() {
-        let before = RegistrationReads::global().total();
-        RegistrationReads::global().note(RegistrationRead::Direct);
-        assert_eq!(RegistrationReads::global().total(), before + 1);
     }
 }

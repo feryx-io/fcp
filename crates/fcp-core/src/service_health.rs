@@ -800,31 +800,6 @@ impl ServiceHealth {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_check_keeps_its_since_until_its_answer_changes() {
-        let h = ServiceHealth::new();
-        assert!(h.ready() && !h.degraded(), "nothing checked yet");
-        h.record("tts", false, Ok(()), 10);
-        h.record("tts", false, Ok(()), 15);
-        assert_eq!(h.checks()[0].since, 10);
-        h.record("tts", false, Err("refused".into()), 20);
-        assert_eq!(h.checks()[0].since, 20);
-        assert_eq!(h.checks()[0].error.as_deref(), Some("refused"));
-        assert!(h.ready(), "a dependency the service can do without");
-        assert!(h.degraded());
-        h.record("database", true, Err("timed out".into()), 25);
-        assert!(!h.ready());
-        h.record("database", true, Ok(()), 30);
-        h.record("tts", false, Ok(()), 30);
-        assert!(h.ready() && !h.degraded());
-        assert_eq!(h.checks()[0].error, None);
-    }
-}
-
-#[cfg(test)]
 mod disk_tests {
     use super::*;
 
@@ -856,5 +831,30 @@ mod disk_tests {
             ..StorageLevels::default()
         };
         assert!(backwards.validate().is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_keeps_its_since_until_its_answer_changes() {
+        let h = ServiceHealth::new();
+        assert!(h.ready() && !h.degraded(), "nothing checked yet");
+        h.record("tts", false, Ok(()), 10);
+        h.record("tts", false, Ok(()), 15);
+        assert_eq!(h.checks()[0].since, 10);
+        h.record("tts", false, Err("refused".into()), 20);
+        assert_eq!(h.checks()[0].since, 20);
+        assert_eq!(h.checks()[0].error.as_deref(), Some("refused"));
+        assert!(h.ready(), "a dependency the service can do without");
+        assert!(h.degraded());
+        h.record("database", true, Err("timed out".into()), 25);
+        assert!(!h.ready());
+        h.record("database", true, Ok(()), 30);
+        h.record("tts", false, Ok(()), 30);
+        assert!(h.ready() && !h.degraded());
+        assert_eq!(h.checks()[0].error, None);
     }
 }

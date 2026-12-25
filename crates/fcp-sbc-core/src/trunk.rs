@@ -23,6 +23,159 @@ pub use fcp_core::trunk::{
 pub type TrunkConfig = fcp_core::Trunk;
 
 #[cfg(test)]
+mod tenant_trunk_tests {
+    use super::*;
+    use fcp_core::{TenantId, TrunkId};
+
+    fn stored(name: &str, tenant: TenantId) -> TrunkConfig {
+        let mut trunk = TrunkConfig::new(name.to_string(), tenant);
+        trunk.hosts = vec!["carrier.example.net".to_string()];
+        trunk
+    }
+
+    /// A trunk a node read from its own TOML is identified by its name; a
+    /// stored trunk by its id, so two tenants' `carrier-a` never meet
+    /// (`docs/TENANT_TRUNKS.md` §4).
+    #[test]
+    fn a_trunk_is_identified_by_its_id() {
+        let platform = TrunkConfig {
+            name: "carrier-a".to_string(),
+            id: TrunkId::from_string(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(platform.trunk_id(), TrunkId::platform("carrier-a"));
+        assert!(platform.trunk_id().is_platform());
+        assert_eq!(platform.key(), "platform:carrier-a");
+
+        let (a, b) = (TenantId::new(), TenantId::new());
+        let one = stored("carrier-a", a);
+        let two = stored("carrier-a", b);
+        assert_eq!(one.name, two.name);
+        assert_ne!(one.key(), two.key(), "same name, different trunks");
+        assert!(!one.trunk_id().is_platform());
+    }
+
+    /// A platform trunk carries anyone's calls; a tenant's carries only
+    /// its own.
+    #[test]
+    fn a_trunk_serves_its_own_tenant_or_everyone() {
+        let (a, b) = (TenantId::new(), TenantId::new());
+        let platform = TrunkConfig::default();
+        assert!(platform.serves(Some(a)));
+        assert!(platform.serves(None));
+
+        let tenant_trunk = stored("carrier-a", a);
+        assert!(tenant_trunk.serves(Some(a)));
+        assert!(!tenant_trunk.serves(Some(b)));
+        assert!(
+            !tenant_trunk.serves(None),
+            "a call with no tenant uses the platform's trunks"
+        );
+    }
+
+    /// The `[[trunks]]` a node has always read parses into the one model,
+    /// unchanged: this is the shape in every deployment's configuration
+    /// and in the test floor.
+    #[test]
+    fn the_trunks_toml_a_node_reads_is_unchanged() {
+        #[derive(serde::Deserialize)]
+        struct Config {
+            trunks: Vec<TrunkConfig>,
+        }
+
+        let config: Config = toml::from_str(
+            r#"
+[[trunks]]
+name = "carrier-a"
+enabled = true
+direction = "Upstream"
+hosts = ["10.0.0.9"]
+weight = 100
+priority = 10
+register = false
+max_concurrent_calls = 0
+emergency_capable = true
+emergency_location = ["elin", "pidf_lo"]
+header_rules = ["strip-pai"]
+
+[trunks.transport]
+protocol = "Tls"
+port = 5061
+verify_tls = false
+
+[trunks.failover]
+max_failures = 3
+recovery_interval_secs = 30
+health_check_enabled = false
+health_check_interval_secs = 60
+
+[trunks.credentials]
+username = "fcp"
+password = "s3cret"
+
+[trunks.srtp]
+mode = "Required"
+
+[trunks.egress_number_transform]
+strip_prefixes = ["+1"]
+prepend = "1"
+
+[[trunks]]
+name = "carrier-b"
+hosts = ["10.0.0.10"]
+"#,
+        )
+        .expect("the trunks a node reads");
+
+        let a = &config.trunks[0];
+        assert_eq!(a.name, "carrier-a");
+        assert_eq!(a.direction, TrunkDirection::Upstream);
+        assert_eq!(a.priority, 10);
+        assert_eq!(
+            a.transport.protocol,
+            fcp_core::transport::TransportType::Tls
+        );
+        assert_eq!(a.transport.port, Some(5061));
+        assert!(!a.transport.verify_tls);
+        assert_eq!(a.failover.max_failures, 3);
+        assert!(!a.failover.health_check_enabled);
+        assert_eq!(
+            a.credentials.as_ref().map(|c| c.username.as_str()),
+            Some("fcp")
+        );
+        assert_eq!(a.srtp.mode, SrtpMode::Required);
+        assert_eq!(a.header_rules, vec!["strip-pai".to_string()]);
+        assert_eq!(
+            a.emergency_location,
+            vec![
+                fcp_core::e911::LocationDelivery::Elin,
+                fcp_core::e911::LocationDelivery::PidfLo
+            ]
+        );
+        let transform = a.egress_number_transform.as_ref().expect("a transform");
+        assert_eq!(transform.strip_prefixes, vec!["+1".to_string()]);
+        assert_eq!(transform.apply("+15185550100"), "15185550100");
+        // No tenant, no stored id: identified by its name, the same way on
+        // every node.
+        assert!(a.tenant_id.is_none());
+        assert_eq!(a.key(), "platform:carrier-a");
+
+        // A trunk that says almost nothing still has the defaults a
+        // `[[trunks]]` entry has always had.
+        let b = &config.trunks[1];
+        assert!(b.enabled);
+        assert_eq!(b.direction, TrunkDirection::Bidirectional);
+        assert_eq!(b.priority, 100);
+        assert_eq!(b.srtp.mode, SrtpMode::Disabled);
+        assert_eq!(
+            b.emergency_location,
+            vec![fcp_core::e911::LocationDelivery::Elin]
+        );
+        assert!(b.validate().is_ok());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fcp_core::transport::TransportType;
@@ -340,158 +493,5 @@ mod tests {
         let mut cfg = valid_trunk();
         cfg.codec.allowed_codecs = vec!["PCMU".into(), "PCMA".into(), "G722".into()];
         assert!(cfg.validate().is_ok());
-    }
-}
-
-#[cfg(test)]
-mod tenant_trunk_tests {
-    use super::*;
-    use fcp_core::{TenantId, TrunkId};
-
-    fn stored(name: &str, tenant: TenantId) -> TrunkConfig {
-        let mut trunk = TrunkConfig::new(name.to_string(), tenant);
-        trunk.hosts = vec!["carrier.example.net".to_string()];
-        trunk
-    }
-
-    /// A trunk a node read from its own TOML is identified by its name; a
-    /// stored trunk by its id, so two tenants' `carrier-a` never meet
-    /// (`docs/TENANT_TRUNKS.md` §4).
-    #[test]
-    fn a_trunk_is_identified_by_its_id() {
-        let platform = TrunkConfig {
-            name: "carrier-a".to_string(),
-            id: TrunkId::from_string(String::new()),
-            ..Default::default()
-        };
-        assert_eq!(platform.trunk_id(), TrunkId::platform("carrier-a"));
-        assert!(platform.trunk_id().is_platform());
-        assert_eq!(platform.key(), "platform:carrier-a");
-
-        let (a, b) = (TenantId::new(), TenantId::new());
-        let one = stored("carrier-a", a);
-        let two = stored("carrier-a", b);
-        assert_eq!(one.name, two.name);
-        assert_ne!(one.key(), two.key(), "same name, different trunks");
-        assert!(!one.trunk_id().is_platform());
-    }
-
-    /// A platform trunk carries anyone's calls; a tenant's carries only
-    /// its own.
-    #[test]
-    fn a_trunk_serves_its_own_tenant_or_everyone() {
-        let (a, b) = (TenantId::new(), TenantId::new());
-        let platform = TrunkConfig::default();
-        assert!(platform.serves(Some(a)));
-        assert!(platform.serves(None));
-
-        let tenant_trunk = stored("carrier-a", a);
-        assert!(tenant_trunk.serves(Some(a)));
-        assert!(!tenant_trunk.serves(Some(b)));
-        assert!(
-            !tenant_trunk.serves(None),
-            "a call with no tenant uses the platform's trunks"
-        );
-    }
-
-    /// The `[[trunks]]` a node has always read parses into the one model,
-    /// unchanged: this is the shape in every deployment's configuration
-    /// and in the test floor.
-    #[test]
-    fn the_trunks_toml_a_node_reads_is_unchanged() {
-        #[derive(serde::Deserialize)]
-        struct Config {
-            trunks: Vec<TrunkConfig>,
-        }
-
-        let config: Config = toml::from_str(
-            r#"
-[[trunks]]
-name = "carrier-a"
-enabled = true
-direction = "Upstream"
-hosts = ["10.0.0.9"]
-weight = 100
-priority = 10
-register = false
-max_concurrent_calls = 0
-emergency_capable = true
-emergency_location = ["elin", "pidf_lo"]
-header_rules = ["strip-pai"]
-
-[trunks.transport]
-protocol = "Tls"
-port = 5061
-verify_tls = false
-
-[trunks.failover]
-max_failures = 3
-recovery_interval_secs = 30
-health_check_enabled = false
-health_check_interval_secs = 60
-
-[trunks.credentials]
-username = "fcp"
-password = "s3cret"
-
-[trunks.srtp]
-mode = "Required"
-
-[trunks.egress_number_transform]
-strip_prefixes = ["+1"]
-prepend = "1"
-
-[[trunks]]
-name = "carrier-b"
-hosts = ["10.0.0.10"]
-"#,
-        )
-        .expect("the trunks a node reads");
-
-        let a = &config.trunks[0];
-        assert_eq!(a.name, "carrier-a");
-        assert_eq!(a.direction, TrunkDirection::Upstream);
-        assert_eq!(a.priority, 10);
-        assert_eq!(
-            a.transport.protocol,
-            fcp_core::transport::TransportType::Tls
-        );
-        assert_eq!(a.transport.port, Some(5061));
-        assert!(!a.transport.verify_tls);
-        assert_eq!(a.failover.max_failures, 3);
-        assert!(!a.failover.health_check_enabled);
-        assert_eq!(
-            a.credentials.as_ref().map(|c| c.username.as_str()),
-            Some("fcp")
-        );
-        assert_eq!(a.srtp.mode, SrtpMode::Required);
-        assert_eq!(a.header_rules, vec!["strip-pai".to_string()]);
-        assert_eq!(
-            a.emergency_location,
-            vec![
-                fcp_core::e911::LocationDelivery::Elin,
-                fcp_core::e911::LocationDelivery::PidfLo
-            ]
-        );
-        let transform = a.egress_number_transform.as_ref().expect("a transform");
-        assert_eq!(transform.strip_prefixes, vec!["+1".to_string()]);
-        assert_eq!(transform.apply("+15185550100"), "15185550100");
-        // No tenant, no stored id: identified by its name, the same way on
-        // every node.
-        assert!(a.tenant_id.is_none());
-        assert_eq!(a.key(), "platform:carrier-a");
-
-        // A trunk that says almost nothing still has the defaults a
-        // `[[trunks]]` entry has always had.
-        let b = &config.trunks[1];
-        assert!(b.enabled);
-        assert_eq!(b.direction, TrunkDirection::Bidirectional);
-        assert_eq!(b.priority, 100);
-        assert_eq!(b.srtp.mode, SrtpMode::Disabled);
-        assert_eq!(
-            b.emergency_location,
-            vec![fcp_core::e911::LocationDelivery::Elin]
-        );
-        assert!(b.validate().is_ok());
     }
 }
