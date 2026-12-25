@@ -1,11 +1,16 @@
 # The soak (docs/DEEP_TESTING.md D6): the shipped stack from the nightly
 # images, under steady load for four hours — calls between phones, two
 # conference rooms that fill and empty, the phones re-registering, an
-# administrator and a user through the API — while fcp-soak samples every
+# administrator and a user through the API, and the extras
+# (docs/DEEP_TESTING_2.md D6a–b: a live setting, SNMP, wrong passwords,
+# the registrar, voicemail by email, backups, presence, a forwarding video
+# room and a webinar) — while fcp-soak samples every
 # fcp-* container (resident memory, descriptors, UDP sockets, threads),
 # Redis (keys, memory, clients) and Postgres (connections, every table's
 # rows). It fails when a load was refused, dropped or silent, when the API
-# answered 5xx, or when something kept growing to the end of the run that
+# answered 5xx, when an extra load's sink fell short (a message not
+# mailed, a backup failed, a webinar visit that never heard the stage),
+# or when something kept growing to the end of the run that
 # is not named in fcp_loadgen::soak::growth::EXPECTED_GROWTH. The report,
 # every sample in it, is kept as an artifact either way.
 name: Soak
@@ -90,20 +95,21 @@ jobs:
         run: sudo sysctl -w net.core.rmem_max=8388608
       - name: Pull and start the stack
         run: |
-          docker compose pull --quiet
-          docker compose up -d --no-build
+          # The registrar's profile too: the extras keep phones on it.
+          docker compose --profile registrar pull --quiet
+          docker compose --profile registrar up -d --no-build
           scripts/wait-healthy.sh 300
           docker compose images
       - name: Soak
         working-directory: .
         run: |
           target/release/fcp-soak --compose-dir deploy/docker-compose \
-            --minutes "$MINUTES" --report "$RUNNER_TEMP/soak.json"
+            --minutes "$MINUTES" --extras --report "$RUNNER_TEMP/soak.json"
       - name: The stack's logs
         if: always()
         run: |
-          docker compose ps
-          docker compose logs --no-color > "$RUNNER_TEMP/stack.log" 2>&1 || true
+          docker compose --profile registrar ps
+          docker compose --profile registrar logs --no-color > "$RUNNER_TEMP/stack.log" 2>&1 || true
       - name: Keep the report and the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,7 +121,7 @@ jobs:
           if-no-files-found: ignore
       - name: Down
         if: always()
-        run: docker compose down -v
+        run: docker compose --profile registrar down -v
 
   # As every scheduled workflow: a failure opens or updates an issue, a
   # pass closes it (docs/DEEP_TESTING.md D0, Q8).

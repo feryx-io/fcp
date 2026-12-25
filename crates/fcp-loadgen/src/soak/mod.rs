@@ -212,6 +212,7 @@ impl SoakReport {
     pub fn passed(&self) -> bool {
         self.loads.values().all(Report::within_budget)
             && self.api_failures == 0
+            && self.extras.shortfalls().is_empty()
             && !self.verdicts.is_empty()
             && self.leaks().is_empty()
     }
@@ -270,6 +271,9 @@ impl SoakReport {
                 e.questions_asked,
                 e.chat_posted
             );
+        }
+        for shortfall in e.shortfalls() {
+            let _ = writeln!(out, "  SHORT        {shortfall}");
         }
         for error in &e.errors {
             let _ = writeln!(out, "    {error}");

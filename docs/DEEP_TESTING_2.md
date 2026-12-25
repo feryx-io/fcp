@@ -882,6 +882,112 @@ posted to chat. It found no new faults.
 that. It stays judged, so the 24-hour run (D6c) shows whether the cap
 holds.
 
+### D6c. Twenty-four hours on a VM (v0.25.878)
+
+The soak ran three times for 24 hours on an e2-standard-4 VM in GCP (Q6),
+against the nightly images and the compose stack with the registrar's
+profile. It ran with `fcp-soak --extras`: every load from D6a and D6b, a
+30-minute warm-up, and a sample every 30 seconds. Each VM was deleted
+once its report was copied. The weekly soak (`soak.yml`) now runs the
+extras and the registrar too.
+
+| Run | Images | Calls answered | Room joins answered | API failures | Backups failed | Webinar visits that heard the stage | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2699a80c (v0.25.856) | 43,197 of 43,201 | 14,360 of 14,367 | 2 | 8 of 98 | 291 of 8,778 | failed |
+| 2 | 98d39e4b (v0.25.864) | 43,197 of 43,201 | 14,366 of 14,366 | 1 | 0 of 98 | 9,493 of 9,493 | failed |
+| 3 | 8638a693 (v0.25.872) | 43,201 of 43,201 | 14,375 of 14,375 | 0 | 0 of 97 | 9,496 of 9,497 | passed |
+
+Findings, by run:
+
+- **S1, fixed (#643): the conference server cut every long call at its
+  session timer.** It answered every caller `Require: timer;
+  refresher=uac`, even a phone that never said it supports session
+  timers, and then hung up on any call nobody refreshed.
+  - So the webinar's host was cut 45 minutes in, and the audience heard
+    a silent stage for the other 23 hours (run 1: 291 of 8,778 visits
+    heard it).
+  - The answer now follows RFC 4028 §9: the caller refreshes when it
+    supports the timer, else the room does, by re-INVITE at half the
+    interval. A call ends only when a refresh is refused or unanswered.
+- **S2, fixed (#643): backups failed when a file went away mid-backup.**
+  restic exited 3 when a CDR spool segment was removed between its
+  listing and its read. A vanished file is now let go; any other unread
+  file still fails the backup.
+- **S2, fixed (#643): Postgres refused 3,903 connections.** Every pool
+  may hold 50, and the compose Postgres kept its default of 100. Both
+  compose projects now set `max_connections=400`, and a backup's dump
+  waits for a free connection.
+- **S1, fixed (siphon-rs v2026.12.23, #644, #646): about one call in ten
+  thousand rang and never connected.**
+  - The callee answered, but the node never got the 200. It arrived
+    during a burst of chat and question INFOs, and the SIP socket's
+    receive buffer overflowed: run 2 counted about 163,000 UDP receive
+    buffer errors.
+  - siphon-rs never sent a 2xx again (RFC 3261 §13.3.1.4), so one lost
+    packet lost the call.
+  - Now an INVITE server transaction stays Accepted after its 2xx
+    (RFC 6026) and repeats it until the ACK. The SIP socket asks for a
+    4 MiB buffer, and every host FCP sets up raises `net.core.rmem_max`
+    (D8, CI's jobs, the soak VM, the guides).
+- **S2, explained and fixed (siphon-rs v2026.12.23): six silent legs in
+  runs 1 and 2.** They were the callees of the lost answers. The old
+  stack closed the INVITE transaction at the 2xx, so the caller's
+  retransmitted INVITE rang the phone a second time, giving a leg nobody
+  sent audio to. The old builds of runs 1 and 2 still had this bug; run 3
+  had none. Test: a retransmitted INVITE rings once and gets the same
+  200 (`fcp-testkit` `phone.rs`).
+- **S2, fixed (siphon-rs v2026.12.24, #645, #647): a 2xx never
+  acknowledged left a call up for good.**
+  - RFC 3261 says the dialog should then be ended with a BYE. The call
+    manager now hangs the call up after 64·T1 with Reason 408
+    (`AnswerNotAcknowledged`).
+  - The conference server, which answers in its own handler, lets the
+    participant go. These were the seven room joins lost in run 1.
+- **S3, fixed here: the soak never judged what its sinks received.** In
+  all three runs the voicemail caller hung up three seconds after the
+  answer.
+  - On the stack the greeting is spoken in full by the TTS server, so
+    every caller left during the greeting. No message was recorded (470
+    of 470: "Failed to start beep tone", logged after the BYE), and none
+    was mailed. All three reports said `messages 470 emails 0`, and
+    nothing failed.
+  - The caller now speaks for twelve seconds from the answer, past the
+    greeting and the beep.
+  - `ExtrasReport::shortfalls` fails the run when a message was not
+    mailed, a backup failed, or a webinar visit never heard the stage.
+- **Seen, not yet judged: a caller to a mailbox with no greeting may
+  never hear the beep.** With no greeting and no TTS, as in CI's local
+  stack, the voicemail server plays the beep in the first 400 ms after
+  the answer. The test phone never heard it, whether or not it sent
+  audio from the answer: 65 packets reached it in 45 s. To check by hand
+  in D8b, with a mailbox whose greeting is silence.
+- **Kept: the one unheard visit in run 3.** It was reported 82 seconds
+  after the run's 24 hours were up, as the host left. The VM's driver predated D6b's fix
+  that leaves out a visit cut by the stop. A driver built from this
+  release leaves it out.
+- **Owner question: questions refused at the cap.** A sitting takes
+  2,000 questions (`MAX_QUESTIONS_PER_ROOM`). A day-long sitting reached
+  the cap after about nine hours, and each question after that was
+  refused 403 (about 7,700 in run 3). The cap is by design. But the `fcp-qa`
+  INFO maps "too many" to 403, the same answer as "not allowed".
+  *Recommendation:* answer 486 (busy here) with the reason in the body,
+  so an app can tell the room is full from being refused.
+
+D6a and D6b left three things to judge over a day. All three held in
+run 3:
+
+- **Postgres connections:** level at 93–94 in every quarter of the day.
+  The rise seen in the 90-second run was the pools filling.
+- **The admin's resident memory:** 316 MB, 320 MB, 286 MB and 286 MB by
+  quarter.
+- **`snmp_deliveries`:** level at 1,065–1,082 rows. The cap of 1,000 per
+  destination holds.
+
+No service grew in memory, descriptors, threads or sockets. What did grow
+is named in `EXPECTED_GROWTH`: the log streams in Redis (trimmed at
+100,000 lines or 24 hours, so past the soak's end), and table rows kept
+by retention.
+
 ### D7a. The UI by role (v0.25.855)
 
 D7 is split three ways:

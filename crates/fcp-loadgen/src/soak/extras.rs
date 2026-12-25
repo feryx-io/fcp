@@ -98,6 +98,30 @@ pub struct ExtrasReport {
 }
 
 impl ExtrasReport {
+    /// What the extra loads did not get, each a reason the run fails: a
+    /// message never mailed, a backup that failed, a visit to the webinar
+    /// that never heard its stage (D6c: three 24-hour runs passed while
+    /// every message went unrecorded, as nothing judged the sinks).
+    pub fn shortfalls(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.emails_received < self.messages_left {
+            out.push(format!(
+                "{} of {} messages mailed",
+                self.emails_received, self.messages_left
+            ));
+        }
+        if self.backups_failed > 0 {
+            out.push(format!("{} backups failed", self.backups_failed));
+        }
+        if self.attendees_heard_stage < self.attendees_joined {
+            out.push(format!(
+                "{} of {} webinar visits heard the stage",
+                self.attendees_heard_stage, self.attendees_joined
+            ));
+        }
+        out
+    }
+
     pub(crate) fn error(&mut self, what: String) {
         warn!(%what, "an extra load");
         if self.errors.len() < 20 {
@@ -353,10 +377,14 @@ pub async fn start(
                     let code = caller.register_for(600).await?;
                     anyhow::ensure!(code == 200, "the caller's REGISTER: {code}");
                     let call = caller.call(target).await?;
+                    // Spoken from the answer for twelve seconds, past the
+                    // greeting and the beep: the stack's TTS server says
+                    // the greeting in full, and a caller gone before the
+                    // beep leaves nothing (D6c). Whether it was recorded
+                    // is judged by its email.
                     call.answered(Duration::from_secs(40)).await?;
-                    tokio::time::sleep(Duration::from_millis(800)).await;
-                    call.media().play_tone(440.0, 2000);
-                    tokio::time::sleep(Duration::from_millis(2200)).await;
+                    call.media().play_tone(440.0, 12_000);
+                    tokio::time::sleep(Duration::from_millis(12_200)).await;
                     call.hangup().await
                 };
                 match tokio::time::timeout(Duration::from_secs(60), left).await {
