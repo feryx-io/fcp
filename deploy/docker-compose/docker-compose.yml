@@ -392,11 +392,13 @@ services:
     restart: unless-stopped
 
   # The conference bridge. SIP 5074, HTTP 8090, RTP 20000-20999, on the host.
+  # FCP_CONFERENCE=conference-rtmp runs the image that also pushes a
+  # webinar to an RTMP service (AAC: its patents are the deployer's).
   fcp-conference:
-    image: ghcr.io/feryx-io/fcp-conference:${FCP_IMAGE_TAG:-local}
+    image: ghcr.io/feryx-io/fcp-${FCP_CONFERENCE:-conference}:${FCP_IMAGE_TAG:-local}
     build:
       context: ../..
-      dockerfile: deploy/docker-compose/Dockerfile.conference
+      dockerfile: deploy/docker-compose/Dockerfile.${FCP_CONFERENCE:-conference}
     container_name: fcp-conference
     network_mode: host
     volumes:

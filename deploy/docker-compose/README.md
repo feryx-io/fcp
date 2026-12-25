@@ -43,6 +43,7 @@ Options:
 ```bash
 docker compose --profile registrar up -d                       # also the standalone registrar
 FCP_TTS=tts-full docker compose up -d                          # Kokoro and local Whisper beside Piper (a large image: PyTorch)
+FCP_CONFERENCE=conference-rtmp docker compose up -d            # webinars pushed to an RTMP service too (AAC: see below)
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d   # the conference server on an NVIDIA GPU (docs/GPU.md)
 ```
 
@@ -125,7 +126,14 @@ public-domain voice in the `fcp-tts` image, so every prompt, greeting and
 voicemail menu speaks. `FCP_TTS=tts-full` runs `fcp-tts-full` instead —
 Kokoro and the local Whisper worker beside Piper, several GB of PyTorch —
 whose engines `configs/fcp-tts-server.toml` names to be used. Both images
-build nightly like the rest. A mailbox without a greeting of its own plays
+build nightly like the rest.
+
+The conference server records a room's video as WebM or MP4 and streams a
+webinar as HLS (`docs/WEBINARS.md` W6). `FCP_CONFERENCE=conference-rtmp`
+runs `fcp-conference-rtmp`, the same server that can also push a webinar to
+an RTMP service such as YouTube Live or MediaMTX (W7). Its AAC audio is the
+Fraunhofer FDK library, whose licence grants no patent rights: AAC's
+patents are the deployer's matter, so it is an image of its own. A mailbox without a greeting of its own plays
 the images' `default-greeting.wav`, spoken by Piper.
 
 Not in this stack yet: clustering — one node of each
