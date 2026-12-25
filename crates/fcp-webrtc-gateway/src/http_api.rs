@@ -107,6 +107,7 @@ impl IntoResponse for ApiError {
             SessionError::Conflict(_) => StatusCode::CONFLICT,
             SessionError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
             SessionError::Forbidden(_) => StatusCode::FORBIDDEN,
+            SessionError::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
             SessionError::Unavailable(_) | SessionError::Refused { .. } => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -349,6 +350,7 @@ async fn send_question(
         )
         .into()),
         404 => Err(SessionError::NotFound("no such question".into()).into()),
+        486 => Err(SessionError::TooMany("too many questions".into()).into()),
         code => {
             Err(SessionError::Internal(format!("the room answered the question {code}")).into())
         }

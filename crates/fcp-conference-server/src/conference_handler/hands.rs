@@ -15,12 +15,20 @@
 //! whose INVITE said `Recv-Info: fcp-qa` is told both, and told when a host
 //! lowers their hand, by an `fcp-qa` INFO.
 
-use super::{ConferenceCallHandler, ConferenceRole, RoomKey};
+use super::{ConferenceCallHandler, ConferenceRole, QaError, RoomKey};
 use fcp_core::qa::QaMessage;
 use fcp_events::ConferenceEvent;
 use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::{debug, info, warn};
+
+/// The room's answer to an `fcp-qa` INFO: a status, its reason phrase,
+/// and why, as text, when the INFO was refused for a reason an app shows.
+pub(super) struct QaAnswer {
+    pub code: u16,
+    pub reason: &'static str,
+    pub why: Option<String>,
+}
 
 /// Why a hand or the stage could not be moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,37 +242,45 @@ impl ConferenceCallHandler {
     }
 
     /// A participant's `fcp-qa` INFO: their own hand, or a question. The
-    /// room alone says who is on the stage.
-    pub(super) fn take_qa(
-        &self,
-        key: &RoomKey,
-        participant_id: &str,
-        body: &[u8],
-    ) -> (u16, &'static str) {
+    /// room alone says who is on the stage. A question past the room's or
+    /// the participant's cap is 486 with why, as text, so an app can tell
+    /// a full room from a refusal (403) (`docs/DEEP_TESTING_2.md` §9 D6c).
+    pub(super) fn take_qa(&self, key: &RoomKey, participant_id: &str, body: &[u8]) -> QaAnswer {
+        let answer = |code, reason| QaAnswer {
+            code,
+            reason,
+            why: None,
+        };
         match QaMessage::parse(body) {
             Ok(QaMessage::Hand { raised }) => {
                 match self.set_hand(key, participant_id, raised, HandBy::OwnerInfo) {
-                    Ok(_) => (200, "OK"),
-                    Err(StageError::Refused(_)) => (403, "Forbidden"),
-                    Err(StageError::NotFound) => (481, "Call/Transaction Does Not Exist"),
+                    Ok(_) => answer(200, "OK"),
+                    Err(StageError::Refused(_)) => answer(403, "Forbidden"),
+                    Err(StageError::NotFound) => answer(481, "Call/Transaction Does Not Exist"),
                 }
             }
-            Ok(QaMessage::Stage { .. } | QaMessage::Webinar { .. }) => (403, "Forbidden"),
+            Ok(QaMessage::Stage { .. } | QaMessage::Webinar { .. }) => answer(403, "Forbidden"),
             Ok(message) => match self.take_question_info(key, participant_id, message) {
-                Ok(()) => (200, "OK"),
+                Ok(()) => answer(200, "OK"),
                 Err(e) => {
                     debug!(participant = %participant_id, error = %e, "fcp-qa INFO refused");
-                    match e.status() {
-                        400 => (400, "Bad Request"),
-                        404 => (404, "Not Found"),
-                        429 => (403, "Forbidden"),
-                        _ => (403, "Forbidden"),
+                    match e {
+                        QaError::TooMany => QaAnswer {
+                            code: 486,
+                            reason: "Busy Here",
+                            why: Some(e.to_string()),
+                        },
+                        _ => match e.status() {
+                            400 => answer(400, "Bad Request"),
+                            404 => answer(404, "Not Found"),
+                            _ => answer(403, "Forbidden"),
+                        },
                     }
                 }
             },
             Err(e) => {
                 debug!(participant = %participant_id, error = %e, "fcp-qa INFO refused");
-                (400, "Bad Request")
+                answer(400, "Bad Request")
             }
         }
     }

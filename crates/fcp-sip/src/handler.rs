@@ -14519,6 +14519,19 @@ impl SipMessageHandler {
                 .headers_mut()
                 .push(SmolStr::new("Expires"), expires.clone());
         }
+        // The room's reason for an error, as text (a question past the
+        // cap is 486 with why), goes back to the phone with its answer.
+        if code >= 400 && !peer.body().is_empty() {
+            if let Some(kind) = peer.headers().get_smol("Content-Type") {
+                let _ = response
+                    .headers_mut()
+                    .set_or_push("Content-Type", kind.as_str());
+                let _ = response
+                    .headers_mut()
+                    .set_or_push("Content-Length", peer.body().len().to_string());
+                let _ = response.set_body(peer.body().clone());
+            }
+        }
         response
     }
 

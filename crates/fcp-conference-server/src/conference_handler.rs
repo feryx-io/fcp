@@ -9194,8 +9194,16 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         if package.as_deref() == Some(fcp_core::QA_INFO_PACKAGE) {
             let (key, pid) = (session.room_key(), session.participant_id.clone());
             drop(session);
-            let (code, reason) = self.take_qa(&key, &pid, body);
-            return Ok(UserAgentServer::create_response(request, code, reason));
+            let answer = self.take_qa(&key, &pid, body);
+            let mut response =
+                UserAgentServer::create_response(request, answer.code, answer.reason);
+            if let Some(why) = answer.why {
+                let headers = response.headers_mut();
+                let _ = headers.set_or_push("Content-Type", "text/plain");
+                let _ = headers.set_or_push("Content-Length", why.len().to_string());
+                let _ = response.set_body(bytes::Bytes::from(why));
+            }
+            return Ok(response);
         }
         // Chat in the room (`docs/WEBINARS.md` §2.5).
         if package.as_deref() == Some(fcp_core::CHAT_INFO_PACKAGE) {
