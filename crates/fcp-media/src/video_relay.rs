@@ -508,8 +508,13 @@ mod tests {
     use std::time::Duration;
     use tokio::net::UdpSocket;
 
+    /// Each test its own 200 ports: the tests run at once, and a random
+    /// start let two pools overlap, so one test's packets reached another's
+    /// relay (seen in CI as a stranger counted twice).
     fn pool() -> Arc<PortPool> {
-        let start = 46000 + (rand::random::<u16>() % 4000) * 2;
+        use std::sync::atomic::{AtomicU16, Ordering};
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let start = 46000 + NEXT.fetch_add(1, Ordering::Relaxed) % 40 * 200;
         Arc::new(PortPool::new(
             PortPoolConfig::new(start, start + 200).unwrap(),
         ))
