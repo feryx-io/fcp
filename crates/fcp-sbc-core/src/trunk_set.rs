@@ -762,6 +762,70 @@ impl crate::admission::TenantCallLimits for TrunkSet {
 }
 
 #[cfg(test)]
+mod srv_tests {
+    use super::*;
+    use sip_dns::{DnsTarget, Resolver};
+
+    /// Answers every question with the targets it was given.
+    struct FixedResolver(Vec<DnsTarget>);
+
+    #[async_trait::async_trait]
+    impl Resolver for FixedResolver {
+        async fn resolve(&self, _uri: &sip_core::SipUri) -> anyhow::Result<Vec<DnsTarget>> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_given_by_name_with_no_port_is_what_rfc_3263_says() {
+        let mut trunk = Trunk {
+            name: "carrier".to_string(),
+            ..Default::default()
+        };
+        trunk.enabled = true;
+        trunk.direction = fcp_core::TrunkDirection::Bidirectional;
+        trunk.hosts = vec![
+            "sip.carrier.example".to_string(),
+            "10.0.0.9:5080".to_string(),
+        ];
+        let resolver = Arc::new(FixedResolver(vec![
+            DnsTarget::unchecked_new("192.0.2.10", 5062, sip_dns::Transport::Udp),
+            DnsTarget::unchecked_new("192.0.2.11", 5062, sip_dns::Transport::Udp),
+        ]));
+        let set = TrunkSet::platform_only(vec![trunk]).with_resolver(resolver);
+        assert!(set
+            .srv_targets("sip.carrier.example", TransportType::Udp)
+            .is_none());
+        set.resolve_names().await;
+        assert_eq!(
+            set.srv_targets("sip.carrier.example", TransportType::Udp),
+            Some(vec![
+                ("192.0.2.10".to_string(), 5062),
+                ("192.0.2.11".to_string(), 5062)
+            ])
+        );
+        // A host with its own port is not asked about.
+        assert!(set.srv_targets("10.0.0.9", TransportType::Udp).is_none());
+        // The SRV targets are where the carrier's calls come from.
+        assert_eq!(set.inbound_from("192.0.2.11".parse().unwrap()).len(), 1);
+        assert_eq!(set.inbound_from("10.0.0.9".parse().unwrap()).len(), 1);
+        assert!(set.inbound_from("192.0.2.12".parse().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn the_question_names_the_trunks_transport() {
+        assert_eq!(
+            srv_question("sip.carrier.example", TransportType::Udp),
+            "sip:sip.carrier.example;transport=udp"
+        );
+        assert_eq!(
+            srv_question("sip.carrier.example", TransportType::Tls),
+            "sips:sip.carrier.example"
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1002,69 +1066,5 @@ mod tests {
         assert_eq!(host_part("sip.carrier.example:5080"), "sip.carrier.example");
         assert_eq!(host_part("[2001:db8::1]:5060"), "2001:db8::1");
         assert_eq!(host_part("2001:db8::1"), "2001:db8::1");
-    }
-}
-
-#[cfg(test)]
-mod srv_tests {
-    use super::*;
-    use sip_dns::{DnsTarget, Resolver};
-
-    /// Answers every question with the targets it was given.
-    struct FixedResolver(Vec<DnsTarget>);
-
-    #[async_trait::async_trait]
-    impl Resolver for FixedResolver {
-        async fn resolve(&self, _uri: &sip_core::SipUri) -> anyhow::Result<Vec<DnsTarget>> {
-            Ok(self.0.clone())
-        }
-    }
-
-    #[tokio::test]
-    async fn a_host_given_by_name_with_no_port_is_what_rfc_3263_says() {
-        let mut trunk = Trunk {
-            name: "carrier".to_string(),
-            ..Default::default()
-        };
-        trunk.enabled = true;
-        trunk.direction = fcp_core::TrunkDirection::Bidirectional;
-        trunk.hosts = vec![
-            "sip.carrier.example".to_string(),
-            "10.0.0.9:5080".to_string(),
-        ];
-        let resolver = Arc::new(FixedResolver(vec![
-            DnsTarget::unchecked_new("192.0.2.10", 5062, sip_dns::Transport::Udp),
-            DnsTarget::unchecked_new("192.0.2.11", 5062, sip_dns::Transport::Udp),
-        ]));
-        let set = TrunkSet::platform_only(vec![trunk]).with_resolver(resolver);
-        assert!(set
-            .srv_targets("sip.carrier.example", TransportType::Udp)
-            .is_none());
-        set.resolve_names().await;
-        assert_eq!(
-            set.srv_targets("sip.carrier.example", TransportType::Udp),
-            Some(vec![
-                ("192.0.2.10".to_string(), 5062),
-                ("192.0.2.11".to_string(), 5062)
-            ])
-        );
-        // A host with its own port is not asked about.
-        assert!(set.srv_targets("10.0.0.9", TransportType::Udp).is_none());
-        // The SRV targets are where the carrier's calls come from.
-        assert_eq!(set.inbound_from("192.0.2.11".parse().unwrap()).len(), 1);
-        assert_eq!(set.inbound_from("10.0.0.9".parse().unwrap()).len(), 1);
-        assert!(set.inbound_from("192.0.2.12".parse().unwrap()).is_empty());
-    }
-
-    #[test]
-    fn the_question_names_the_trunks_transport() {
-        assert_eq!(
-            srv_question("sip.carrier.example", TransportType::Udp),
-            "sip:sip.carrier.example;transport=udp"
-        );
-        assert_eq!(
-            srv_question("sip.carrier.example", TransportType::Tls),
-            "sips:sip.carrier.example"
-        );
     }
 }

@@ -1350,6 +1350,106 @@ pub fn choose_handover_node(
 }
 
 #[cfg(test)]
+mod trunk_owner_tests {
+    use super::*;
+
+    fn advertiser(node_id: &str, trunks: &[&str], draining: bool) -> ClusterMember {
+        ClusterMember {
+            heartbeat: None,
+            node_id: node_id.to_string(),
+            node_type: "call_manager".to_string(),
+            http_address: "127.0.0.1:8080".parse().unwrap(),
+            sip_address: "127.0.0.1:5060".parse().unwrap(),
+            sip_tls_address: None,
+            capabilities: Vec::new(),
+            active_calls: 0,
+            started_at: 0,
+            version: "test".to_string(),
+            draining,
+            region: None,
+            public_url: None,
+            capacity: None,
+            video_budget: Vec::new(),
+            registering_trunks: trunks.iter().map(|t| t.to_string()).collect(),
+            view: None,
+        }
+    }
+
+    /// Of the nodes that loaded the trunk, the lowest id registers it.
+    #[test]
+    fn the_lowest_node_id_that_loaded_it_registers_it() {
+        let peers = vec![
+            advertiser("node-a", &["trunk-1"], false),
+            advertiser("node-c", &["trunk-1"], false),
+        ];
+        let owner = pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter());
+        assert_eq!(owner.as_deref(), Some("node-a"));
+    }
+
+    /// A node that did not load it is not a candidate, however low its id.
+    #[test]
+    fn a_node_that_did_not_load_it_is_not_a_candidate() {
+        let peers = vec![advertiser("node-b", &["trunk-1"], false)];
+        // This node has not loaded it, so it offers itself as no candidate.
+        let owner = pick_trunk_owner("trunk-1", None, peers.into_iter());
+        assert_eq!(owner.as_deref(), Some("node-b"));
+
+        // And a peer that loaded some other trunk is no candidate either.
+        let peers = vec![advertiser("node-a", &["trunk-9"], false)];
+        let owner = pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter());
+        assert_eq!(owner.as_deref(), Some("node-b"));
+    }
+
+    /// The owner going away leaves the trunk to the next-lowest node that
+    /// has it: what failover comes to, driven by the heartbeat expiring.
+    #[test]
+    fn the_next_node_takes_it_when_the_owner_goes() {
+        let peers = vec![advertiser("node-a", &["trunk-1"], false)];
+        assert_eq!(
+            pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter()).as_deref(),
+            Some("node-a")
+        );
+        assert_eq!(
+            pick_trunk_owner("trunk-1", Some(("node-b", false)), std::iter::empty()).as_deref(),
+            Some("node-b"),
+            "the heartbeat expired and the trunk is node-b's now"
+        );
+    }
+
+    /// A draining node hands the binding over while it has a peer that can
+    /// hold it, and keeps it when it is the last one that can — a lapsed
+    /// binding is worse than one held by a node on its way out.
+    #[test]
+    fn draining_gives_the_binding_up_but_not_the_last_one() {
+        let peers = vec![advertiser("node-z", &["trunk-1"], false)];
+        assert_eq!(
+            pick_trunk_owner("trunk-1", Some(("node-a", true)), peers.into_iter()).as_deref(),
+            Some("node-z")
+        );
+        assert_eq!(
+            pick_trunk_owner("trunk-1", Some(("node-a", true)), std::iter::empty()).as_deref(),
+            Some("node-a")
+        );
+    }
+
+    /// Two draining nodes still settle it the same way.
+    #[test]
+    fn the_lowest_id_settles_it_between_draining_nodes_too() {
+        let peers = vec![advertiser("node-a", &["trunk-1"], true)];
+        assert_eq!(
+            pick_trunk_owner("trunk-1", Some(("node-b", true)), peers.into_iter()).as_deref(),
+            Some("node-a")
+        );
+    }
+
+    /// Nobody has it: nobody registers it.
+    #[test]
+    fn a_trunk_no_live_node_loaded_has_no_owner() {
+        assert_eq!(pick_trunk_owner("trunk-1", None, std::iter::empty()), None);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1653,105 +1753,5 @@ mod tests {
         assert_eq!(back.region.as_deref(), Some("eu-west"));
         assert!(back.in_region("eu-west"));
         assert!(!back.in_region("us-east"));
-    }
-}
-
-#[cfg(test)]
-mod trunk_owner_tests {
-    use super::*;
-
-    fn advertiser(node_id: &str, trunks: &[&str], draining: bool) -> ClusterMember {
-        ClusterMember {
-            heartbeat: None,
-            node_id: node_id.to_string(),
-            node_type: "call_manager".to_string(),
-            http_address: "127.0.0.1:8080".parse().unwrap(),
-            sip_address: "127.0.0.1:5060".parse().unwrap(),
-            sip_tls_address: None,
-            capabilities: Vec::new(),
-            active_calls: 0,
-            started_at: 0,
-            version: "test".to_string(),
-            draining,
-            region: None,
-            public_url: None,
-            capacity: None,
-            video_budget: Vec::new(),
-            registering_trunks: trunks.iter().map(|t| t.to_string()).collect(),
-            view: None,
-        }
-    }
-
-    /// Of the nodes that loaded the trunk, the lowest id registers it.
-    #[test]
-    fn the_lowest_node_id_that_loaded_it_registers_it() {
-        let peers = vec![
-            advertiser("node-a", &["trunk-1"], false),
-            advertiser("node-c", &["trunk-1"], false),
-        ];
-        let owner = pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter());
-        assert_eq!(owner.as_deref(), Some("node-a"));
-    }
-
-    /// A node that did not load it is not a candidate, however low its id.
-    #[test]
-    fn a_node_that_did_not_load_it_is_not_a_candidate() {
-        let peers = vec![advertiser("node-b", &["trunk-1"], false)];
-        // This node has not loaded it, so it offers itself as no candidate.
-        let owner = pick_trunk_owner("trunk-1", None, peers.into_iter());
-        assert_eq!(owner.as_deref(), Some("node-b"));
-
-        // And a peer that loaded some other trunk is no candidate either.
-        let peers = vec![advertiser("node-a", &["trunk-9"], false)];
-        let owner = pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter());
-        assert_eq!(owner.as_deref(), Some("node-b"));
-    }
-
-    /// The owner going away leaves the trunk to the next-lowest node that
-    /// has it: what failover comes to, driven by the heartbeat expiring.
-    #[test]
-    fn the_next_node_takes_it_when_the_owner_goes() {
-        let peers = vec![advertiser("node-a", &["trunk-1"], false)];
-        assert_eq!(
-            pick_trunk_owner("trunk-1", Some(("node-b", false)), peers.into_iter()).as_deref(),
-            Some("node-a")
-        );
-        assert_eq!(
-            pick_trunk_owner("trunk-1", Some(("node-b", false)), std::iter::empty()).as_deref(),
-            Some("node-b"),
-            "the heartbeat expired and the trunk is node-b's now"
-        );
-    }
-
-    /// A draining node hands the binding over while it has a peer that can
-    /// hold it, and keeps it when it is the last one that can — a lapsed
-    /// binding is worse than one held by a node on its way out.
-    #[test]
-    fn draining_gives_the_binding_up_but_not_the_last_one() {
-        let peers = vec![advertiser("node-z", &["trunk-1"], false)];
-        assert_eq!(
-            pick_trunk_owner("trunk-1", Some(("node-a", true)), peers.into_iter()).as_deref(),
-            Some("node-z")
-        );
-        assert_eq!(
-            pick_trunk_owner("trunk-1", Some(("node-a", true)), std::iter::empty()).as_deref(),
-            Some("node-a")
-        );
-    }
-
-    /// Two draining nodes still settle it the same way.
-    #[test]
-    fn the_lowest_id_settles_it_between_draining_nodes_too() {
-        let peers = vec![advertiser("node-a", &["trunk-1"], true)];
-        assert_eq!(
-            pick_trunk_owner("trunk-1", Some(("node-b", true)), peers.into_iter()).as_deref(),
-            Some("node-a")
-        );
-    }
-
-    /// Nobody has it: nobody registers it.
-    #[test]
-    fn a_trunk_no_live_node_loaded_has_no_owner() {
-        assert_eq!(pick_trunk_owner("trunk-1", None, std::iter::empty()), None);
     }
 }

@@ -1108,7 +1108,7 @@ pub mod embedded {
                         codec: forge_core::AudioCodec::G722,
                         clock_rate: 16000,
                     },
-                    "OPUS" | "opus" => ParticipantCodecConfig {
+                    "OPUS" => ParticipantCodecConfig {
                         payload_type: 111,
                         codec: forge_core::AudioCodec::Opus,
                         clock_rate: 48000,

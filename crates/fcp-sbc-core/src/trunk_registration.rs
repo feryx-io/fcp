@@ -609,6 +609,43 @@ async fn deregister_all(ctx: &TrunkRegistrationContext) {
 }
 
 #[cfg(test)]
+mod registrar_uri_tests {
+    use super::*;
+
+    #[test]
+    fn the_registrar_uri_names_the_transport_when_rfc_3263_is_asked() {
+        let mut trunk = Trunk {
+            name: "carrier".to_string(),
+            ..Default::default()
+        };
+        trunk.hosts = vec!["sip.carrier.example".to_string()];
+        trunk.transport.protocol = TransportType::Udp;
+        trunk.transport.port = None;
+        assert_eq!(
+            build_registrar_uri(&trunk).as_deref(),
+            Some("sip:sip.carrier.example;transport=udp")
+        );
+        trunk.transport.port = Some(5080);
+        assert_eq!(
+            build_registrar_uri(&trunk).as_deref(),
+            Some("sip:sip.carrier.example:5080;transport=udp")
+        );
+        trunk.hosts = vec!["sip.carrier.example:5090".to_string()];
+        assert_eq!(
+            build_registrar_uri(&trunk).as_deref(),
+            Some("sip:sip.carrier.example:5090;transport=udp")
+        );
+        trunk.hosts = vec!["sip.carrier.example".to_string()];
+        trunk.transport.protocol = TransportType::Tls;
+        trunk.transport.port = None;
+        assert_eq!(
+            build_registrar_uri(&trunk).as_deref(),
+            Some("sips:sip.carrier.example")
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fcp_core::trunk::TrunkCredentials;
@@ -746,42 +783,5 @@ mod tests {
     fn alone_a_node_owns_what_it_loaded() {
         let alone = AloneOnThisNode;
         assert!(alone.registers("trunk-anything"));
-    }
-}
-
-#[cfg(test)]
-mod registrar_uri_tests {
-    use super::*;
-
-    #[test]
-    fn the_registrar_uri_names_the_transport_when_rfc_3263_is_asked() {
-        let mut trunk = Trunk {
-            name: "carrier".to_string(),
-            ..Default::default()
-        };
-        trunk.hosts = vec!["sip.carrier.example".to_string()];
-        trunk.transport.protocol = TransportType::Udp;
-        trunk.transport.port = None;
-        assert_eq!(
-            build_registrar_uri(&trunk).as_deref(),
-            Some("sip:sip.carrier.example;transport=udp")
-        );
-        trunk.transport.port = Some(5080);
-        assert_eq!(
-            build_registrar_uri(&trunk).as_deref(),
-            Some("sip:sip.carrier.example:5080;transport=udp")
-        );
-        trunk.hosts = vec!["sip.carrier.example:5090".to_string()];
-        assert_eq!(
-            build_registrar_uri(&trunk).as_deref(),
-            Some("sip:sip.carrier.example:5090;transport=udp")
-        );
-        trunk.hosts = vec!["sip.carrier.example".to_string()];
-        trunk.transport.protocol = TransportType::Tls;
-        trunk.transport.port = None;
-        assert_eq!(
-            build_registrar_uri(&trunk).as_deref(),
-            Some("sips:sip.carrier.example")
-        );
     }
 }

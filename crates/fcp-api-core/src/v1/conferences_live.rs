@@ -459,23 +459,6 @@ pub async fn dial_out_meeting(
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn segments_reject_path_changing_characters() {
-        assert!(valid_segment("8000"));
-        assert!(valid_segment("p-1_2.3@x+y"));
-        assert!(!valid_segment(""));
-        assert!(!valid_segment("80/00"));
-        assert!(!valid_segment("../8000"));
-        assert!(!valid_segment("80 00"));
-        assert!(!valid_segment("8000?x=1"));
-        assert!(!valid_segment(&"9".repeat(129)));
-    }
-}
-
 /// GET /conferences/live/:room/webinar — the room's sitting and a webinar's phase (`docs/WEBINARS.md` §2.6).
 #[utoipa::path(
     get,
@@ -613,4 +596,21 @@ pub async fn audience(
         None,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_reject_path_changing_characters() {
+        assert!(valid_segment("8000"));
+        assert!(valid_segment("p-1_2.3@x+y"));
+        assert!(!valid_segment(""));
+        assert!(!valid_segment("80/00"));
+        assert!(!valid_segment("../8000"));
+        assert!(!valid_segment("80 00"));
+        assert!(!valid_segment("8000?x=1"));
+        assert!(!valid_segment(&"9".repeat(129)));
+    }
 }

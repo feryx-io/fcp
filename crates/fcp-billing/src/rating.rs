@@ -156,6 +156,25 @@ pub(crate) mod test_support {
 }
 
 #[cfg(test)]
+mod decimal_tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    #[test]
+    fn money_rounds_half_away_from_zero_at_four_places() {
+        assert_eq!(round_money(dec!(0.02035)), dec!(0.0204));
+        assert_eq!(round_money(dec!(-0.02035)), dec!(-0.0204));
+        assert_eq!(round_money(dec!(0.020349)), dec!(0.0203));
+    }
+
+    #[test]
+    fn a_million_charges_sum_exactly() {
+        let total: Decimal = (0..1_000_000).map(|_| dec!(0.0001)).sum();
+        assert_eq!(total, dec!(100));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::test_support::{plan, rate};
     use super::*;
@@ -243,24 +262,5 @@ mod tests {
         let rates = vec![rate(p.id, "+44", dec!(0.03))];
         let rated = rate_call(&p, &rates, "442079460000", 60_000);
         assert_eq!(rated.matched_prefix.as_deref(), Some("+44"));
-    }
-}
-
-#[cfg(test)]
-mod decimal_tests {
-    use super::*;
-    use rust_decimal_macros::dec;
-
-    #[test]
-    fn money_rounds_half_away_from_zero_at_four_places() {
-        assert_eq!(round_money(dec!(0.02035)), dec!(0.0204));
-        assert_eq!(round_money(dec!(-0.02035)), dec!(-0.0204));
-        assert_eq!(round_money(dec!(0.020349)), dec!(0.0203));
-    }
-
-    #[test]
-    fn a_million_charges_sum_exactly() {
-        let total: Decimal = (0..1_000_000).map(|_| dec!(0.0001)).sum();
-        assert_eq!(total, dec!(100));
     }
 }

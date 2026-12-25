@@ -634,6 +634,45 @@ impl Tenant {
 }
 
 #[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+    use crate::UserRole;
+
+    #[test]
+    fn a_login_domain_is_a_domain() {
+        assert_eq!(normalize_login_domain(" @ACME.com ").unwrap(), "acme.com");
+        assert_eq!(
+            normalize_login_domain("mail.acme.co.uk").unwrap(),
+            "mail.acme.co.uk"
+        );
+        for bad in [
+            "acme",
+            "192.168.1.1",
+            ".acme.com",
+            "acme..com",
+            "-acme.com",
+            "ac me.com",
+            "",
+        ] {
+            assert!(normalize_login_domain(bad).is_err(), "{bad}");
+        }
+        assert_eq!(login_domain("Jane@Acme.com").as_deref(), Some("acme.com"));
+        assert_eq!(login_domain("jane"), None);
+        assert_eq!(login_domain("@acme.com"), None);
+    }
+
+    #[test]
+    fn a_password_policy_never_shuts_out_a_super_admin() {
+        use PasswordLogin::*;
+        assert!(Allowed.permits(&UserRole::EndUser));
+        assert!(!AdminsOnly.permits(&UserRole::EndUser));
+        assert!(AdminsOnly.permits(&UserRole::TenantAdmin));
+        assert!(!Disabled.permits(&UserRole::TenantAdmin));
+        assert!(Disabled.permits(&UserRole::SuperAdmin));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -691,44 +730,5 @@ mod tests {
         // Set expiration in the future
         tenant.trial_expires_at = Some(SystemTime::now() + std::time::Duration::from_secs(86400));
         assert!(!tenant.is_trial_expired());
-    }
-}
-
-#[cfg(test)]
-mod sign_in_tests {
-    use super::*;
-    use crate::UserRole;
-
-    #[test]
-    fn a_login_domain_is_a_domain() {
-        assert_eq!(normalize_login_domain(" @ACME.com ").unwrap(), "acme.com");
-        assert_eq!(
-            normalize_login_domain("mail.acme.co.uk").unwrap(),
-            "mail.acme.co.uk"
-        );
-        for bad in [
-            "acme",
-            "192.168.1.1",
-            ".acme.com",
-            "acme..com",
-            "-acme.com",
-            "ac me.com",
-            "",
-        ] {
-            assert!(normalize_login_domain(bad).is_err(), "{bad}");
-        }
-        assert_eq!(login_domain("Jane@Acme.com").as_deref(), Some("acme.com"));
-        assert_eq!(login_domain("jane"), None);
-        assert_eq!(login_domain("@acme.com"), None);
-    }
-
-    #[test]
-    fn a_password_policy_never_shuts_out_a_super_admin() {
-        use PasswordLogin::*;
-        assert!(Allowed.permits(&UserRole::EndUser));
-        assert!(!AdminsOnly.permits(&UserRole::EndUser));
-        assert!(AdminsOnly.permits(&UserRole::TenantAdmin));
-        assert!(!Disabled.permits(&UserRole::TenantAdmin));
-        assert!(Disabled.permits(&UserRole::SuperAdmin));
     }
 }

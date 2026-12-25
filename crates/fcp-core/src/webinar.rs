@@ -91,27 +91,6 @@ pub trait SittingStore: Send + Sync {
     async fn delete_sitting(&self, tenant: &TenantId, id: &str) -> anyhow::Result<()>;
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_phase_reads_back_as_it_is_written() {
-        for p in [
-            WebinarPhase::Practice,
-            WebinarPhase::Live,
-            WebinarPhase::Ended,
-        ] {
-            assert_eq!(WebinarPhase::parse(p.as_str()), Some(p));
-            assert_eq!(
-                serde_json::to_string(&p).unwrap(),
-                format!("\"{}\"", p.as_str())
-            );
-        }
-        assert_eq!(WebinarPhase::parse("scheduled"), None);
-    }
-}
-
 /// One person registered for a webinar (`webinar_registrants`): they join
 /// by the attendee token minted for them, which names this registration,
 /// and the room admits it only while the registration is not revoked.
@@ -322,5 +301,26 @@ mod rtmp_tests {
             updated_at: SystemTime::now(),
         };
         assert!(!format!("{d:?}").contains("s3cret"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phase_reads_back_as_it_is_written() {
+        for p in [
+            WebinarPhase::Practice,
+            WebinarPhase::Live,
+            WebinarPhase::Ended,
+        ] {
+            assert_eq!(WebinarPhase::parse(p.as_str()), Some(p));
+            assert_eq!(
+                serde_json::to_string(&p).unwrap(),
+                format!("\"{}\"", p.as_str())
+            );
+        }
+        assert_eq!(WebinarPhase::parse("scheduled"), None);
     }
 }

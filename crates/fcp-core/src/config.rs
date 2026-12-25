@@ -369,135 +369,6 @@ fn reject_crlf(field: &str, value: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    fn env(name: &str) -> Option<String> {
-        match name {
-            "TOKEN" => Some("s3cret".to_string()),
-            "HOST" => Some("carrier.example.net".to_string()),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn references_resolve_anywhere_in_a_string() {
-        assert_eq!(resolve_references("${TOKEN}", "k", &env).unwrap(), "s3cret");
-        assert_eq!(
-            resolve_references("sip:${HOST}:5060;x=${TOKEN}", "k", &env).unwrap(),
-            "sip:carrier.example.net:5060;x=s3cret"
-        );
-        assert_eq!(
-            resolve_references("no reference", "k", &env).unwrap(),
-            "no reference"
-        );
-    }
-
-    #[test]
-    fn a_doubled_dollar_is_a_literal_reference_and_a_lone_one_is_itself() {
-        assert_eq!(
-            resolve_references("$${TOKEN} costs $5 and $TOKEN", "k", &env).unwrap(),
-            "${TOKEN} costs $5 and $TOKEN"
-        );
-    }
-
-    #[test]
-    fn an_unset_name_and_a_malformed_reference_are_errors_naming_the_key() {
-        assert_eq!(
-            resolve_references("${MISSING}", "http.api_token", &env),
-            Err(ReferenceError::Unset {
-                name: "MISSING".into(),
-                key: "http.api_token".into()
-            })
-        );
-        let e = resolve_references("${MISSING}", "http.api_token", &env).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "http.api_token refers to ${MISSING}, which is not set in the environment"
-        );
-        assert!(matches!(
-            resolve_references("${not a name}", "k", &env),
-            Err(ReferenceError::Malformed { .. })
-        ));
-        assert!(matches!(
-            resolve_references("${TOKEN", "k", &env),
-            Err(ReferenceError::Malformed { .. })
-        ));
-        assert!(matches!(
-            resolve_references("${}", "k", &env),
-            Err(ReferenceError::Malformed { .. })
-        ));
-    }
-
-    #[test]
-    fn a_toml_tree_is_resolved_in_every_string_and_the_key_is_a_path() {
-        let mut value: toml::Value = toml::from_str(
-            r#"
-[http]
-api_token = "${TOKEN}"
-port = 8080
-[[trunks]]
-name = "a"
-hosts = ["${HOST}:5060", "b"]
-"#,
-        )
-        .unwrap();
-        resolve_toml_references(&mut value, &env).unwrap();
-        assert_eq!(value["http"]["api_token"].as_str(), Some("s3cret"));
-        assert_eq!(
-            value["trunks"][0]["hosts"][0].as_str(),
-            Some("carrier.example.net:5060")
-        );
-
-        let mut value: toml::Value =
-            toml::from_str("[[trunks]]\nhosts = [\"x\", \"${NOPE}\"]\n").unwrap();
-        let e = resolve_toml_references(&mut value, &env).unwrap_err();
-        assert_eq!(
-            e,
-            ReferenceError::Unset {
-                name: "NOPE".into(),
-                key: "trunks[0].hosts[1]".into()
-            }
-        );
-    }
-
-    #[test]
-    fn parse_toml_resolves_from_the_environment_and_still_refuses_unknown_keys() {
-        #[derive(Debug, serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct C {
-            token: String,
-        }
-        std::env::set_var("FCP_CORE_TEST_REFERENCE", "from-env");
-        let c: C = parse_toml("token = \"${FCP_CORE_TEST_REFERENCE}\"").unwrap();
-        assert_eq!(c.token, "from-env");
-
-        let e = parse_toml::<C>("token = \"${FCP_CORE_TEST_UNSET}\"").unwrap_err();
-        assert!(e.downcast_ref::<ReferenceError>().is_some(), "{e}");
-        assert!(e.to_string().contains("FCP_CORE_TEST_UNSET"), "{e}");
-
-        let e = parse_toml::<C>("token = \"x\"\nother = 1").unwrap_err();
-        assert!(e.downcast_ref::<toml::de::Error>().is_some(), "{e}");
-        assert!(e.to_string().contains("other"), "{e}");
-    }
-    use super::*;
-
-    #[test]
-    fn default_config_validates() {
-        let config = FcpConfig::default();
-        assert!(config.validate().is_ok());
-    }
-
-    #[test]
-    fn validate_rejects_bad_values() {
-        let mut config = FcpConfig::default();
-        config.transport.max_message_size = MAX_SIP_MESSAGE_SIZE + 1;
-        assert!(matches!(config.validate(), Err(Error::Config(_))));
-
-        config.transport.max_message_size = MAX_SIP_MESSAGE_SIZE;
-        config.node.name = "bad\r\nname".to_string();
-        assert!(matches!(config.validate(), Err(Error::Config(_))));
-    }
-}
 impl NodeConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.name.is_empty() {
@@ -1855,5 +1726,135 @@ mod masking_tests {
             "postgresql://fcp:***@postgres:5432/fcp"
         );
         assert_eq!(url_for_log("redis://redis:6379"), "redis://redis:6379");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn env(name: &str) -> Option<String> {
+        match name {
+            "TOKEN" => Some("s3cret".to_string()),
+            "HOST" => Some("carrier.example.net".to_string()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn references_resolve_anywhere_in_a_string() {
+        assert_eq!(resolve_references("${TOKEN}", "k", &env).unwrap(), "s3cret");
+        assert_eq!(
+            resolve_references("sip:${HOST}:5060;x=${TOKEN}", "k", &env).unwrap(),
+            "sip:carrier.example.net:5060;x=s3cret"
+        );
+        assert_eq!(
+            resolve_references("no reference", "k", &env).unwrap(),
+            "no reference"
+        );
+    }
+
+    #[test]
+    fn a_doubled_dollar_is_a_literal_reference_and_a_lone_one_is_itself() {
+        assert_eq!(
+            resolve_references("$${TOKEN} costs $5 and $TOKEN", "k", &env).unwrap(),
+            "${TOKEN} costs $5 and $TOKEN"
+        );
+    }
+
+    #[test]
+    fn an_unset_name_and_a_malformed_reference_are_errors_naming_the_key() {
+        assert_eq!(
+            resolve_references("${MISSING}", "http.api_token", &env),
+            Err(ReferenceError::Unset {
+                name: "MISSING".into(),
+                key: "http.api_token".into()
+            })
+        );
+        let e = resolve_references("${MISSING}", "http.api_token", &env).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "http.api_token refers to ${MISSING}, which is not set in the environment"
+        );
+        assert!(matches!(
+            resolve_references("${not a name}", "k", &env),
+            Err(ReferenceError::Malformed { .. })
+        ));
+        assert!(matches!(
+            resolve_references("${TOKEN", "k", &env),
+            Err(ReferenceError::Malformed { .. })
+        ));
+        assert!(matches!(
+            resolve_references("${}", "k", &env),
+            Err(ReferenceError::Malformed { .. })
+        ));
+    }
+
+    #[test]
+    fn a_toml_tree_is_resolved_in_every_string_and_the_key_is_a_path() {
+        let mut value: toml::Value = toml::from_str(
+            r#"
+[http]
+api_token = "${TOKEN}"
+port = 8080
+[[trunks]]
+name = "a"
+hosts = ["${HOST}:5060", "b"]
+"#,
+        )
+        .unwrap();
+        resolve_toml_references(&mut value, &env).unwrap();
+        assert_eq!(value["http"]["api_token"].as_str(), Some("s3cret"));
+        assert_eq!(
+            value["trunks"][0]["hosts"][0].as_str(),
+            Some("carrier.example.net:5060")
+        );
+
+        let mut value: toml::Value =
+            toml::from_str("[[trunks]]\nhosts = [\"x\", \"${NOPE}\"]\n").unwrap();
+        let e = resolve_toml_references(&mut value, &env).unwrap_err();
+        assert_eq!(
+            e,
+            ReferenceError::Unset {
+                name: "NOPE".into(),
+                key: "trunks[0].hosts[1]".into()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_toml_resolves_from_the_environment_and_still_refuses_unknown_keys() {
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct C {
+            token: String,
+        }
+        std::env::set_var("FCP_CORE_TEST_REFERENCE", "from-env");
+        let c: C = parse_toml("token = \"${FCP_CORE_TEST_REFERENCE}\"").unwrap();
+        assert_eq!(c.token, "from-env");
+
+        let e = parse_toml::<C>("token = \"${FCP_CORE_TEST_UNSET}\"").unwrap_err();
+        assert!(e.downcast_ref::<ReferenceError>().is_some(), "{e}");
+        assert!(e.to_string().contains("FCP_CORE_TEST_UNSET"), "{e}");
+
+        let e = parse_toml::<C>("token = \"x\"\nother = 1").unwrap_err();
+        assert!(e.downcast_ref::<toml::de::Error>().is_some(), "{e}");
+        assert!(e.to_string().contains("other"), "{e}");
+    }
+    use super::*;
+
+    #[test]
+    fn default_config_validates() {
+        let config = FcpConfig::default();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_bad_values() {
+        let mut config = FcpConfig::default();
+        config.transport.max_message_size = MAX_SIP_MESSAGE_SIZE + 1;
+        assert!(matches!(config.validate(), Err(Error::Config(_))));
+
+        config.transport.max_message_size = MAX_SIP_MESSAGE_SIZE;
+        config.node.name = "bad\r\nname".to_string();
+        assert!(matches!(config.validate(), Err(Error::Config(_))));
     }
 }
