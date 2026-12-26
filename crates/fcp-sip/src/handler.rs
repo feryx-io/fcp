@@ -3357,6 +3357,17 @@ impl SipMessageHandler {
         use sip_core::Method;
 
         self.serving.get_or_init(|| self.clone());
+        // A request in a call still joining a room waits for the room to
+        // store it. ACK is not held (the join may be waiting on it), nor
+        // BYE (a room takes a hangup while joining itself).
+        if let Some(conf) = &self.conference_handler {
+            let in_dialog = sip_parse::header(request.headers(), "To")
+                .and_then(|to| crate::sca::tag_of(to.as_str()))
+                .is_some();
+            if in_dialog && !matches!(request.method(), Method::Ack | Method::Bye) {
+                conf.settle(request).await;
+            }
+        }
         match request.method() {
             Method::Invite => {
                 // If this is an in-dialog re-INVITE, handle separately: a

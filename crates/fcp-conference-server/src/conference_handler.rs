@@ -8549,6 +8549,10 @@ impl fcp_sip::conference::ConferenceHandler for ConferenceCallHandler {
         Ok(())
     }
 
+    async fn settle(&self, request: &sip_core::Request) {
+        self.session_settled(&extract_call_id(request)).await;
+    }
+
     fn holds_dialog(&self, request: &sip_core::Request) -> bool {
         let Some(req) = sip_dialog::DialogId::from_request(request) else {
             return false;
@@ -9652,23 +9656,24 @@ fn truncate_for_filename(s: &str, max_len: usize) -> &str {
 impl ConferenceCallHandler {
     /// A SUBSCRIBE from someone not in the room, or naming no call of
     /// theirs in it: 403.
-    /// Wait, up to two seconds, for `call_id`'s session when the room
-    /// already counts the call (`room_sessions`) but its session is not
-    /// stored yet: a join answers and lists the participant before its
-    /// media and session are set up, and a busy node stretches that.
+    /// Wait, up to two seconds, for `call_id`'s session while the call
+    /// is joining: answered (`joining`, from the 200 OK) or counted in
+    /// the room (`room_sessions`), its session not stored yet. A join
+    /// answers and lists the participant before its media and session
+    /// are set up, and a busy node stretches that; a request in the call
+    /// meanwhile found no dialog and was refused 481 (CI, #453, D6c).
     async fn session_settled(&self, call_id: &str) {
         let joining = || {
             !self.sessions.contains_key(call_id)
-                && self
-                    .room_sessions
-                    .iter()
-                    .any(|e| e.value().iter().any(|c| c == call_id))
+                && (self.joining.contains_key(call_id)
+                    || self
+                        .room_sessions
+                        .iter()
+                        .any(|e| e.value().iter().any(|c| c == call_id)))
         };
-        for _ in 0..100 {
-            if !joining() {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let deadline = Instant::now() + JOINING_GRACE;
+        while joining() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
@@ -10613,11 +10618,14 @@ impl FloorNotifier for ConferenceCallHandler {
     }
 }
 
+/// How long a request in a call that is joining waits for its session.
+/// A join plays the recording notice and the welcome (up to 5 s to
+/// synthesize, then spoken) before the session is stored; a request
+/// waits that out, well inside a client's 32 s for an answer.
+const JOINING_GRACE: Duration = Duration::from_secs(15);
+
 /// A call answered and not yet a session (`ConferenceCallHandler::joining`),
 /// for as long as the join runs: cleared however it ends.
-/// How long a request in a call that is joining waits for its session.
-const JOINING_GRACE: Duration = Duration::from_secs(2);
-
 struct Joining {
     map: Arc<DashMap<String, bool>>,
     call_id: String,

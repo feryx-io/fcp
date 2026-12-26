@@ -510,11 +510,41 @@ async fn a_participant_holds_and_resumes_by_re_invite() {
     stack.finish().await;
 }
 
-/// A caller who hangs up the moment they are answered leaves nobody in
-/// the room. The node answers before the participant is a session (the
-/// welcome message plays in between); a BYE then found nothing, was
-/// answered 481, and the participant joined afterwards and stayed
-/// (`docs/DEEP_TESTING.md` D2c, #318).
+/// A hold and an INFO sent the moment the room answers. The room answers
+/// before the participant is a session (the welcome plays in between),
+/// and a re-INVITE or INFO then found no dialog and was refused 481 —
+/// once a CI run's load stretched the join past a second phone's (CI
+/// #634, #649). Each now waits for the join.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_in_the_call_just_after_the_answer_waits_for_the_join() {
+    let stack = stack_or_skip!();
+    stack.seed.meeting(ROOM, None, None).await;
+    let alice = stack.phone("alice").await;
+    let bob = stack.phone("bob").await;
+
+    let alice_call = join(&stack, &alice).await;
+    let hold = alice_call.reinvite("sendonly").await;
+    if !matches!(hold, Ok(200)) {
+        stack
+            .fail(&format!("a hold on the answer: {hold:?}"), &alice)
+            .await;
+    }
+    let bob_call = join(&stack, &bob).await;
+    let info = send_info(&bob_call, None, b"not dtmf").await;
+    if info != 200 {
+        stack
+            .fail(&format!("an INFO on the answer: {info}"), &bob)
+            .await;
+    }
+    stack.wait_participants(2).await;
+
+    assert_eq!(alice_call.reinvite("sendrecv").await.unwrap(), 200);
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    stack.finish().await;
+}
+
 /// A participant who never ACKs the answer (every ACK lost, or the 200
 /// never heard): the room sends its 200 for 64·T1, then ends the call with
 /// a BYE and lets the participant go (RFC 3261 §13.3.1.4), rather than
@@ -540,6 +570,11 @@ async fn a_participant_who_never_acknowledges_the_answer_is_let_go() {
     stack.wait_participants(0).await;
 }
 
+/// A caller who hangs up the moment they are answered leaves nobody in
+/// the room. The node answers before the participant is a session (the
+/// welcome message plays in between); a BYE then found nothing, was
+/// answered 481, and the participant joined afterwards and stayed
+/// (`docs/DEEP_TESTING.md` D2c, #318).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_caller_who_hangs_up_on_the_answer_leaves_nobody_behind() {
     let stack = stack_or_skip!();
