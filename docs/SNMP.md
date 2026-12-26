@@ -547,10 +547,12 @@ guide says so.
   N3b done (v0.25.831): the watchdog, check events, and tests from a node.
   - The admin holding the sweep lock sends `fcpServiceDown` (critical,
     `fcpPeerNodeId`, instance `fcpServiceDown/<node>`) straight to the
-    managers when a platform node's beacon goes, and `fcpServiceUp` every
-    time one comes back: not asking what it raised before, since the lock
-    may have moved to it since. A node that stopped on purpose said so
-    itself (`fcpNodeStopping`), so the watchdog says nothing. A site's
+    managers when a platform node's beacon goes, and `fcpServiceUp` when
+    that node comes back: judged from the kept record (`stopped`), not from
+    what this admin sent, since the lock may have moved to it since. A node
+    that stopped on purpose said so itself (`fcpNodeStopping`), so the
+    watchdog says nothing, and nothing when it is back either (v0.25.881:
+    D8 found a restart's return cleared an alarm never raised). A site's
     nodes are its own (§2.8). Sent from the admin's own sender, which needs
     its settings from the store (`[settings] node_token`), and is woken
     when a destination is made, changed or deleted.

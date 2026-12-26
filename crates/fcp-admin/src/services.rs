@@ -40,8 +40,10 @@ const LOCK_SECS: u64 = 15;
 /// What changed for one service at a look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// First seen, or back; how long it was down when it was.
-    Up { down_secs: Option<u64> },
+    /// First seen, or back; how long it was down when it was, and whether
+    /// it was lost (so the watchdog raised `fcpServiceDown`) rather than
+    /// stopped on purpose or never seen before.
+    Up { down_secs: Option<u64>, lost: bool },
     /// Its beacon went, or said it was stopping.
     Down,
 }
@@ -70,12 +72,16 @@ pub fn reconcile(
         let change = match (before, stopping) {
             (_, true) if was_up => Some(Change::Down),
             (_, true) => None,
-            (None, false) => Some(Change::Up { down_secs: None }),
+            (None, false) => Some(Change::Up {
+                down_secs: None,
+                lost: false,
+            }),
             (Some(b), false) if !b.up => Some(Change::Up {
                 down_secs: b
                     .down_since
                     .and_then(|d| now.duration_since(d).ok())
                     .map(|d| d.as_secs()),
+                lost: !b.stopped,
             }),
             (Some(_), false) => None,
         };
@@ -93,7 +99,9 @@ pub fn reconcile(
             } else {
                 None
             },
-            stopped: stopping,
+            // A node lost, then back only to say it is stopping, is still
+            // the one that was lost: its alarm stays raised until it is up.
+            stopped: stopping && before.is_none_or(|b| b.up || b.stopped),
             last: serde_json::to_value(record).unwrap_or_default(),
         };
         out.push((instance, change));
@@ -492,7 +500,7 @@ impl ServiceRegistry {
 
     async fn announce(&self, i: &ServiceInstance, change: Change, now: SystemTime) {
         let event = match change {
-            Change::Up { down_secs } => {
+            Change::Up { down_secs, .. } => {
                 info!(service_id = %i.id, kind = %i.kind, site_id = ?i.site_id, "A service is up");
                 SystemEvent::ServiceUp {
                     service_id: i.id.clone(),
@@ -525,8 +533,11 @@ impl ServiceRegistry {
             warn!(error = %e, "Failed to publish a service's change");
         }
         // The watchdog's traps, for the platform's own nodes: a node that
-        // stopped on purpose said so itself (`fcpNodeStopping`); one whose
-        // beacon went cannot. A site's nodes are its own (§2.8).
+        // stopped on purpose said so itself (`fcpNodeStopping`, then
+        // `fcpNodeStarted`); one whose beacon went cannot. So only a lost
+        // node is raised, and only its return is cleared — by whichever
+        // admin holds the sweep, from the kept record, not from what this
+        // process sent. A site's nodes are its own (§2.8).
         if let (Some(traps), None) = (&self.traps, &i.site_id) {
             match change {
                 Change::Down if !i.stopped => traps.peer(
@@ -535,7 +546,8 @@ impl ServiceRegistry {
                     Some("its beacon stopped: it is down or cannot reach Redis"),
                 ),
                 Change::Down => {}
-                Change::Up { .. } => traps.peer(&i.id, &i.kind, None),
+                Change::Up { lost: true, .. } => traps.peer(&i.id, &i.kind, None),
+                Change::Up { lost: false, .. } => {}
             }
         }
     }
@@ -2166,7 +2178,14 @@ mod tests {
         let mut known = Vec::new();
 
         let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t0);
-        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }), "first seen");
+        assert_eq!(
+            out[0].1,
+            Some(Change::Up {
+                down_secs: None,
+                lost: false
+            }),
+            "first seen"
+        );
         apply(&mut known, &out);
 
         let out = reconcile(&known, None, &[record("vm", ServiceState::Degraded)], t0);
@@ -2190,7 +2209,8 @@ mod tests {
         assert_eq!(
             out[0].1,
             Some(Change::Up {
-                down_secs: Some(60)
+                down_secs: Some(60),
+                lost: true
             })
         );
         assert_eq!(out[0].0.first_seen, t0, "first seen is kept");
@@ -2202,6 +2222,46 @@ mod tests {
         apply(&mut known, &out);
         let out = reconcile(&known, None, &[], t2 + Duration::from_secs(15));
         assert!(out.is_empty(), "its beacon expiring says nothing more");
+        apply(&mut known, &out);
+
+        // Back from a restart: up, but nothing was raised to clear.
+        let t3 = t2 + Duration::from_secs(20);
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t3);
+        assert_eq!(
+            out[0].1,
+            Some(Change::Up {
+                down_secs: Some(20),
+                lost: false
+            }),
+            "stopped on purpose, not lost"
+        );
+    }
+
+    #[test]
+    fn a_lost_service_that_comes_back_stopping_is_still_lost() {
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_000);
+        let mut known = Vec::new();
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t0);
+        apply(&mut known, &out);
+        let out = reconcile(&known, None, &[], t0 + Duration::from_secs(5));
+        assert_eq!(out[0].1, Some(Change::Down));
+        apply(&mut known, &out);
+
+        let t1 = t0 + Duration::from_secs(10);
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Stopping)], t1);
+        assert_eq!(out[0].1, None, "already down");
+        assert!(!out[0].0.stopped, "lost first: its alarm is still raised");
+        apply(&mut known, &out);
+
+        let out = reconcile(&known, None, &[record("vm", ServiceState::Serving)], t1);
+        assert_eq!(
+            out[0].1,
+            Some(Change::Up {
+                down_secs: Some(5),
+                lost: true
+            }),
+            "the raised alarm is cleared"
+        );
     }
 
     #[test]
@@ -2220,7 +2280,13 @@ mod tests {
         );
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].0.site_id.as_deref(), Some("site-1"));
-        assert_eq!(out[0].1, Some(Change::Up { down_secs: None }));
+        assert_eq!(
+            out[0].1,
+            Some(Change::Up {
+                down_secs: None,
+                lost: false
+            })
+        );
         apply(&mut known, &out);
         assert_eq!(known.len(), 2);
         assert!(reconcile(&known, Some("site-1"), &[], t0)
