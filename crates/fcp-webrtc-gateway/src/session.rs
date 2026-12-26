@@ -620,6 +620,10 @@ pub enum SessionError {
     Forbidden(String),
     #[error("{0}")]
     Unavailable(String),
+    /// The room is at a limit for this: `429` (a question past the cap,
+    /// which the room answers 486).
+    #[error("{0}")]
+    TooMany(String),
     /// This node will not take the session: it is leaving service, or it
     /// is at a limit (`docs/CAPACITY_AND_SURVIVABILITY.md` §5). `503`
     /// with `Retry-After`, the answer every FCP node gives.

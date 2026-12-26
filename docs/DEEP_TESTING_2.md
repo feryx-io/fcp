@@ -972,6 +972,9 @@ Findings, by run:
   INFO maps "too many" to 403, the same answer as "not allowed".
   *Recommendation:* answer 486 (busy here) with the reason in the body,
   so an app can tell the room is full from being refused.
+  *Answered (v0.25.879):* 486 Busy Here with "too many questions" in a
+  text/plain body, relayed to the phone by the call manager; the
+  gateway's question route answers 429.
 
 D6a and D6b left three things to judge over a day. All three held in
 run 3:

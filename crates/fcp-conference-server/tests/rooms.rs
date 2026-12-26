@@ -4869,3 +4869,68 @@ async fn a_stream_cut_short_by_its_node_dying_ends_and_replays() {
     let _ = host_call.hangup().await;
     stack.finish().await;
 }
+
+/// A question past the cap is 486 with why, as text, so an app can tell a
+/// full room from a refusal (403) (`docs/DEEP_TESTING_2.md` §9 D6c: a
+/// day-long sitting reached the room's cap and every later question was
+/// 403). The participant's own cap, 50, is the one a test reaches.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_past_the_cap_is_busy_with_why() {
+    let stack = stack_or_skip!();
+    stack
+        .seed
+        .meeting_with(
+            ROOM,
+            serde_json::json!({ "kind": "webinar", "host_pin": "9999" }),
+        )
+        .await;
+    let qa = [("Recv-Info", fcp_core::QA_INFO_PACKAGE)];
+    let host = stack.phone("hostess").await;
+    let host_call = host.call_with_headers(ROOM, &qa).await.unwrap();
+    if let Err(e) = host_call.answered(SOON).await {
+        stack
+            .fail(&format!("the host was not admitted: {e}"), &host)
+            .await;
+    }
+    dial_digits(&host_call, "9999").await;
+    go_live(&stack).await;
+    let ann = stack.phone("ann").await;
+    let ann_call = ann.call_with_headers(ROOM, &qa).await.unwrap();
+    if let Err(e) = ann_call.answered(SOON).await {
+        stack
+            .fail(&format!("Ann was not admitted: {e}"), &ann)
+            .await;
+    }
+    dial_digits(&ann_call, "").await;
+    stack.wait_participants(2).await;
+
+    for n in 1..=50 {
+        let code = send_qa(
+            &ann_call,
+            &format!(r#"{{"op":"ask","text":"Question {n}"}}"#),
+        )
+        .await;
+        assert_eq!(code, 200, "question {n}");
+    }
+    let past = ann_call
+        .send_in_call_answered(
+            sip_core::Method::Info,
+            &[
+                ("Info-Package", fcp_core::QA_INFO_PACKAGE),
+                ("Content-Type", fcp_core::QA_INFO_TYPE),
+            ],
+            br#"{"op":"ask","text":"One more"}"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(past.start_line().code(), 486);
+    assert_eq!(
+        past.headers().get("Content-Type").map(|v| v.to_string()),
+        Some("text/plain".to_string())
+    );
+    assert_eq!(&past.body()[..], b"too many questions");
+
+    let _ = ann_call.hangup().await;
+    let _ = host_call.hangup().await;
+    stack.finish().await;
+}

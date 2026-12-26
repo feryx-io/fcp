@@ -524,6 +524,11 @@ For an audience that is not on FCP at all.
         `…/questions/{qid}/upvote`, by call, as the hand is;
       - the browser's `POST /v1/rooms/{id}/questions` on the gateway (the
         `fcp-qa` message as the body), and the join page's Questions panel.
+
+      A question past either cap is answered 486 Busy Here, with why as a
+      `text/plain` body ("too many questions"), so an app can tell a full
+      room from a refusal (403). The call manager relays the body with the
+      answer. The HTTP routes, the room's and the gateway's, answer 429.
     - **Moderating.** A host or panelist publishes, answers (in text, `live`
       for aloud, or both) and dismisses:
       - by INFO (`publish`, `answer`, `dismiss`), refused 403 from anyone
