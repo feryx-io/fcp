@@ -529,9 +529,8 @@ where
 /// Tell every node that a rule changed, so the ones deciding calls re-read
 /// the rules now rather than at the next backstop tick.
 async fn announce_rule_change(state: &ApiState, entity_id: &str, tenant_id: TenantId) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "routing_rule".to_string(),
             entity_id: entity_id.to_string(),
             tenant_id,

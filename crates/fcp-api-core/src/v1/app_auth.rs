@@ -427,9 +427,8 @@ pub(crate) async fn set_sip_password(
     device.sip_provisioning_password = None;
     device.updated_at = SystemTime::now();
     storage(state)?.put_device(device.clone()).await?;
-    let _ = state
-        .event_bus
-        .publish(fcp_events::PlatformEvent::System(
+    state
+        .publish_event(fcp_events::PlatformEvent::System(
             fcp_events::SystemEvent::ConfigChanged {
                 entity_type: "device".to_string(),
                 entity_id: device.id.to_string(),

@@ -923,9 +923,8 @@ pub async fn create_device(
         .map_err(|e| map_put_device_error("Failed to create device", e))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "device".to_string(),
             entity_id: device.id.to_string(),
             tenant_id: device.tenant_id,
@@ -1138,9 +1137,8 @@ pub async fn update_device(
         .map_err(|e| map_put_device_error("Failed to update device", e))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "device".to_string(),
             entity_id: device.id.to_string(),
             tenant_id: device.tenant_id,
@@ -1231,9 +1229,8 @@ pub(crate) async fn remove_device(
         .delete_device(&device.id)
         .await
         .map_err(|e| ApiError::Internal(format!("Failed to delete device: {}", e)))?;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "device".to_string(),
             entity_id: device.id.to_string(),
             tenant_id: device.tenant_id,
@@ -1385,9 +1382,8 @@ fn provisioning_store(
 }
 
 async fn publish_device_changed(state: &ApiState, device: &Device) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "device".to_string(),
             entity_id: device.id.to_string(),
             tenant_id: device.tenant_id,

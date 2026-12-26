@@ -1188,9 +1188,8 @@ pub async fn validate_location(
             .put_location(site.clone())
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))?;
-        let _ = state
-            .event_bus
-            .publish(fcp_events::PlatformEvent::System(
+        state
+            .publish_event(fcp_events::PlatformEvent::System(
                 fcp_events::SystemEvent::ConfigChanged {
                     entity_type: "location".to_string(),
                     entity_id: site.id.to_string(),
@@ -1283,9 +1282,8 @@ pub async fn validate_device(
             .put_device(device.clone())
             .await
             .map_err(|e| ApiError::Internal(e.to_string()))?;
-        let _ = state
-            .event_bus
-            .publish(fcp_events::PlatformEvent::System(
+        state
+            .publish_event(fcp_events::PlatformEvent::System(
                 fcp_events::SystemEvent::ConfigChanged {
                     entity_type: "device".to_string(),
                     entity_id: device.id.to_string(),

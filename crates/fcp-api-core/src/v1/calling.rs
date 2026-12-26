@@ -305,9 +305,8 @@ pub async fn apply(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     info!(username = %user.username, by, "Calling settings updated");
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::CallingChanged {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::CallingChanged {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,

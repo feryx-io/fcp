@@ -188,9 +188,8 @@ async fn naming(
 }
 
 async fn announce(state: &ApiState, id: &str) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: ENTITY.to_string(),
             entity_id: id.to_string(),
             tenant_id: TenantId::nil(),

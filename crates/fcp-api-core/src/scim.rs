@@ -452,9 +452,8 @@ async fn ensure_external_id_free(
 async fn announce_change(state: &ApiState, before: &User, after: &User) {
     crate::v1::users::status_changed(state, before, after).await;
     crate::greeting::user_renamed(state, before, after);
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Updated {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Updated {
             user_id: after.id.to_string(),
             username: after.username.clone(),
             tenant_id: after.tenant_id,
@@ -462,9 +461,8 @@ async fn announce_change(state: &ApiState, before: &User, after: &User) {
             timestamp: SystemTime::now(),
         }))
         .await;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: after.id.to_string(),
             tenant_id: after.tenant_id,
@@ -572,9 +570,8 @@ async fn create_user(
     user.normalize_status();
     storage.put_user(user.clone()).await?;
     crate::v1::users::sync_user_extension(storage, &user, None).await?;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Created {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Created {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -1321,9 +1318,8 @@ async fn write_group(
         .map_err(|e| ScimError::bad("invalidValue", e))?;
     store.put_group(&group).await?;
     set_members(state, storage, &group, &d.members).await?;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "group".to_string(),
             entity_id: group.id.to_string(),
             tenant_id: group.tenant_id,

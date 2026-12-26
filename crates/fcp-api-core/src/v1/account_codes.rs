@@ -55,9 +55,8 @@ fn manage(identity: &AuthIdentity, state: &ApiState) -> Result<(), ApiError> {
 }
 
 async fn announce(state: &ApiState, entity: &str, id: &str, tenant: TenantId) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: entity.to_string(),
             entity_id: id.to_string(),
             tenant_id: tenant,

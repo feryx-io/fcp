@@ -363,9 +363,8 @@ where
 /// Tell every node that a route changed, so the ones routing calls re-read
 /// the tenants' trunks and routes now rather than at the next backstop tick.
 async fn announce_route_change(state: &ApiState, entity_id: &str, tenant_id: Option<TenantId>) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "lcr_route".to_string(),
             entity_id: entity_id.to_string(),
             tenant_id: tenant_id.unwrap_or_else(TenantId::nil),

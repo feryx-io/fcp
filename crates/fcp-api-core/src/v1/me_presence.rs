@@ -195,9 +195,8 @@ pub async fn set_dnd(storage: &DynStorage, user: &UserId, on: bool) -> anyhow::R
 
 /// Announce a user's calling settings changed, as `/me/calling` does.
 async fn calling_changed(state: &ApiState, user: &User) {
-    let _ = state
-        .event_bus
-        .publish(fcp_events::PlatformEvent::User(
+    state
+        .publish_event(fcp_events::PlatformEvent::User(
             fcp_events::UserEvent::CallingChanged {
                 user_id: user.id.to_string(),
                 username: user.username.clone(),

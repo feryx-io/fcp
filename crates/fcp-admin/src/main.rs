@@ -829,6 +829,9 @@ async fn run() -> Result<()> {
     .with_webhook_dispatcher(Some(Arc::clone(&webhook_dispatcher)));
 
     // The firmware store, the API's and the link's (docs/PROVISIONING.md §11).
+    // What the API sends the events server, so its copy coming back on the
+    // events server's stream is let go (`run_events_subscriber`).
+    let sent_events = Arc::clone(&api_state.sent_events);
     let api_state = match &firmware_files {
         Some(files) => api_state.with_firmware_files(Arc::clone(files)),
         None => api_state,
@@ -1394,6 +1397,7 @@ async fn run() -> Result<()> {
         });
         let bus = Arc::clone(&event_bus_for_subscribe);
         let tenant_id = default_tenant_id.to_string();
+        let sent_events = Arc::clone(&sent_events);
         tokio::spawn(async move {
             let start = |(url, token): &(Option<String>, Option<String>)| {
                 let url = url.as_ref()?;
@@ -1402,9 +1406,10 @@ async fn run() -> Result<()> {
                     .replace("https://", "wss://");
                 let ws_url = events_ws_url(&ws_url, &tenant_id);
                 let (bus, token) = (Arc::clone(&bus), token.clone());
+                let sent_events = Arc::clone(&sent_events);
                 info!("Events server subscriber started");
                 Some(tokio::spawn(async move {
-                    run_events_subscriber(bus, &ws_url, token).await;
+                    run_events_subscriber(bus, &ws_url, token, sent_events).await;
                 }))
             };
             let mut running = start(&events.get());
@@ -2001,6 +2006,7 @@ async fn run_events_subscriber(
     event_bus: Arc<dyn fcp_events::EventBus>,
     ws_url: &str,
     auth_token: Option<String>,
+    sent_events: Arc<fcp_api_core::state::SentEvents>,
 ) {
     use futures_util::StreamExt;
 
@@ -2045,6 +2051,9 @@ async fn run_events_subscriber(
                                                             ..
                                                         },
                                                     )) => {}
+                                                    // What this admin's API
+                                                    // announced here already.
+                                                    Ok(event) if sent_events.came_back(&event) => {}
                                                     Ok(event) => {
                                                         if let Err(e) =
                                                             event_bus.publish(event).await

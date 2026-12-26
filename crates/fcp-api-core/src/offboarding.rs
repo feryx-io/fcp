@@ -37,9 +37,8 @@ async fn offboarding_of(
 
 async fn config_changed(state: &ApiState, user: &User) {
     // The call managers' credential caches hear of it.
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user.id.to_string(),
             tenant_id: user.tenant_id,
@@ -67,9 +66,8 @@ pub async fn deprovision(state: &ApiState, user: User, actor: &str) -> Result<Us
 
     let purge_after = fcp_core::offboarding::purge_after(&user, offboarding.grace())
         .unwrap_or_else(SystemTime::now);
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Deprovisioned {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Deprovisioned {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -115,9 +113,8 @@ pub async fn restore(state: &ApiState, user: User) -> Result<User, ApiError> {
     user.updated_at = SystemTime::now();
     storage.put_user(user.clone()).await?;
     crate::v1::users::status_changed(state, &before, &user).await;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Restored {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Restored {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -174,9 +171,8 @@ async fn purged(state: &ApiState, user: &User, report: &PurgeReport) {
     for aor in &report.removed_aors {
         crate::v1::registrations::announce_removed(state, user.tenant_id, aor, "*").await;
     }
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Deleted {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Deleted {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,

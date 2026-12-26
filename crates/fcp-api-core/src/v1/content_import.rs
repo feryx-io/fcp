@@ -1639,9 +1639,8 @@ async fn move_lcr_routes(
         lines.push(format!("{what}: moved to lcr_routes, as the platform's"));
     }
     if changed {
-        let _ = state
-            .event_bus
-            .publish(fcp_events::PlatformEvent::System(
+        state
+            .publish_event(fcp_events::PlatformEvent::System(
                 fcp_events::SystemEvent::ConfigChanged {
                     entity_type: "lcr_route".to_string(),
                     entity_id: "moved".to_string(),

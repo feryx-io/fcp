@@ -166,9 +166,8 @@ fn check_permission(state: &ApiState, identity: &AuthIdentity) -> Result<(), Api
 }
 
 async fn announce(state: &ApiState, tenant: &TenantId) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "branding".to_string(),
             entity_id: tenant.to_string(),
             tenant_id: *tenant,
