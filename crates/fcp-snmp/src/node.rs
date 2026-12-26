@@ -282,9 +282,10 @@ impl NodeTraps {
 
     /// The watchdog's own alarm about another node (`docs/SNMP.md` §2.2,
     /// the third sender): `fcpServiceDown` when its beacon went, and
-    /// `fcpServiceUp` when it is back. Sent without asking what was raised
-    /// before — the admin holding the sweep may have changed since — so a
-    /// clear is sent every time the node comes back.
+    /// `fcpServiceUp` when it is back. Sent without asking what this
+    /// process raised before — the admin holding the sweep may have changed
+    /// since — so the caller decides from its kept record: the admin clears
+    /// only a node it found lost, never one that stopped on purpose.
     pub fn peer(self: &Arc<Self>, peer_id: &str, peer_kind: &str, down: Option<&str>) {
         let alarm_id = format!("fcpServiceDown/{peer_id}");
         let item = match down {

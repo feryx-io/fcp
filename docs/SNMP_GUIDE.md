@@ -38,9 +38,10 @@ until they are.
 Download `FCP-MIB.txt` from System › SNMP (the header's MIB button). It is
 also kept in the repository at
 [`docs/snmp/FCP-MIB.txt`](snmp/FCP-MIB.txt). It imports `SNMPv2-SMI`,
-`SNMPv2-TC`, `SNMPv2-CONF`, `SNMP-FRAMEWORK-MIB` and `ITU-ALARM-TC-MIB`, so
-the manager needs those too. net-snmp ships all but the last; it is RFC
-3877's and most managers carry it.
+`SNMPv2-TC`, `SNMPv2-CONF` and `SNMP-FRAMEWORK-MIB`, so the manager needs
+those too; net-snmp and most managers ship all four. Severities are FCP's
+own `FcpAlarmSeverity` (X.733's, numbered as ITU-ALARM-TC numbers them),
+so `ITU-ALARM-TC-MIB` itself is not needed.
 
 **The enterprise number.** FCP's OIDs sit under `1.3.6.1.4.1.68132`,
 Feryx's IANA private enterprise number. Releases before v0.25.838 used
@@ -142,7 +143,7 @@ failed to send.
 ### net-snmp `snmptrapd`
 
 Put the MIB where net-snmp finds it (`~/.snmp/mibs` or
-`/usr/share/snmp/mibs`), with `ITU-ALARM-TC-MIB` beside it. Then write
+`/usr/share/snmp/mibs`). Then write
 `snmptrapd.conf`:
 
 ```
@@ -256,8 +257,11 @@ The catalog tab lists every trap and every event, and what each becomes.
    `fcpTestTrap` from the admin's engine.
 2. For the events path, restart a call manager from System › Configuration.
    It drains first, and `fcpNodeDraining` arrives.
-3. For the watchdog, stop a node. `fcpServiceDown` arrives within the
-   beacon's timeout.
+3. For the watchdog, kill a node (`docker kill`, not a stop or a restart).
+   `fcpServiceDown` arrives within the beacon's timeout, and `fcpServiceUp`
+   when it is back. A node stopped or restarted on purpose says so itself
+   (`fcpNodeStopping`, then `fcpNodeStarted`), and the watchdog sends
+   neither.
 4. If nothing arrives, look at the destination's history:
    - *sent* means it left FCP. Look at the manager's user and engine ID.
    - *acknowledged* means the manager answered an inform.
