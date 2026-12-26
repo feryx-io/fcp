@@ -39,6 +39,14 @@ pub trait ConferenceHandler: Send + Sync {
         peer_identity: Option<std::sync::Arc<sip_transport::PeerIdentity>>,
     ) -> Result<()>;
 
+    /// Wait, briefly, while `request`'s call is still joining the room:
+    /// answered, its participant listed, its session not stored yet. The
+    /// node calls it before taking any request in a dialog but ACK and
+    /// BYE, so a hold or an INFO sent just after the answer finds the
+    /// call rather than being refused 481. Returns at once for a call
+    /// that is not joining.
+    async fn settle(&self, _request: &sip_core::Request) {}
+
     /// Whether `request` is in one of the room's dialogs: a participant's
     /// re-INVITE. The room keeps its participants' dialogs itself, not in
     /// the node's dialog manager, so an INVITE in one would otherwise be
