@@ -99,8 +99,15 @@ format = "compact"
         .await
         .expect("INVITE sent");
     call.answered(SOON).await.expect("the mailbox answers");
-    // The beep, then the caller speaks for two seconds and hangs up.
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    // A mailbox with no greeting, and no default one: a moment of silence,
+    // then the beep is still heard (D8b).
+    call.media().play_tone(300.0, 4000);
+    if !call.media().heard(1000, SOON).await {
+        let logs = server.kill().await;
+        db.drop_db().await;
+        panic!("no beep after a mailbox with no greeting\n{logs}");
+    }
+    // Then the caller speaks for two seconds and hangs up.
     call.media().play_tone(440.0, 2000);
     tokio::time::sleep(Duration::from_millis(2200)).await;
     assert_eq!(call.hangup().await.expect("BYE"), 200);

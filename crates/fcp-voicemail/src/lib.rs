@@ -1057,7 +1057,8 @@ impl VoicemailService {
                 // No greeting available — play 1 second of silence as a brief pause
                 // before the beep. This is better than failing the call entirely.
                 info!(call_id = %call_id, "No greeting configured, playing silence before beep");
-                self.media_manager
+                let playback_id = self
+                    .media_manager
                     .play_tone(
                         call_id,
                         0.0,
@@ -1067,6 +1068,12 @@ impl VoicemailService {
                     )
                     .await
                     .context("Failed to play silence as greeting fallback")?;
+                // Waited for as a greeting is: a beep started while it
+                // plays is lost (D8b).
+                self.media_manager
+                    .wait_playback_completion(playback_id)
+                    .await
+                    .context("Silence before the beep failed")?;
                 Ok(())
             }
         }
