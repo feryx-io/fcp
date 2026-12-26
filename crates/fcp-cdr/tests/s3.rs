@@ -183,3 +183,37 @@ async fn puts_bytes_with_their_content_type_and_cache_control() {
     target.delete(&key).await.unwrap();
     assert!(target.get(&key).await.unwrap().is_none());
 }
+
+/// A presigned URL (`docs/WEBINARS.md` §2.8: a webinar's segment in a
+/// private bucket) fetches the object with no credentials, a tampered one
+/// does not, and the bucket's plain URL does not either.
+#[tokio::test]
+async fn a_presigned_url_reads_a_private_object_and_nothing_else() {
+    let config = require_s3!();
+    let target = S3Target::new(config).unwrap();
+    let key = format!("test/{}/hls/seg 1.m4s", uuid::Uuid::new_v4());
+    target
+        .put_bytes(&key, b"segment".to_vec(), "video/mp4", None)
+        .await
+        .unwrap();
+    let plain = reqwest::Client::new();
+    let url = target.presigned_url(&key, std::time::Duration::from_secs(60));
+    assert!(url.contains("X-Amz-Signature="), "{url}");
+    let got = plain.get(&url).send().await.unwrap();
+    assert_eq!(got.status().as_u16(), 200, "{url}");
+    assert_eq!(got.bytes().await.unwrap().as_ref(), b"segment");
+
+    let tampered = url.replace("X-Amz-Expires=60", "X-Amz-Expires=600");
+    assert_ne!(tampered, url);
+    let refused = plain.get(&tampered).send().await.unwrap().status().as_u16();
+    assert_eq!(refused, 403, "a changed expiry is refused");
+    let unsigned = plain
+        .get(target.object_url(&key))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16();
+    assert!(unsigned == 403 || unsigned == 401, "unsigned: {unsigned}");
+    target.delete(&key).await.unwrap();
+}

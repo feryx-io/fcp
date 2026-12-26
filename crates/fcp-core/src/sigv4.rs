@@ -1,7 +1,9 @@
 //! AWS Signature Version 4, header-based, with the payload hash signed:
 //! what an S3-compatible store needs to accept a PUT and verify the body
 //! it received is the body signed (the CDR archive, firmware images), and
-//! what any other AWS API takes (Polly, `fcp_media::tts`).
+//! what any other AWS API takes (Polly, `fcp_media::tts`). And by query
+//! string, for a URL its holder can fetch without credentials until it
+//! expires (`presign_query`: a webinar's segments in a private bucket).
 
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
@@ -124,19 +126,88 @@ pub fn authorization(
         sha256_hex(canonical_request.as_bytes())
     );
 
-    let k_date = hmac(
-        format!("AWS4{}", credentials.secret_access_key).as_bytes(),
-        &date,
-    );
-    let k_region = hmac(&k_date, region);
-    let k_service = hmac(&k_region, service);
-    let k_signing = hmac(&k_service, "aws4_request");
-    let signature = hex::encode(hmac(&k_signing, &string_to_sign));
+    let signature = sign(credentials, &date, region, service, &string_to_sign);
 
     format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
         credentials.access_key_id
     )
+}
+
+/// The signature of `string_to_sign` under the key derived for `date`,
+/// `region` and `service`.
+fn sign(
+    credentials: &Credentials,
+    date: &str,
+    region: &str,
+    service: &str,
+    string_to_sign: &str,
+) -> String {
+    let k_date = hmac(
+        format!("AWS4{}", credentials.secret_access_key).as_bytes(),
+        date,
+    );
+    let k_region = hmac(&k_date, region);
+    let k_service = hmac(&k_region, service);
+    let k_signing = hmac(&k_service, "aws4_request");
+    hex::encode(hmac(&k_signing, string_to_sign))
+}
+
+/// The query of a presigned `method` request for `path` (already
+/// URI-encoded, as sent) at `host`, good for `expires_secs` from `now`:
+/// the `X-Amz-*` parameters, `X-Amz-Signature` last. Only `host` is
+/// signed and the payload is not, so whoever holds the URL can make the
+/// request until it expires, and nothing else (AWS's "Authenticating
+/// Requests: Using Query Parameters"). The values are unencoded.
+#[allow(clippy::too_many_arguments)]
+pub fn presign_query(
+    method: &str,
+    path: &str,
+    host: &str,
+    credentials: &Credentials,
+    region: &str,
+    service: &str,
+    now: DateTime<Utc>,
+    expires_secs: u64,
+) -> Vec<(String, String)> {
+    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let date = now.format("%Y%m%d").to_string();
+    let scope = format!("{date}/{region}/{service}/aws4_request");
+    let mut query = vec![
+        (
+            "X-Amz-Algorithm".to_string(),
+            "AWS4-HMAC-SHA256".to_string(),
+        ),
+        (
+            "X-Amz-Credential".to_string(),
+            format!("{}/{scope}", credentials.access_key_id),
+        ),
+        ("X-Amz-Date".to_string(), amz_date.clone()),
+        ("X-Amz-Expires".to_string(), expires_secs.to_string()),
+        ("X-Amz-SignedHeaders".to_string(), "host".to_string()),
+    ];
+    if let Some(token) = &credentials.session_token {
+        query.push(("X-Amz-Security-Token".to_string(), token.clone()));
+    }
+    let mut encoded: Vec<(String, String)> = query
+        .iter()
+        .map(|(k, v)| (uri_encode(k, false), uri_encode(v, false)))
+        .collect();
+    encoded.sort();
+    let canonical_query = encoded
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let canonical_request =
+        format!("{method}\n{path}\n{canonical_query}\nhost:{host}\n\nhost\nUNSIGNED-PAYLOAD");
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        sha256_hex(canonical_request.as_bytes())
+    );
+    let signature = sign(credentials, &date, region, service, &string_to_sign);
+    query.push(("X-Amz-Signature".to_string(), signature));
+    query
 }
 
 #[cfg(test)]
@@ -159,6 +230,54 @@ mod tests {
 
     fn signature(auth: &str) -> &str {
         auth.rsplit("Signature=").next().unwrap()
+    }
+
+    /// AWS's own example of a presigned GET (S3 API reference,
+    /// "Authenticating Requests: Using Query Parameters").
+    #[test]
+    fn presigned_get_example() {
+        let (creds, now) = example();
+        let query = presign_query(
+            "GET",
+            "/test.txt",
+            "examplebucket.s3.amazonaws.com",
+            &creds,
+            "us-east-1",
+            "s3",
+            now,
+            86400,
+        );
+        let get = |name: &str| {
+            query
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(
+            get("X-Amz-Signature"),
+            Some("aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404")
+        );
+        assert_eq!(
+            get("X-Amz-Credential"),
+            Some("AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request")
+        );
+        assert_eq!(
+            query.last().map(|(k, _)| k.as_str()),
+            Some("X-Amz-Signature")
+        );
+        assert_eq!(get("X-Amz-Security-Token"), None);
+    }
+
+    #[test]
+    fn a_session_token_is_signed_into_a_presigned_query() {
+        let (mut creds, now) = example();
+        let plain = presign_query("GET", "/a", "h", &creds, "us-east-1", "s3", now, 60);
+        creds.session_token = Some("tok/en".into());
+        let with = presign_query("GET", "/a", "h", &creds, "us-east-1", "s3", now, 60);
+        assert!(with
+            .iter()
+            .any(|(k, v)| k == "X-Amz-Security-Token" && v == "tok/en"));
+        assert_ne!(plain.last(), with.last(), "the token changes the signature");
     }
 
     #[test]

@@ -1250,14 +1250,15 @@ pub struct HlsSection {
     /// A bucket every stream is copied to as it is written (W6.3c): keys
     /// `<prefix><sitting>/<file>`, the prefix `hls/` unless set. A
     /// player's requests for segments are then sent there; the playlist
-    /// is still served by the node. The bucket's objects must be readable
-    /// by the players: public, or behind `public_url`.
+    /// is still served by the node. Without `public_url` they are sent to
+    /// a presigned URL good for five minutes, so the bucket may stay
+    /// private.
     #[setting(section)]
     #[serde(default)]
     pub s3: Option<fcp_core::FirmwareS3Config>,
     /// The base URL players reach the bucket's objects by, a CDN in front
-    /// of it: a segment is sent to `<public_url>/<key>`. Unset, the
-    /// bucket's own URL.
+    /// of it: a segment is sent to `<public_url>/<key>`, unsigned. Unset,
+    /// to the bucket itself, presigned for five minutes.
     #[setting(platform, live, format = "url")]
     #[serde(default)]
     pub public_url: Option<String>,
