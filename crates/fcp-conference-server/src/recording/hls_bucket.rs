@@ -11,7 +11,9 @@
 //! bucket is for delivery: a request for the init segment or a segment
 //! that is in the bucket is redirected there, through
 //! `[conference.hls] public_url` (a CDN in front of the bucket) when that
-//! is set. The playlist is always served by the node, so a player keeps
+//! is set, and otherwise to a presigned URL good for `SIGNED_FOR`, so the
+//! bucket can stay private and a link holder cannot fetch from it once
+//! their link has gone. The playlist is always served by the node, so a player keeps
 //! coming back through the stream link for it, and a segment the bucket
 //! does not have yet, or never got, is served from the directory.
 //!
@@ -33,6 +35,10 @@ use super::hls;
 /// Files waiting to be put before a copy is given up on: about two minutes
 /// of 2 s segments with their playlists.
 const QUEUE: usize = 128;
+
+/// How long a redirect to a private bucket's segment can be followed: a
+/// player follows it at once, and a copied URL soon stops working.
+const SIGNED_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// What the bucket holds of one sitting's stream.
 #[derive(Default)]
@@ -163,7 +169,7 @@ impl HlsBucket {
     }
 
     /// Where a player is sent for `file` of `sitting`: the bucket's copy,
-    /// when it has one. Never the playlist.
+    /// when it has one, through the CDN or presigned. Never the playlist.
     pub fn redirect(&self, sitting: &str, file: &str) -> Option<String> {
         if file == hls::PLAYLIST {
             return None;
@@ -175,7 +181,7 @@ impl HlsBucket {
         let key = self.key(sitting, file);
         Some(match &self.public_url {
             Some(base) => format!("{base}/{key}"),
-            None => self.target.object_url(&key),
+            None => self.target.presigned_url(&key, SIGNED_FOR),
         })
     }
 
@@ -210,4 +216,51 @@ pub fn copied_files(dir: &std::path::Path) -> Vec<String> {
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .filter(|n| hls::is_stream_file(n))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bucket(public_url: Option<&str>) -> HlsBucket {
+        let config = fcp_core::FirmwareS3Config {
+            bucket: "streams".into(),
+            region: "auto".into(),
+            endpoint: Some("https://storage.example.test".into()),
+            path_style: true,
+            access_key_id: Some("AKID".into()),
+            secret_access_key: Some("secret".into()),
+            session_token: None,
+            prefix: None,
+        };
+        let b = HlsBucket::new(&config, public_url.map(String::from)).unwrap();
+        let mut copy = Copy::default();
+        copy.uploaded.insert("seg-1.m4s".into());
+        b.copies.insert("s1".into(), Arc::new(Mutex::new(copy)));
+        b
+    }
+
+    #[test]
+    fn a_private_buckets_segment_is_sent_presigned_for_a_while() {
+        let url = bucket(None)
+            .redirect("s1", "seg-1.m4s")
+            .expect("redirected");
+        assert!(
+            url.starts_with("https://storage.example.test/streams/hls/s1/seg-1.m4s?"),
+            "{url}"
+        );
+        assert!(url.contains("X-Amz-Signature="), "{url}");
+        assert!(url.contains("X-Amz-Expires=300"), "{url}");
+        assert!(!url.contains("secret"), "{url}");
+        assert_eq!(bucket(None).redirect("s1", "seg-2.m4s"), None, "not copied");
+        assert_eq!(bucket(None).redirect("s1", hls::PLAYLIST), None);
+    }
+
+    #[test]
+    fn a_cdns_segment_is_sent_unsigned() {
+        let url = bucket(Some("https://cdn.example.test/live/"))
+            .redirect("s1", "seg-1.m4s")
+            .unwrap();
+        assert_eq!(url, "https://cdn.example.test/live/hls/s1/seg-1.m4s");
+    }
 }

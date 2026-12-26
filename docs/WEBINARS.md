@@ -1279,8 +1279,10 @@ For an audience that is not on FCP at all.
           again).
         - **Delivery.** The node answers a request for the init segment or a
           segment the bucket holds with a 302 to `<public_url>/<key>`
-          (`[conference.hls] public_url`, a CDN in front of the bucket), or
-          to the bucket's own URL when that is unset. A peer's redirect is
+          (`[conference.hls] public_url`, a CDN in front of the bucket), or,
+          when that is unset, to the bucket's object presigned (SigV4 by
+          query string) for five minutes (v0.25.883: D8 found a private
+          bucket's segments refused with 403). A peer's redirect is
           passed on, never followed, and so is the admin's: a stream link's
           player fetches the segments from the CDN.
           - **A deviation from §2.8:** the playlist is never redirected. It
@@ -1290,10 +1292,12 @@ For an audience that is not on FCP at all.
             it, and otherwise served by the node. A playlist redirected to a
             copy that had stopped would leave the player on a playlist that
             never grows.
-          - The bucket's objects must be readable by players: public, or
-            behind the CDN. The sitting's id in their keys is a link
-            holder's to see, so a segment can be fetched from the bucket
-            after the link expires.
+          - Without a CDN the bucket can stay private: each redirect is a
+            URL good for five minutes, so a segment cannot be fetched from
+            the bucket long after the link expires. A player in a browser
+            (the watch page's hls.js) fetches the bucket cross-origin, so
+            the bucket needs a CORS rule allowing `GET` from the admin's
+            origin. Through `public_url`, the CDN decides who reads it.
           - Which files are in the bucket is kept in memory. After the node
             restarts, the old stream's segments are served by the node, its
             replay included.
@@ -1307,7 +1311,11 @@ For an audience that is not on FCP at all.
           - `api_postgres.rs`: the node's redirect passed on to a link's
             holder with CORS;
           - `fcp-cdr/tests/s3.rs` `puts_bytes_with_their_content_type_and_cache_control`
-            against Garage.
+            against Garage, and `a_presigned_url_reads_a_private_object_and_nothing_else`
+            against Garage and Google Cloud Storage (a changed expiry and the
+            unsigned URL refused); `fcp_core::sigv4`'s presigning against
+            AWS's own example; `hls_bucket.rs`'s redirects, presigned without
+            `public_url` and unsigned through it.
       - **W6.3d: the admin UI's Stream tab.** **Done** (v0.25.608). As
         built:
         - **The meeting's form:** "Stream out as HLS" for a webinar (the

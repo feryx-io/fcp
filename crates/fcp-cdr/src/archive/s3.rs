@@ -374,6 +374,41 @@ impl S3Target {
         url.to_string()
     }
 
+    /// A URL that fetches `key` without credentials for `expires` (at most
+    /// a week, as S3 allows): for a reader of a private bucket.
+    pub fn presigned_url(&self, key: &str, expires: Duration) -> String {
+        let mut url = self.base.clone();
+        let path = format!("{}{}", url.path(), sigv4::uri_encode(key, true));
+        url.set_path(&path);
+        let host = match url.port() {
+            Some(port) => format!("{}:{port}", url.host_str().unwrap_or_default()),
+            None => url.host_str().unwrap_or_default().to_string(),
+        };
+        let query = sigv4::presign_query(
+            "GET",
+            url.path(),
+            &host,
+            &self.credentials,
+            &self.config.region,
+            "s3",
+            SystemTime::now().into(),
+            expires.as_secs().clamp(1, 7 * 24 * 3600),
+        );
+        let text = query
+            .iter()
+            .map(|(k, v)| {
+                format!(
+                    "{}={}",
+                    sigv4::uri_encode(k, false),
+                    sigv4::uri_encode(v, false)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        url.set_query(Some(&text));
+        url.to_string()
+    }
+
     /// Remove the object at `key`; one that is not there is no error.
     pub async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
         self.retrying("DELETE", || async {

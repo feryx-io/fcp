@@ -1430,7 +1430,7 @@ One platform setting each, stored under its first name and read by each service 
 |---|---|---|---|---|---|
 | `conference.hls.dir` | string or none (path) |  | node | live | Where each sitting's stream is written, in a directory named for the sitting. Default: `hls` under `recordings_dir`. |
 | `conference.hls.enabled` | boolean | `false` | service | live | Whether this node streams at all. A build without the `recording-mp4` feature cannot, and says so at startup. Default: false. |
-| `conference.hls.public_url` | string or none (url) |  | platform | live | The base URL players reach the bucket's objects by, a CDN in front of it: a segment is sent to `<public_url>/<key>`. Unset, the bucket's own URL. |
+| `conference.hls.public_url` | string or none (url) |  | platform | live | The base URL players reach the bucket's objects by, a CDN in front of it: a segment is sent to `<public_url>/<key>`, unsigned. Unset, to the bucket itself, presigned for five minutes. |
 
 ### `[conference.hls.s3]`
 
