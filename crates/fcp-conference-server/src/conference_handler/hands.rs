@@ -22,12 +22,28 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::{debug, info, warn};
 
-/// The room's answer to an `fcp-qa` INFO: a status, its reason phrase,
+/// The room's answer to an `fcp-qa` or `fcp-chat` INFO: a status, its reason phrase,
 /// and why, as text, when the INFO was refused for a reason an app shows.
-pub(super) struct QaAnswer {
+pub(super) struct InfoAnswer {
     pub code: u16,
     pub reason: &'static str,
     pub why: Option<String>,
+}
+
+impl InfoAnswer {
+    /// The SIP response to `request`: why, when there is one, as a
+    /// `text/plain` body.
+    pub(super) fn respond(self, request: &sip_core::Request) -> sip_core::Response {
+        let mut response =
+            sip_uas::UserAgentServer::create_response(request, self.code, self.reason);
+        if let Some(why) = self.why {
+            let headers = response.headers_mut();
+            let _ = headers.set_or_push("Content-Type", "text/plain");
+            let _ = headers.set_or_push("Content-Length", why.len().to_string());
+            let _ = response.set_body(bytes::Bytes::from(why));
+        }
+        response
+    }
 }
 
 /// Why a hand or the stage could not be moved.
@@ -245,8 +261,8 @@ impl ConferenceCallHandler {
     /// room alone says who is on the stage. A question past the room's or
     /// the participant's cap is 486 with why, as text, so an app can tell
     /// a full room from a refusal (403) (`docs/DEEP_TESTING_2.md` §9 D6c).
-    pub(super) fn take_qa(&self, key: &RoomKey, participant_id: &str, body: &[u8]) -> QaAnswer {
-        let answer = |code, reason| QaAnswer {
+    pub(super) fn take_qa(&self, key: &RoomKey, participant_id: &str, body: &[u8]) -> InfoAnswer {
+        let answer = |code, reason| InfoAnswer {
             code,
             reason,
             why: None,
@@ -265,7 +281,7 @@ impl ConferenceCallHandler {
                 Err(e) => {
                     debug!(participant = %participant_id, error = %e, "fcp-qa INFO refused");
                     match e {
-                        QaError::TooMany => QaAnswer {
+                        QaError::TooMany => InfoAnswer {
                             code: 486,
                             reason: "Busy Here",
                             why: Some(e.to_string()),

@@ -580,7 +580,9 @@ For an audience that is not on FCP at all.
       room as well. Under `off` nobody posts to the room. Hosts and
       panelists always have their own channel.
     - **Posting.** Anyone in the room posts, at most 1,000 characters and
-      10 messages in 10 seconds (429, or 403 by INFO):
+      10 messages in 10 seconds (429; by INFO 486 Busy Here with why,
+      "too many messages; wait a moment", as a `text/plain` body, as a
+      question past its cap is):
       - by an `fcp-chat` INFO (`application/vnd.fcp.chat+json`),
         `{"op":"post","text":…,"to":…}`;
       - by the app's `POST /me/conferences/live/{room}/chat`, by call;
