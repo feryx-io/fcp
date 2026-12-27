@@ -774,9 +774,8 @@ impl From<UpdateTrunkRequest> for TrunkFields {
 /// the tenants' trunks now rather than at the next backstop tick
 /// (`docs/TENANT_TRUNKS.md` §4).
 pub(crate) async fn announce_trunk_change(state: &ApiState, entity_id: &str, tenant_id: TenantId) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "trunk".to_string(),
             entity_id: entity_id.to_string(),
             tenant_id,

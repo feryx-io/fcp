@@ -92,9 +92,8 @@ pub async fn end_session(
         return Ok(false);
     };
     info!(session_id = %ended.id, device_id = %ended.device_id, reason = by.as_str(), "Hoteling session ended by the API");
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::HotelingLogout {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::HotelingLogout {
             session_id: ended.id.to_string(),
             user_id: ended.user_id.to_string(),
             device_id: ended.device_id.to_string(),

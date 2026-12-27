@@ -295,9 +295,8 @@ pub(crate) async fn announce_removed(
     aor: &str,
     contact: &str,
 ) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::Registration(
+    state
+        .publish_event(PlatformEvent::Registration(
             RegistrationEvent::Unregistered {
                 aor: aor.to_string(),
                 contact: contact.to_string(),

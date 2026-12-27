@@ -378,9 +378,8 @@ pub async fn create_extension(
     }
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "extension".to_string(),
             entity_id: extension.id.to_string(),
             tenant_id: extension.tenant_id,
@@ -479,9 +478,8 @@ pub async fn update_extension(
         .map_err(|e| ApiError::Internal(format!("Failed to update extension: {}", e)))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "extension".to_string(),
             entity_id: extension.id.to_string(),
             tenant_id: extension.tenant_id,
@@ -529,9 +527,8 @@ pub async fn delete_extension(
         .map_err(|e| ApiError::Internal(format!("Failed to delete extension: {}", e)))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "extension".to_string(),
             entity_id: extension.id.to_string(),
             tenant_id: extension.tenant_id,

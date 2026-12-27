@@ -207,9 +207,8 @@ pub async fn delete_settings(
 }
 
 async fn announce(state: &ApiState, tenant: &fcp_core::TenantId) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "speech".to_string(),
             entity_id: tenant.to_string(),
             tenant_id: *tenant,

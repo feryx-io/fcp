@@ -1699,9 +1699,8 @@ pub async fn update_my_executive(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
     tracing::info!(assistant = %user.username, executive = %executive_id, opted_in = body.opted_in, "An assistant opted in or out");
-    let _ = state
-        .event_bus
-        .publish(fcp_events::PlatformEvent::User(
+    state
+        .publish_event(fcp_events::PlatformEvent::User(
             fcp_events::UserEvent::CallingChanged {
                 user_id: executive_id.to_string(),
                 username: String::new(),

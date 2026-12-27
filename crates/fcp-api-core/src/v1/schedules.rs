@@ -79,9 +79,8 @@ fn parse_id(id: &str) -> Result<ScheduleId, ApiError> {
 }
 
 async fn announce(state: &ApiState, schedule: &Schedule) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "schedule".to_string(),
             entity_id: schedule.id.to_string(),
             tenant_id: schedule.tenant_id,

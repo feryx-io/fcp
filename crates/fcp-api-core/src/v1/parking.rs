@@ -170,9 +170,8 @@ async fn owned(state: &ApiState, tenant: &TenantId, id: &str) -> Result<ParkingL
 }
 
 async fn announce(state: &ApiState, lot: &ParkingLot) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "parking_lot".to_string(),
             entity_id: lot.id.clone(),
             tenant_id: lot.tenant_id,

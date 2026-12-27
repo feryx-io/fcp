@@ -636,9 +636,8 @@ pub async fn create_user(
     sync_user_extension(storage, &user, None).await?;
 
     // Publish user created event
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Created {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Created {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -647,9 +646,8 @@ pub async fn create_user(
         .await;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user.id.to_string(),
             tenant_id: user.tenant_id,
@@ -878,9 +876,8 @@ pub async fn update_user(
     }
 
     // Publish user updated event
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Updated {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Updated {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -890,9 +887,8 @@ pub async fn update_user(
         .await;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user.id.to_string(),
             tenant_id: user.tenant_id,
@@ -993,9 +989,8 @@ pub async fn update_password(
     crate::v1::auth_session::revoke_sessions(&state, &user_id, None, "password reset").await;
 
     // Publish ConfigChanged event for cache invalidation (credentials changed)
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user_id_str,
             tenant_id,
@@ -1088,9 +1083,8 @@ pub async fn update_digest_password(
     require_storage!(state).put_user(user).await?;
 
     // Publish ConfigChanged event for cache invalidation (credentials changed)
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user_id_str,
             tenant_id,
@@ -1172,9 +1166,8 @@ pub async fn delete_digest_password(
     require_storage!(state).put_user(user).await?;
 
     // Publish ConfigChanged event for cache invalidation (credentials changed)
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user_id_str,
             tenant_id,
@@ -1236,9 +1229,8 @@ pub async fn unlock_user(
     storage.put_user(user.clone()).await?;
     status_changed(&state, &before, &user).await;
     lockout_lifted(&state, &user, &identity.actor()).await;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Updated {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Updated {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,
@@ -1247,9 +1239,8 @@ pub async fn unlock_user(
         }))
         .await;
     // The call managers' credential caches hear of it.
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "user".to_string(),
             entity_id: user.id.to_string(),
             tenant_id: user.tenant_id,
@@ -1437,9 +1428,8 @@ pub(crate) async fn rename(
         )));
     }
     let renamed = storage.rename_user(user, new_username).await?;
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Renamed {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Renamed {
             user_id: renamed.id.to_string(),
             old_username: user.username.clone(),
             username: renamed.username.clone(),
@@ -1616,9 +1606,8 @@ pub(crate) async fn status_changed(state: &ApiState, before: &User, after: &User
             drop_registrations(state, storage, after).await;
             end_hoteling(state, storage, after).await;
         }
-        let _ = state
-            .event_bus
-            .publish(PlatformEvent::User(UserEvent::Disabled {
+        state
+            .publish_event(PlatformEvent::User(UserEvent::Disabled {
                 user_id: after.id.to_string(),
                 username: after.username.clone(),
                 tenant_id: after.tenant_id,
@@ -1627,9 +1616,8 @@ pub(crate) async fn status_changed(state: &ApiState, before: &User, after: &User
             .await;
         info!(event = "user_suspended", username = %after.username, tenant_id = %after.tenant_id, "User suspended");
     } else if before.is_suspended() && !after.is_suspended() {
-        let _ = state
-            .event_bus
-            .publish(PlatformEvent::User(UserEvent::Enabled {
+        state
+            .publish_event(PlatformEvent::User(UserEvent::Enabled {
                 user_id: after.id.to_string(),
                 username: after.username.clone(),
                 tenant_id: after.tenant_id,

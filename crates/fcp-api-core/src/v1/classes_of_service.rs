@@ -120,9 +120,8 @@ fn parse_id(id: &str) -> Result<ClassOfServiceId, ApiError> {
 }
 
 async fn announce(state: &ApiState, class: &ClassOfService) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "class_of_service".to_string(),
             entity_id: class.id.to_string(),
             tenant_id: class.tenant_id,

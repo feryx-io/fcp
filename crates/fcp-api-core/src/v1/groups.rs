@@ -163,9 +163,8 @@ async fn written(state: &ApiState, mut group: Group, req: GroupRequest) -> Resul
 }
 
 async fn announce(state: &ApiState, group: &Group) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "group".to_string(),
             entity_id: group.id.to_string(),
             tenant_id: group.tenant_id,
@@ -176,9 +175,8 @@ async fn announce(state: &ApiState, group: &Group) {
 
 /// A user's groups changed: what they may do changed with them.
 pub(crate) async fn membership_changed(state: &ApiState, user: &User) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::User(UserEvent::Updated {
+    state
+        .publish_event(PlatformEvent::User(UserEvent::Updated {
             user_id: user.id.to_string(),
             username: user.username.clone(),
             tenant_id: user.tenant_id,

@@ -304,9 +304,8 @@ pub async fn create_location(
         .map_err(|e| ApiError::Internal(format!("Failed to create location: {}", e)))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "location".to_string(),
             entity_id: location.id.to_string(),
             tenant_id: location.tenant_id,
@@ -430,9 +429,8 @@ pub async fn update_location(
         .map_err(|e| ApiError::Internal(format!("Failed to update location: {}", e)))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "location".to_string(),
             entity_id: location.id.to_string(),
             tenant_id: location.tenant_id,
@@ -487,9 +485,8 @@ pub async fn delete_location(
         .map_err(|e| ApiError::Internal(format!("Failed to delete location: {}", e)))?;
 
     // Publish ConfigChanged event for cache invalidation
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: "location".to_string(),
             entity_id: location.id.to_string(),
             tenant_id: location.tenant_id,

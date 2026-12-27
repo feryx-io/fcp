@@ -770,9 +770,8 @@ fn service_from(service: Option<&str>) -> Result<Option<String>, ApiError> {
 /// Tell the nodes their access rules changed
 /// (`docs/CONFIGURATION_IN_DATABASE.md` C9d2).
 pub async fn announce_access_rules(state: &ApiState, id: &str) {
-    let _ = state
-        .event_bus
-        .publish(PlatformEvent::System(SystemEvent::ConfigChanged {
+    state
+        .publish_event(PlatformEvent::System(SystemEvent::ConfigChanged {
             entity_type: fcp_sip::access_rules::ENTITY.to_string(),
             entity_id: id.to_string(),
             tenant_id: fcp_core::TenantId::nil(),
