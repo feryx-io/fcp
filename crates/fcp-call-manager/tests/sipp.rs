@@ -866,10 +866,62 @@ async fn metrics(stack: &Stack) -> String {
 
 /// How many of a flood's requests were answered `code`.
 fn answered(out: &SippOutcome, code: u16) -> usize {
+    received(out, code).count()
+}
+
+/// How many of SIPp's requests were answered `code`, each counted once:
+/// over UDP a request sent again (or a response the node resends to it)
+/// arrives twice, and a flood's count is of requests, not of datagrams.
+fn requests_answered(out: &SippOutcome, code: u16) -> usize {
+    received(out, code)
+        .filter_map(|m| {
+            m.lines().find_map(|l| {
+                let (name, value) = l.split_once(':')?;
+                let name = name.trim();
+                (name.eq_ignore_ascii_case("call-id") || name.eq_ignore_ascii_case("i"))
+                    .then(|| value.trim().to_string())
+            })
+        })
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
+/// A REGISTER whose 401 SIPp received twice, the second time because
+/// it sent the REGISTER again, was one request challenged: a trusted
+/// flood of 400 once counted 401 challenges this way.
+#[test]
+fn a_response_received_twice_answered_one_request() {
+    let block = |call_id: &str, compact: bool| {
+        let header = if compact { "i" } else { "Call-ID" };
+        format!(
+            "-----------------------------------------------\n\
+             2026-12-27 UDP message received [500] bytes :\n\n\
+             SIP/2.0 401 Unauthorized\n\
+             {header}: {call_id}\n\
+             CSeq: 1 REGISTER\n\n"
+        )
+    };
+    let out = SippOutcome {
+        code: Some(0),
+        messages: [
+            block("1-1@127.0.0.2", false),
+            block("1-1@127.0.0.2", false),
+            block("2-1@127.0.0.2", true),
+        ]
+        .concat(),
+        errors: String::new(),
+    };
+    assert_eq!(answered(&out, 401), 3, "every datagram");
+    assert_eq!(requests_answered(&out, 401), 2, "every request once");
+    assert_eq!(requests_answered(&out, 503), 0);
+}
+
+/// The responses `code` SIPp received, each as its message log block.
+fn received(out: &SippOutcome, code: u16) -> impl Iterator<Item = &str> {
+    let status = format!("SIP/2.0 {code} ");
     out.messages
         .split("-----------------------------------------------")
-        .filter(|m| m.contains("message received") && m.contains(&format!("SIP/2.0 {code} ")))
-        .count()
+        .filter(move |m| m.contains("message received") && m.contains(&status))
 }
 
 /// A REGISTER flood from one address, then an INVITE flood from it, each
@@ -923,7 +975,10 @@ async fn a_flood_from_one_source_costs_that_source() {
         )
         .await;
     let flood = flood.wait(Duration::from_secs(30)).await;
-    let (challenged, refused) = (answered(&flood, 401), answered(&flood, 503));
+    let (challenged, refused) = (
+        requests_answered(&flood, 401),
+        requests_answered(&flood, 503),
+    );
     eprintln!("REGISTER flood: {challenged} challenged, {refused} refused");
     assert!(
         refused > 300,
@@ -968,7 +1023,10 @@ async fn a_flood_from_one_source_costs_that_source() {
     let callee = callee.wait(Duration::from_secs(10)).await;
     stack.both_passed(&caller, &callee, "carol's call").await;
     let flood = flood.wait(Duration::from_secs(30)).await;
-    let (challenged, refused) = (answered(&flood, 401), answered(&flood, 503));
+    let (challenged, refused) = (
+        requests_answered(&flood, 401),
+        requests_answered(&flood, 503),
+    );
     eprintln!("INVITE flood: {challenged} challenged, {refused} refused");
     assert!(
         refused > 300,
@@ -1016,7 +1074,10 @@ async fn refusals_at_the_edge_are_sent_once() {
         )
         .wait(Duration::from_secs(30))
         .await;
-    let (challenged, refused) = (answered(&flood, 401), answered(&flood, 503));
+    let (challenged, refused) = (
+        requests_answered(&flood, 401),
+        requests_answered(&flood, 503),
+    );
     eprintln!("unACKed INVITE flood: {challenged} challenged, {refused} refused");
     assert!(
         refused > 100,
@@ -1044,7 +1105,7 @@ async fn options_at_400(sipp: &Sipp, stack: &Stack, from: Ipv4Addr) -> usize {
         )
         .wait(Duration::from_secs(30))
         .await;
-    answered(&out, 200)
+    requests_answered(&out, 200)
 }
 
 /// siphon-rs drops, unread, what one address sends over `[sip]
@@ -1109,7 +1170,10 @@ async fn registers_per_source_are_limited_by_default() {
             )
             .wait(Duration::from_secs(30))
             .await;
-        answers.push((answered(&flood, 401), answered(&flood, 503)));
+        answers.push((
+            requests_answered(&flood, 401),
+            requests_answered(&flood, 503),
+        ));
         // The next second's bucket is the next source's.
         tokio::time::sleep(Duration::from_millis(1100)).await;
     }
