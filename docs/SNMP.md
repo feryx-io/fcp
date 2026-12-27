@@ -458,8 +458,9 @@ guide says so.
     `docs_snmp_fcp_mib_is_the_catalog` (`FCP_WRITE_MIB=1` rewrites it).
   - `crates/fcp-testkit/tests/snmp_mib.rs`: `smilint -l 6` says nothing, and
     `snmptrapd` with the MIB loaded names every trap and object as the MIB
-    does. CI installs `smitools` and the IETF base MIBs (from net-snmp's
-    source, checksummed) into `FCP_MIB_DIR`.
+    does. CI installs `smitools`; the IETF base MIBs (from net-snmp's
+    source) are kept in `crates/fcp-testkit/mibs`, or `FCP_MIB_DIR` names
+    others (v0.25.891: CI downloaded them on every run until a 503 failed one).
 - **N2, destinations and the event emitter.** In two parts. N2a done
   (v0.25.828): `fcp_core::snmp` (`SnmpDestination`, `SnmpFilter`,
   `SnmpStore`), `snmp_destinations` (migration 200; the community and both
