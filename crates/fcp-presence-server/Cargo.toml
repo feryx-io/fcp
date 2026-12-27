@@ -31,7 +31,7 @@ fcp-events = { path = "../fcp-events" }
 
 # Storage backend
 fcp-storage-postgres = { path = "../fcp-storage-postgres" }
-fcp-storage-redis = { path = "../fcp-storage-redis", optional = true }
+fcp-storage-redis = { path = "../fcp-storage-redis", features = ["event-bus"], optional = true }
 fcp-cluster = { path = "../fcp-cluster", optional = true }
 
 # SIP stack from siphon-rs

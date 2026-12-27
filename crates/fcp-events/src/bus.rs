@@ -157,6 +157,18 @@ impl EventPublisher for Both {
     }
 }
 
+/// A node's drain (`system.node_draining`, `system.node_drained`): what a
+/// node whose other events stay local still sends to the cluster, for the
+/// events server's webhooks and SNMP traps.
+pub fn is_drain(event: &PlatformEvent) -> bool {
+    matches!(
+        event,
+        PlatformEvent::System(
+            crate::SystemEvent::NodeDraining { .. } | crate::SystemEvent::NodeDrained { .. }
+        )
+    )
+}
+
 impl Default for InMemoryEventBus {
     fn default() -> Self {
         Self::new()
