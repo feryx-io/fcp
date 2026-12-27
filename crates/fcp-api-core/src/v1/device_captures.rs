@@ -581,10 +581,60 @@ pub async fn upload_capture(
     me: Me,
     Path(id): Path<String>,
     Query(query): Query<UploadQuery>,
+    headers: axum::http::HeaderMap,
     body: Body,
 ) -> Result<impl IntoResponse, ApiError> {
-    let (user, device) = crate::v1::softphone::app_device(&state, &me).await?;
-    if DeviceId::from_str(&id).ok().as_ref() != Some(&device.id) {
+    let declared = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    let mut stream = body.into_data_stream();
+    match upload(&state, &me, &id, &query, declared, &mut stream).await {
+        Ok(kept) => Ok((StatusCode::CREATED, Json(kept))),
+        Err(refused) => {
+            // Read what is left before answering: a client sending its whole
+            // body before it reads, as most do, would otherwise have the
+            // connection closed under it and never see the answer.
+            drain(&mut stream, declared).await;
+            Err(refused)
+        }
+    }
+}
+
+/// How much of a refused upload is read and dropped so its sender sees the
+/// answer, and for how long: past either, the connection closes as before.
+const DRAIN_BYTES: u64 = 64 * 1024 * 1024;
+const DRAIN_TIME: Duration = Duration::from_secs(60);
+
+/// Read and drop the rest of `stream`, up to [`DRAIN_BYTES`] and
+/// [`DRAIN_TIME`]. Nothing is read when the sender declared more than that.
+async fn drain(stream: &mut axum::body::BodyDataStream, declared: Option<u64>) {
+    if declared.is_some_and(|n| n > DRAIN_BYTES) {
+        return;
+    }
+    let _ = tokio::time::timeout(DRAIN_TIME, async {
+        let mut read = 0u64;
+        while let Some(Ok(chunk)) = stream.next().await {
+            read += chunk.len() as u64;
+            if read > DRAIN_BYTES {
+                return;
+            }
+        }
+    })
+    .await;
+}
+
+async fn upload(
+    state: &ApiState,
+    me: &Me,
+    id: &str,
+    query: &UploadQuery,
+    declared: Option<u64>,
+    stream: &mut axum::body::BodyDataStream,
+) -> Result<CaptureResponse, ApiError> {
+    let state = state.clone();
+    let (user, device) = crate::v1::softphone::app_device(&state, me).await?;
+    if DeviceId::from_str(id).ok().as_ref() != Some(&device.id) {
         return Err(ApiError::NotFound(format!("Device {id} not found")));
     }
     let permit = capture_permit(&state, &user, &device.id).await?;
@@ -619,7 +669,10 @@ pub async fn upload_capture(
         .unwrap_or_else(std::env::temp_dir);
     let staged = staging.join(format!(".capture-{}", capture_id.simple()));
     let max = u64::from(permit.max_mb) * 1024 * 1024;
-    let received = receive(body, &staging, &staged, max, permit.max_mb).await;
+    if declared.is_some_and(|n| n > max) {
+        return Err(too_large(permit.max_mb));
+    }
+    let received = receive(stream, &staging, &staged, max, permit.max_mb).await;
     let (size, sha256) = match received {
         Ok(got) => got,
         Err(e) => {
@@ -673,16 +726,19 @@ pub async fn upload_capture(
         size = capture.size,
         "An app uploaded a capture"
     );
-    Ok((
-        StatusCode::CREATED,
-        Json(capture_response(&state, capture).await?),
+    capture_response(&state, capture).await
+}
+
+fn too_large(max_mb: u32) -> ApiError {
+    ApiError::PayloadTooLarge(format!(
+        "A capture may be at most {max_mb} MB (the tenant's diagnostics.capture_max_mb)"
     ))
 }
 
 /// The body into `staged`, checked to be pcapng and at most `max` bytes:
 /// its size and SHA-256.
 async fn receive(
-    body: Body,
+    stream: &mut axum::body::BodyDataStream,
     staging: &std::path::Path,
     staged: &PathBuf,
     max: u64,
@@ -693,15 +749,12 @@ async fn receive(
     let mut out = tokio::fs::File::create(staged).await.map_err(write)?;
     let (mut size, mut hash) = (0u64, Sha256::new());
     let mut head: Vec<u8> = Vec::with_capacity(PCAPNG_MAGIC.len());
-    let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
         let chunk =
             chunk.map_err(|e| ApiError::BadRequest(format!("The upload broke off: {e}")))?;
         size += chunk.len() as u64;
         if size > max {
-            return Err(ApiError::PayloadTooLarge(format!(
-                "A capture may be at most {max_mb} MB (the tenant's diagnostics.capture_max_mb)"
-            )));
+            return Err(too_large(max_mb));
         }
         if head.len() < PCAPNG_MAGIC.len() {
             let take = (PCAPNG_MAGIC.len() - head.len()).min(chunk.len());

@@ -18608,6 +18608,56 @@ async fn an_app_captures_only_while_allowed_and_its_captures_are_kept_held_and_s
         let res = upload(token, path.clone(), body).await;
         assert_eq!(res.status, status, "{path}: {}", res.text);
     }
+    // Over a real connection too: a client that sends its whole body
+    // before reading, as reqwest and most HTTP stacks do, reads the 413
+    // rather than a connection closed under it while it was still sending
+    // (D8, 2026-12-27: a 5 MB capture over a 5 MB limit). The rest of a
+    // refused body is read and dropped, up to a cap, before the answer.
+    let port = app.serve().await;
+    for (what, chunked, magic, refused) in [
+        ("Content-Length", false, true, "413"),
+        ("chunked", true, true, "413"),
+        ("not pcapng, chunked", true, false, "400"),
+    ] {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let first = if magic {
+            pcapng.clone()
+        } else {
+            b"not a capture".to_vec()
+        };
+        let body = [first, vec![0u8; 16 * 1024 * 1024]].concat();
+        let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let framing = if chunked {
+            "Transfer-Encoding: chunked".to_string()
+        } else {
+            format!("Content-Length: {}", body.len())
+        };
+        let head = format!(
+            "POST {mine} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {access}\r\n\
+             Content-Type: application/vnd.tcpdump.pcapng\r\n{framing}\r\n\r\n"
+        );
+        let mut wire = head.into_bytes();
+        if chunked {
+            for c in body.chunks(64 * 1024) {
+                wire.extend(format!("{:x}\r\n", c.len()).as_bytes());
+                wire.extend(c);
+                wire.extend(b"\r\n");
+            }
+            wire.extend(b"0\r\n\r\n");
+        } else {
+            wire.extend(&body);
+        }
+        let written = tcp.write_all(&wire).await;
+        let mut answer = vec![0u8; 64];
+        let read = tcp.read(&mut answer).await;
+        let answer = String::from_utf8_lossy(&answer[..*read.as_ref().unwrap_or(&0)]).to_string();
+        assert!(
+            written.is_ok() && answer.starts_with(&format!("HTTP/1.1 {refused}")),
+            "16 MB over TCP ({what}): write {written:?}, answer {answer:?}"
+        );
+    }
     let kept = upload(access.clone(), mine.clone(), pcapng.clone()).await;
     assert_eq!(kept.status, StatusCode::CREATED, "{}", kept.text);
     let capture = kept.json["id"].as_str().unwrap().to_string();
