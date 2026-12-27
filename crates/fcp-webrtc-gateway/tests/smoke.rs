@@ -202,3 +202,76 @@ bind_address = "127.0.0.1:8095"
         r#""***""#,
     );
 }
+
+/// A gateway's drain reaches the cluster (2026-12-27): `system.node_draining`
+/// is on the cluster's event stream, for the events server's webhooks and
+/// `fcpNodeDraining`. Before, it went to a bus nothing read. Skipped
+/// without `FCP_TEST_REDIS_URL`.
+#[tokio::test]
+async fn a_gateways_drain_reaches_the_cluster() {
+    let Some(redis) = fcp_testkit::cluster::private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let sip = free_port();
+    let http = free_port();
+    let node_id = format!("drain-events-webrtc-{}", uuid::Uuid::new_v4().simple());
+    let config = format!(
+        r#"[service]
+node_id = "{node_id}"
+drain_wait_secs = 0
+
+[http]
+bind_address = "127.0.0.1:{http}"
+public_url = "https://gw1.example.com"
+
+[sip]
+udp_bind = "127.0.0.1:{sip}"
+local_ip = "127.0.0.1"
+
+[storage]
+redis_url = "{redis}"
+
+[conference]
+server_uri = "sip:conf@127.0.0.1:5080"
+
+[auth]
+tokens = ["smoke-token"]
+
+[tls]
+enabled = false
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+    );
+    let (redis_probe, id_probe) = (redis.clone(), node_id.clone());
+    let report = Smoke::new(BIN)
+        .config_toml(config)
+        .health_url(smoke::loopback(http, "/health"))
+        .while_up(move || async move {
+            let operator: &[(&str, &str)] = &[("authorization", "Bearer smoke-token")];
+            let (code, body) = smoke::http_request(
+                "POST",
+                &smoke::loopback(http, "/drain"),
+                operator,
+                Some("{}"),
+            )
+            .await
+            .expect("drain starts");
+            assert_eq!(code, 200, "{body}");
+            let draining = fcp_testkit::cluster::on_the_event_stream(
+                &redis_probe,
+                "system",
+                "node_draining",
+                std::time::Duration::from_secs(10),
+                |e| e["event"]["node_id"] == id_probe.as_str(),
+            )
+            .await;
+            assert_eq!(draining.len(), 1, "the drain is on the cluster's stream");
+        })
+        .run()
+        .await;
+    report.assert_clean();
+}

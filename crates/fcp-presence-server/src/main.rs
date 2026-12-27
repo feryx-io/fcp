@@ -400,6 +400,27 @@ async fn run() -> Result<()> {
         fcp_sbc_core::ClusterAnnouncer::maybe(_cluster_manager.as_ref().map(Arc::clone));
     #[cfg(not(feature = "storage-redis"))]
     let announcer: Option<Arc<dyn fcp_sip::drain::DrainAnnouncer>> = None;
+    // Its drain on its own bus and, for the events server's webhooks and
+    // SNMP traps (`fcpNodeDraining`, `fcpNodeDrained`), on the cluster's
+    // Redis beside it.
+    let drain_events: Arc<dyn fcp_events::EventPublisher> =
+        Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>;
+    #[cfg(feature = "storage-redis")]
+    let drain_events: Arc<dyn fcp_events::EventPublisher> = match &config.storage.redis_url {
+        Some(url) => Arc::new(fcp_events::Both::new(
+            drain_events,
+            fcp_storage_redis::event_bus::ClusterForward::connect(
+                fcp_storage_redis::RedisConfig {
+                    url: url.clone(),
+                    ..Default::default()
+                },
+                config.service.node_id.clone(),
+                fcp_cluster::resolve_region(config.cluster.region.as_deref()),
+                fcp_events::is_drain,
+            ),
+        )),
+        None => drain_events,
+    };
     let drain = Arc::new(fcp_sip::drain::Drain::new(
         Arc::clone(&node_admission),
         Arc::new(drain::Subscriptions::new(
@@ -407,7 +428,7 @@ async fn run() -> Result<()> {
             Arc::clone(&concrete_presence_handler),
             announcer,
         )) as Arc<dyn fcp_sip::drain::DrainTarget>,
-        Arc::clone(&event_bus) as Arc<dyn fcp_events::EventPublisher>,
+        drain_events,
         config.service.node_id.clone(),
         config.service.drain_wait_secs,
     ));

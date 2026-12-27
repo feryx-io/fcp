@@ -85,7 +85,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 fcp-events = { path = "../fcp-events" }
 fcp-sbc-core = { path = "../fcp-sbc-core" }
-fcp-storage-redis = { path = "../fcp-storage-redis", features = ["cdr"], optional = true }
+fcp-storage-redis = { path = "../fcp-storage-redis", features = ["cdr", "event-bus"], optional = true }
 fcp-cluster = { path = "../fcp-cluster", optional = true }
 
 [dev-dependencies]

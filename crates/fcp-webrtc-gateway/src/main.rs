@@ -487,13 +487,32 @@ async fn run() -> Result<()> {
         fcp_sbc_core::ClusterAnnouncer::maybe(_cluster_manager.as_ref().map(Arc::clone));
     #[cfg(not(feature = "storage-redis"))]
     let announcer: Option<Arc<dyn fcp_sip::drain::DrainAnnouncer>> = None;
+    // Its drain, for the events server's webhooks and SNMP traps
+    // (`fcpNodeDraining`, `fcpNodeDrained`). Without a Redis it goes
+    // nowhere.
+    #[cfg(feature = "storage-redis")]
+    let drain_events: Arc<dyn fcp_events::EventPublisher> = match &config.storage.redis_url {
+        Some(url) => fcp_storage_redis::event_bus::ClusterForward::connect(
+            fcp_storage_redis::RedisConfig {
+                url: url.clone(),
+                ..Default::default()
+            },
+            config.service.node_id.clone(),
+            fcp_cluster::resolve_region(config.cluster.region.as_deref()),
+            fcp_events::is_drain,
+        ),
+        None => Arc::new(fcp_events::InMemoryEventBus::new()),
+    };
+    #[cfg(not(feature = "storage-redis"))]
+    let drain_events: Arc<dyn fcp_events::EventPublisher> =
+        Arc::new(fcp_events::InMemoryEventBus::new());
     let drain = Arc::new(fcp_sip::drain::Drain::new(
         Arc::clone(&admission) as Arc<dyn fcp_sip::admission::NodeAdmission>,
         Arc::new(fcp_webrtc_gateway::drain::GatewaySessions::new(
             Arc::clone(&sessions),
             announcer,
         )) as Arc<dyn fcp_sip::drain::DrainTarget>,
-        Arc::new(fcp_events::InMemoryEventBus::new()),
+        drain_events,
         config.service.node_id.clone(),
         config.service.drain_wait_secs,
     ));

@@ -257,3 +257,71 @@ bind_address = "0.0.0.0:8092"
         r#"api_token = "***""#,
     );
 }
+
+/// A presence server's drain reaches the cluster (2026-12-27):
+/// `system.node_draining` is on the cluster's event stream, for the events
+/// server's webhooks and `fcpNodeDraining`. Before, it stayed on the
+/// server's own bus. Skipped without `FCP_TEST_DATABASE_URL` and
+/// `FCP_TEST_REDIS_URL`.
+#[tokio::test]
+async fn a_presence_servers_drain_reaches_the_cluster() {
+    let Some(db) = TestDatabase::create().await else {
+        eprintln!("FCP_TEST_DATABASE_URL not set; skipping");
+        return;
+    };
+    let Some(redis) = fcp_testkit::cluster::private_redis_url() else {
+        eprintln!("FCP_TEST_REDIS_URL not set; skipping");
+        return;
+    };
+    let sip = free_port();
+    let http = free_port();
+    let node_id = format!("drain-events-presence-{}", uuid::Uuid::new_v4().simple());
+    let config = format!(
+        r#"[service]
+node_id = "{node_id}"
+drain_wait_secs = 0
+
+[sip]
+udp_bind = "127.0.0.1:{sip}"
+tcp_bind = "127.0.0.1:{sip}"
+local_ip = "127.0.0.1"
+local_uri = "sip:presence@127.0.0.1:{sip}"
+
+[storage]
+database_url = "{db}"
+redis_url = "{redis}"
+
+[http]
+bind_address = "127.0.0.1:{http}"
+
+[logging]
+level = "info"
+format = "compact"
+"#,
+        db = db.url(),
+    );
+    let (redis_probe, id_probe) = (redis.clone(), node_id.clone());
+    let report = Smoke::new(BIN)
+        .config_toml(config)
+        .health_url(smoke::loopback(http, "/health"))
+        .while_up(move || async move {
+            let (code, body) = smoke::http_post(&smoke::loopback(http, "/drain"), "{}")
+                .await
+                .expect("drain starts");
+            assert_eq!(code, 200, "{body}");
+            let draining = fcp_testkit::cluster::on_the_event_stream(
+                &redis_probe,
+                "system",
+                "node_draining",
+                std::time::Duration::from_secs(10),
+                |e| e["event"]["node_id"] == id_probe.as_str(),
+            )
+            .await;
+            assert_eq!(draining.len(), 1, "the drain is on the cluster's stream");
+        })
+        .run()
+        .await;
+    report.assert_clean();
+
+    db.drop_db().await;
+}

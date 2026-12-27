@@ -9,7 +9,8 @@ pub mod types;
 
 // Re-exports
 pub use bus::{
-    Both, EventBus, EventPublisher, EventStream, EventSubscriber, InMemoryEventBus, LocalAndCluster,
+    is_drain, Both, EventBus, EventPublisher, EventStream, EventSubscriber, InMemoryEventBus,
+    LocalAndCluster,
 };
 pub use filter::EventFilter;
 pub use types::*;
