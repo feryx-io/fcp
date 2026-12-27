@@ -12,3 +12,32 @@ default_provider = "piper"
 cache_dir = "/var/lib/fcp/tts_cache"
 cache_max_size_mb = 1000
 default_language = "en-US"
+
+# The platform's speech providers: moved at this server's first start to
+# the database (C9e), then edited at Speech › Platform providers and taken
+# at the server's next start. Here, not in ../fcp-tts-server.toml, so the
+# server's own file sets nothing the store holds and there is nothing to
+# warn of at each start. Piper, in both images (docs/SPEECH.md). Another
+# engine is a provider below and tts.default_provider names it.
+[[tts.providers]]
+name = "piper"
+type = "piper"
+binary = "/opt/piper/piper"
+voices_dir = "/opt/piper-voices"
+voice = "en_US-ljspeech-medium"
+
+# Kokoro, in the fcp-tts-full image only (FCP_TTS=tts-full):
+# [[tts.providers]]
+# name = "kokoro"
+# type = "local"
+# engine = "kokoro"
+# python_path = "/usr/local/bin/python3"   # the worker is at FCP_KOKORO_WORKER
+# device = "cpu"
+#
+# A cloud voice, in either image (its key through ${NAME}, read from the
+# environment when this file is imported):
+# [[tts.providers]]
+# name = "openai"
+# type = "openai"
+# api_key = "${OPENAI_API_KEY}"
+# model = "tts-1"

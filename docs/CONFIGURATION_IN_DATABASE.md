@@ -1459,8 +1459,9 @@ C8b.
 - **Shipped files.** The compose files for the five cloud services are
   their bootstrap and `[settings]`, with `configs/settings/fcp-api-gateway.toml`,
   `fcp-events-server.toml`, `fcp-jobs.toml`, `fcp-backup.toml` and
-  `fcp-tts-server.toml`; the TTS server's speech providers stay in its
-  file (content, C9), and the events server's voicemail `public_url`,
+  `fcp-tts-server.toml`; the TTS server's speech providers were in its
+  file (content, C9) until v0.25.889 put them in its seed, so its own file
+  sets nothing the store holds once they move, and the events server's voicemail `public_url`,
   which names `${HOST_IP}`, stays its own (until C8b, which made it the
   admin's public URL). Each takes its token from
   `FCP_SETTINGS_NODE_TOKEN`, waits for a healthy admin (the admin no
@@ -2190,8 +2191,10 @@ and `rules` move to one table of the platform's, `siprec`.
 - **Not moved here.** `[stt] provider` on a call manager or voicemail
   server (a node's own recognizer, usually `remote` to the TTS server) is
   not in §2.9's table and stays per node.
-- **Shipped files.** The compose stack's `fcp-tts-server.toml` names Piper;
-  it moves at that server's first start. No shipped file sets push apps.
+- **Shipped files.** The compose stack's seed for the TTS server
+  (`configs/settings/fcp-tts-server.toml`) names Piper; it moves at that
+  server's first start. Until v0.25.889 the server's own file named it, and
+  every later start warned of `tts.providers` as drift. No shipped file sets push apps.
 - **Proved** by `api_postgres`'s
   `push_apps_are_the_platforms_their_keys_never_shown_and_move_once` and
   `speech_providers_are_platform_rows_their_keys_never_shown_and_move_once`
