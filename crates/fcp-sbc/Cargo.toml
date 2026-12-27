@@ -83,7 +83,7 @@ regex = "1"
 uuid = { workspace = true }
 
 # Optional cluster dependencies
-fcp-storage-redis = { path = "../fcp-storage-redis", optional = true }
+fcp-storage-redis = { path = "../fcp-storage-redis", features = ["event-bus"], optional = true }
 fcp-cluster = { path = "../fcp-cluster", optional = true }
 
 [dev-dependencies]

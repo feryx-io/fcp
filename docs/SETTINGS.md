@@ -145,7 +145,7 @@ One platform setting each, stored under its first name and read by each service 
 | `storage.max_connections` | integer | `50` | node | restart (pool): the pool is sized when it is made | Connections to PostgreSQL the node may hold. |
 | `storage.max_replica_lag_secs` | integer | `5` | service | live | Replication lag (seconds) beyond which reads return to the primary; also the read-after-write window. Default: 5. |
 | `storage.read_replica_url` | string or none (url) | secret |  | bootstrap | Streaming read replica (hot standby) that configuration reads are served from while it is healthy; writes always go to `database_url`. See `docs/MULTI_REGION.md`. |
-| `storage.redis_url` | string or none (url) | secret |  | bootstrap | The Redis this registrar's service beacon is written to, so the admin's Services page lists it (`docs/SERVICES.md`). Unset, it is not listed. |
+| `storage.redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: this registrar's service beacon, so the admin's Services page lists it (`docs/SERVICES.md`), and its events — registrations, so the call managers forget a phone's old address, and its drain — for webhooks and SNMP traps. Unset, it is not listed and its events go nowhere. |
 
 ## api-gateway
 
@@ -829,7 +829,7 @@ One platform setting each, stored under its first name and read by each service 
 
 | key | type | default | scope | applied | description |
 |---|---|---|---|---|---|
-| `redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: cluster membership, the service beacon that lists this node on the Services page, and the sign-in security blocks shared across nodes. Unset, the node is neither a member nor listed. |
+| `redis_url` | string or none (url) | secret |  | bootstrap | The cluster's Redis: cluster membership, the service beacon that lists this node on the Services page, the sign-in security blocks shared across nodes, and the events the rest of the platform must hear from the SBC — its trunks' health and registrations, and its drain — for webhooks and SNMP traps. Unset, the node is neither a member nor listed, and those events stay in the SBC. |
 
 ### `[service]`
 

@@ -247,6 +247,98 @@ impl EventPublisher for RedisEventBus {
     }
 }
 
+/// The events a node sends to the cluster, written into the node's Redis
+/// once it can be reached.
+///
+/// For a node whose events are mostly its own business — the SBC's calls,
+/// which the call manager it hands them to announces again, or a
+/// standalone registrar, which has no events server to post to — this is
+/// the way out for the ones the rest of the platform must hear: a trunk
+/// going down, a phone registering, a node draining. `sends` picks them;
+/// every other event is left to the node.
+///
+/// Redis is connected in the background, retried every few seconds, so a
+/// node starts while Redis is down; what it would send meanwhile is
+/// dropped and said once.
+pub struct ClusterForward {
+    bus: Arc<std::sync::OnceLock<RedisEventBus>>,
+    sends: fn(&PlatformEvent) -> bool,
+    dropped: AtomicBool,
+}
+
+impl ClusterForward {
+    /// Connect to `config`'s Redis in the background and send what
+    /// `sends` picks, under `node_id` and `region`.
+    pub fn connect(
+        config: RedisConfig,
+        node_id: String,
+        region: Option<String>,
+        sends: fn(&PlatformEvent) -> bool,
+    ) -> Arc<Self> {
+        let bus = Arc::new(std::sync::OnceLock::new());
+        let slot = Arc::clone(&bus);
+        tokio::spawn(async move {
+            let mut said = false;
+            loop {
+                match RedisStorage::new(config.clone()).await {
+                    Ok(storage) => {
+                        let _ = slot.set(
+                            RedisEventBus::new(storage, node_id.clone())
+                                .with_region(region.clone()),
+                        );
+                        info!("Events for the cluster are sent to Redis");
+                        return;
+                    }
+                    Err(e) => {
+                        if !said {
+                            warn!(error = %e, "Redis cannot be reached; events for the cluster wait for it");
+                            said = true;
+                        }
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+        Arc::new(Self {
+            bus,
+            sends,
+            dropped: AtomicBool::new(false),
+        })
+    }
+
+    /// The same over a bus already connected.
+    pub fn over(bus: RedisEventBus, sends: fn(&PlatformEvent) -> bool) -> Arc<Self> {
+        let slot = std::sync::OnceLock::new();
+        let _ = slot.set(bus);
+        Arc::new(Self {
+            bus: Arc::new(slot),
+            sends,
+            dropped: AtomicBool::new(false),
+        })
+    }
+}
+
+#[async_trait]
+impl EventPublisher for ClusterForward {
+    async fn publish(&self, event: PlatformEvent) -> Result<()> {
+        if !(self.sends)(&event) {
+            return Ok(());
+        }
+        match self.bus.get() {
+            Some(bus) => bus.publish(event).await,
+            None => {
+                if !self.dropped.swap(true, Ordering::Relaxed) {
+                    warn!(
+                        event_type = %event.event_type_name(),
+                        "Redis not yet reached; an event for the cluster was dropped"
+                    );
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Internal subscriber loop that reconnects on failure.
 async fn run_subscriber_loop(
     client: &redis::Client,

@@ -1106,6 +1106,12 @@ impl FcpRegistrar {
         registrar
     }
 
+    /// Publish registration events to `event_publisher`.
+    pub fn with_event_publisher(mut self, event_publisher: Arc<dyn EventPublisher>) -> Self {
+        self.event_publisher = Some(event_publisher);
+        self
+    }
+
     fn refresh_authenticator(&self) {
         let realm = self.realm();
         let authenticator = self.credential_store.as_ref().map(|cred_store| {

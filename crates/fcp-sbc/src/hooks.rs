@@ -23,6 +23,21 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::debug;
 
+/// The SBC's events the rest of the platform must hear, sent to the
+/// cluster's Redis beside the SBC's own handling: its trunks' health and
+/// registrations, and its drain. Its calls and registrations are its own
+/// business — the call manager announces the calls it is handed.
+pub fn for_the_cluster(event: &PlatformEvent) -> bool {
+    matches!(
+        event,
+        PlatformEvent::Trunk(_)
+            | PlatformEvent::System(
+                fcp_events::SystemEvent::NodeDraining { .. }
+                    | fcp_events::SystemEvent::NodeDrained { .. }
+            )
+    )
+}
+
 /// Per-call tracking state for quality metrics (PDD computation).
 struct CallQualityState {
     trunk_name: String,

@@ -198,8 +198,24 @@ async fn run() -> Result<()> {
         None,
         std::time::Duration::from_secs(15),
     );
+    // Its registrations and its drain, for the rest of the platform: the
+    // call managers forget a phone's old address when it registers here,
+    // and the events server makes webhooks and traps of them. Without a
+    // Redis they go nowhere.
+    let events: Arc<dyn fcp_events::EventPublisher> = match &config.storage.redis_url {
+        Some(url) => fcp_storage_redis::event_bus::ClusterForward::connect(
+            fcp_storage_redis::RedisConfig {
+                url: url.clone(),
+                ..Default::default()
+            },
+            config.service.node_id.clone(),
+            fcp_core::region::resolve_region(None),
+            |_| true,
+        ),
+        None => Arc::new(fcp_events::InMemoryEventBus::new()),
+    };
     let (registrar_tx, registrar_rx) =
-        tokio::sync::watch::channel(create_registrar(&config, &dyn_storage, &push_apps));
+        tokio::sync::watch::channel(create_registrar(&config, &dyn_storage, &push_apps, &events));
 
     // 6. Create message channel
     let (tx, mut rx) = mpsc::channel::<InboundPacket>(1024);
@@ -274,7 +290,7 @@ async fn run() -> Result<()> {
         Arc::new(RegisteredDevices {
             storage: Arc::clone(&dyn_storage) as Arc<dyn fcp_core::RegistrationStore>,
         }) as Arc<dyn fcp_sip::drain::DrainTarget>,
-        Arc::new(fcp_events::InMemoryEventBus::new()),
+        Arc::clone(&events),
         config.service.node_id.clone(),
         config.service.drain_wait_secs,
     ));
@@ -286,6 +302,7 @@ async fn run() -> Result<()> {
         settings.subscribe(),
         registrar_tx,
         Arc::clone(&push_apps),
+        Arc::clone(&events),
         Arc::clone(&dyn_storage),
         Arc::clone(&admission),
         Arc::clone(&drain),
@@ -447,6 +464,7 @@ fn create_registrar(
     config: &RegistrarConfig,
     storage: &Arc<fcp_core::DynStorage>,
     push_apps: &fcp_core::push::PushApps,
+    events: &Arc<dyn fcp_events::EventPublisher>,
 ) -> Arc<FcpRegistrar> {
     // DynStorage implements RegistrationStore and CredentialStore directly
     let registration_store: Arc<dyn fcp_core::RegistrationStore> = Arc::clone(storage) as _;
@@ -474,7 +492,8 @@ fn create_registrar(
     )
     // Who took each registration, for the admin's Registrations page; a
     // flow is never named after this node, which relays no calls.
-    .with_node_label(config.service.node_id.clone());
+    .with_node_label(config.service.node_id.clone())
+    .with_event_publisher(Arc::clone(events));
     // Phone apps the call managers can wake (docs/PUSH.md §2.1).
     Arc::new(match push_apps.effective(config.push.as_ref()) {
         Some(push) => registrar.with_push(push),
@@ -616,6 +635,7 @@ async fn apply_live(
     mut settings: tokio::sync::watch::Receiver<Arc<RegistrarConfig>>,
     registrar: tokio::sync::watch::Sender<Arc<FcpRegistrar>>,
     push_apps: Arc<fcp_core::push::PushApps>,
+    events: Arc<dyn fcp_events::EventPublisher>,
     storage: Arc<fcp_core::DynStorage>,
     admission: Arc<fcp_sbc_core::AdmissionController>,
     drain: Arc<fcp_sip::drain::Drain>,
@@ -633,7 +653,7 @@ async fn apply_live(
                     break;
                 }
                 apps_changed.borrow_and_update();
-                registrar.send_replace(create_registrar(&was, &storage, &push_apps));
+                registrar.send_replace(create_registrar(&was, &storage, &push_apps, &events));
                 info!("Registrar made again with the stored push apps");
                 continue;
             }
@@ -650,7 +670,7 @@ async fn apply_live(
             )
         };
         if held(&was) != held(&now) {
-            registrar.send_replace(create_registrar(&now, &storage, &push_apps));
+            registrar.send_replace(create_registrar(&now, &storage, &push_apps, &events));
             info!(realm = %now.registrar.realm, "Registrar made again with its new settings");
         } else if was.registrar.auth_enabled != now.registrar.auth_enabled {
             let r = registrar.borrow().clone();

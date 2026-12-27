@@ -414,6 +414,44 @@ pub async fn streamed_events(redis_url: &str) -> Vec<serde_json::Value> {
     events
 }
 
+/// The events of `family` and `kind` on the cluster's event stream
+/// (`fcp:event_stream`) at `redis`, each as its envelope: what the events
+/// server's webhooks and SNMP traps are made from. Waits up to `within`
+/// for the first that `matches`, and returns every match then seen.
+pub async fn on_the_event_stream(
+    redis: &str,
+    family: &str,
+    kind: &str,
+    within: std::time::Duration,
+    matches: impl Fn(&serde_json::Value) -> bool,
+) -> Vec<serde_json::Value> {
+    let client = redis::Client::open(redis).expect("a Redis URL");
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let mut found = Vec::new();
+        if let Ok(mut conn) = client.get_multiplexed_async_connection().await {
+            let entries: Vec<(String, Vec<(String, String)>)> = redis::cmd("XRANGE")
+                .arg("fcp:event_stream")
+                .arg("-")
+                .arg("+")
+                .query_async(&mut conn)
+                .await
+                .unwrap_or_default();
+            found = entries
+                .into_iter()
+                .flat_map(|(_, fields)| fields.into_iter().map(|(_, v)| v))
+                .filter_map(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+                .filter(|e| e["event"]["event_type"] == family && e["event"]["type"] == kind)
+                .filter(|e| matches(e))
+                .collect();
+        }
+        if !found.is_empty() || std::time::Instant::now() >= deadline {
+            return found;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 #[cfg(test)]
 mod private_redis_tests {
     use super::*;

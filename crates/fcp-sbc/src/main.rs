@@ -525,7 +525,28 @@ async fn run() -> Result<()> {
         } else {
             hooks
         };
-        Arc::new(hooks)
+        let hooks: Arc<dyn fcp_events::EventPublisher> = Arc::new(hooks);
+        // What the rest of the platform must hear from the SBC — its
+        // trunks and its drain — goes to the cluster's Redis as well, for
+        // the events server's webhooks and SNMP traps. Its calls do not:
+        // the call manager it hands them to announces them.
+        #[cfg(feature = "storage-redis")]
+        let hooks: Arc<dyn fcp_events::EventPublisher> = match &deploy_config.redis_url {
+            Some(url) => Arc::new(fcp_events::Both::new(
+                hooks,
+                fcp_storage_redis::event_bus::ClusterForward::connect(
+                    fcp_storage_redis::RedisConfig {
+                        url: url.clone(),
+                        ..Default::default()
+                    },
+                    deploy_config.service.node_id.clone(),
+                    fcp_cluster::resolve_region(deploy_config.cluster.region.as_deref()),
+                    hooks::for_the_cluster,
+                ),
+            )),
+            None => hooks,
+        };
+        hooks
     };
 
     let call_manager = match &dyn_storage {
@@ -1045,12 +1066,13 @@ async fn run() -> Result<()> {
     let probe_uac = Arc::clone(&uac);
     let probe_trunks = Arc::clone(&trunk_set);
     let probe_hooks = Arc::clone(&sbc_hooks);
+    let probe_node = deploy_config.service.node_id.clone();
     tokio::spawn(async move {
         health_probes::run_health_probes(
             probe_monitor,
             probe_trunks,
             probe_uac,
-            fcp_sbc_core::HealthAnnouncer::new(probe_hooks, "sbc".to_string()),
+            fcp_sbc_core::HealthAnnouncer::new(probe_hooks, probe_node),
         )
         .await;
     });
