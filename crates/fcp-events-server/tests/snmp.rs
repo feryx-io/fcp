@@ -119,6 +119,10 @@ async fn events_become_traps_alarms_pair_and_damp_and_limits_hold() {
         privacy_password: "priv-secret-1".into(),
     });
     noc_dest.notify = SnmpNotify::Inform;
+    // No retries, so an inform answered late is never counted twice; a
+    // second for each exchange (discovery, then the inform), as a busy
+    // runner can take more than the default's 300 ms to answer one.
+    noc_dest.timeout_ms = 1000;
     noc_dest.retries = 0;
     let mut audit_dest = destination("snmp-audit", "Audit", &audit);
     audit_dest.filter.include = vec!["user.*".into()];
@@ -187,19 +191,27 @@ format = "compact"
             timestamp: SystemTime::now(),
         })
     };
+    // Published until both have one: the audit box's trap comes at once,
+    // the NOC's inform after its engine's discovery.
     let mut ready = false;
     for _ in 0..60 {
         bus.publish(user_created()).await.unwrap();
-        if until(&audit, Duration::from_millis(500), |t| {
-            count(t, "user.created") > 0
-        })
-        .await
+        let both = |t: &[Taken]| count(t, "user.created") > 0;
+        if until(&audit, Duration::from_millis(500), both).await
+            && until(&noc, Duration::from_millis(1500), both).await
         {
             ready = true;
             break;
         }
     }
-    ensure!(server, ready, "no trap reached the manager");
+    ensure!(
+        server,
+        ready,
+        "user.created did not reach both managers (audit took {}, the NOC {}; the NOC refused {:?})",
+        audit.taken().len(),
+        noc.taken().len(),
+        noc.refused()
+    );
     let generic = audit
         .taken()
         .into_iter()
@@ -211,11 +223,6 @@ format = "compact"
     );
     assert_eq!(generic.object("fcpNodeId"), Some("sbc-1"));
     assert!(generic.object("fcpEventDetails").unwrap().contains("alice"));
-    assert!(
-        until(&noc, Duration::from_secs(5), |t| count(t, "user.created")
-            > 0)
-        .await
-    );
     assert_eq!(count(&noc.taken(), "fcpTrunkDown"), 0, "history was sent");
 
     // A call is a busy family: the default leaves it out.
