@@ -563,22 +563,25 @@ impl Trapd {
 
 /// The IETF's base MIB modules (SNMPv2-SMI, SNMPv2-TC, SNMPv2-CONF,
 /// SNMP-FRAMEWORK-MIB), which Debian and Ubuntu leave out of libsmi and
-/// net-snmp: the directory `FCP_MIB_DIR` names (CI downloads them there
-/// from net-snmp's source), or `None` (skip) unless `FCP_SNMP_TESTS=required`.
+/// net-snmp: the directory `FCP_MIB_DIR` names, else the copies kept in
+/// this crate's `mibs/` (net-snmp's v5.9.4 source, `mibs/README.md`).
+/// `None` (skip) only if neither holds them, and never under
+/// `FCP_SNMP_TESTS=required`.
 pub fn base_mibs() -> Option<PathBuf> {
     let required = std::env::var("FCP_SNMP_TESTS").is_ok_and(|v| v == "required");
-    let dir = std::env::var_os("FCP_MIB_DIR").map(PathBuf::from);
-    match dir {
-        Some(d) if d.join("SNMPv2-SMI.txt").exists() => Some(d),
-        _ => {
-            assert!(
-                !required,
-                "FCP_SNMP_TESTS=required but FCP_MIB_DIR holds no SNMPv2-SMI.txt"
-            );
-            eprintln!("FCP_MIB_DIR not set; skipping");
-            None
-        }
+    let dir = std::env::var_os("FCP_MIB_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mibs"));
+    if dir.join("SNMPv2-SMI.txt").exists() {
+        return Some(dir);
     }
+    assert!(
+        !required,
+        "FCP_SNMP_TESTS=required but {} holds no SNMPv2-SMI.txt",
+        dir.display()
+    );
+    eprintln!("no base MIBs in {}; skipping", dir.display());
+    None
 }
 
 /// libsmi's `smilint`, found as `FCP_LIBSMI_DIR` (an unpacked root) or on
