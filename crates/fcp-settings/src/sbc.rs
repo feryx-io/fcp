@@ -23,9 +23,11 @@ pub struct SbcDeployConfig {
     pub cluster: ClusterSection,
 
     /// The cluster's Redis: cluster membership, the service beacon that
-    /// lists this node on the Services page, and the sign-in security
-    /// blocks shared across nodes. Unset, the node is neither a member nor
-    /// listed.
+    /// lists this node on the Services page, the sign-in security blocks
+    /// shared across nodes, and the events the rest of the platform must
+    /// hear from the SBC — its trunks' health and registrations, and its
+    /// drain — for webhooks and SNMP traps. Unset, the node is neither a
+    /// member nor listed, and those events stay in the SBC.
     #[setting(bootstrap, secret, format = "url")]
     #[serde(default)]
     pub redis_url: Option<String>,

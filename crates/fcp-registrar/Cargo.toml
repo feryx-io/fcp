@@ -24,7 +24,7 @@ fcp-events = { path = "../fcp-events" }
 # Storage backend
 fcp-storage-postgres = { path = "../fcp-storage-postgres" }
 fcp-cluster = { path = "../fcp-cluster" }
-fcp-storage-redis = { path = "../fcp-storage-redis" }
+fcp-storage-redis = { path = "../fcp-storage-redis", features = ["event-bus"] }
 
 # SIP stack from siphon-rs
 sip-core = { package = "siphon-core", path = "../../external/siphon-rs/crates/sip-core" }

@@ -318,9 +318,11 @@ pub struct StorageSection {
     #[serde(default = "default_max_connections")]
     pub max_connections: u32,
 
-    /// The Redis this registrar's service beacon is written to, so the
-    /// admin's Services page lists it (`docs/SERVICES.md`). Unset, it is
-    /// not listed.
+    /// The cluster's Redis: this registrar's service beacon, so the
+    /// admin's Services page lists it (`docs/SERVICES.md`), and its
+    /// events — registrations, so the call managers forget a phone's old
+    /// address, and its drain — for webhooks and SNMP traps. Unset, it is
+    /// not listed and its events go nowhere.
     #[setting(bootstrap, secret, format = "url")]
     #[serde(default)]
     pub redis_url: Option<String>,

@@ -132,6 +132,31 @@ impl EventPublisher for LocalAndCluster {
     }
 }
 
+/// Every event to `first`, then to `second`: a node's own handlers and,
+/// beside them, what it sends on. `first`'s answer is the one returned;
+/// `second`'s failure is logged.
+pub struct Both {
+    first: Arc<dyn EventPublisher>,
+    second: Arc<dyn EventPublisher>,
+}
+
+impl Both {
+    pub fn new(first: Arc<dyn EventPublisher>, second: Arc<dyn EventPublisher>) -> Self {
+        Self { first, second }
+    }
+}
+
+#[async_trait]
+impl EventPublisher for Both {
+    async fn publish(&self, event: PlatformEvent) -> Result<()> {
+        let answer = self.first.publish(event.clone()).await;
+        if let Err(e) = self.second.publish(event).await {
+            warn!(error = %e, "an event was not sent on");
+        }
+        answer
+    }
+}
+
 impl Default for InMemoryEventBus {
     fn default() -> Self {
         Self::new()
