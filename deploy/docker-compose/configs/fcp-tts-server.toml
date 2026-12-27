@@ -10,33 +10,6 @@
 service_type = "tts"
 node_id = "tts-docker-01"
 
-# The platform's speech providers: moved at this server's first start to
-# the database (C9e), then edited at Speech › Platform providers and taken
-# at its next start; from then these are drift. Piper, in both images
-# (docs/SPEECH.md). Another engine is a provider below and the store's
-# tts.default_provider names it.
-[[tts.providers]]
-name = "piper"
-type = "piper"
-binary = "/opt/piper/piper"
-voices_dir = "/opt/piper-voices"
-voice = "en_US-ljspeech-medium"
-
-# Kokoro, in the fcp-tts-full image only (FCP_TTS=tts-full):
-# [[tts.providers]]
-# name = "kokoro"
-# type = "local"
-# engine = "kokoro"
-# python_path = "/usr/local/bin/python3"   # the worker is at FCP_KOKORO_WORKER
-# device = "cpu"
-#
-# A cloud voice, in either image (its key through ${NAME}):
-# [[tts.providers]]
-# name = "openai"
-# type = "openai"
-# api_key = "${OPENAI_API_KEY}"
-# model = "tts-1"
-
 [cluster]
 # Not a member; the Redis its service beacon is written to
 # (docs/SERVICES.md), for the admin's Services page.

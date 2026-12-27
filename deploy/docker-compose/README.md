@@ -125,7 +125,9 @@ Text to speech is Piper (`docs/SPEECH.md` §8): a native engine and one
 public-domain voice in the `fcp-tts` image, so every prompt, greeting and
 voicemail menu speaks. `FCP_TTS=tts-full` runs `fcp-tts-full` instead —
 Kokoro and the local Whisper worker beside Piper, several GB of PyTorch —
-whose engines `configs/fcp-tts-server.toml` names to be used. Both images
+whose engines `configs/settings/fcp-tts-server.toml` names to be used
+(the TTS server's seed: imported at its first start, then edited at
+Speech › Platform providers). Both images
 build nightly like the rest.
 
 The conference server records a room's video as WebM or MP4 and streams a

@@ -460,3 +460,66 @@ async fn the_speech_providers_are_made_again() {
     .await;
     rig.db.drop_db().await;
 }
+
+/// The compose stack's way: the platform's providers shipped in the seed
+/// (`[settings] import_file`), not the node's file. At the first start they
+/// move to the database and the server speaks with them, and the node's
+/// file sets nothing the store holds, so there is no drift to warn of at
+/// every start (D8, 2026-12-27: `keys=["tts.providers"]` from the shipped
+/// file at each start).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn providers_shipped_in_the_seed_move_without_drift() {
+    let Some(rig) = Rig::new().await else { return };
+    let _admin = rig.admin().await;
+    let http = free_port();
+    let seed = rig.dir.path().join("seed.toml");
+    std::fs::write(
+        &seed,
+        r#"[tts]
+default_provider = "stub"
+
+# Provider construction is lazy, so a placeholder key is enough to start.
+[[tts.providers]]
+name = "stub"
+type = "openai"
+api_key = "sk-settings-test"
+"#,
+    )
+    .unwrap();
+    let conf = node_config(&rig, http)
+        .replace(
+            "[[tts.providers]]\nname = \"stub\"\ntype = \"openai\"\napi_key = \"sk-settings-test\"\n",
+            "",
+        )
+        .replace("default_provider = \"stub\"\n", "")
+        .replace(
+            "[settings]\n",
+            &format!("[settings]\nimport_file = \"{}\"\n", smoke::toml_path(&seed)),
+        );
+    // A server with the database reads the moved providers back from it.
+    let conf = conf.replace(
+        "[cluster]\n",
+        &format!(
+            "[storage]\ndatabase_url = \"{}\"\n\n[cluster]\n",
+            rig.db.url()
+        ),
+    );
+    assert!(!conf.contains("[[tts.providers]]"), "{conf}");
+    // and unseals their secrets with the deployment's key, as the admin does.
+    let _node = Service::start_with(KIND, BIN, &conf, &loopback(http, "/health"), ENV).await;
+
+    let b = until_beacon(&rig.redis, "imported", |s| {
+        s["source"] == "admin" && s["imported"] == true
+    })
+    .await;
+    assert!(
+        !lists(&b["settings"], "drift").contains(&"tts.providers".to_string()),
+        "{b}"
+    );
+    let providers = get(&loopback(http, API), Some("file-token")).await;
+    assert!(
+        providers.to_string().contains("\"stub\""),
+        "the seed's provider serves: {providers}"
+    );
+    rig.db.drop_db().await;
+}
