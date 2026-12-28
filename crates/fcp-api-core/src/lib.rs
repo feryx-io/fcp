@@ -12,6 +12,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod drain;
 pub mod e911_validator;
 pub mod error;
 pub mod firmware_files;
@@ -521,6 +522,10 @@ pub fn create_router_with(
             request_id,
             tower_http::request_id::MakeRequestUuid,
         ))
+        // Outside everything that may refuse a request before reading its
+        // body (the bearer layer, rate limits, permissions, handlers): the
+        // rest is read so the client sees the answer (`drain`).
+        .layer(middleware::from_fn(drain::drain_unread))
         .with_state(state)
 }
 

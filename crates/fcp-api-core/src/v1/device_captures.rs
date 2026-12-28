@@ -589,39 +589,10 @@ pub async fn upload_capture(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
     let mut stream = body.into_data_stream();
-    match upload(&state, &me, &id, &query, declared, &mut stream).await {
-        Ok(kept) => Ok((StatusCode::CREATED, Json(kept))),
-        Err(refused) => {
-            // Read what is left before answering: a client sending its whole
-            // body before it reads, as most do, would otherwise have the
-            // connection closed under it and never see the answer.
-            drain(&mut stream, declared).await;
-            Err(refused)
-        }
-    }
-}
-
-/// How much of a refused upload is read and dropped so its sender sees the
-/// answer, and for how long: past either, the connection closes as before.
-const DRAIN_BYTES: u64 = 64 * 1024 * 1024;
-const DRAIN_TIME: Duration = Duration::from_secs(60);
-
-/// Read and drop the rest of `stream`, up to [`DRAIN_BYTES`] and
-/// [`DRAIN_TIME`]. Nothing is read when the sender declared more than that.
-async fn drain(stream: &mut axum::body::BodyDataStream, declared: Option<u64>) {
-    if declared.is_some_and(|n| n > DRAIN_BYTES) {
-        return;
-    }
-    let _ = tokio::time::timeout(DRAIN_TIME, async {
-        let mut read = 0u64;
-        while let Some(Ok(chunk)) = stream.next().await {
-            read += chunk.len() as u64;
-            if read > DRAIN_BYTES {
-                return;
-            }
-        }
-    })
-    .await;
+    // A refusal leaves the rest of the body to `crate::drain`, so its sender
+    // reads the answer.
+    let kept = upload(&state, &me, &id, &query, declared, &mut stream).await?;
+    Ok((StatusCode::CREATED, Json(kept)))
 }
 
 async fn upload(

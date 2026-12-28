@@ -19751,3 +19751,106 @@ async fn a_registrant_watches_by_their_own_link_and_is_counted() {
         "no link for a revoked registration"
     );
 }
+
+/// A refusal made before anything reads the body (here the bearer layer's
+/// 401) still reaches a client that writes its whole body before reading:
+/// the rest is read and dropped (`fcp_api_core::drain`), and the connection
+/// stays open for the next request. A client that sent `Expect:
+/// 100-continue` is answered without being asked for its body.
+#[tokio::test]
+async fn a_request_refused_before_its_body_is_read_still_reads_the_answer() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let app = require_app!();
+    let port = app.serve().await;
+    let body = vec![b'x'; 16 * 1024 * 1024];
+
+    /// One response's head and body off `tcp`, by its Content-Length.
+    async fn answer(tcp: &mut tokio::net::TcpStream) -> String {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = tokio::time::timeout(Duration::from_secs(30), tcp.read(&mut buf))
+                .await
+                .expect("an answer within 30 s")
+                .expect("the connection still open");
+            assert!(n > 0, "closed after {:?}", String::from_utf8_lossy(&got));
+            got.extend(&buf[..n]);
+            let text = String::from_utf8_lossy(&got).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text[..end]
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                if got.len() >= end + 4 + length {
+                    return text;
+                }
+            }
+        }
+    }
+
+    for chunked in [false, true] {
+        let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let framing = if chunked {
+            "Transfer-Encoding: chunked".to_string()
+        } else {
+            format!("Content-Length: {}", body.len())
+        };
+        let mut wire = format!(
+            "POST /api/v1/users HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer not-a-token\r\n\
+             Content-Type: application/json\r\n{framing}\r\n\r\n"
+        )
+        .into_bytes();
+        if chunked {
+            for c in body.chunks(64 * 1024) {
+                wire.extend(format!("{:x}\r\n", c.len()).as_bytes());
+                wire.extend(c);
+                wire.extend(b"\r\n");
+            }
+            wire.extend(b"0\r\n\r\n");
+        } else {
+            wire.extend(&body);
+        }
+        let written = tcp.write_all(&wire).await;
+        assert!(written.is_ok(), "16 MB (chunked {chunked}): {written:?}");
+        let refused = answer(&mut tcp).await;
+        assert!(
+            refused.starts_with("HTTP/1.1 401"),
+            "chunked {chunked}: {refused}"
+        );
+        // The same connection carries the next request.
+        tcp.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let health = answer(&mut tcp).await;
+        assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+    }
+
+    // Expect: 100-continue, and no body until told to send it: the 401
+    // comes at once, without a 100 asking for 16 MB to be thrown away.
+    let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    tcp.write_all(
+        format!(
+            "POST /api/v1/users HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer not-a-token\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nExpect: 100-continue\r\n\r\n",
+            body.len()
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut buf = [0u8; 64];
+    let n = tokio::time::timeout(Duration::from_secs(5), tcp.read(&mut buf))
+        .await
+        .expect("answered within 5 s without the body")
+        .unwrap();
+    let first = String::from_utf8_lossy(&buf[..n]).to_string();
+    assert!(first.starts_with("HTTP/1.1 401"), "{first}");
+}

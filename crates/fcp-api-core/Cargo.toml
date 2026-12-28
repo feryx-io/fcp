@@ -35,6 +35,7 @@ tower-http = { version = "0.5", features = ["cors", "trace", "request-id", "util
 # Async runtime
 tokio = { workspace = true }
 futures-util = "0.3"
+http-body = "1"
 
 # Serialization
 serde = { workspace = true }
