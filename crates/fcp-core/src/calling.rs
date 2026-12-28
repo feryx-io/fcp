@@ -596,6 +596,32 @@ pub trait CallingStore: Send + Sync {
     /// Write a user's settings.
     async fn put_calling_settings(&self, settings: CallingSettings) -> AnyhowResult<()>;
 
+    /// Write a user's settings only when they are newer (`updated_at`)
+    /// than the stored ones, or none are stored; whether they were
+    /// written. A site and the cloud take each other's copies this way,
+    /// so an echo is let go (#623).
+    async fn put_calling_settings_if_newer(&self, settings: CallingSettings) -> AnyhowResult<bool> {
+        let stored = self
+            .get_calling_settings(&settings.tenant_id, &settings.user_id)
+            .await?;
+        if stored.is_some_and(|s| s.updated_at >= settings.updated_at) {
+            return Ok(false);
+        }
+        self.put_calling_settings(settings).await?;
+        Ok(true)
+    }
+
+    /// Settings written or changed after `after` in shipping order
+    /// (`ship_seq`), oldest first: what a site ships up (#623).
+    async fn calling_settings_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> AnyhowResult<Vec<(i64, CallingSettings)>> {
+        let _ = (after, limit);
+        Ok(Vec::new())
+    }
+
     /// Remove a user's settings (back to the defaults).
     async fn delete_calling_settings(
         &self,

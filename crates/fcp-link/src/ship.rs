@@ -38,6 +38,11 @@ pub struct ShipCursors {
     pub presence_statuses: i64,
     #[serde(default)]
     pub user_presence: i64,
+    /// Users' calling settings and profiles changed at the site (#623).
+    #[serde(default)]
+    pub user_calling_settings: i64,
+    #[serde(default)]
+    pub user_profiles: i64,
     /// The site's speech usage (docs/TENANT_SPEECH.md S5).
     #[serde(default)]
     pub speech_usage: i64,
@@ -345,6 +350,40 @@ impl Shipper {
                         .puts
                         .push(record("user_presence", &row.user_id, &row)?);
                 }
+            }
+        }
+        // A user's own calling settings and profile, changed here (the
+        // app, the portal, a feature code) or taken from the cloud: the
+        // cloud keeps what is newer than its copy, so the echo of its own
+        // change is let go there (#623).
+        for (seq, row) in fcp_core::CallingStore::calling_settings_after(
+            storage.as_ref(),
+            cursors.user_calling_settings,
+            self.batch,
+        )
+        .await
+        .context("reading the site's calling settings")?
+        {
+            next.user_calling_settings = seq;
+            if row.tenant_id == self.tenant {
+                batch
+                    .puts
+                    .push(record("user_calling_settings", &row.user_id, &row)?);
+            }
+        }
+        for (seq, row) in fcp_core::CredentialStore::user_profiles_after(
+            storage.as_ref(),
+            cursors.user_profiles,
+            self.batch,
+        )
+        .await
+        .context("reading the site's user profiles")?
+        {
+            next.user_profiles = seq;
+            if row.tenant_id == self.tenant {
+                batch
+                    .puts
+                    .push(record("user_profiles", &row.user_id, &row)?);
             }
         }
         // The blocks the site's nodes made, as its admin recorded them

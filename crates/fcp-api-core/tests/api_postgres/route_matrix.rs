@@ -1465,19 +1465,32 @@ const WRITTEN_BY_NO_ROUTE: &[(&str, &str)] = &[(
 )];
 
 /// Routes a site runs itself though they touch a synced row, with why.
-const SITE_OWN_ROUTES: &[(&str, &str, &str)] = &[(
-    "POST",
-    "/users/:username/unlock",
-    "a lock is counted where the sign-in lands, and lifted there",
-)];
+const SITE_OWN_ROUTES: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "/users/:username/unlock",
+        "a lock is counted where the sign-in lands, and lifted there",
+    ),
+    (
+        "PUT",
+        "/me/calling",
+        "a user's calling settings ship up and the newer copy wins (#623)",
+    ),
+    (
+        "PUT",
+        "/me/profile",
+        "a user's profile ships up and the newer copy wins (#623)",
+    ),
+    (
+        "DELETE",
+        "/me/profile/avatar",
+        "a picture is kept where its file is, never overwritten by the cloud (#623)",
+    ),
+];
 
 /// Writes at a site known to change a synced row, by the issue that
 /// deals with them. Each must still do so: fixed, its entry goes.
-const KNOWN_SITE_WRITES: &[(&str, &str, u32)] = &[
-    ("PUT", "/me/calling", 623),
-    ("PUT", "/me/profile", 623),
-    ("DELETE", "/me/profile/avatar", 623),
-];
+const KNOWN_SITE_WRITES: &[(&str, &str, u32)] = &[];
 
 /// A body for another object like the seeded one: the names it must not
 /// share made different.

@@ -1275,6 +1275,43 @@ impl PostgresStorage {
 
 #[async_trait]
 impl CredentialStore for PostgresStorage {
+    async fn user_profiles_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, fcp_core::storage::UserProfile)>> {
+        let rows = sqlx::query(
+            "SELECT id, tenant_id, display_name, first_name, last_name, email,
+                    phone_number, timezone, profile_updated_at, profile_ship_seq
+             FROM users WHERE profile_ship_seq > $1
+             ORDER BY profile_ship_seq LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit as i64)
+        .fetch_all(self.writes())
+        .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("profile_ship_seq")?,
+                    fcp_core::storage::UserProfile {
+                        user_id: UserId::from_str(&row.get::<String, _>("id"))?,
+                        tenant_id: TenantId::from_str(&row.get::<String, _>("tenant_id"))?,
+                        display_name: row.get("display_name"),
+                        first_name: row.get("first_name"),
+                        last_name: row.get("last_name"),
+                        email: row.get("email"),
+                        phone_number: row.get("phone_number"),
+                        timezone: row.get("timezone"),
+                        updated_at: row
+                            .get::<Option<DateTime<Utc>>, _>("profile_updated_at")
+                            .map(datetime_to_system_time),
+                    },
+                ))
+            })
+            .collect()
+    }
+
     async fn get_user(&self, username: &str) -> Result<Option<User>> {
         let rows = sqlx::query(
             "SELECT id, username, password_hash, digest_password, sip_ha1_hash, sip_provisioning_password, display_name, tenant_id,
@@ -1283,7 +1320,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE username = $1",
         )
@@ -1313,7 +1350,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE username = $1 AND tenant_id = $2",
         )
@@ -1336,7 +1373,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE username = $1
              ORDER BY tenant_id",
@@ -1366,7 +1403,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE tenant_id = $1 AND LOWER(email) = LOWER($2)",
         )
@@ -1389,7 +1426,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE id = $1",
         )
@@ -1447,9 +1484,9 @@ impl CredentialStore for PostgresStorage {
                 extension, department, job_title, location, location_id, language, timezone,
                 account_status, last_login, emergency_contact_json,
                 primary_phone_number_id, voicemail_box_id, profile_picture,
-                failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              )
-	             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41)
+	             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42)
 	             ON CONFLICT(username, tenant_id) DO UPDATE SET
 	                 password_hash = EXCLUDED.password_hash,
 	                 digest_password = EXCLUDED.digest_password,
@@ -1487,7 +1524,8 @@ impl CredentialStore for PostgresStorage {
                  scim_external_id = EXCLUDED.scim_external_id,
                  directory_listed = EXCLUDED.directory_listed,
                  first_name = EXCLUDED.first_name,
-                 last_name = EXCLUDED.last_name",
+                 last_name = EXCLUDED.last_name,
+                 profile_updated_at = EXCLUDED.profile_updated_at",
         )
         .bind(&id)
         .bind(&user.username)
@@ -1530,6 +1568,7 @@ impl CredentialStore for PostgresStorage {
         .bind(user.directory_listed)
         .bind(&user.first_name)
         .bind(&user.last_name)
+        .bind(user.profile_updated_at.map(system_time_to_datetime))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -1594,7 +1633,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              WHERE tenant_id = $1
                AND ($2::TEXT IS NULL OR account_status = $2)
@@ -1710,7 +1749,7 @@ impl CredentialStore for PostgresStorage {
                     extension, department, job_title, location, location_id, language, timezone,
                     account_status, last_login, emergency_contact_json,
                     primary_phone_number_id, voicemail_box_id, profile_picture,
-                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name
+                    failed_login_attempts, account_locked_until, deprovisioned_at, sip_username, scim_managed, scim_external_id, directory_listed, first_name, last_name, profile_updated_at
              FROM users
              ORDER BY username",
         )
@@ -3691,6 +3730,12 @@ fn row_to_user(row: sqlx::postgres::PgRow) -> Result<User> {
         sip_username: row.get("sip_username"),
         scim_managed: row.get("scim_managed"),
         scim_external_id: row.get("scim_external_id"),
+        // Read where the query names it (#623).
+        profile_updated_at: row
+            .try_get::<Option<DateTime<Utc>>, _>("profile_updated_at")
+            .ok()
+            .flatten()
+            .map(datetime_to_system_time),
     };
     // A row from before phase 5 may disagree with itself.
     user.normalize_status();
@@ -9437,6 +9482,52 @@ impl fcp_core::calling::CallingStore for PostgresStorage {
         .execute(self.writes())
         .await?;
         Ok(())
+    }
+
+    async fn put_calling_settings_if_newer(
+        &self,
+        settings: fcp_core::CallingSettings,
+    ) -> Result<bool> {
+        let json = serde_json::to_value(&settings)?;
+        let done = sqlx::query(
+            "INSERT INTO user_calling_settings (user_id, tenant_id, settings_json, updated_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id) DO UPDATE SET
+                 settings_json = EXCLUDED.settings_json,
+                 updated_at = EXCLUDED.updated_at
+             WHERE user_calling_settings.updated_at < EXCLUDED.updated_at
+               AND user_calling_settings.tenant_id = EXCLUDED.tenant_id",
+        )
+        .bind(settings.user_id.to_string())
+        .bind(settings.tenant_id.to_string())
+        .bind(json)
+        .bind(system_time_to_datetime(settings.updated_at))
+        .execute(self.writes())
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
+    async fn calling_settings_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, fcp_core::CallingSettings)>> {
+        let rows = sqlx::query(
+            "SELECT settings_json, ship_seq FROM user_calling_settings
+             WHERE ship_seq > $1 ORDER BY ship_seq LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit as i64)
+        .fetch_all(self.writes())
+        .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("ship_seq")?,
+                    calling_settings_from_value(row.get("settings_json"))?,
+                ))
+            })
+            .collect()
     }
 
     async fn delete_calling_settings(&self, tenant_id: &TenantId, user_id: &UserId) -> Result<()> {

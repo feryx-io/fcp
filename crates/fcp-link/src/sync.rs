@@ -429,8 +429,29 @@ impl Syncer {
         }
         match table {
             "tenants" => storage.put_tenant(parse!()).await?,
-            "users" => storage.put_user(parse!()).await?,
-            "user_calling_settings" => storage.put_calling_settings(parse!()).await?,
+            "users" => {
+                let mut user: fcp_core::storage::User = parse!();
+                // The cloud's user, with two things the site keeps
+                // (#623): a profile changed here more recently (it is on
+                // its way up, or the cloud let it go for one newer still,
+                // which then wins here too), and its own picture, whose
+                // file is here and not in the cloud.
+                if let Some(here) = storage.get_user_by_id(&user.id).await? {
+                    let mine = fcp_core::storage::UserProfile::of(&here);
+                    if mine.is_newer_than(&user) {
+                        mine.apply_to(&mut user);
+                    }
+                    user.profile_picture = here.profile_picture;
+                } else {
+                    user.profile_picture = None;
+                }
+                storage.put_user(user).await?
+            }
+            // Taken only when newer than the site's copy: the echo of the
+            // site's own change, back from the cloud, is let go (#623).
+            "user_calling_settings" => {
+                storage.put_calling_settings_if_newer(parse!()).await?;
+            }
             "schedules" => storage.put_schedule(parse!()).await?,
             "parking_lots" => match storage.parking_lot_store() {
                 Some(store) => {
