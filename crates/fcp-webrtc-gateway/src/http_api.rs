@@ -309,11 +309,11 @@ async fn send_chat(
         200..=299 => Ok(StatusCode::NO_CONTENT),
         400 => Err(SessionError::BadRequest("the room refused the message".into()).into()),
         403 => Err(SessionError::Forbidden(
-            "the room does not allow it: chat off or muted, too many messages, or not a host's"
-                .into(),
+            "the room does not allow it: chat off or muted, or not a host's".into(),
         )
         .into()),
         404 => Err(SessionError::NotFound("no such message or participant".into()).into()),
+        486 => Err(SessionError::TooMany("too many messages; wait a moment".into()).into()),
         code => Err(SessionError::Internal(format!("the room answered the chat {code}")).into()),
     }
 }

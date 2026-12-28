@@ -3353,6 +3353,57 @@ async fn the_audience_asks_and_a_host_moderates_the_questions() {
     stack.finish().await;
 }
 
+/// A chat message past the limit (10 in 10 seconds) is 486 with why, as
+/// text, as a question past its cap is, so an app can tell "wait a moment"
+/// from a refusal (403), which it was before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_message_past_the_limit_is_busy_with_why() {
+    let stack = stack_or_skip!();
+    stack
+        .seed
+        .meeting_with(ROOM, serde_json::json!({ "host_pin": "9999" }))
+        .await;
+    let chat = [("Recv-Info", fcp_core::CHAT_INFO_PACKAGE)];
+    let ann = stack.phone("ann").await;
+    let ann_call = ann.call_with_headers(ROOM, &chat).await.unwrap();
+    if let Err(e) = ann_call.answered(SOON).await {
+        stack
+            .fail(&format!("Ann was not admitted: {e}"), &ann)
+            .await;
+    }
+    dial_digits(&ann_call, "9999").await;
+    stack.wait_participants(1).await;
+
+    for n in 1..=10 {
+        let code = send_chat(
+            &ann_call,
+            &format!(r#"{{"op":"post","text":"Message {n}"}}"#),
+        )
+        .await;
+        assert_eq!(code, 200, "message {n}");
+    }
+    let past = ann_call
+        .send_in_call_answered(
+            sip_core::Method::Info,
+            &[
+                ("Info-Package", fcp_core::CHAT_INFO_PACKAGE),
+                ("Content-Type", fcp_core::CHAT_INFO_TYPE),
+            ],
+            br#"{"op":"post","text":"One more"}"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(past.start_line().code(), 486);
+    assert_eq!(
+        past.headers().get("Content-Type").map(|v| v.to_string()),
+        Some("text/plain".to_string())
+    );
+    assert_eq!(&past.body()[..], b"too many messages; wait a moment");
+
+    let _ = ann_call.hangup().await;
+    stack.finish().await;
+}
+
 /// An `fcp-chat` INFO from `call` with `body`: the room's answer.
 async fn send_chat(call: &fcp_testkit::Call, body: &str) -> u16 {
     call.send_in_call(
@@ -4723,7 +4774,8 @@ async fn info_a_room_does_not_take_is_refused_and_the_call_goes_on() {
         "a question of 10,000 characters: {code}"
     );
 
-    // A flood of posts: some taken, the rest refused, none failing.
+    // A flood of posts: some taken, the rest told to wait (486), none
+    // failing.
     let mut codes = std::collections::BTreeMap::<u16, usize>::new();
     for n in 0..40 {
         let code = send_chat(
@@ -4734,11 +4786,11 @@ async fn info_a_room_does_not_take_is_refused_and_the_call_goes_on() {
         *codes.entry(code).or_default() += 1;
     }
     assert!(
-        codes.keys().all(|c| *c == 200 || *c == 403),
-        "only taken or refused: {codes:?}"
+        codes.keys().all(|c| *c == 200 || *c == 486),
+        "only taken or told to wait: {codes:?}"
     );
     assert!(
-        codes.get(&403).copied().unwrap_or(0) > 0,
+        codes.get(&486).copied().unwrap_or(0) > 0,
         "a flood is limited: {codes:?}"
     );
 

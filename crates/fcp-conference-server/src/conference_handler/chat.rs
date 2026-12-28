@@ -506,13 +506,22 @@ impl ConferenceCallHandler {
         Ok((backlog(room.messages.iter(), viewer), muted))
     }
 
-    /// A participant's `fcp-chat` INFO: the SIP response's code and reason.
+    /// A participant's `fcp-chat` INFO: the SIP response's code, reason and
+    /// why. Too many messages is 486 with why, as a question past its cap
+    /// is, so an app can tell "wait a moment" from a refusal (403); SIP's
+    /// own 429 is Provide Referrer Identity (RFC 3892).
     pub(super) fn take_chat(
         &self,
         key: &RoomKey,
         participant_id: &str,
         body: &[u8],
-    ) -> (u16, &'static str) {
+    ) -> super::hands::InfoAnswer {
+        use super::hands::InfoAnswer;
+        let answer = |code, reason| InfoAnswer {
+            code,
+            reason,
+            why: None,
+        };
         let result = match ChatMessage::parse(body) {
             Ok(ChatMessage::Post { text, to }) => {
                 self.post_chat(key, participant_id, &text, to).map(|_| ())
@@ -531,17 +540,24 @@ impl ConferenceCallHandler {
             }
             Err(e) => {
                 debug!(participant = %participant_id, error = %e, "fcp-chat INFO refused");
-                return (400, "Bad Request");
+                return answer(400, "Bad Request");
             }
         };
         match result {
-            Ok(()) => (200, "OK"),
+            Ok(()) => answer(200, "OK"),
             Err(e) => {
                 debug!(participant = %participant_id, error = %e, "fcp-chat INFO refused");
-                match e.status() {
-                    400 => (400, "Bad Request"),
-                    404 => (404, "Not Found"),
-                    _ => (403, "Forbidden"),
+                match e {
+                    ChatError::TooMany => InfoAnswer {
+                        code: 486,
+                        reason: "Busy Here",
+                        why: Some(e.to_string()),
+                    },
+                    _ => match e.status() {
+                        400 => answer(400, "Bad Request"),
+                        404 => answer(404, "Not Found"),
+                        _ => answer(403, "Forbidden"),
+                    },
                 }
             }
         }

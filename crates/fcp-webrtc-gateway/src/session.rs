@@ -620,8 +620,8 @@ pub enum SessionError {
     Forbidden(String),
     #[error("{0}")]
     Unavailable(String),
-    /// The room is at a limit for this: `429` (a question past the cap,
-    /// which the room answers 486).
+    /// The room is at a limit for this: `429` (a question past the cap, or
+    /// too many chat messages, which the room answers 486).
     #[error("{0}")]
     TooMany(String),
     /// This node will not take the session: it is leaving service, or it
