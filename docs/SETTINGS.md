@@ -18,7 +18,7 @@ A key is written as the file writes it. `[]` stands for any entry of an array of
 | [backup](#backup) | `fcp-backup` | 40 | the store |
 | [link](#link) | `fcp-link` | 44 | the store |
 | [sbc](#sbc) | `fcp-sbc` | 136 | the store |
-| [call-manager](#call-manager) | `fcp-call-manager` | 232 | the store |
+| [call-manager](#call-manager) | `fcp-call-manager` | 233 | the store |
 | [conference](#conference) | `fcp-conference-server` | 187 | the store |
 | [ivr](#ivr) | `fcp-ivr` | 90 | the store |
 | [voicemail](#voicemail) | `fcp-voicemail-server` | 95 | the store |
@@ -1220,6 +1220,7 @@ One platform setting each, stored under its first name and read by each service 
 | `sip.max_auth_failures_per_source` | integer | `20` | service | live | Failed digest authentications from one source address within a minute before it is blocked for `auth_block_secs`: nothing from it is read until the block ends. Only wrong credentials answering a challenge this node issued count, and never from a source exempt from `max_messages_per_source`. `0` blocks nobody (`docs/EDGE_SECURITY.md` §2.8). |
 | `sip.max_messages_per_source` | integer | `200` | service | live, for new requests | Messages a second one source address may send this node's SIP ports (UDP packets, TCP/TLS/WebSocket frames); over it the rest of the second is dropped unread. `0` is no limit. The sources in `trusted_sources` are exempt, and so are this node's other trusted peers (live cluster members; where the node has them, its trusted edges and trunks) — a peer that carries many parties' traffic passes this rate with ordinary load. |
 | `sip.sips_bind` | string (address) | `0.0.0.0:5061` | node | restart (socket): the socket is bound at startup | SIP over TLS: where it listens once `tls_cert_path` and `tls_key_path` are set; without them there is no TLS listener. |
+| `sip.stream_keepalive_secs` | integer | `0` | service | live, for new connections | Seconds between the double-CRLF pings (RFC 5626 §4.4.1) this node sends on a quiet inbound TLS or TCP connection, which keep a NAT's mapping for a phone's connection open; 0, none are sent. A phone's own pings are always answered. Applied to connections made after a change. Default 0. |
 | `sip.tcp_bind` | string (address) | `0.0.0.0:5060` | node | restart (socket): the socket is bound at startup | SIP over TCP: where it listens. |
 | `sip.tls_ca_path` | string or none (path) |  | node | live, for new connections | A CA certificate (PEM) trusted for the TLS connections this node opens — a trunk to a cloud SBC whose certificate is not from a public CA (`docs/HYBRID_CONTROL_PLANE.md` §3.6) — beside the system's roots. |
 | `sip.tls_cert_path` | string or none (path) |  | node | live, for new connections | The SIP listener's TLS certificate (PEM), for `sips_bind` and `wss_bind`. |

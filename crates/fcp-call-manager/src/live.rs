@@ -251,6 +251,21 @@ async fn apply(parts: &Parts, was: &CallManagerConfig, now: &CallManagerConfig) 
             .set_client_address_vouching(now.e911.vouch_client_address);
     }
 
+    // How long inbound TLS and TCP connections last (#627).
+    if (was.registrar.max_expires, was.sip.stream_keepalive_secs)
+        != (now.registrar.max_expires, now.sip.stream_keepalive_secs)
+    {
+        fcp_sip::flow::set_connection_lifetime(
+            now.registrar.max_expires,
+            now.sip.stream_keepalive_secs,
+        );
+        info!(
+            max_expires = now.registrar.max_expires,
+            keepalive_secs = now.sip.stream_keepalive_secs,
+            "Inbound connection lifetime changed"
+        );
+    }
+
     // The per-source limit's exemptions.
     if was.sip.trusted_sources != now.sip.trusted_sources
         || was.e911.trusted_edges != now.e911.trusted_edges

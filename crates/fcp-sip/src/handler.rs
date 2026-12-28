@@ -3454,9 +3454,28 @@ impl SipMessageHandler {
                     let handler = self.clone();
                     let request_clone = request.clone();
                     let handle_clone = handle.clone();
+                    // A caller on TLS or TCP is reached down the connection
+                    // its INVITE came on: the node's BYE, a hold re-INVITE
+                    // and REFER's NOTIFYs go back that way, which is the
+                    // only way to reach it behind NAT (#627).
+                    let caller_flow = match (&stream, transport) {
+                        (Some(stream), sip_transaction::TransportKind::Tls) => {
+                            Some(self.flow_registry.flow_for(stream, peer, true))
+                        }
+                        (Some(stream), sip_transaction::TransportKind::Tcp) => {
+                            Some(self.flow_registry.flow_for(stream, peer, false))
+                        }
+                        _ => None,
+                    };
                     crate::spawn_here(async move {
                         if let Err(e) = handler
-                            .handle_invite(&request_clone, &handle_clone, peer, peer_identity)
+                            .handle_invite(
+                                &request_clone,
+                                &handle_clone,
+                                peer,
+                                peer_identity,
+                                caller_flow,
+                            )
                             .await
                         {
                             error!("INVITE handling failed: {}", e);
@@ -3859,6 +3878,7 @@ impl SipMessageHandler {
         handle: &ServerTransactionHandle,
         peer: SocketAddr,
         peer_identity: Option<Arc<sip_transport::PeerIdentity>>,
+        caller_flow: Option<crate::flow::FlowToken>,
     ) -> Result<()> {
         debug!("Handling INVITE request (B2BUA mode)");
 
@@ -4554,6 +4574,11 @@ impl SipMessageHandler {
                     .link_peers
                     .flow_token_for_peer(peer, &self.flow_registry);
             }
+        }
+        // Any other caller on TLS or TCP is reached down the connection its
+        // INVITE came on (#627).
+        if call.a_leg.flow_token.is_none() {
+            call.a_leg.flow_token = caller_flow;
         }
         // A caller transferred here carries the call it left, from the
         // Refer-To this B2BUA relayed (see handle_refer).
@@ -9117,12 +9142,12 @@ impl SipMessageHandler {
                 SmolStr::new(token),
             );
         }
-        // A softphone registered over TLS (it has a flow) on an anchored
+        // A softphone registered over TLS (it has a TLS flow) on an anchored
         // call is offered SDES-SRTP with the node's key for the call — the
         // same key for every such device, kept for the answer like a
         // trunk's. Every other leg is offered what it was.
         let a_leg_sdp_clone = match (&flow_token_clone, a_leg_sdp_clone) {
-            (Some(_), Some(sdp)) => {
+            (Some(flow), Some(sdp)) if crate::flow::is_tls_flow(flow) => {
                 let sdp = self.secure_device_offer(&call_id_clone, sdp);
                 Some(self.secure_device_video(&call_id_clone, sdp).await)
             }
@@ -13172,18 +13197,24 @@ impl SipMessageHandler {
 
         match self.registrar() {
             Some(registrar) => {
-                // For TLS connections with a stream, register a flow token (RFC 5626)
-                let flow_token = if transport == sip_transaction::TransportKind::Tls {
+                // For TLS and TCP connections with a stream, register a flow
+                // token (RFC 5626): what the node sends the phone goes down
+                // the connection it registered on, which is the only way
+                // to reach it behind NAT. A TCP flow's token says it is
+                // not TLS (#627).
+                let tls = transport == sip_transaction::TransportKind::Tls;
+                let flow_token = if tls || transport == sip_transaction::TransportKind::Tcp {
                     if let Some(ref stream_sender) = stream {
-                        let token = self
-                            .flow_registry
-                            .register(stream_sender.clone(), peer_addr);
+                        let token =
+                            self.flow_registry
+                                .register_tls(stream_sender.clone(), peer_addr, tls);
                         info!(
                             flow_token = %token,
+                            transport = if tls { "tls" } else { "tcp" },
                             aor = %sip_parse::header(request.headers(), "To")
                                 .map(|s| s.as_str())
                                 .unwrap_or(""),
-                            "Registered TLS flow token for RFC 5626"
+                            "Registered flow token for RFC 5626"
                         );
                         Some(token)
                     } else {

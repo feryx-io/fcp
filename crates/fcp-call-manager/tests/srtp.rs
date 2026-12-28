@@ -230,12 +230,11 @@ async fn an_encrypted_caller_on_hold_keeps_its_key() {
 }
 
 /// A client that is not ours, over TLS (`docs/DEEP_TESTING_2.md` D2,
-/// `docs/NAT_AND_TLS.md` §3.2): its RFC 5626 keepalives, CRLF pings, do
-/// not break the connection, which carries SIP after them. The pong RFC
-/// 5626 §4.4.1 asks for is not sent yet (#627, phase T1): this pins that,
-/// and fails once a pong comes, to be turned around then.
+/// `docs/NAT_AND_TLS.md` §3.2): each of its RFC 5626 keepalives, a CRLF
+/// ping, is answered with the single-CRLF pong RFC 5626 §4.4.1 asks for
+/// (#627), and the connection carries SIP after them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn keepalives_over_tls_leave_the_connection_carrying_sip() {
+async fn keepalives_over_tls_are_answered_and_leave_the_connection_carrying_sip() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let Some(stack) = stack().await else {
         eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
@@ -246,15 +245,14 @@ async fn keepalives_over_tls_leave_the_connection_carrying_sip() {
         .expect("TLS to the node");
     let mut buf = [0u8; 4096];
 
-    // Three pings, as a phone's timer would send them.
+    // Three pings, as a phone's timer would send them, each answered.
     for _ in 0..3 {
         tls.write_all(b"\r\n\r\n").await.unwrap();
-        let pong = tokio::time::timeout(Duration::from_secs(1), tls.read(&mut buf)).await;
-        assert!(
-            pong.is_err(),
-            "a pong came ({:?}): #627 is done, so assert it here",
-            pong.map(|r| r.map(|n| buf[..n].to_vec()))
-        );
+        let n = tokio::time::timeout(Duration::from_secs(2), tls.read(&mut buf))
+            .await
+            .expect("a pong within 2 s")
+            .expect("read");
+        assert_eq!(&buf[..n], b"\r\n", "the pong is a single CRLF");
     }
 
     let local = tls.get_ref().0.local_addr().unwrap();
@@ -286,6 +284,73 @@ async fn keepalives_over_tls_leave_the_connection_carrying_sip() {
     );
     stack.service.stop().await;
     stack.db.drop_db().await;
+}
+
+/// A caller on TLS behind a router names a LAN address in its Contact, so
+/// the node can reach it only down the connection its INVITE came on. The
+/// callee's hangup reaches it down that connection (#627); the BYE went to
+/// the Contact and never arrived, so the caller never heard the call end.
+/// (The callee's hold first: the node answers it with its music, and the
+/// call goes on.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_callee_holds_and_hangs_up_a_tls_caller_behind_nat() {
+    let Some(Stack {
+        service,
+        seed,
+        db,
+        tls,
+        ca,
+        _dir,
+        ..
+    }) = stack().await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let alice = seed.user("alice", "alice-pw", "1001").await;
+    let bob = seed.user("bob", "bob-pw", "1002").await;
+    // Alice names an address she is not at; she connects from 127.0.0.1.
+    let lan: std::net::IpAddr = "127.0.0.9".parse().unwrap();
+    let alice_phone = Phone::behind_nat_tls(
+        "127.0.0.1:0",
+        lan,
+        &alice.username,
+        &alice.password,
+        REALM,
+        tls,
+        &ca.ca_path,
+    )
+    .await
+    .unwrap();
+    let bob_phone = Phone::new_tls(&bob.username, &bob.password, REALM, tls, &ca.ca_path)
+        .await
+        .unwrap();
+    assert_eq!(alice_phone.register().await.unwrap(), 200);
+    assert_eq!(bob_phone.register().await.unwrap(), 200);
+
+    let call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        let logs = service.kill().await;
+        panic!("Bob's phone did not ring\n{logs}");
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    call.answered(SOON).await.expect("answered");
+
+    // Bob holds, and the call goes on.
+    let held = bob_call.hold().await;
+    if !matches!(held, Ok(200)) {
+        let logs = service.kill().await;
+        panic!("Bob's hold: {held:?}\n{logs}");
+    }
+    // Bob hangs up: Alice hears the BYE down her connection.
+    bob_call.hangup().await.unwrap();
+    if !call.ended(SOON).await {
+        let logs = service.kill().await;
+        panic!("Alice never heard the call end\n{logs}");
+    }
+
+    service.stop().await;
+    db.drop_db().await;
 }
 
 /// A desk phone on TLS behind a router, without RFC 5626 outbound, names

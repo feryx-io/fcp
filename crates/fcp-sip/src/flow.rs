@@ -28,6 +28,38 @@ use uuid::Uuid;
 /// A flow token uniquely identifies a TLS/TCP connection.
 pub type FlowToken = String;
 
+/// What a flow over plain TCP's token starts with; a TLS flow's is
+/// `flow-` and a UUID, as every flow's was before TCP had flows.
+const TCP_FLOW_PREFIX: &str = "flow-tcp-";
+
+/// Whether a flow token names a TLS connection: every token but a TCP
+/// flow's. Read from the token, so it holds for a flow kept with a
+/// registration or held by another node.
+pub fn is_tls_flow(token: &str) -> bool {
+    !token.starts_with(TCP_FLOW_PREFIX)
+}
+
+/// How much longer than the longest registration an inbound TLS or TCP
+/// connection may be quiet: a phone re-registers just before its
+/// registration ends.
+const QUIET_MARGIN_SECS: u64 = 120;
+
+/// How long the node's inbound TLS and TCP connections last (#627): a
+/// connection quiet for longer than the longest registration granted
+/// (`max_expires`) and a margin is closed, so a phone registering for an
+/// hour without keepalives keeps the connection its registration names;
+/// and the node pings quiet connections every `keepalive_secs` (0: never).
+/// Process-wide: the idle time applies at once, pings to connections made
+/// after.
+pub fn set_connection_lifetime(max_expires: u32, keepalive_secs: u64) {
+    sip_transport::set_established_idle_timeout(u64::from(max_expires) + QUIET_MARGIN_SECS);
+    sip_transport::set_stream_keepalive_interval(keepalive_secs);
+    debug!(
+        idle_secs = u64::from(max_expires) + QUIET_MARGIN_SECS,
+        keepalive_secs, "Inbound connection lifetime set"
+    );
+}
+
 /// Information about a flow connection.
 #[derive(Clone)]
 pub struct FlowInfo {
@@ -69,7 +101,41 @@ impl FlowRegistry {
     /// # Returns
     /// A unique flow token that can be used to retrieve the connection later.
     pub fn register(&self, stream: mpsc::Sender<Bytes>, peer_addr: SocketAddr) -> FlowToken {
-        let token = format!("flow-{}", Uuid::new_v4().simple());
+        self.register_tls(stream, peer_addr, true)
+    }
+
+    /// The flow for a connection: the token it already has (a phone
+    /// re-registering, or calling, on the connection it registered on),
+    /// else a new one. `tls` says whether the connection is TLS; a TCP
+    /// flow's token says so (see [`is_tls_flow`]), so what is only offered
+    /// over TLS (SDES keys) is never offered down plain TCP.
+    pub fn flow_for(
+        &self,
+        stream: &mpsc::Sender<Bytes>,
+        peer_addr: SocketAddr,
+        tls: bool,
+    ) -> FlowToken {
+        if let Some(entry) = self
+            .flows
+            .iter()
+            .find(|e| e.value().peer_addr == peer_addr && e.value().stream.same_channel(stream))
+        {
+            return entry.key().clone();
+        }
+        self.register_tls(stream.clone(), peer_addr, tls)
+    }
+
+    pub fn register_tls(
+        &self,
+        stream: mpsc::Sender<Bytes>,
+        peer_addr: SocketAddr,
+        tls: bool,
+    ) -> FlowToken {
+        let token = if tls {
+            format!("flow-{}", Uuid::new_v4().simple())
+        } else {
+            format!("{TCP_FLOW_PREFIX}{}", Uuid::new_v4().simple())
+        };
         debug!(flow_token = %token, peer = %peer_addr, "Registered new flow");
         self.flows.insert(
             token.clone(),
@@ -242,6 +308,29 @@ mod tests {
 
         // Channel is closed, should be invalid
         assert!(!registry.is_valid(&token));
+    }
+
+    #[tokio::test]
+    async fn a_connection_keeps_its_flow_and_says_whether_it_is_tls() {
+        let registry = FlowRegistry::new();
+        let peer: SocketAddr = "192.0.2.1:5061".parse().unwrap();
+        let (tls, _rx) = mpsc::channel(1);
+        let first = registry.flow_for(&tls, peer, true);
+        assert_eq!(
+            registry.flow_for(&tls, peer, true),
+            first,
+            "the same connection"
+        );
+        assert!(is_tls_flow(&first));
+        let (tcp, _rx2) = mpsc::channel(1);
+        let other = registry.flow_for(&tcp, "192.0.2.1:5060".parse().unwrap(), false);
+        assert_ne!(other, first, "another connection, another flow");
+        assert!(!is_tls_flow(&other));
+        assert!(
+            is_tls_flow("flow-0123"),
+            "a token from before TCP flows is TLS"
+        );
+        assert_eq!(registry.len(), 2);
     }
 
     #[tokio::test]
