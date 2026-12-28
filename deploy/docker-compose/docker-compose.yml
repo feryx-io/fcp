@@ -91,6 +91,122 @@ x-encryption: &encryption
   AWS_SESSION_TOKEN:
   AWS_ENDPOINT_URL_KMS:
 
+# Configuration files written from this file. Each is also a label on the
+# service that reads it (`io.feryx.fcp.config`): Compose recreates a
+# container when its definition changes, but not when only a config's
+# content does, so without the label an upgrade left the proxy and
+# Prometheus on the files of the first install (D8, 2026-12-28: a proxy
+# from October without the per-request lookup below, 502 after a reboot).
+# Above `services:` because a YAML alias must follow its anchor.
+configs:
+  # The proxy: one TLS server per HTTP-only service. `$$` is a literal `$`
+  # to compose.
+  proxy_config:
+    content: &proxy_config |
+      events {}
+      http {
+        map $$http_upgrade $$connection_upgrade {
+          default upgrade;
+          ''      close;
+        }
+        ssl_certificate     /var/lib/fcp/certs/fcp-proxy.crt;
+        ssl_certificate_key /var/lib/fcp/certs/fcp-proxy.key;
+        proxy_http_version 1.1;
+        proxy_set_header Host $$host;
+        proxy_set_header X-Real-IP $$remote_addr;
+        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $$http_upgrade;
+        proxy_set_header Connection $$connection_upgrade;
+        proxy_read_timeout 3600s;
+        # Each backend's address looked up per request through Docker's DNS,
+        # not once at start: a backend restarted on another address was
+        # 502 until the proxy restarted too (docs/DEEP_TESTING.md D8).
+        resolver 127.0.0.11 valid=10s ipv6=off;
+        server {
+          listen 8443 ssl;
+          listen [::]:8443 ssl;
+          location / { set $$fcp_api_gateway http://fcp-api-gateway:8000; proxy_pass $$fcp_api_gateway; }
+        }
+        server {
+          listen 8444 ssl;
+          listen [::]:8444 ssl;
+          # Uploads: prompts (50 MB), firmware images ([api.firmware]
+          # max_image_mb, 1 GB by default) and apps' captures (a tenant's
+          # capture_max_mb, at most 500 MB), streamed through.
+          client_max_body_size 1100m;
+          proxy_request_buffering off;
+          location / { set $$fcp_admin http://fcp-admin:8080; proxy_pass $$fcp_admin; }
+        }
+        server {
+          listen 8445 ssl;
+          listen [::]:8445 ssl;
+          location / { set $$fcp_events_server http://fcp-events-server:8081; proxy_pass $$fcp_events_server; }
+        }
+      }
+  prometheus:
+    content: &prometheus_config |
+      global:
+        scrape_interval: 15s
+        evaluation_interval: 15s
+        external_labels:
+          monitor: fcp
+      scrape_configs:
+        - job_name: fcp-admin
+          metrics_path: /metrics
+          authorization:
+            type: Bearer
+            credentials_file: /run/fcp-scrape/admin
+          static_configs:
+            - targets: ['fcp-admin:8080']
+              labels: { service: admin }
+        - job_name: fcp-events-server
+          metrics_path: /metrics
+          static_configs:
+            - targets: ['fcp-events-server:8081']
+              labels: { service: events }
+        - job_name: fcp-jobs
+          metrics_path: /metrics
+          static_configs:
+            - targets: ['fcp-jobs:8082']
+              labels: { service: jobs }
+        - job_name: fcp-call-manager
+          metrics_path: /metrics
+          authorization:
+            type: Bearer
+            credentials_file: /run/fcp-scrape/call-manager
+          static_configs:
+            - targets: ['host.docker.internal:8084']
+              labels: { service: call-manager }
+        - job_name: fcp-conference
+          metrics_path: /metrics
+          authorization:
+            type: Bearer
+            credentials_file: /run/fcp-scrape/conference
+          static_configs:
+            - targets: ['host.docker.internal:8090']
+              labels: { service: conference }
+        - job_name: fcp-webrtc-gw
+          metrics_path: /metrics/prometheus
+          # Its one listener is HTTPS, with the certs service's certificate
+          # under the compose CA. An installer who puts another certificate
+          # in its place names the CA bundle and the name it is for (D8:
+          # the system bundle and the domain, for Let's Encrypt).
+          scheme: https
+          tls_config:
+            ca_file: ${FCP_SCRAPE_WEBRTC_GW_CA:-/var/lib/fcp/certs/ca.crt}
+            server_name: ${FCP_SCRAPE_WEBRTC_GW_NAME:-host.docker.internal}
+          authorization:
+            type: Bearer
+            credentials_file: /run/fcp-scrape/webrtc-gw
+          static_configs:
+            - targets: ['host.docker.internal:8095']
+              labels: { service: webrtc-gw }
+        - job_name: prometheus
+          static_configs:
+            - targets: ['prometheus:9090']
+
+
 services:
   # Postgres's password for the postgres container, read from .env's
   # POSTGRES_PASSWORD (a reference read from its secret manager) onto a
@@ -850,6 +966,8 @@ services:
     configs:
       - source: proxy_config
         target: /etc/nginx/nginx.conf
+    labels:
+      io.feryx.fcp.config: *proxy_config
     volumes:
       - fcp-certs:/var/lib/fcp/certs:ro
     depends_on:
@@ -926,6 +1044,8 @@ services:
     configs:
       - source: prometheus
         target: /etc/prometheus/prometheus.yml
+    labels:
+      io.feryx.fcp.config: *prometheus_config
     volumes:
       - prometheus-data:/prometheus
       # The scrape tokens, written by the `secrets` service.
@@ -967,114 +1087,6 @@ services:
       timeout: 3s
       retries: 3
     restart: unless-stopped
-
-configs:
-  # The proxy: one TLS server per HTTP-only service. `$$` is a literal `$`
-  # to compose.
-  proxy_config:
-    content: |
-      events {}
-      http {
-        map $$http_upgrade $$connection_upgrade {
-          default upgrade;
-          ''      close;
-        }
-        ssl_certificate     /var/lib/fcp/certs/fcp-proxy.crt;
-        ssl_certificate_key /var/lib/fcp/certs/fcp-proxy.key;
-        proxy_http_version 1.1;
-        proxy_set_header Host $$host;
-        proxy_set_header X-Real-IP $$remote_addr;
-        proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade $$http_upgrade;
-        proxy_set_header Connection $$connection_upgrade;
-        proxy_read_timeout 3600s;
-        # Each backend's address looked up per request through Docker's DNS,
-        # not once at start: a backend restarted on another address was
-        # 502 until the proxy restarted too (docs/DEEP_TESTING.md D8).
-        resolver 127.0.0.11 valid=10s ipv6=off;
-        server {
-          listen 8443 ssl;
-          listen [::]:8443 ssl;
-          location / { set $$fcp_api_gateway http://fcp-api-gateway:8000; proxy_pass $$fcp_api_gateway; }
-        }
-        server {
-          listen 8444 ssl;
-          listen [::]:8444 ssl;
-          # Uploads: prompts (50 MB), firmware images ([api.firmware]
-          # max_image_mb, 1 GB by default) and apps' captures (a tenant's
-          # capture_max_mb, at most 500 MB), streamed through.
-          client_max_body_size 1100m;
-          proxy_request_buffering off;
-          location / { set $$fcp_admin http://fcp-admin:8080; proxy_pass $$fcp_admin; }
-        }
-        server {
-          listen 8445 ssl;
-          listen [::]:8445 ssl;
-          location / { set $$fcp_events_server http://fcp-events-server:8081; proxy_pass $$fcp_events_server; }
-        }
-      }
-  prometheus:
-    content: |
-      global:
-        scrape_interval: 15s
-        evaluation_interval: 15s
-        external_labels:
-          monitor: fcp
-      scrape_configs:
-        - job_name: fcp-admin
-          metrics_path: /metrics
-          authorization:
-            type: Bearer
-            credentials_file: /run/fcp-scrape/admin
-          static_configs:
-            - targets: ['fcp-admin:8080']
-              labels: { service: admin }
-        - job_name: fcp-events-server
-          metrics_path: /metrics
-          static_configs:
-            - targets: ['fcp-events-server:8081']
-              labels: { service: events }
-        - job_name: fcp-jobs
-          metrics_path: /metrics
-          static_configs:
-            - targets: ['fcp-jobs:8082']
-              labels: { service: jobs }
-        - job_name: fcp-call-manager
-          metrics_path: /metrics
-          authorization:
-            type: Bearer
-            credentials_file: /run/fcp-scrape/call-manager
-          static_configs:
-            - targets: ['host.docker.internal:8084']
-              labels: { service: call-manager }
-        - job_name: fcp-conference
-          metrics_path: /metrics
-          authorization:
-            type: Bearer
-            credentials_file: /run/fcp-scrape/conference
-          static_configs:
-            - targets: ['host.docker.internal:8090']
-              labels: { service: conference }
-        - job_name: fcp-webrtc-gw
-          metrics_path: /metrics/prometheus
-          # Its one listener is HTTPS, with the certs service's certificate
-          # under the compose CA. An installer who puts another certificate
-          # in its place names the CA bundle and the name it is for (D8:
-          # the system bundle and the domain, for Let's Encrypt).
-          scheme: https
-          tls_config:
-            ca_file: ${FCP_SCRAPE_WEBRTC_GW_CA:-/var/lib/fcp/certs/ca.crt}
-            server_name: ${FCP_SCRAPE_WEBRTC_GW_NAME:-host.docker.internal}
-          authorization:
-            type: Bearer
-            credentials_file: /run/fcp-scrape/webrtc-gw
-          static_configs:
-            - targets: ['host.docker.internal:8095']
-              labels: { service: webrtc-gw }
-        - job_name: prometheus
-          static_configs:
-            - targets: ['prometheus:9090']
 
 volumes:
   # Postgres's password, in memory only.
