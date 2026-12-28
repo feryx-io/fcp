@@ -4774,7 +4774,8 @@ async fn info_a_room_does_not_take_is_refused_and_the_call_goes_on() {
         "a question of 10,000 characters: {code}"
     );
 
-    // A flood of posts: some taken, the rest refused, none failing.
+    // A flood of posts: some taken, the rest told to wait (486), none
+    // failing.
     let mut codes = std::collections::BTreeMap::<u16, usize>::new();
     for n in 0..40 {
         let code = send_chat(
@@ -4785,11 +4786,11 @@ async fn info_a_room_does_not_take_is_refused_and_the_call_goes_on() {
         *codes.entry(code).or_default() += 1;
     }
     assert!(
-        codes.keys().all(|c| *c == 200 || *c == 403),
-        "only taken or refused: {codes:?}"
+        codes.keys().all(|c| *c == 200 || *c == 486),
+        "only taken or told to wait: {codes:?}"
     );
     assert!(
-        codes.get(&403).copied().unwrap_or(0) > 0,
+        codes.get(&486).copied().unwrap_or(0) > 0,
         "a flood is limited: {codes:?}"
     );
 
