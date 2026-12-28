@@ -365,7 +365,17 @@ git pull                                        # the release to run
 docker compose config --quiet                   # the compose file still resolves
 docker compose up -d --build                    # rebuilds what changed, restarts it
 docker compose ps                               # every service up
+scripts/check-configs.sh                        # the proxy and Prometheus run this release's files
 ```
+
+The proxy's nginx configuration and Prometheus's are written from the
+compose file. Compose recreates a container when its definition changes,
+not when only such a file's content does, so each file is also a label
+on its service (`io.feryx.fcp.config`) and a changed file recreates it.
+Before v0.25.895 there was no label, and an upgrade left both on the
+files of the first install. The first upgrade to v0.25.895 or later
+recreates them; `scripts/check-configs.sh` says if a container's file is
+not the compose file's.
 
 Every service restarts as its image changes; the first to open the
 database migrates it, the rest wait on `depends_on` and find it done.
