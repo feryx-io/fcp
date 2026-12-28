@@ -165,11 +165,14 @@ mod tests {
             parse_multipart("multipart/mixed", b"--x\r\n\r\nhi\r\n--x--"),
             None
         );
-        // No close delimiter: the parts before the end are still read.
-        let body = format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}\r\n--b\r\nContent-Type: text/plain\r\n\r\ncut off");
+        // No close delimiter: the last part runs to the end of the body
+        // (a SIP body is framed by its Content-Length, #625).
+        let body = format!("--b\r\nContent-Type: application/sdp\r\n\r\n{SDP}\r\n--b\r\nContent-Type: text/plain\r\n\r\nlast");
         let parts = parse_multipart("multipart/mixed;boundary=b", body.as_bytes()).unwrap();
-        assert_eq!(parts.len(), 1);
+        assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].content_type, "application/sdp");
+        assert_eq!(parts[1].content_type, "text/plain");
+        assert_eq!(parts[1].body, b"last");
         // A preamble and LF-only line ends.
         let lf = "preamble\n--b\nContent-Type: application/sdp\n\nv=0\n--b--\n";
         let parts = parse_multipart("multipart/mixed; boundary=b", lf.as_bytes()).unwrap();
@@ -184,12 +187,19 @@ mod tests {
 
     /// A body whose sender left off the closing delimiter (RFC 2046 requires
     /// it, and some phones do not send it): its SDP is still the call's
-    /// offer, so the call has its audio. The last part is dropped by
-    /// siphon-rs's parser as possibly cut short (docs/DEEP_TESTING_2.md D2).
+    /// offer, so the call has its audio, and its location, the last part,
+    /// is read too (#625, docs/DEEP_TESTING_2.md D2).
     #[test]
-    fn a_body_without_its_closing_delimiter_keeps_its_sdp() {
+    fn a_body_without_its_closing_delimiter_keeps_its_sdp_and_location() {
         let body = located_body().replace("--boundary1--\r\n", "");
         let headers = headers(Some("multipart/mixed;boundary=boundary1"));
         assert_eq!(sdp_of(&headers, body.as_bytes()).as_deref(), Some(SDP));
+        let others = non_sdp_parts(&headers, body.as_bytes());
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].content_type, "application/pidf+xml");
+        assert_eq!(
+            others[0].body,
+            b"<presence entity=\"pres:alice@pbx.example\"/>"
+        );
     }
 }
