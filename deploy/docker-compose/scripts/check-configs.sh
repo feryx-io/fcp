@@ -25,9 +25,12 @@ for name, svc in (d.get("services") or {}).items():
       echo "$service: not running, $target not checked"
       continue
     fi
+    # `docker compose config` writes a literal `$` as `$$`, as in the
+    # compose file; the container's file has the `$`.
     want=$(docker compose config --format json | python3 -I -c '
 import json, sys
-sys.stdout.write(json.load(sys.stdin)["configs"][sys.argv[1]]["content"])' "$source" | sha256sum)
+content = json.load(sys.stdin)["configs"][sys.argv[1]]["content"]
+sys.stdout.write(content.replace("$$", "$"))' "$source" | sha256sum)
     have=$(docker compose exec -T "$service" cat "$target" | sha256sum)
     if [ "$want" = "$have" ]; then
       echo "$service: $target is current"
