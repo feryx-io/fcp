@@ -594,7 +594,7 @@ The deny rule a source earns after repeated blocks is made by the admin. It is p
 | Finding | Severity | Dealt with |
 |---|---|---|
 | An SBC running on its file alone (`[core.storage] enabled = false`, the default) admitted an INVITE from any address and carried it to the core, where it was answered. The trunk-source check ran only on a node with storage. Anyone who could reach the SBC could call into the core, and out to a carrier wherever the core routes such a call onward. | S1 | Fixed in v0.25.843: the check runs on every node, taking the node's trunk set when there is no database. Every other binary passes storage, so only such an SBC changes. |
-| A multipart body without its closing delimiter loses its last part: siphon-rs's parser drops it as possibly cut short, though a SIP body is complete by its `Content-Length`. A trusted phone's own 911 location is lost, and the site's goes out. The SDP comes first, so the call keeps its audio. | S3 | #625 (a siphon-rs change). The test pins today's behaviour and names the issue. |
+| A multipart body without its closing delimiter loses its last part: siphon-rs's parser drops it as possibly cut short, though a SIP body is complete by its `Content-Length`. A trusted phone's own 911 location is lost, and the site's goes out. The SDP comes first, so the call keeps its audio. | S3 | Fixed in v0.25.894 (siphon-rs v2026.12.28, siphon-core 0.7.10): the last part runs to the end of the body. The test now expects the phone's own location (#625). |
 
 ### D2b. The conference server: INFO, the roster, BFCP
 
