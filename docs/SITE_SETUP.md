@@ -183,6 +183,15 @@ cloud owns is refused:
 `[api] managed_by` (from `FCP_CLOUD_ADMIN_URL`, in the admin's seed
 `configs/settings/fcp-admin.toml`) is what makes it say so.
 
+A user's own changes are not refused at the site: their personal contacts,
+the presence they set, their calling settings (DND, call waiting, forwards,
+find-me, from the app, the portal or a feature code such as `*78`) and their
+profile (`/me/profile`: names, email, phone number, time zone). Each is
+written at the site and shipped up by the link, and each side keeps the
+newer copy, so the cloud's later change to something else about the user
+does not undo it. A profile picture stays on the side where it was
+uploaded, since its file does not cross.
+
 The site's own settings are in the site admin's settings store, edited at
 its System › Configuration, as the cloud's are (`deploy/docker-compose/README.md`
 "Change it"): the files under `configs/` are bootstrap, the seeds under

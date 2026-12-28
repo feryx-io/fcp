@@ -242,6 +242,7 @@ impl SiteAccounts {
             primary_phone_number_id: None,
             voicemail_box_id: None,
             profile_picture: None,
+            profile_updated_at: None,
             deprovisioned_at: None,
             sip_username: None,
             scim_managed: false,

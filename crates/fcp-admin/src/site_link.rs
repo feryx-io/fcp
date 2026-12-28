@@ -803,6 +803,64 @@ async fn records(
                     _ => false,
                 }
             }
+            // A user's calling settings written at the site (the app,
+            // the portal, a feature code): taken when newer than the
+            // cloud's copy, for a user of the site's tenant (#623).
+            "user_calling_settings" => {
+                let row: fcp_core::CallingSettings = serde_json::from_value(put.object)
+                    .map_err(|e| bad_row(&put.table, &put.id, e))?;
+                let owner =
+                    fcp_core::CredentialStore::get_user_by_id(storage.as_ref(), &row.user_id)
+                        .await?;
+                match owner {
+                    Some(user)
+                        if row.tenant_id == site.tenant_id && user.tenant_id == site.tenant_id =>
+                    {
+                        let taken = fcp_core::CallingStore::put_calling_settings_if_newer(
+                            storage.as_ref(),
+                            row,
+                        )
+                        .await?;
+                        if taken {
+                            let event = fcp_events::PlatformEvent::User(
+                                fcp_events::UserEvent::CallingChanged {
+                                    user_id: user.id.to_string(),
+                                    username: user.username.clone(),
+                                    tenant_id: user.tenant_id,
+                                    timestamp: std::time::SystemTime::now(),
+                                },
+                            );
+                            if let Err(e) = state.events.publish(event).await {
+                                warn!(error = %e, "A site's calling change not announced");
+                            }
+                        }
+                        taken
+                    }
+                    _ => false,
+                }
+            }
+            // A user's profile changed at the site: laid over the cloud's
+            // user when newer than the cloud's profile (#623). Only the
+            // profile crosses; the rest of the row is the cloud's.
+            "user_profiles" => {
+                let row: fcp_core::storage::UserProfile = serde_json::from_value(put.object)
+                    .map_err(|e| bad_row(&put.table, &put.id, e))?;
+                let owner =
+                    fcp_core::CredentialStore::get_user_by_id(storage.as_ref(), &row.user_id)
+                        .await?;
+                match owner {
+                    Some(mut user)
+                        if row.tenant_id == site.tenant_id
+                            && user.tenant_id == site.tenant_id
+                            && row.is_newer_than(&user) =>
+                    {
+                        row.apply_to(&mut user);
+                        fcp_core::CredentialStore::put_user(storage.as_ref(), user).await?;
+                        true
+                    }
+                    _ => false,
+                }
+            }
             // A user's own status or chosen status written at the site:
             // taken when newer than the cloud's copy, for a user of the
             // site's tenant (docs/PRESENCE.md §3). The cloud's presence

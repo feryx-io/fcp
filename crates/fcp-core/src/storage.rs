@@ -400,6 +400,91 @@ pub struct User {
     /// `Deprovisioned`.
     #[serde(with = "optional_system_time_serde", default)]
     pub deprovisioned_at: Option<SystemTime>,
+
+    /// When the user's profile (the fields `/me/profile` sets) last
+    /// changed, to the microsecond; `None` before it was recorded. A
+    /// site and the cloud each keep the newer profile (#623).
+    #[serde(
+        with = "optional_micros_serde",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_updated_at: Option<SystemTime>,
+}
+
+/// A user's profile as a site ships it up (#623): the fields `/me/profile`
+/// sets, and when they changed. The picture stays where it was uploaded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserProfile {
+    pub user_id: crate::UserId,
+    pub tenant_id: crate::TenantId,
+    pub display_name: Option<String>,
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub email: Option<String>,
+    pub phone_number: Option<String>,
+    pub timezone: String,
+    #[serde(with = "optional_micros_serde")]
+    pub updated_at: Option<SystemTime>,
+}
+
+impl UserProfile {
+    /// The profile of a user as stored.
+    pub fn of(user: &User) -> Self {
+        Self {
+            user_id: user.id,
+            tenant_id: user.tenant_id,
+            display_name: user.display_name.clone(),
+            first_name: user.first_name.clone(),
+            last_name: user.last_name.clone(),
+            email: user.email.clone(),
+            phone_number: user.phone_number.clone(),
+            timezone: user.timezone.clone(),
+            updated_at: user.profile_updated_at,
+        }
+    }
+
+    /// Whether this profile is strictly newer than the one `user` has
+    /// (a profile with no time is the oldest).
+    pub fn is_newer_than(&self, user: &User) -> bool {
+        match (self.updated_at, user.profile_updated_at) {
+            (Some(mine), Some(theirs)) => mine > theirs,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// Lay this profile, and its time, over `user`.
+    pub fn apply_to(&self, user: &mut User) {
+        user.display_name = self.display_name.clone();
+        user.first_name = self.first_name.clone();
+        user.last_name = self.last_name.clone();
+        user.email = self.email.clone();
+        user.phone_number = self.phone_number.clone();
+        user.timezone = self.timezone.clone();
+        user.profile_updated_at = self.updated_at;
+    }
+}
+
+/// An optional time as microseconds since the epoch: a profile's time
+/// crosses between a site and the cloud without losing the precision it
+/// is compared at.
+mod optional_micros_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    pub fn serialize<S: Serializer>(t: &Option<SystemTime>, s: S) -> Result<S::Ok, S::Error> {
+        t.map(|t| {
+            t.duration_since(UNIX_EPOCH)
+                .map(|d| d.as_micros() as u64)
+                .unwrap_or(0)
+        })
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<SystemTime>, D::Error> {
+        Ok(Option::<u64>::deserialize(d)?.map(|us| UNIX_EPOCH + Duration::from_micros(us)))
+    }
 }
 
 fn default_directory_listed() -> bool {
@@ -852,6 +937,17 @@ pub struct Registration {
 /// Storage backend for user credentials.
 #[async_trait]
 pub trait CredentialStore: Send + Sync {
+    /// Users' profiles changed after `after` in shipping order
+    /// (`profile_ship_seq`), oldest first: what a site ships up (#623).
+    async fn user_profiles_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, UserProfile)>> {
+        let _ = (after, limit);
+        Ok(Vec::new())
+    }
+
     /// Get a globally-unique user by username.
     ///
     /// Backends must fail closed if the username exists in multiple tenants.
@@ -4842,6 +4938,16 @@ impl DynStorage {
 
 #[async_trait]
 impl CredentialStore for DynStorage {
+    async fn user_profiles_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, UserProfile)>> {
+        self.credential_store
+            .user_profiles_after(after, limit)
+            .await
+    }
+
     async fn get_user(&self, username: &str) -> Result<Option<User>> {
         self.credential_store.get_user(username).await
     }
@@ -6041,6 +6147,25 @@ impl crate::calling::CallingStore for DynStorage {
         self.calling_store.put_calling_settings(settings).await
     }
 
+    async fn put_calling_settings_if_newer(
+        &self,
+        settings: crate::CallingSettings,
+    ) -> Result<bool> {
+        self.calling_store
+            .put_calling_settings_if_newer(settings)
+            .await
+    }
+
+    async fn calling_settings_after(
+        &self,
+        after: i64,
+        limit: usize,
+    ) -> Result<Vec<(i64, crate::CallingSettings)>> {
+        self.calling_store
+            .calling_settings_after(after, limit)
+            .await
+    }
+
     async fn delete_calling_settings(
         &self,
         tenant_id: &crate::TenantId,
@@ -6580,6 +6705,7 @@ mod tests {
             primary_phone_number_id: None,
             voicemail_box_id: None,
             profile_picture: None,
+            profile_updated_at: None,
             deprovisioned_at: None,
             sip_username: None,
             scim_managed: false,
