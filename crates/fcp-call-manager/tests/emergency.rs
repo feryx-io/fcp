@@ -2282,9 +2282,9 @@ async fn a_911_call_goes_out_with_the_database_away(refused: bool) {
 
 /// A location by value from a client that is not ours: SIPp writes its own
 /// multipart body, the PIDF-LO part typed in capitals with a charset. A
-/// trusted device's location is what goes out; a PIDF-LO that is not XML,
-/// or a body that never closes, still gets the call to the emergency trunk,
-/// on the site's location (`docs/DEEP_TESTING_2.md` D2).
+/// trusted device's location is what goes out, also from a body that never
+/// closes; a PIDF-LO that is not XML still gets the call to the emergency
+/// trunk, on the site's location (`docs/DEEP_TESTING_2.md` D2).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_location_written_by_another_stack_is_read_and_never_stops_the_call() {
     use fcp_core::storage::DeviceStore;
@@ -2305,8 +2305,8 @@ async fn a_location_written_by_another_stack_is_read_and_never_stops_the_call() 
         ("uac_located", "Conference Way"),
         ("uac_located_malformed", "State St"),
         // #625: the PIDF-LO is the part with no delimiter after it, which
-        // the parser drops, so the site's location goes out.
-        ("uac_located_unterminated", "State St"),
+        // runs to the end of the body and is read.
+        ("uac_located_unterminated", "Conference Way"),
     ] {
         let caller = sipp.start(
             &scenarios.join(format!("{name}.xml")),
