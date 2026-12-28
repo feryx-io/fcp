@@ -2878,6 +2878,12 @@ fn create_registrar(
         Some(Arc::clone(storage) as _);
     let realm = Some(config.registrar.realm.clone());
 
+    // Inbound TLS and TCP connections outlast the longest registration,
+    // and are pinged as `[sip] stream_keepalive_secs` says (#627).
+    fcp_sip::flow::set_connection_lifetime(
+        config.registrar.max_expires,
+        config.sip.stream_keepalive_secs,
+    );
     let registrar = fcp_sip::registrar::FcpRegistrar::with_events(
         registration_store,
         credential_store,

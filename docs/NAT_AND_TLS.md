@@ -265,6 +265,23 @@ ALG on and off, and the VVX over TLS.
 - The caller's flow on `a_leg.flow_token`; NOTIFYs down flows; flows for
   TCP; the flow target's media latch; certificate reload.
 - Tests: the TLS rows of §4.
+- T1a done (v0.25.897, siphon-rs v2026.12.29):
+  - a phone's double-CRLF ping is answered with a pong (siphon-transport
+    0.9.5);
+  - inbound TLS and TCP connections last the longest registration
+    granted (`[registrar] max_expires`) and two minutes more, and the node
+    pings them every `[sip] stream_keepalive_secs` (0, the default: never),
+    both applied live (`fcp_sip::flow::set_connection_lifetime`);
+  - TCP registrations get flows, whose tokens say they are not TLS
+    (`fcp_sip::flow::is_tls_flow`), so SDES keys are offered only down
+    TLS;
+  - a TLS or TCP caller's call keeps the connection its INVITE came on
+    (`FlowRegistry::flow_for`), so the callee's BYE, a hold re-INVITE and
+    REFER's NOTIFYs reach it (`srtp.rs`
+    `the_callee_holds_and_hangs_up_a_tls_caller_behind_nat`).
+  - The flow target's media latch was done in D8a
+    (`tls_phones_behind_nat_hear_each_other`); certificate reload in
+    `LIVE_SETTINGS.md` L1. NOTIFYs down flows are T1b.
 
 ### Phase T2: TLS by default (fcp)
 - `/me/softphone`'s transport-bearing outbound proxy and CA; `tls` the

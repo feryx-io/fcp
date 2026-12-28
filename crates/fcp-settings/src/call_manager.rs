@@ -348,6 +348,15 @@ pub struct SipSection {
     #[serde(default)]
     pub tls_ca_path: Option<String>,
 
+    /// Seconds between the double-CRLF pings (RFC 5626 §4.4.1) this node
+    /// sends on a quiet inbound TLS or TCP connection, which keep a NAT's
+    /// mapping for a phone's connection open; 0, none are sent. A phone's
+    /// own pings are always answered. Applied to connections made after a
+    /// change. Default 0.
+    #[setting(service, live = "connections")]
+    #[serde(default)]
+    pub stream_keepalive_secs: u64,
+
     /// SIP over WebSocket: where it listens; unset, it does not.
     #[setting(node, restart = "the socket is bound at startup", because = socket, format = "address")]
     #[serde(default)]
@@ -404,6 +413,7 @@ impl Default for SipSection {
             wss_bind: None,
             local_ip: None,
             local_uri: None,
+            stream_keepalive_secs: 0,
         }
     }
 }
