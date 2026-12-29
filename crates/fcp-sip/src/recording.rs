@@ -38,7 +38,7 @@ use fcp_core::recording::{CallRecording, CallRecordingSource, RecordingDestinati
 use fcp_core::siprec::RecordingServer;
 use fcp_core::{RecordingConsent, RecordingId, UserId};
 use fcp_events::{PlatformEvent, RecordingEvent};
-use fcp_media::{AudioTarget, MediaManager};
+use fcp_media::{AudioTarget, MediaLeg, MediaManager};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::task::JoinHandle;
@@ -200,7 +200,7 @@ struct Active {
     /// The file's row, when it records to a file.
     recording: Option<RecordingId>,
     /// The SIPREC session, when it records to one.
-    siprec: Option<crate::siprec::SiprecSession>,
+    siprec: Option<Arc<crate::siprec::SiprecSession>>,
     /// The call ends if its SIPREC recording is lost and no server takes
     /// it again.
     required: bool,
@@ -294,8 +294,69 @@ impl CallRecorder {
                 if !me.active.contains_key(&call_id) {
                     return;
                 }
-                tokio::spawn(async move { me.party_joined(&call_id, side).await });
+                tokio::spawn(async move {
+                    me.siprec_party_replaced(&call_id, side).await;
+                    me.party_joined(&call_id, side).await;
+                });
             }));
+        let me = Arc::downgrade(self);
+        self.call_manager
+            .set_on_hold_changed(Arc::new(move |call_id, _held| {
+                let Some(me) = me.upgrade() else { return };
+                if !me
+                    .active
+                    .get(&call_id)
+                    .is_some_and(|active| active.siprec.is_some())
+                {
+                    return;
+                }
+                tokio::spawn(async move { me.siprec_hold_changed(&call_id).await });
+            }));
+    }
+
+    /// The call's SIPREC session, and what to send it with.
+    fn siprec_of(
+        &self,
+        call_id: &CallId,
+    ) -> Option<(
+        Arc<crate::siprec::SiprecSession>,
+        &SiprecClient,
+        Arc<MediaManager>,
+    )> {
+        let session = self.active.get(call_id)?.siprec.clone()?;
+        Some((session, self.siprec.get()?, self.media_manager.clone()?))
+    }
+
+    /// Tell the call's recording server it is held or resumed
+    /// (`docs/SIPREC.md` §2). Read from the call as it is now, so hooks
+    /// that race settle on the last.
+    async fn siprec_hold_changed(&self, call_id: &CallId) {
+        let Some((session, client, media)) = self.siprec_of(call_id) else {
+            return;
+        };
+        let Some(call) = self.call_manager.get_call(call_id) else {
+            return;
+        };
+        let _ = session
+            .set_held(&client.uac, &media, call.held.is_some())
+            .await;
+    }
+
+    /// Tell the call's recording server who joined it on `side`.
+    async fn siprec_party_replaced(&self, call_id: &CallId, side: LegSide) {
+        let Some((session, client, media)) = self.siprec_of(call_id) else {
+            return;
+        };
+        let Some(call) = self.call_manager.get_call(call_id) else {
+            return;
+        };
+        let leg = match side {
+            LegSide::A => MediaLeg::A,
+            LegSide::B => MediaLeg::B,
+        };
+        let _ = session
+            .party_replaced(&client.uac, &media, leg, party_on(&call, side))
+            .await;
     }
 
     /// Tell a party who joined a recorded call (a transfer's target, a
@@ -762,17 +823,14 @@ impl CallRecorder {
         call: &fcp_b2bua_core::Call,
         session_id: &fcp_core::CallId,
         servers: &[RecordingServer],
-    ) -> Result<crate::siprec::SiprecSession, String> {
+    ) -> Result<Arc<crate::siprec::SiprecSession>, String> {
         let client = self.siprec.get().expect("servers mean SIPREC is on");
         let mut reasons = Vec::with_capacity(servers.len());
         for server in servers {
-            match self
-                .start_siprec(media, call, session_id, &server.uri)
-                .await
-            {
+            match self.start_siprec(media, call, session_id, server).await {
                 Ok(session) => {
                     client.down.remove(&server.uri);
-                    return Ok(session);
+                    return Ok(Arc::new(session));
                 }
                 Err(e) => {
                     if e.server_down() {
@@ -795,9 +853,14 @@ impl CallRecorder {
         media: &Arc<MediaManager>,
         call: &fcp_b2bua_core::Call,
         session_id: &fcp_core::CallId,
-        server: &str,
+        server: &RecordingServer,
     ) -> Result<crate::siprec::SiprecSession, crate::siprec::SiprecError> {
         let client = self.siprec.get().expect("a server means SIPREC is on");
+        // SRTP over TLS; plain otherwise, unless the server says never.
+        let secure = fcp_core::siprec::uri_is_tls(&server.uri);
+        if !secure && server.srtp == fcp_core::siprec::SiprecSrtp::Required {
+            return Err(crate::siprec::SiprecError::Plain);
+        }
         let media_ip = client
             .media_ip
             .load()
@@ -810,22 +873,16 @@ impl CallRecorder {
             .as_ref()
             .and_then(|invite| invite.headers().get("To"))
             .and_then(header_uri);
+        let mut callee = party_on(call, LegSide::B);
+        callee.aor = dialed.or(callee.aor);
         let recorded = crate::siprec::Recorded {
             media_session: *session_id,
-            caller: crate::siprec::Party {
-                aor: Some(call.a_leg.remote_uri.clone()).filter(|u| !u.is_empty()),
-                name: call.a_leg.remote_display_name.clone(),
-            },
-            callee: crate::siprec::Party {
-                aor: dialed.or_else(|| call.b_leg.as_ref().map(|l| l.remote_uri.clone())),
-                name: call
-                    .b_leg
-                    .as_ref()
-                    .and_then(|l| l.remote_display_name.clone()),
-            },
+            caller: party_on(call, LegSide::A),
+            callee,
             media_ip,
         };
-        crate::siprec::SiprecSession::start(&client.uac, media, server, &recorded).await
+        crate::siprec::SiprecSession::start(&client.uac, media, &server.uri, secure, &recorded)
+            .await
     }
 
     /// Whether `sip_call_id` is one of this node's SIPREC sessions, which
@@ -1247,6 +1304,18 @@ fn spawn_notice(
             }
         }
     })
+}
+
+/// Who is on `side` of `call`, for SIPREC metadata.
+fn party_on(call: &fcp_b2bua_core::Call, side: LegSide) -> crate::siprec::Party {
+    let leg = match side {
+        LegSide::A => Some(&call.a_leg),
+        LegSide::B => call.b_leg.as_ref(),
+    };
+    crate::siprec::Party {
+        aor: leg.map(|l| l.remote_uri.clone()).filter(|u| !u.is_empty()),
+        name: leg.and_then(|l| l.remote_display_name.clone()),
+    }
 }
 
 #[cfg(test)]

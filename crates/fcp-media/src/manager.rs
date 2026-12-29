@@ -563,6 +563,16 @@ impl MediaManager {
         self.backend.remove_fork(call_id, fork).await
     }
 
+    /// Stop a fork sending, or start it again.
+    pub async fn pause_fork(&self, call_id: &CallId, fork: u64, paused: bool) -> Result<()> {
+        self.backend.pause_fork(call_id, fork, paused).await
+    }
+
+    /// What each leg of a call sends now, A first.
+    pub async fn leg_codecs(&self, call_id: &CallId) -> Result<Vec<crate::fork::LegCodec>> {
+        self.backend.leg_codecs(call_id).await
+    }
+
     pub async fn play_file_looped(
         &self,
         call_id: &CallId,

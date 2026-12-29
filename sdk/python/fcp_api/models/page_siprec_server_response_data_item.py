@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.siprec_srtp import SiprecSrtp
 from typing import cast
 import datetime
 
@@ -31,6 +32,7 @@ class PageSiprecServerResponseDataItem:
             enabled (bool):
             priority (int): Lower is tried first.
             required (bool): A call recorded to SIPREC ends when no server takes it.
+            srtp (SiprecSrtp): SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
      """
@@ -41,6 +43,7 @@ class PageSiprecServerResponseDataItem:
     enabled: bool
     priority: int
     required: bool
+    srtp: SiprecSrtp
     created_at: datetime.datetime
     updated_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -62,6 +65,8 @@ class PageSiprecServerResponseDataItem:
 
         required = self.required
 
+        srtp = self.srtp.value
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -76,6 +81,7 @@ class PageSiprecServerResponseDataItem:
             "enabled": enabled,
             "priority": priority,
             "required": required,
+            "srtp": srtp,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -99,6 +105,11 @@ class PageSiprecServerResponseDataItem:
 
         required = d.pop("required")
 
+        srtp = SiprecSrtp(d.pop("srtp"))
+
+
+
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
 
@@ -116,6 +127,7 @@ class PageSiprecServerResponseDataItem:
             enabled=enabled,
             priority=priority,
             required=required,
+            srtp=srtp,
             created_at=created_at,
             updated_at=updated_at,
         )

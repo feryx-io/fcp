@@ -569,6 +569,7 @@ mod tests {
                     enabled: true,
                     priority: 10,
                     required: false,
+                    srtp: Default::default(),
                 },
                 RecordingServer {
                     name: "recorder-backup".into(),
@@ -576,6 +577,7 @@ mod tests {
                     enabled: true,
                     priority: 20,
                     required: false,
+                    srtp: Default::default(),
                 },
             ],
             rules: vec![],
@@ -614,6 +616,7 @@ mod tests {
                     enabled: false,
                     priority: 1,
                     required: false,
+                    srtp: Default::default(),
                 },
                 RecordingServer {
                     name: "enabled".into(),
@@ -621,6 +624,7 @@ mod tests {
                     enabled: true,
                     priority: 10,
                     required: false,
+                    srtp: Default::default(),
                 },
             ],
             rules: vec![],
@@ -640,6 +644,7 @@ mod tests {
                 enabled: false,
                 priority: 1,
                 required: false,
+                srtp: Default::default(),
             }],
             rules: vec![],
             ..Default::default()
@@ -674,6 +679,7 @@ mod tests {
                 enabled: true,
                 priority: 0,
                 required: false,
+                srtp: Default::default(),
             })),
             StoredSiprec::new(SiprecEntry::Rule(SelectiveRecordingRule {
                 name: "file".into(),

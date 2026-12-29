@@ -53873,6 +53873,7 @@
                 "enabled",
                 "priority",
                 "required",
+                "srtp",
                 "created_at",
                 "updated_at"
               ],
@@ -53899,6 +53900,10 @@
                 "required": {
                   "type": "boolean",
                   "description": "A call recorded to SIPREC ends when no server takes it."
+                },
+                "srtp": {
+                  "$ref": "#/components/schemas/SiprecSrtp",
+                  "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
                 },
                 "created_at": {
                   "type": "string",
@@ -63353,6 +63358,17 @@
               "null"
             ],
             "description": "End a call recorded to SIPREC when no server takes it (fail\nclosed). Default false: the call goes on unrecorded."
+          },
+          "srtp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SiprecSrtp",
+                "description": "`auto` (the default): SRTP to a server reached over TLS (`sips:` or\n`;transport=tls`), plain RTP otherwise. `required`: never plain,\nand only for a server reached over TLS."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -63367,6 +63383,7 @@
           "enabled",
           "priority",
           "required",
+          "srtp",
           "created_at",
           "updated_at"
         ],
@@ -63394,6 +63411,10 @@
             "type": "boolean",
             "description": "A call recorded to SIPREC ends when no server takes it."
           },
+          "srtp": {
+            "$ref": "#/components/schemas/SiprecSrtp",
+            "description": "`auto`: SRTP over TLS, plain RTP otherwise. `required`: never plain."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -63403,6 +63424,14 @@
             "format": "date-time"
           }
         }
+      },
+      "SiprecSrtp": {
+        "type": "string",
+        "description": "SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).",
+        "enum": [
+          "auto",
+          "required"
+        ]
       },
       "SiteConfiguration": {
         "type": "object",

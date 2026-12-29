@@ -741,6 +741,7 @@ from .siprec_rule_request import SiprecRuleRequest
 from .siprec_rule_response import SiprecRuleResponse
 from .siprec_server_request import SiprecServerRequest
 from .siprec_server_response import SiprecServerResponse
+from .siprec_srtp import SiprecSrtp
 from .site_configuration import SiteConfiguration
 from .site_configuration_node import SiteConfigurationNode
 from .site_database_view import SiteDatabaseView
@@ -1673,6 +1674,7 @@ __all__ = (
     "SiprecRuleResponse",
     "SiprecServerRequest",
     "SiprecServerResponse",
+    "SiprecSrtp",
     "SipTraceListResponse",
     "SipTraceResponse",
     "SiteConfiguration",

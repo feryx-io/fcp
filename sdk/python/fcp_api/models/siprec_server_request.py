@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..models.siprec_srtp import SiprecSrtp
 from ..types import UNSET, Unset
 from typing import cast
 
@@ -31,6 +32,7 @@ class SiprecServerRequest:
             priority (int | None | Unset): Lower is tried first. Default 1.
             required (bool | None | Unset): End a call recorded to SIPREC when no server takes it (fail
                 closed). Default false: the call goes on unrecorded.
+            srtp (None | SiprecSrtp | Unset):
      """
 
     name: str
@@ -38,6 +40,7 @@ class SiprecServerRequest:
     enabled: bool | None | Unset = UNSET
     priority: int | None | Unset = UNSET
     required: bool | None | Unset = UNSET
+    srtp: None | SiprecSrtp | Unset = UNSET
 
 
 
@@ -66,6 +69,14 @@ class SiprecServerRequest:
         else:
             required = self.required
 
+        srtp: None | str | Unset
+        if isinstance(self.srtp, Unset):
+            srtp = UNSET
+        elif isinstance(self.srtp, SiprecSrtp):
+            srtp = self.srtp.value
+        else:
+            srtp = self.srtp
+
 
         field_dict: dict[str, Any] = {}
 
@@ -79,6 +90,8 @@ class SiprecServerRequest:
             field_dict["priority"] = priority
         if required is not UNSET:
             field_dict["required"] = required
+        if srtp is not UNSET:
+            field_dict["srtp"] = srtp
 
         return field_dict
 
@@ -121,12 +134,33 @@ class SiprecServerRequest:
         required = _parse_required(d.pop("required", UNSET))
 
 
+        def _parse_srtp(data: object) -> None | SiprecSrtp | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                srtp_type_0 = SiprecSrtp(data)
+
+
+
+                return srtp_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiprecSrtp | Unset, data)
+
+        srtp = _parse_srtp(d.pop("srtp", UNSET))
+
+
         siprec_server_request = cls(
             name=name,
             uri=uri,
             enabled=enabled,
             priority=priority,
             required=required,
+            srtp=srtp,
         )
 
         return siprec_server_request

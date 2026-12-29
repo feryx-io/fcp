@@ -339,15 +339,26 @@ impl Seed {
         priority: u32,
         required: bool,
     ) -> String {
-        use fcp_core::siprec::{RecordingServer, SiprecEntry, StoredSiprec};
-        use fcp_core::storage::TrunkStore;
-        let row = StoredSiprec::new(SiprecEntry::Server(RecordingServer {
+        self.recording_server_entry(fcp_core::siprec::RecordingServer {
             name: name.to_string(),
             uri: uri.to_string(),
             enabled: true,
             priority,
             required,
-        }));
+            srtp: Default::default(),
+        })
+        .await
+    }
+
+    /// A SIPREC recording server as given, kept as the store keeps it
+    /// (unchecked: a test may keep one the API would refuse).
+    pub async fn recording_server_entry(
+        &self,
+        server: fcp_core::siprec::RecordingServer,
+    ) -> String {
+        use fcp_core::siprec::{SiprecEntry, StoredSiprec};
+        use fcp_core::storage::TrunkStore;
+        let row = StoredSiprec::new(SiprecEntry::Server(server));
         self.storage
             .put_siprec(&row)
             .await

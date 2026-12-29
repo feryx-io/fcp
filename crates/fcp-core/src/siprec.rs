@@ -30,6 +30,42 @@ pub struct RecordingServer {
     /// a regulated tenant. Otherwise the call goes on unrecorded.
     #[serde(default)]
     pub required: bool,
+
+    /// Whether the streams may be sent plain (`docs/SIPREC.md` §2.2): to a
+    /// server reached over TLS they are SRTP either way.
+    #[serde(default)]
+    pub srtp: SiprecSrtp,
+}
+
+/// SRTP to a recording server (`docs/SIPREC.md` §2.2, Q6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SiprecSrtp {
+    /// SRTP with SDES keys over TLS (`sips:` or `;transport=tls`), plain
+    /// RTP otherwise: keys are never named in the clear.
+    #[default]
+    Auto,
+    /// Never plain: a server not reached over TLS is not sent the call.
+    Required,
+}
+
+/// Whether `uri` is reached over TLS: `sips:`, or `;transport=tls`.
+pub fn uri_is_tls(uri: &str) -> bool {
+    let uri = uri.trim();
+    if uri
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("sips:"))
+    {
+        return true;
+    }
+    uri.split(';')
+        .skip(1)
+        .filter_map(|p| p.split_once('='))
+        .any(|(k, v)| {
+            k.trim().eq_ignore_ascii_case("transport")
+                && v.trim().trim_end_matches('>').eq_ignore_ascii_case("tls")
+        })
 }
 
 /// A selective recording rule that matches calls by caller/callee pattern,
@@ -85,6 +121,12 @@ impl RecordingServer {
         if !self.uri.starts_with("sip:") && !self.uri.starts_with("sips:") {
             return Err(format!(
                 "{context}: uri must start with \"sip:\" or \"sips:\""
+            ));
+        }
+        if self.srtp == SiprecSrtp::Required && !uri_is_tls(&self.uri) {
+            return Err(format!(
+                "{context}: srtp = required needs a server reached over TLS \
+                 (\"sips:\" or \";transport=tls\")"
             ));
         }
         Ok(())
@@ -199,6 +241,7 @@ mod tests {
             enabled: true,
             priority: 1,
             required: false,
+            srtp: Default::default(),
         };
         assert!(server.validate("s").is_ok());
         // A row written before `required` existed reads as fail open.
@@ -207,6 +250,16 @@ mod tests {
         }))
         .unwrap();
         assert!(!old.required);
+        assert_eq!(old.srtp, SiprecSrtp::Auto);
+        // SRTP required only where it can be had: over TLS.
+        let mut secure = server.clone();
+        secure.srtp = SiprecSrtp::Required;
+        assert!(secure.validate("s").unwrap_err().contains("TLS"));
+        for uri in ["sips:rec@example.com", "sip:rec@example.com;transport=TLS"] {
+            secure.uri = uri.into();
+            assert!(secure.validate("s").is_ok(), "{uri}");
+        }
+        assert!(!uri_is_tls("sip:rec@example.com;transport=tcp"));
         let mut bad = server.clone();
         bad.uri = "http://x".into();
         assert!(bad.validate("s").is_err());
