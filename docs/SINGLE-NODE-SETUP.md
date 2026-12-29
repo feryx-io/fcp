@@ -349,9 +349,10 @@ link-local, CGNAT, IPv6 unique-local) while it was seen at a public one
   learned from its first packet, accepted only from the address its SIP
   came from. A leg that never sends is never sent to.
 
-A phone on the server's own network naming its own address, and a trunk
-whose media comes from another public address than its signalling, are
-left alone. `c=0.0.0.0` is an old-style hold, not an address. Over TCP or
+A phone on the server's own network naming its own address, a trunk
+whose media comes from another public address than its signalling, and a
+client on the server's own machine (naming loopback, seen at one of the
+machine's addresses) are left alone. `c=0.0.0.0` is an old-style hold, not an address. Over TCP or
 TLS a phone is reached down the connection it opened (its flow), so none
 of this applies. A callee behind NAT is learned only on an anchored call:
 a call nothing anchors (no caller behind NAT, no DTMF, recording, music on
