@@ -7,7 +7,7 @@
 //! counters.
 //!
 //! Optionally hooks SIPREC recording: when a `SiprecRecorder` is provided,
-//! call events trigger recording session start/stop.
+//! the calls its policy picks are recorded once answered.
 
 use crate::local_capture::LocalCaptureManager;
 use crate::metrics::SbcRuntimeMetrics;
@@ -128,8 +128,6 @@ impl EventPublisher for SbcEventHooks {
                 CallEvent::Answered {
                     call_id,
                     answer_time,
-                    a_leg_sdp,
-                    b_leg_sdp,
                     ..
                 } => {
                     // Record quality: call answered with PDD
@@ -145,14 +143,8 @@ impl EventPublisher for SbcEventHooks {
 
                     if let Some(ref recorder) = self.recorder {
                         let recorder = Arc::clone(recorder);
-                        let call_id_clone = *call_id;
-                        let a_sdp = a_leg_sdp.clone();
-                        let b_sdp = b_leg_sdp.clone();
-                        tokio::spawn(async move {
-                            recorder
-                                .start_recording(&call_id_clone, a_sdp.as_deref(), b_sdp.as_deref())
-                                .await;
-                        });
+                        let call_id = *call_id;
+                        tokio::spawn(async move { recorder.start_recording(&call_id).await });
                     }
                     if let Some(ref capture) = self.local_capture {
                         let capture = Arc::clone(capture);
@@ -187,13 +179,9 @@ impl EventPublisher for SbcEventHooks {
                     // Clean up per-call quality state
                     self.call_quality_state.remove(&call_id.to_string());
 
+                    // The handler stops the call's recording as the call ends.
                     if let Some(ref recorder) = self.recorder {
                         recorder.cleanup_pending(call_id);
-                        let recorder = Arc::clone(recorder);
-                        let call_id_clone = *call_id;
-                        tokio::spawn(async move {
-                            recorder.stop_recording(&call_id_clone).await;
-                        });
                     }
                     if let Some(ref capture) = self.local_capture {
                         let capture = Arc::clone(capture);
@@ -234,13 +222,9 @@ impl EventPublisher for SbcEventHooks {
                     // Clean up per-call quality state
                     self.call_quality_state.remove(&call_id.to_string());
 
+                    // The handler stops the call's recording as the call ends.
                     if let Some(ref recorder) = self.recorder {
                         recorder.cleanup_pending(call_id);
-                        let recorder = Arc::clone(recorder);
-                        let call_id_clone = *call_id;
-                        tokio::spawn(async move {
-                            recorder.stop_recording(&call_id_clone).await;
-                        });
                     }
                     if let Some(ref capture) = self.local_capture {
                         capture.on_call_failed(call_id);
