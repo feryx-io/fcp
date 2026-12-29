@@ -2868,6 +2868,164 @@ async fn the_api_records_an_anchored_call_once_its_announcement_has_played() {
     stack.finish().await;
 }
 
+/// A call recorded to SIPREC (`docs/SIPREC.md`, S1): the node INVITEs the
+/// platform's server as a recording client, each party reaches the server
+/// on the stream labelled for their side, and the call's end ends the
+/// recording with a BYE.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_recorded_to_siprec_reaches_the_server_on_its_labelled_streams() {
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    stack
+        .seed
+        .recording_server("recorder", &srs.uri(), 10)
+        .await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice_phone).await;
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    alice_call.answered(SOON).await.unwrap();
+    let calls = stack.get("/calls").await;
+    let call_id = calls["calls"][0]["call_id"].as_str().unwrap().to_string();
+
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{call_id}/recording/start"),
+            r#"{"destinations": ["siprec"]}"#,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    assert_eq!(started["siprec"]["status"], "recording", "{started}");
+    assert_eq!(started["siprec"]["server"], srs.uri().as_str(), "{started}");
+    assert!(
+        started["path"].is_null(),
+        "SIPREC alone writes no file: {started}"
+    );
+
+    // A recording client's INVITE, as RFC 7866 says.
+    let invite = srs.received_of("INVITE").remove(0);
+    assert_eq!(invite.status, Some(200));
+    assert_eq!(invite.header("Require"), Some("siprec"));
+    assert!(
+        invite.header("Contact").unwrap().ends_with(";+sip.src"),
+        "{:?}",
+        invite.header("Contact")
+    );
+    let session = srs.session(0, SOON).await.expect("a recording session");
+    {
+        let session = session.lock().await;
+        assert_eq!(started["siprec"]["sip_call_id"], session.call_id.as_str());
+        let metadata = &session.metadata;
+        assert_eq!(metadata.participants.len(), 2, "{}", session.metadata_xml);
+        let id_of = |user: &str| {
+            metadata
+                .participants
+                .iter()
+                .find(|p| p.aor.as_deref().is_some_and(|a| a.contains(user)))
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| panic!("no {user} in {}", session.metadata_xml))
+        };
+        // Alice by her address of record; Bob by the address she dialed,
+        // not the contact his phone registered.
+        assert_eq!(metadata.labels_sent_by(&id_of("sip:alice@")), vec!["1"]);
+        assert_eq!(metadata.labels_sent_by(&id_of("sip:1002@")), vec!["2"]);
+
+        // Each side on its own stream.
+        alice_call.media().play_tone(440.0, 3000);
+        bob_call.media().play_tone(880.0, 3000);
+        let (caller, callee) = tokio::join!(
+            session.stream("1").heard(440, SOON),
+            session.stream("2").heard(880, SOON)
+        );
+        assert!(
+            caller && callee,
+            "caller's stream {caller}, callee's {callee}"
+        );
+        assert_eq!(
+            session.stream("1").tone_frames(880),
+            0,
+            "Bob on Alice's stream"
+        );
+        assert_eq!(
+            session.stream("2").tone_frames(440),
+            0,
+            "Alice on Bob's stream"
+        );
+        // The fork's own stream, not the phone's.
+        assert!(session.stream("1").stream_stats().lost == 0);
+    }
+
+    alice_call.hangup().await.unwrap();
+    assert!(
+        srs.ended(0, SOON).await,
+        "the call's end sends the server BYE"
+    );
+    stack.finish().await;
+}
+
+/// SIPREC asked for when the platform has no server, or the server
+/// refuses: alone it is refused (409, 502) and the call goes on
+/// unrecorded; with a file, the file is kept and the SIPREC failure said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn siprec_without_a_server_that_takes_the_call_is_refused_or_left_to_the_file() {
+    use fcp_testkit::siprec::{SrsBehaviour, StandInSrs};
+
+    let stack = stack_or_skip!();
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+    let alice_call = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice_phone).await;
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    alice_call.answered(SOON).await.unwrap();
+    let calls = stack.get("/calls").await;
+    let call_id = calls["calls"][0]["call_id"].as_str().unwrap().to_string();
+    let start = format!("/calls/{call_id}/recording/start");
+    let siprec = r#"{"destinations": ["siprec"]}"#;
+
+    let (code, body) = stack.post(&start, siprec).await;
+    assert_eq!(code, 409, "no server configured: {body}");
+    let (code, body) = stack.post(&start, r#"{"destinations": ["tape"]}"#).await;
+    assert_eq!(code, 400, "{body}");
+    let (code, body) = stack.post(&start, r#"{"destinations": []}"#).await;
+    assert_eq!(code, 400, "{body}");
+
+    let srs = StandInSrs::start().await.unwrap();
+    srs.set_behaviour(SrsBehaviour::Refuse(503));
+    stack
+        .seed
+        .recording_server("recorder", &srs.uri(), 10)
+        .await;
+    let (code, body) = stack.post(&start, siprec).await;
+    assert_eq!(code, 502, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("503"), "{body}");
+
+    // The call went on, unrecorded: a file now records it, and SIPREC's
+    // refusal is said beside it.
+    alice_call.media().play_tone(440.0, 1500);
+    assert!(bob_call.media().heard(440, SOON).await, "the call went on");
+    let (code, body) = stack
+        .post(&start, r#"{"destinations": ["file", "siprec"]}"#)
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert!(body["path"].is_string(), "{body}");
+    assert_eq!(body["siprec"]["status"], "failed", "{body}");
+    assert_eq!(srs.received_of("INVITE").len(), 2);
+    assert_eq!(
+        stack
+            .post(&format!("/calls/{call_id}/recording/stop"), "")
+            .await
+            .0,
+        200
+    );
+    alice_call.hangup().await.unwrap();
+    stack.finish().await;
+}
+
 /// A party records their own call from their app (`docs/RECORD_AND_CONTACTS.md`
 /// §2): the API names them in `for_user`, the node checks they are on the
 /// call, both parties hear the announcement, and only they stop it. The

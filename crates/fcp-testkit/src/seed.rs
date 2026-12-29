@@ -324,6 +324,24 @@ impl Seed {
         id
     }
 
+    /// One of the platform's SIPREC recording servers (`docs/SIPREC.md`),
+    /// enabled, at `priority`.
+    pub async fn recording_server(&self, name: &str, uri: &str, priority: u32) -> String {
+        use fcp_core::siprec::{RecordingServer, SiprecEntry, StoredSiprec};
+        use fcp_core::storage::TrunkStore;
+        let row = StoredSiprec::new(SiprecEntry::Server(RecordingServer {
+            name: name.to_string(),
+            uri: uri.to_string(),
+            enabled: true,
+            priority,
+        }));
+        self.storage
+            .put_siprec(&row)
+            .await
+            .expect("seed recording server");
+        row.id
+    }
+
     /// A routing rule of `tenant`'s (`docs/TENANT_TRUNKS.md` §12, phase
     /// 6b), as the API would store it: enabled, priority 100, `allow`
     /// until `edit` says otherwise.

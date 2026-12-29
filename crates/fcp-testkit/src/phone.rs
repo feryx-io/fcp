@@ -374,6 +374,7 @@ impl Inner {
                     filter: filter.clone(),
                     destination: None,
                     credentials: None,
+                    contact_params: None,
                 }
             }
             None => sip_uac::InviteOptions {
@@ -383,6 +384,7 @@ impl Inner {
                 filter: filter.clone(),
                 destination: None,
                 credentials: None,
+                contact_params: None,
             },
         };
         let handle = Arc::new(

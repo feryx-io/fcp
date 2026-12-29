@@ -1200,6 +1200,12 @@ impl SipMessageHandler {
             redirect_tickets: Arc::new(crate::call_control::RedirectTickets::default()),
             serving: Arc::new(std::sync::OnceLock::new()),
         };
+        // Recordings may go to SIPREC through this node's SIP client
+        // (`docs/SIPREC.md`).
+        if let Some(uac) = &this.uac {
+            this.call_recorder
+                .enable_siprec(Arc::clone(uac), this.local_addr_slot.clone());
+        }
 
         // Start session timer event loop
         this.spawn_session_timer_listener();
@@ -1265,6 +1271,9 @@ impl SipMessageHandler {
     /// recorded once whoever asks.
     pub fn with_call_recorder(mut self, recorder: Arc<crate::recording::CallRecorder>) -> Self {
         recorder.install();
+        if let Some(uac) = &self.uac {
+            recorder.enable_siprec(Arc::clone(uac), self.local_addr_slot.clone());
+        }
         self.call_recorder = recorder;
         self
     }
@@ -9226,6 +9235,7 @@ impl SipMessageHandler {
                 .credentials
                 .as_ref()
                 .map(crate::trunk_egress::TrunkAccount::pair),
+            contact_params: None,
         };
 
         // Add 5-second timeout for each INVITE to prevent TLS hangs

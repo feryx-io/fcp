@@ -4102,13 +4102,15 @@ impl FlowCallHandler {
         let mut context_guard = context.write().await;
         match started {
             Ok(recording) => {
+                // A flow records to a file, so there is one.
+                let file = recording.file.unwrap_or_default();
                 info!(
                     call_id = %call_id,
-                    recording_path = %recording.file,
+                    recording_path = %file,
                     consent = recording.consent.as_str(),
                     "Recording started successfully"
                 );
-                context_guard.set_variable(variable, recording.file);
+                context_guard.set_variable(variable, file);
                 context_guard.set_variable("recording_status".to_string(), "active".to_string());
                 context_guard.set_variable(
                     "recording_consent".to_string(),

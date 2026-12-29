@@ -37,6 +37,7 @@ pub mod seed;
 pub mod service;
 pub mod sinks;
 pub mod sipp;
+pub mod siprec;
 pub mod smoke;
 pub mod snmp;
 pub mod stt;

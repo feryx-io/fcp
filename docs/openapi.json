@@ -7880,7 +7880,7 @@
           "media"
         ],
         "summary": "POST /v1/calls/:call_id/recording/start",
-        "description": "Record a call, through the tenant's consent step\n(`docs/COMPLIANCE_FOLLOWUPS.md` §8.1): the announcement plays to both\nparties and ends before the recorder starts, so this returns once the\nrecording is running. `409` when the call is not anchored, is already\nrecorded, or the announcement failed under a policy that does not\nrecord without one.",
+        "description": "Record a call, through the tenant's consent step\n(`docs/COMPLIANCE_FOLLOWUPS.md` §8.1): the announcement plays to both\nparties and ends before the recorder starts, so this returns once the\nrecording is running. `409` when the call is not anchored, is already\nrecorded, or the announcement failed under a policy that does not\nrecord without one, or SIPREC is asked for and no server is configured.\n`502` when SIPREC alone is asked for and the server does not take the\ncall.",
         "operationId": "media_start_recording",
         "parameters": [
           {
@@ -65462,6 +65462,16 @@
               "null"
             ],
             "description": "Where the recording is written, under the tenant's directory; the\nextension picks the format (`.wav` or `.opus`). Absent: a WAV file\nunder the tenant and the day, named for the call."
+          },
+          "destinations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/media.RecordingDestination"
+            },
+            "description": "Where the recording goes: a file on the node, the platform's SIPREC\nrecording server (`docs/SIPREC.md`), or both. Absent: a file."
           }
         }
       },
@@ -71811,6 +71821,14 @@
           }
         }
       },
+      "media.RecordingDestination": {
+        "type": "string",
+        "description": "Where a recording goes.",
+        "enum": [
+          "file",
+          "siprec"
+        ]
+      },
       "media.RecordingResponse": {
         "type": "object",
         "description": "What the node answered a recording request with.",
@@ -71846,6 +71864,51 @@
               "null"
             ],
             "description": "What the parties were told: `announced`, `failed` or `not_required`."
+          },
+          "siprec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/media.SiprecRecording",
+                "description": "The SIPREC session, when the recording was asked to go to one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "media.SiprecRecording": {
+        "type": "object",
+        "description": "A recording's SIPREC session.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`recording`, or `failed` when the server did not take the call and\nthe file goes on alone."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server, while it records."
+          },
+          "sip_call_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The recording session's SIP Call-ID."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the server did not take the call."
           }
         }
       }

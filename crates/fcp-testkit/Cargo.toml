@@ -65,6 +65,7 @@ sip-uas = { package = "siphon-uas", path = "../../external/siphon-rs/crates/sip-
 sip-dns = { package = "siphon-dns", path = "../../external/siphon-rs/crates/sip-dns" }
 sip-sdp = { package = "siphon-sdp", path = "../../external/siphon-rs/crates/sip-sdp" }
 forge-rtp = { path = "../../external/forge-media/crates/forge-rtp" }
+forge-siprec = { path = "../../external/forge-media/crates/forge-siprec" }
 forge-bwe = { path = "../../external/forge-media/crates/forge-bwe" }
 forge-codecs = { path = "../../external/forge-media/crates/forge-codecs" }
 forge-dtmf = { path = "../../external/forge-media/crates/forge-dtmf" }

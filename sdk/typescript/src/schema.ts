@@ -2794,7 +2794,9 @@ export interface paths {
          *     parties and ends before the recorder starts, so this returns once the
          *     recording is running. `409` when the call is not anchored, is already
          *     recorded, or the announcement failed under a policy that does not
-         *     record without one.
+         *     record without one, or SIPREC is asked for and no server is configured.
+         *     `502` when SIPREC alone is asked for and the server does not take the
+         *     call.
          */
         post: operations["media_start_recording"];
         delete?: never;
@@ -21281,6 +21283,11 @@ export interface components {
              *     under the tenant and the day, named for the call.
              */
             path?: string | null;
+            /**
+             * @description Where the recording goes: a file on the node, the platform's SIPREC
+             *     recording server (`docs/SIPREC.md`), or both. Absent: a file.
+             */
+            destinations?: components["schemas"]["media.RecordingDestination"][] | null;
         };
         /** @description System status response. */
         StatusResponse: {
@@ -23278,6 +23285,11 @@ export interface components {
         "me.UpdateMessageRequest": {
             status?: string | null;
         };
+        /**
+         * @description Where a recording goes.
+         * @enum {string}
+         */
+        "media.RecordingDestination": "file" | "siprec";
         /** @description What the node answered a recording request with. */
         "media.RecordingResponse": {
             call_id: string;
@@ -23289,6 +23301,21 @@ export interface components {
             path?: string | null;
             /** @description What the parties were told: `announced`, `failed` or `not_required`. */
             consent?: string | null;
+            siprec?: components["schemas"]["media.SiprecRecording"] | null;
+        };
+        /** @description A recording's SIPREC session. */
+        "media.SiprecRecording": {
+            /**
+             * @description `recording`, or `failed` when the server did not take the call and
+             *     the file goes on alone.
+             */
+            status: string;
+            /** @description The server, while it records. */
+            server?: string | null;
+            /** @description The recording session's SIP Call-ID. */
+            sip_call_id?: string | null;
+            /** @description Why the server did not take the call. */
+            reason?: string | null;
         };
     };
     responses: never;

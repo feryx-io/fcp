@@ -537,6 +537,7 @@ pub fn attempt_invite(
                 .account
                 .as_ref()
                 .map(crate::trunk_egress::TrunkAccount::pair),
+            contact_params: None,
         },
         delivered,
     )

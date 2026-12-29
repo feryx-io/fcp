@@ -21,6 +21,11 @@
 //! A call is recorded once: a second start while one runs is refused, so a
 //! call recorded for several reasons has one recording. The recording stops
 //! when the call ends ([`CallRecorder::call_ended`]).
+//!
+//! A start names its [`Destinations`]: the node's file (the default), a
+//! SIPREC recording server (`docs/SIPREC.md`), or both. Consent runs first
+//! whichever. SIPREC goes to the platform's enabled server of the lowest
+//! priority; a recording to SIPREC alone has no `call_recordings` row yet.
 
 use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
@@ -71,15 +76,82 @@ pub enum RecordingError {
     Media(String),
     #[error("recording not registered, so not kept: {0}")]
     NotRegistered(String),
+    #[error("no SIPREC recording server is configured")]
+    NoRecordingServer,
+    #[error("the SIPREC recording server did not take the call: {0}")]
+    Siprec(String),
+    #[error("a recording goes somewhere: name a file, SIPREC or both")]
+    NoDestination,
+}
+
+/// Where a recording goes (`docs/SIPREC.md` §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Destinations {
+    /// The node's own file, with its `call_recordings` row.
+    pub file: bool,
+    /// A SIPREC recording server.
+    pub siprec: bool,
+}
+
+impl Default for Destinations {
+    fn default() -> Self {
+        Self::FILE
+    }
+}
+
+impl Destinations {
+    pub const FILE: Self = Self {
+        file: true,
+        siprec: false,
+    };
+
+    /// Destinations by name: `file`, `siprec`.
+    pub fn parse(names: &[String]) -> Result<Self, String> {
+        let mut out = Self {
+            file: false,
+            siprec: false,
+        };
+        for name in names {
+            match name.as_str() {
+                "file" => out.file = true,
+                "siprec" => out.siprec = true,
+                other => return Err(format!("no recording destination {other:?}")),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// A SIPREC session a start brought up, or why it did not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SiprecOutcome {
+    Recording {
+        server: String,
+        sip_call_id: String,
+    },
+    /// The file goes on; SIPREC did not take the call.
+    Failed {
+        reason: String,
+    },
+}
+
+/// What the recorder needs to send SIPREC: the node's own SIP client and
+/// the address its media is offered at.
+struct SiprecClient {
+    uac: Arc<crate::uac::SipUserAgentClient>,
+    media_ip: fcp_core::live::Slot<String>,
 }
 
 /// A recording that has started.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StartedRecording {
-    pub recording_id: RecordingId,
+    /// The file's row, when the recording goes to a file.
+    pub recording_id: Option<RecordingId>,
     /// The file, as its row and the call's record name it.
-    pub file: String,
+    pub file: Option<String>,
     pub consent: RecordingConsent,
+    /// The SIPREC session, when one was asked for.
+    pub siprec: Option<SiprecOutcome>,
 }
 
 /// Where a new recording is written.
@@ -103,7 +175,12 @@ impl RecordingPath {
 /// A recording the recorder holds for a call. `recording` is `None` while
 /// its start is still in its consent step.
 struct Active {
+    /// Past its consent step and recording somewhere.
+    started: bool,
+    /// The file's row, when it records to a file.
     recording: Option<RecordingId>,
+    /// The SIPREC session, when it records to one.
+    siprec: Option<crate::siprec::SiprecSession>,
     source: CallRecordingSource,
     /// The party who asked, for an `on_demand` recording.
     started_by: Option<UserId>,
@@ -117,6 +194,7 @@ pub struct CallRecorder {
     media_manager: Option<Arc<MediaManager>>,
     storage: Option<Arc<fcp_core::DynStorage>>,
     active: DashMap<CallId, Active>,
+    siprec: std::sync::OnceLock<SiprecClient>,
 }
 
 impl CallRecorder {
@@ -130,7 +208,19 @@ impl CallRecorder {
             media_manager,
             storage,
             active: DashMap::new(),
+            siprec: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Let recordings go to SIPREC: the node's SIP client sends the
+    /// INVITE, and `media_ip` is the address its media is offered at. The
+    /// first call wins.
+    pub fn enable_siprec(
+        &self,
+        uac: Arc<crate::uac::SipUserAgentClient>,
+        media_ip: fcp_core::live::Slot<String>,
+    ) {
+        let _ = self.siprec.set(SiprecClient { uac, media_ip });
     }
 
     /// Be told when a call's parties change, so a party's own recording
@@ -168,7 +258,7 @@ impl CallRecorder {
             self.call_manager.get_call(call_id),
         ) {
             // Still in its consent step: the parties are being told now.
-            (Some(active), Some(call)) if active.recording.is_some() => {
+            (Some(active), Some(call)) if active.started => {
                 // A room on the other side is told by the room, not here.
                 if call.conference_room.is_some() || call.state.is_terminal() {
                     return;
@@ -241,14 +331,28 @@ impl CallRecorder {
         self.active.contains_key(call_id)
     }
 
-    /// Record `call_id` for `source`, after the tenant's consent step.
+    /// Record `call_id` for `source` to a file, after the tenant's consent
+    /// step.
     pub async fn start(
         &self,
         call_id: &CallId,
         source: CallRecordingSource,
         path: RecordingPath,
     ) -> Result<StartedRecording, RecordingError> {
-        self.start_as(call_id, source, path, None).await
+        self.start_as(call_id, source, path, None, Destinations::FILE)
+            .await
+    }
+
+    /// [`Self::start`] to `destinations`.
+    pub async fn start_to(
+        &self,
+        call_id: &CallId,
+        source: CallRecordingSource,
+        path: RecordingPath,
+        destinations: Destinations,
+    ) -> Result<StartedRecording, RecordingError> {
+        self.start_as(call_id, source, path, None, destinations)
+            .await
     }
 
     /// Record `call_id` because `user`, one of its parties, asked
@@ -264,6 +368,7 @@ impl CallRecorder {
             CallRecordingSource::OnDemand,
             RecordingPath::wav(),
             Some(user),
+            Destinations::FILE,
         )
         .await
     }
@@ -274,8 +379,19 @@ impl CallRecorder {
         source: CallRecordingSource,
         path: RecordingPath,
         started_by: Option<UserId>,
+        destinations: Destinations,
     ) -> Result<StartedRecording, RecordingError> {
+        if !destinations.file && !destinations.siprec {
+            return Err(RecordingError::NoDestination);
+        }
         let media = self.media_manager.clone().ok_or(RecordingError::NoMedia)?;
+        // A server to record to, found before anyone is told: none, and a
+        // start to SIPREC is refused at once.
+        let siprec_server = if destinations.siprec {
+            Some(self.siprec_server().await?)
+        } else {
+            None
+        };
         let call = self
             .call_manager
             .get_call(call_id)
@@ -295,7 +411,9 @@ impl CallRecorder {
             Entry::Occupied(_) => return Err(RecordingError::AlreadyRecording),
             Entry::Vacant(slot) => {
                 slot.insert(Active {
+                    started: false,
                     recording: None,
+                    siprec: None,
                     source,
                     started_by,
                     session_id,
@@ -369,29 +487,57 @@ impl CallRecorder {
             return Err(RecordingError::ConsentRefused);
         }
 
-        media
-            .start_recording(&session_id, relative.clone())
-            .await
-            .map_err(|e| RecordingError::Media(e.to_string()))?;
-        let file = media.recording_file(&relative);
+        let recorded = if destinations.file {
+            media
+                .start_recording(&session_id, relative.clone())
+                .await
+                .map_err(|e| RecordingError::Media(e.to_string()))?;
+            let file = media.recording_file(&relative);
 
-        // A recording with no row cannot be found by retention, a hold or an
-        // erasure: without one, it does not go ahead.
-        let mut row =
-            CallRecording::starting(tenant, core_call_id.to_string(), source, file.clone());
-        row.consent = consent;
-        row.node_id = self.call_manager.node_id().map(str::to_string);
-        if let Some(store) = self.storage.as_ref().and_then(|s| s.call_recording_store()) {
-            if let Err(e) = store.create_call_recording(&row).await {
-                let _ = media.stop_recording(&session_id).await;
-                let _ = tokio::fs::remove_file(&file).await;
-                return Err(RecordingError::NotRegistered(e.to_string()));
+            // A recording with no row cannot be found by retention, a hold or
+            // an erasure: without one, it does not go ahead.
+            let mut row =
+                CallRecording::starting(tenant, core_call_id.to_string(), source, file.clone());
+            row.consent = consent;
+            row.node_id = self.call_manager.node_id().map(str::to_string);
+            if let Some(store) = self.storage.as_ref().and_then(|s| s.call_recording_store()) {
+                if let Err(e) = store.create_call_recording(&row).await {
+                    let _ = media.stop_recording(&session_id).await;
+                    let _ = tokio::fs::remove_file(&file).await;
+                    return Err(RecordingError::NotRegistered(e.to_string()));
+                }
             }
-        }
-        let recorded = file.clone();
-        let _ = self
-            .call_manager
-            .update_call(call_id, |c| c.recording_path = Some(recorded));
+            let path = file.clone();
+            let _ = self
+                .call_manager
+                .update_call(call_id, |c| c.recording_path = Some(path));
+            Some((row, file))
+        } else {
+            None
+        };
+
+        let mut siprec_session = None;
+        let siprec = match siprec_server {
+            None => None,
+            Some(server) => match self.start_siprec(&media, &call, &session_id, &server).await {
+                Ok(session) => {
+                    let outcome = SiprecOutcome::Recording {
+                        server: session.server().to_string(),
+                        sip_call_id: session.sip_call_id(),
+                    };
+                    siprec_session = Some(session);
+                    Some(outcome)
+                }
+                Err(e) if recorded.is_some() => {
+                    warn!(call_id = %call_id, server = %server, error = %e,
+                        "SIPREC did not take the call; it is recorded to a file alone");
+                    Some(SiprecOutcome::Failed {
+                        reason: e.to_string(),
+                    })
+                }
+                Err(e) => return Err(RecordingError::Siprec(e.to_string())),
+            },
+        };
 
         let notice = plan.notice_interval.map(|every| {
             spawn_notice(
@@ -403,7 +549,9 @@ impl CallRecorder {
             )
         });
         if let Some(mut active) = self.active.get_mut(call_id) {
-            active.recording = Some(row.id);
+            active.started = true;
+            active.recording = recorded.as_ref().map(|(row, _)| row.id);
+            active.siprec = siprec_session;
             active.notice = notice;
         }
         claim.held = false;
@@ -422,26 +570,96 @@ impl CallRecorder {
         info!(
             call_id = %call_id,
             tenant_id = %tenant,
-            recording = %row.id,
+            recording = ?recorded.as_ref().map(|(row, _)| row.id),
             source = source.as_str(),
             consent = consent.as_str(),
-            path = %file,
+            path = ?recorded.as_ref().map(|(_, file)| file),
+            siprec = ?siprec,
             "Call recording started"
         );
-        self.publish(PlatformEvent::Recording(RecordingEvent::Started {
-            recording_id: row.id.to_string(),
-            call_id: core_call_id,
-            tenant_id: tenant,
-            source: source.as_str().to_string(),
-            consent: consent.as_str().to_string(),
-            started_by,
-            timestamp: SystemTime::now(),
-        }));
+        if let Some((row, _)) = &recorded {
+            self.publish(PlatformEvent::Recording(RecordingEvent::Started {
+                recording_id: row.id.to_string(),
+                call_id: core_call_id,
+                tenant_id: tenant,
+                source: source.as_str().to_string(),
+                consent: consent.as_str().to_string(),
+                started_by,
+                timestamp: SystemTime::now(),
+            }));
+        }
+        let (recording_id, file) = match recorded {
+            Some((row, file)) => (Some(row.id), Some(file)),
+            None => (None, None),
+        };
         Ok(StartedRecording {
-            recording_id: row.id,
+            recording_id,
             file,
             consent,
+            siprec,
         })
+    }
+
+    /// The platform's enabled SIPREC server of the lowest priority.
+    async fn siprec_server(&self) -> Result<String, RecordingError> {
+        if self.siprec.get().is_none() {
+            return Err(RecordingError::NoRecordingServer);
+        }
+        let storage = self
+            .storage
+            .as_ref()
+            .ok_or(RecordingError::NoRecordingServer)?;
+        let stored = fcp_core::storage::TrunkStore::list_siprec(storage.as_ref())
+            .await
+            .map_err(|e| RecordingError::Siprec(format!("the servers could not be read: {e}")))?;
+        stored
+            .into_iter()
+            .filter_map(|s| match s.entry {
+                fcp_core::siprec::SiprecEntry::Server(server) if server.enabled => Some(server),
+                _ => None,
+            })
+            .min_by_key(|s| s.priority)
+            .map(|s| s.uri)
+            .ok_or(RecordingError::NoRecordingServer)
+    }
+
+    /// Bring up a SIPREC session for `call` with `server`.
+    async fn start_siprec(
+        &self,
+        media: &Arc<MediaManager>,
+        call: &fcp_b2bua_core::Call,
+        session_id: &fcp_core::CallId,
+        server: &str,
+    ) -> Result<crate::siprec::SiprecSession, crate::siprec::SiprecError> {
+        let client = self.siprec.get().expect("a server means SIPREC is on");
+        let media_ip = client
+            .media_ip
+            .load()
+            .parse()
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+        // The callee by the address dialed (the caller's To), not the
+        // contact the B leg reached.
+        let dialed = call
+            .original_invite
+            .as_ref()
+            .and_then(|invite| invite.headers().get("To"))
+            .and_then(header_uri);
+        let recorded = crate::siprec::Recorded {
+            media_session: *session_id,
+            caller: crate::siprec::Party {
+                aor: Some(call.a_leg.remote_uri.clone()).filter(|u| !u.is_empty()),
+                name: call.a_leg.remote_display_name.clone(),
+            },
+            callee: crate::siprec::Party {
+                aor: dialed.or_else(|| call.b_leg.as_ref().map(|l| l.remote_uri.clone())),
+                name: call
+                    .b_leg
+                    .as_ref()
+                    .and_then(|l| l.remote_display_name.clone()),
+            },
+            media_ip,
+        };
+        crate::siprec::SiprecSession::start(&client.uac, media, server, &recorded).await
     }
 
     /// Stop the call's recording for `user`: only one they started on
@@ -467,9 +685,7 @@ impl CallRecorder {
     /// Stop the call's recording and close its row.
     pub async fn stop(&self, call_id: &CallId) -> Result<(), RecordingError> {
         // A start still announcing is not a recording yet: leave it.
-        let taken = self
-            .active
-            .remove_if(call_id, |_, active| active.recording.is_some());
+        let taken = self.active.remove_if(call_id, |_, active| active.started);
         let Some((_, active)) = taken else {
             return Err(RecordingError::NotRecording);
         };
@@ -477,8 +693,13 @@ impl CallRecorder {
             notice.abort();
         }
         let media = self.media_manager.as_ref().ok_or(RecordingError::NoMedia)?;
-        if let Err(e) = media.stop_recording(&active.session_id).await {
-            debug!(call_id = %call_id, error = %e, "The media session had no recording to stop");
+        if let (Some(session), Some(client)) = (active.siprec, self.siprec.get()) {
+            session.stop(&client.uac, media).await;
+        }
+        if active.recording.is_some() {
+            if let Err(e) = media.stop_recording(&active.session_id).await {
+                debug!(call_id = %call_id, error = %e, "The media session had no recording to stop");
+            }
         }
         let ended_at = SystemTime::now();
         let Some(recording_id) = active.recording else {
@@ -549,6 +770,17 @@ impl CallRecorder {
     }
 }
 
+/// The URI of a `From`- or `To`-style header value: inside its angle
+/// brackets, or before its parameters.
+fn header_uri(value: &str) -> Option<String> {
+    let uri = match (value.find('<'), value.find('>')) {
+        (Some(open), Some(close)) if open < close => &value[open + 1..close],
+        _ => value.split(';').next().unwrap_or(value),
+    };
+    let uri = uri.trim();
+    (!uri.is_empty()).then(|| uri.to_string())
+}
+
 /// Releases a claimed call if its start does not finish.
 struct Claim<'a> {
     active: &'a DashMap<CallId, Active>,
@@ -560,7 +792,7 @@ impl Drop for Claim<'_> {
     fn drop(&mut self) {
         if self.held {
             self.active
-                .remove_if(&self.call_id, |_, active| active.recording.is_none());
+                .remove_if(&self.call_id, |_, active| !active.started);
         }
     }
 }
@@ -691,4 +923,36 @@ fn spawn_notice(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_s_uri_is_read_with_or_without_brackets() {
+        assert_eq!(
+            header_uri("\"Bob\" <sip:1002@e2e.local>;tag=x").as_deref(),
+            Some("sip:1002@e2e.local")
+        );
+        assert_eq!(
+            header_uri("sip:1002@e2e.local;tag=x").as_deref(),
+            Some("sip:1002@e2e.local")
+        );
+        assert_eq!(header_uri(" "), None);
+    }
+
+    #[test]
+    fn destinations_are_named() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            Destinations::parse(&names(&["siprec", "file"])),
+            Ok(Destinations {
+                file: true,
+                siprec: true
+            })
+        );
+        assert!(Destinations::parse(&names(&["tape"])).is_err());
+        assert_eq!(Destinations::default(), Destinations::FILE);
+    }
 }
