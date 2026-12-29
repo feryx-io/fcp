@@ -2370,6 +2370,84 @@ async fn a_forwarding_room_is_reached_through_the_call_manager() {
     stack.finish().await;
 }
 
+/// A phone behind NAT in a video room, through the call manager: it names
+/// its LAN address in its SDP, so the call manager keeps the call's media
+/// (`a_phone_behind_nat_is_heard_in_a_room_and_hears_it`) — and its video
+/// with it. Each stream the room sends it reaches it, and its own camera
+/// reaches the others, learned from where its packets come from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_behind_nat_sees_a_video_room_and_is_seen() {
+    let Some(stack) = Stack::start_conference(r#"trusted_edges = ["127.0.0.1"]"#, 60, VIDEO).await
+    else {
+        eprintln!("skipped: FCP_TEST_DATABASE_URL is not set");
+        return;
+    };
+    stack
+        .seed
+        .meeting_with(
+            ROOM,
+            serde_json::json!({
+                "video_enabled": true,
+                "video_codecs": ["VP8"],
+                "video_mode": "auto",
+            }),
+        )
+        .await;
+    let cm = stack.start_call_manager().await;
+    let alice = stack.phone("alice").await;
+    let alice_call = join_forwarding(&stack, &alice, true).await;
+    let bob_user = stack.seed.user("bob", "bob-pw", "1002").await;
+    // Bob is seen at 127.0.0.2 and names 127.0.0.1, where nothing of his
+    // listens.
+    let bob = Phone::behind_nat(
+        "127.0.0.2:0",
+        "127.0.0.1".parse().unwrap(),
+        &bob_user.username,
+        &bob_user.password,
+        REALM,
+        cm,
+    )
+    .await
+    .unwrap();
+    assert_eq!(bob.register().await.unwrap(), 200);
+    bob.enable_video(fcp_testkit::video::VideoMode::Plain);
+    bob.set_video_codec(fcp_testkit::video::VideoCodec::Vp8);
+    let bob_call = bob
+        .call_with_headers(ROOM, &[("Recv-Info", "fcp-content, fcp-view")])
+        .await
+        .unwrap();
+    if let Err(e) = bob_call.answered(Duration::from_secs(10)).await {
+        stack
+            .fail(&format!("Bob was not admitted: {e}"), &bob)
+            .await;
+    }
+    stack.wait_participants(2).await;
+
+    // Bob's camera is learned from his packets and reaches Alice; hers
+    // reaches him behind his NAT.
+    pump_until(
+        &stack,
+        &[&bob_call],
+        &alice_call,
+        "Bob's camera reaches Alice",
+        |got| got.values().any(|n| *n >= 3),
+    )
+    .await;
+    pump_until(
+        &stack,
+        &[&alice_call],
+        &bob_call,
+        "Alice's camera reaches Bob behind NAT",
+        |got| got.values().any(|n| *n >= 3),
+    )
+    .await;
+
+    assert_eq!(bob_call.hangup().await.unwrap(), 200);
+    assert_eq!(alice_call.hangup().await.unwrap(), 200);
+    stack.wait_participants(0).await;
+    stack.finish().await;
+}
+
 /// Digits as RFC 2833, `#` to finish.
 async fn dial_digits(call: &fcp_testkit::Call, pin: &str) {
     tokio::time::sleep(Duration::from_millis(300)).await;
