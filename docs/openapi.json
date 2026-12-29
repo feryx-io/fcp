@@ -53872,6 +53872,7 @@
                 "uri",
                 "enabled",
                 "priority",
+                "required",
                 "created_at",
                 "updated_at"
               ],
@@ -53894,6 +53895,10 @@
                   "format": "int32",
                   "description": "Lower is tried first.",
                   "minimum": 0
+                },
+                "required": {
+                  "type": "boolean",
+                  "description": "A call recorded to SIPREC ends when no server takes it."
                 },
                 "created_at": {
                   "type": "string",
@@ -57930,6 +57935,7 @@
           "tenant_id",
           "recording_consent",
           "recording_consent_on_failure",
+          "recording_destinations",
           "subject_request_days",
           "cdr_erasure",
           "cdr_archive_required",
@@ -58036,6 +58042,13 @@
             "format": "int32",
             "description": "A notice tone every this many seconds while a call is recorded.",
             "minimum": 0
+          },
+          "recording_destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingDestination"
+            },
+            "description": "Where the tenant's recordings go when what starts one does not say:\n`file`, `siprec` (the platform's recording servers), or both."
           },
           "subject_request_days": {
             "type": "integer",
@@ -60261,6 +60274,14 @@
             "minimum": 0
           }
         }
+      },
+      "RecordingDestination": {
+        "type": "string",
+        "description": "Where a call's recording goes (`docs/SIPREC.md` §2): a file on the node,\na SIPREC recording server, or both.",
+        "enum": [
+          "file",
+          "siprec"
+        ]
       },
       "RecordingResponse": {
         "type": "object",
@@ -63325,6 +63346,13 @@
             "format": "int32",
             "description": "Lower is tried first. Default 1.",
             "minimum": 0
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "End a call recorded to SIPREC when no server takes it (fail\nclosed). Default false: the call goes on unrecorded."
           }
         },
         "additionalProperties": false
@@ -63338,6 +63366,7 @@
           "uri",
           "enabled",
           "priority",
+          "required",
           "created_at",
           "updated_at"
         ],
@@ -63360,6 +63389,10 @@
             "format": "int32",
             "description": "Lower is tried first.",
             "minimum": 0
+          },
+          "required": {
+            "type": "boolean",
+            "description": "A call recorded to SIPREC ends when no server takes it."
           },
           "created_at": {
             "type": "string",
@@ -65469,9 +65502,9 @@
               "null"
             ],
             "items": {
-              "$ref": "#/components/schemas/media.RecordingDestination"
+              "$ref": "#/components/schemas/RecordingDestination"
             },
-            "description": "Where the recording goes: a file on the node, the platform's SIPREC\nrecording server (`docs/SIPREC.md`), or both. Absent: a file."
+            "description": "Where the recording goes: a file on the node, the platform's SIPREC\nrecording servers (`docs/SIPREC.md`), or both. Absent: the tenant's\n`recording_destinations` (a file unless the tenant says otherwise)."
           }
         }
       },
@@ -69096,6 +69129,16 @@
             "format": "int32",
             "minimum": 0
           },
+          "recording_destinations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RecordingDestination"
+            },
+            "description": "Not empty; each at most once."
+          },
           "subject_request_days": {
             "type": [
               "integer",
@@ -71820,14 +71863,6 @@
             ]
           }
         }
-      },
-      "media.RecordingDestination": {
-        "type": "string",
-        "description": "Where a recording goes.",
-        "enum": [
-          "file",
-          "siprec"
-        ]
       },
       "media.RecordingResponse": {
         "type": "object",

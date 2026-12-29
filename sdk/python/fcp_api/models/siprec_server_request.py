@@ -29,12 +29,15 @@ class SiprecServerRequest:
             uri (str): `sip:` or `sips:`.
             enabled (bool | None | Unset): Default true.
             priority (int | None | Unset): Lower is tried first. Default 1.
+            required (bool | None | Unset): End a call recorded to SIPREC when no server takes it (fail
+                closed). Default false: the call goes on unrecorded.
      """
 
     name: str
     uri: str
     enabled: bool | None | Unset = UNSET
     priority: int | None | Unset = UNSET
+    required: bool | None | Unset = UNSET
 
 
 
@@ -57,6 +60,12 @@ class SiprecServerRequest:
         else:
             priority = self.priority
 
+        required: bool | None | Unset
+        if isinstance(self.required, Unset):
+            required = UNSET
+        else:
+            required = self.required
+
 
         field_dict: dict[str, Any] = {}
 
@@ -68,6 +77,8 @@ class SiprecServerRequest:
             field_dict["enabled"] = enabled
         if priority is not UNSET:
             field_dict["priority"] = priority
+        if required is not UNSET:
+            field_dict["required"] = required
 
         return field_dict
 
@@ -100,11 +111,22 @@ class SiprecServerRequest:
         priority = _parse_priority(d.pop("priority", UNSET))
 
 
+        def _parse_required(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        required = _parse_required(d.pop("required", UNSET))
+
+
         siprec_server_request = cls(
             name=name,
             uri=uri,
             enabled=enabled,
             priority=priority,
+            required=required,
         )
 
         return siprec_server_request

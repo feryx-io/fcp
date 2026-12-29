@@ -8266,6 +8266,43 @@ async fn compliance_policy_audit_log_export_and_retention() {
     assert_eq!(saved.json["recording_consent"], "announce");
     assert_eq!(saved.json["recording_consent_on_failure"], "record");
     assert!(saved.json["recording_notice_interval_secs"].is_null());
+    assert_eq!(
+        saved.json["recording_destinations"],
+        json!(["file"]),
+        "a file unless the tenant says"
+    );
+
+    // Where recordings go: file, SIPREC, or both, each once.
+    for bad in [
+        json!({ "recording_destinations": [] }),
+        json!({ "recording_destinations": ["file", "file"] }),
+        json!({ "recording_destinations": ["tape"] }),
+    ] {
+        let refused = app
+            .admin(Method::PUT, "/api/v1/compliance/policy", Some(bad.clone()))
+            .await;
+        assert!(refused.status.is_client_error(), "{bad}: {}", refused.text);
+    }
+    let both = app
+        .admin(
+            Method::PUT,
+            "/api/v1/compliance/policy",
+            Some(json!({ "recording_destinations": ["siprec", "file"] })),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::OK, "{}", both.text);
+    assert_eq!(
+        both.json["recording_destinations"],
+        json!(["siprec", "file"])
+    );
+    let read = app
+        .admin(Method::GET, "/api/v1/compliance/policy", None)
+        .await;
+    assert_eq!(
+        read.json["recording_destinations"],
+        json!(["siprec", "file"]),
+        "kept"
+    );
 
     // What a failed announcement does, and the continuing notice.
     for bad in [

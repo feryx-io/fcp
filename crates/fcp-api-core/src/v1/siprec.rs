@@ -157,6 +157,8 @@ pub struct SiprecServerResponse {
     pub enabled: bool,
     /// Lower is tried first.
     pub priority: u32,
+    /// A call recorded to SIPREC ends when no server takes it.
+    pub required: bool,
     #[serde(with = "crate::time::epoch_secs")]
     #[schema(value_type = String, format = DateTime)]
     pub created_at: u64,
@@ -176,6 +178,7 @@ impl SiprecServerResponse {
             uri: s.uri,
             enabled: s.enabled,
             priority: s.priority,
+            required: s.required,
             created_at: secs(stored.created_at),
             updated_at: secs(stored.updated_at),
         })
@@ -195,6 +198,10 @@ pub struct SiprecServerRequest {
     /// Lower is tried first. Default 1.
     #[serde(default)]
     pub priority: Option<u32>,
+    /// End a call recorded to SIPREC when no server takes it (fail
+    /// closed). Default false: the call goes on unrecorded.
+    #[serde(default)]
+    pub required: Option<bool>,
 }
 
 impl SiprecServerRequest {
@@ -204,6 +211,7 @@ impl SiprecServerRequest {
             uri: self.uri.trim().to_string(),
             enabled: self.enabled.unwrap_or(true),
             priority: self.priority.unwrap_or(1),
+            required: self.required.unwrap_or(false),
         })
     }
 }

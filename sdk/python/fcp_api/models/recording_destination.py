@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-class MediaRecordingDestination(StrEnum):
+class RecordingDestination(StrEnum):
     FILE = "file"
     SIPREC = "siprec"
 

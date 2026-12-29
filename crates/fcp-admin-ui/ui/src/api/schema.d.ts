@@ -16953,6 +16953,8 @@ export interface components {
                  * @description Lower is tried first.
                  */
                 priority: number;
+                /** @description A call recorded to SIPREC ends when no server takes it. */
+                required: boolean;
                 /** Format: date-time */
                 created_at: string;
                 /** Format: date-time */
@@ -18366,6 +18368,11 @@ export interface components {
              */
             recording_notice_interval_secs?: number | null;
             /**
+             * @description Where the tenant's recordings go when what starts one does not say:
+             *     `file`, `siprec` (the platform's recording servers), or both.
+             */
+            recording_destinations: components["schemas"]["RecordingDestination"][];
+            /**
              * Format: int32
              * @description Days the tenant gives itself to answer a subject request.
              */
@@ -19257,6 +19264,12 @@ export interface components {
             /** @description Users whose devices all move but whom nothing places where they are. */
             unplaced_nomadic: number;
         };
+        /**
+         * @description Where a call's recording goes (`docs/SIPREC.md` §2): a file on the node,
+         *     a SIPREC recording server, or both.
+         * @enum {string}
+         */
+        RecordingDestination: "file" | "siprec";
         RecordingResponse: {
             id: string;
             tenant_id: string;
@@ -20413,6 +20426,11 @@ export interface components {
              * @description Lower is tried first. Default 1.
              */
             priority?: number | null;
+            /**
+             * @description End a call recorded to SIPREC when no server takes it (fail
+             *     closed). Default false: the call goes on unrecorded.
+             */
+            required?: boolean | null;
         };
         /** @description A recording server as the API shows it. */
         SiprecServerResponse: {
@@ -20426,6 +20444,8 @@ export interface components {
              * @description Lower is tried first.
              */
             priority: number;
+            /** @description A call recorded to SIPREC ends when no server takes it. */
+            required: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -21285,9 +21305,10 @@ export interface components {
             path?: string | null;
             /**
              * @description Where the recording goes: a file on the node, the platform's SIPREC
-             *     recording server (`docs/SIPREC.md`), or both. Absent: a file.
+             *     recording servers (`docs/SIPREC.md`), or both. Absent: the tenant's
+             *     `recording_destinations` (a file unless the tenant says otherwise).
              */
-            destinations?: components["schemas"]["media.RecordingDestination"][] | null;
+            destinations?: components["schemas"]["RecordingDestination"][] | null;
         };
         /** @description System status response. */
         StatusResponse: {
@@ -22519,6 +22540,8 @@ export interface components {
             recording_consent_on_failure?: string | null;
             /** Format: int32 */
             recording_notice_interval_secs?: number | null;
+            /** @description Not empty; each at most once. */
+            recording_destinations?: components["schemas"]["RecordingDestination"][] | null;
             /** Format: int32 */
             subject_request_days?: number | null;
             cdr_erasure?: string | null;
@@ -23285,11 +23308,6 @@ export interface components {
         "me.UpdateMessageRequest": {
             status?: string | null;
         };
-        /**
-         * @description Where a recording goes.
-         * @enum {string}
-         */
-        "media.RecordingDestination": "file" | "siprec";
         /** @description What the node answered a recording request with. */
         "media.RecordingResponse": {
             call_id: string;

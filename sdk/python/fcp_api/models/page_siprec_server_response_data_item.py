@@ -30,6 +30,7 @@ class PageSiprecServerResponseDataItem:
             uri (str): `sip:` or `sips:`.
             enabled (bool):
             priority (int): Lower is tried first.
+            required (bool): A call recorded to SIPREC ends when no server takes it.
             created_at (datetime.datetime):
             updated_at (datetime.datetime):
      """
@@ -39,6 +40,7 @@ class PageSiprecServerResponseDataItem:
     uri: str
     enabled: bool
     priority: int
+    required: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -58,6 +60,8 @@ class PageSiprecServerResponseDataItem:
 
         priority = self.priority
 
+        required = self.required
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -71,6 +75,7 @@ class PageSiprecServerResponseDataItem:
             "uri": uri,
             "enabled": enabled,
             "priority": priority,
+            "required": required,
             "created_at": created_at,
             "updated_at": updated_at,
         })
@@ -92,6 +97,8 @@ class PageSiprecServerResponseDataItem:
 
         priority = d.pop("priority")
 
+        required = d.pop("required")
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
 
@@ -108,6 +115,7 @@ class PageSiprecServerResponseDataItem:
             uri=uri,
             enabled=enabled,
             priority=priority,
+            required=required,
             created_at=created_at,
             updated_at=updated_at,
         )

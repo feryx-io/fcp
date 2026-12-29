@@ -3026,6 +3026,282 @@ async fn siprec_without_a_server_that_takes_the_call_is_refused_or_left_to_the_f
     stack.finish().await;
 }
 
+/// Alice calls Bob and he answers: the phones, the calls and the call's id
+/// on the node.
+struct Answered {
+    _phones: (Phone, Phone),
+    alice: fcp_testkit::phone::Call,
+    bob: fcp_testkit::phone::Call,
+    call_id: String,
+}
+
+async fn an_answered_call(stack: &Stack) -> Answered {
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(stack).await;
+    answered_between(stack, alice_phone, &bob, bob_phone).await
+}
+
+async fn answered_between(
+    stack: &Stack,
+    alice_phone: Phone,
+    bob: &SeededUser,
+    bob_phone: Phone,
+) -> Answered {
+    let alice = alice_phone.call(&bob.extension).await.unwrap();
+    let Some(incoming) = bob_phone.incoming(SOON).await else {
+        stack.fail("Bob's phone did not ring", &alice_phone).await;
+    };
+    let bob_call = incoming.answer().await.unwrap();
+    alice.answered(SOON).await.unwrap();
+    let calls = stack.get("/calls").await;
+    let call_id = calls["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["state"] == "Established")
+        .map(|c| c["call_id"].as_str().unwrap().to_string())
+        .expect("an established call");
+    Answered {
+        _phones: (alice_phone, bob_phone),
+        alice,
+        bob: bob_call,
+        call_id,
+    }
+}
+
+const TO_SIPREC: &str = r#"{"destinations": ["siprec"]}"#;
+
+/// Recording servers are tried by priority (`docs/SIPREC.md` §2): one that
+/// refuses as unavailable is passed over for the next, and is tried last
+/// on the next call, until it answers again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn siprec_fails_over_by_priority_and_tries_a_server_that_is_down_last() {
+    use fcp_testkit::siprec::{SrsBehaviour, StandInSrs};
+
+    let stack = stack_or_skip!();
+    let first = StandInSrs::start().await.unwrap();
+    first.set_behaviour(SrsBehaviour::Refuse(503));
+    let second = StandInSrs::start().await.unwrap();
+    stack.seed.recording_server("first", &first.uri(), 10).await;
+    stack
+        .seed
+        .recording_server("second", &second.uri(), 20)
+        .await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+    let call = answered_between(&stack, alice_phone, &bob, bob_phone).await;
+
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    assert_eq!(
+        started["siprec"]["server"],
+        second.uri().as_str(),
+        "{started}"
+    );
+    assert_eq!(first.received_of("INVITE").len(), 1);
+    let session = second.session(0, SOON).await.unwrap();
+    call.alice.media().play_tone(440.0, 2000);
+    assert!(session.lock().await.stream("1").heard(440, SOON).await);
+
+    // The same call again: the server that was down is now tried last, so
+    // the second takes it at once.
+    assert_eq!(
+        stack
+            .post(&format!("/calls/{}/recording/stop", call.call_id), "")
+            .await
+            .0,
+        200
+    );
+    assert!(second.ended(0, SOON).await, "the stop sent BYE");
+    let (code, again) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{again}");
+    assert_eq!(again["siprec"]["server"], second.uri().as_str(), "{again}");
+    assert_eq!(
+        first.received_of("INVITE").len(),
+        1,
+        "the server that was down was tried first"
+    );
+    call.alice.hangup().await.unwrap();
+    assert!(second.ended(1, SOON).await);
+    stack.finish().await;
+}
+
+/// A recording server that ends the session (its own BYE) is answered, and
+/// the recording moves to the next server; the call goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_that_hangs_up_hands_the_recording_to_the_next() {
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let first = StandInSrs::start().await.unwrap();
+    let second = StandInSrs::start().await.unwrap();
+    stack.seed.recording_server("first", &first.uri(), 10).await;
+    stack
+        .seed
+        .recording_server("second", &second.uri(), 20)
+        .await;
+    let call = an_answered_call(&stack).await;
+    let (code, started) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{started}");
+    assert_eq!(
+        started["siprec"]["server"],
+        first.uri().as_str(),
+        "{started}"
+    );
+    first.session(0, SOON).await.unwrap();
+
+    first.hang_up(0).await.unwrap();
+    let Some(moved) = second.session(0, SOON).await else {
+        panic!("the recording did not move: {:?}", first.responses());
+    };
+    assert_eq!(first.responses(), vec![("BYE".to_string(), 200)]);
+    call.bob.media().play_tone(880.0, 2000);
+    assert!(moved.lock().await.stream("2").heard(880, SOON).await);
+    call.alice.media().play_tone(440.0, 1500);
+    assert!(call.bob.media().heard(440, SOON).await, "the call went on");
+
+    call.alice.hangup().await.unwrap();
+    assert!(second.ended(0, SOON).await);
+    // The first was not sent BYE for a session it had ended.
+    assert!(first.received_of("BYE").is_empty());
+    stack.finish().await;
+}
+
+/// A server marked `required` fails closed (`docs/SIPREC.md` §7, Q5): no
+/// server taking the call ends it, and so does the server leaving with no
+/// other to take it. The record says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_required_recording_that_no_server_takes_ends_the_call() {
+    use fcp_testkit::siprec::{SrsBehaviour, StandInSrs};
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    srs.set_behaviour(SrsBehaviour::Refuse(503));
+    stack
+        .seed
+        .recording_server_with("regulated", &srs.uri(), 10, true)
+        .await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones(&stack).await;
+    let call = answered_between(&stack, alice_phone, &bob, bob_phone).await;
+    let (code, body) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 502, "{body}");
+    assert!(call.alice.ended(SOON).await, "the caller was not hung up");
+    assert!(call.bob.ended(SOON).await, "the callee was not hung up");
+    let cdrs = stack.cdrs(1, SOON).await;
+    assert_eq!(cdrs[0]["hangup_party"], "System", "{}", cdrs[0]);
+    assert!(
+        cdrs[0]["sip_reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("recording is required")),
+        "{}",
+        cdrs[0]
+    );
+    stack.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_required_recording_whose_server_leaves_with_no_other_ends_the_call() {
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    stack
+        .seed
+        .recording_server_with("regulated", &srs.uri(), 10, true)
+        .await;
+    let call = an_answered_call(&stack).await;
+    let (code, body) = stack
+        .post(
+            &format!("/calls/{}/recording/start", call.call_id),
+            TO_SIPREC,
+        )
+        .await;
+    assert_eq!(code, 200, "{body}");
+    srs.session(0, SOON).await.unwrap();
+    srs.hang_up(0).await.unwrap();
+    assert!(call.alice.ended(SOON).await, "the caller was not hung up");
+    assert!(call.bob.ended(SOON).await, "the callee was not hung up");
+    stack.finish().await;
+}
+
+/// A tenant whose recordings go to SIPREC: a user's record-all call is
+/// announced first, then the server is sent it (`docs/SIPREC.md` §7, Q3),
+/// and nothing is written to a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tenant_s_automatic_recordings_go_to_siprec_after_the_announcement() {
+    use fcp_core::compliance::ConsentFailureAction;
+    use fcp_testkit::siprec::StandInSrs;
+
+    let stack = stack_or_skip!();
+    let srs = StandInSrs::start().await.unwrap();
+    stack
+        .seed
+        .recording_server("recorder", &srs.uri(), 10)
+        .await;
+    let prompt = tone_prompt(&stack);
+    announce_recordings(&stack, &prompt, ConsentFailureAction::Record, None).await;
+    stack
+        .seed
+        .execute("UPDATE compliance_policies SET recording_destinations = '{siprec}'")
+        .await;
+    let (_alice, alice_phone, bob, bob_phone) = two_phones_after(
+        &stack,
+        "UPDATE users SET media_preferences = jsonb_set(media_preferences, \
+         '{record_all_calls}', 'true') WHERE username = 'alice'",
+    )
+    .await;
+    let call = answered_between(&stack, alice_phone, &bob, bob_phone).await;
+
+    let (alice_heard, bob_heard) = tokio::join!(
+        call.alice.media().heard(PROMPT_HZ, SOON),
+        call.bob.media().heard(PROMPT_HZ, SOON)
+    );
+    assert!(
+        alice_heard && bob_heard,
+        "Alice {alice_heard}, Bob {bob_heard}"
+    );
+    // The server is sent the call once the announcement has played, not
+    // before.
+    let heard_at = std::time::Instant::now();
+    let session = srs
+        .session(0, SOON)
+        .await
+        .expect("the call reached the server");
+    let invite = srs.received_of("INVITE").remove(0);
+    assert_eq!(invite.status, Some(200));
+    assert!(heard_at.elapsed() < SOON);
+    call.alice.media().play_tone(440.0, 2000);
+    assert!(session.lock().await.stream("1").heard(440, SOON).await);
+    assert!(
+        wav_files(&stack.dir().join("recordings")).is_empty(),
+        "a file was written"
+    );
+
+    call.alice.hangup().await.unwrap();
+    assert!(srs.ended(0, SOON).await);
+    let cdrs = stack.cdrs(1, SOON).await;
+    assert_eq!(cdrs[0]["recording_consent"], "announced", "{}", cdrs[0]);
+    stack.finish().await;
+}
+
 /// A party records their own call from their app (`docs/RECORD_AND_CONTACTS.md`
 /// §2): the API names them in `for_user`, the node checks they are on the
 /// call, both parties hear the announcement, and only they stop it. The

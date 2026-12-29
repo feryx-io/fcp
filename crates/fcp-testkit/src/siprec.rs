@@ -31,7 +31,7 @@ pub enum SrsBehaviour {
     Answer,
     /// Refuse it with this status.
     Refuse(u16),
-    /// Say nothing.
+    /// Say nothing, to INVITE or OPTIONS: a server that is down.
     Ignore,
 }
 
@@ -67,8 +67,23 @@ pub struct SrsSession {
     pub metadata_xml: String,
     /// Each stream by its `a=label`.
     pub streams: HashMap<String, MediaLeg>,
-    /// When the server took BYE for it.
+    /// When it ended: the client's BYE, or the server's own.
     pub ended: Option<Instant>,
+    /// The dialog, for the server's own BYE.
+    dialog: SrsDialog,
+}
+
+/// What the server needs to send a request in a session's dialog.
+#[derive(Clone)]
+struct SrsDialog {
+    /// Where the client's INVITE came from.
+    peer: SocketAddr,
+    /// The client's Contact URI.
+    target: String,
+    /// The server's side (the INVITE's To, with the server's tag).
+    local: String,
+    /// The client's side (the INVITE's From).
+    remote: String,
 }
 
 impl SrsSession {
@@ -86,11 +101,14 @@ struct State {
     sessions: Vec<Arc<tokio::sync::Mutex<SrsSession>>>,
     /// The answer to each INVITE by Call-ID, for its retransmissions.
     answers: HashMap<String, Vec<u8>>,
+    /// The responses to the server's own requests: method and status.
+    responses: Vec<(String, u16)>,
 }
 
 /// A stand-in SIPREC recording server on a UDP port.
 pub struct StandInSrs {
     addr: SocketAddr,
+    socket: Arc<UdpSocket>,
     state: Arc<Mutex<State>>,
     task: JoinHandle<()>,
 }
@@ -111,9 +129,15 @@ impl StandInSrs {
             received: Vec::new(),
             sessions: Vec::new(),
             answers: HashMap::new(),
+            responses: Vec::new(),
         }));
         let task = tokio::spawn(serve(Arc::clone(&socket), Arc::clone(&state)));
-        Ok(Self { addr, state, task })
+        Ok(Self {
+            addr,
+            socket,
+            state,
+            task,
+        })
     }
 
     /// Where it listens.
@@ -162,6 +186,43 @@ impl StandInSrs {
         }
     }
 
+    /// End session `n` from the server's side: a BYE to the client, as a
+    /// recorder that stops or restarts does. `Ok` once it is sent; the
+    /// client's answer is in [`StandInSrs::responses`].
+    pub async fn hang_up(&self, n: usize) -> Result<()> {
+        let session = self
+            .session(n, Duration::ZERO)
+            .await
+            .ok_or_else(|| anyhow!("no session {n}"))?;
+        let mut session = session.lock().await;
+        let dialog = session.dialog.clone();
+        let local = self.socket.local_addr()?;
+        let branch = format!("z9hG4bKsrs{}", rand::random::<u32>());
+        let bye = format!(
+            "BYE {target} SIP/2.0\r\nVia: SIP/2.0/UDP {local};branch={branch}\r\n\
+             Max-Forwards: 70\r\nFrom: {from}\r\nTo: {to}\r\nCall-ID: {call_id}\r\n\
+             CSeq: 1 BYE\r\nContent-Length: 0\r\n\r\n",
+            target = dialog.target,
+            from = dialog.local,
+            to = dialog.remote,
+            call_id = session.call_id,
+        );
+        self.socket.send_to(bye.as_bytes(), dialog.peer).await?;
+        session.ended = Some(Instant::now());
+        Ok(())
+    }
+
+    /// The responses to the server's own requests so far: method and
+    /// status.
+    pub fn responses(&self) -> Vec<(String, u16)> {
+        self.state.lock().unwrap().responses.clone()
+    }
+
+    /// The number of sessions the server has taken.
+    pub fn sessions(&self) -> usize {
+        self.state.lock().unwrap().sessions.len()
+    }
+
     /// Wait up to `within` for session `n` to end with a BYE.
     pub async fn ended(&self, n: usize, within: Duration) -> bool {
         let deadline = Instant::now() + within;
@@ -188,10 +249,23 @@ async fn serve(socket: Arc<UdpSocket>, state: Arc<Mutex<State>>) {
         };
         let datagram = Bytes::copy_from_slice(&buf[..len]);
         let Some(request) = sip_parse::parse_request(&datagram) else {
+            if let Some(response) = sip_parse::parse_response(&datagram) {
+                let method = response
+                    .headers()
+                    .get("CSeq")
+                    .and_then(|c| c.split_whitespace().nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                state
+                    .lock()
+                    .unwrap()
+                    .responses
+                    .push((method, response.code()));
+            }
             continue;
         };
         let local = socket.local_addr().unwrap_or(from);
-        let answer = handle(&state, &request, local).await;
+        let answer = handle(&state, &request, local, from).await;
         if let Some(answer) = answer {
             let _ = socket.send_to(&answer, from).await;
         }
@@ -203,6 +277,7 @@ async fn handle(
     state: &Arc<Mutex<State>>,
     request: &Request,
     local: SocketAddr,
+    peer: SocketAddr,
 ) -> Option<Vec<u8>> {
     let method = request.method().as_str().to_string();
     let headers: Vec<(String, String)> = request
@@ -228,23 +303,27 @@ async fn handle(
                 }
                 None => {
                     let behaviour = state.lock().unwrap().behaviour;
+                    let tag = format!("srs{}", rand::random::<u32>());
                     match behaviour {
                         SrsBehaviour::Ignore => (None, None),
                         SrsBehaviour::Refuse(code) => {
-                            (Some(code), Some(respond(request, code, None, local)))
+                            (Some(code), Some(respond(request, code, None, local, &tag)))
                         }
-                        SrsBehaviour::Answer => match take(request).await {
+                        SrsBehaviour::Answer => match take(request, peer, &tag).await {
                             Ok((session, sdp)) => {
                                 state
                                     .lock()
                                     .unwrap()
                                     .sessions
                                     .push(Arc::new(tokio::sync::Mutex::new(session)));
-                                (Some(200), Some(respond(request, 200, Some(&sdp), local)))
+                                (
+                                    Some(200),
+                                    Some(respond(request, 200, Some(&sdp), local, &tag)),
+                                )
                             }
                             Err(e) => {
                                 tracing::warn!(error = %e, "The stand-in SRS refused an INVITE");
-                                (Some(488), Some(respond(request, 488, None, local)))
+                                (Some(488), Some(respond(request, 488, None, local, &tag)))
                             }
                         },
                     }
@@ -260,9 +339,10 @@ async fn handle(
                     session.ended = Some(Instant::now());
                 }
             }
-            (Some(200), Some(respond(request, 200, None, local)))
+            (Some(200), Some(respond(request, 200, None, local, "")))
         }
-        _ => (Some(200), Some(respond(request, 200, None, local))),
+        _ if state.lock().unwrap().behaviour == SrsBehaviour::Ignore => (None, None),
+        _ => (Some(200), Some(respond(request, 200, None, local, ""))),
     };
     if let Some(status) = status {
         received.status = Some(status);
@@ -287,7 +367,7 @@ fn status_of(answer: &[u8]) -> u16 {
 
 /// A recording session from a recording client's INVITE, and the SDP that
 /// answers it; why not, when it is no such INVITE.
-async fn take(request: &Request) -> Result<(SrsSession, String)> {
+async fn take(request: &Request, peer: SocketAddr, tag: &str) -> Result<(SrsSession, String)> {
     let headers = request.headers();
     let requires = headers
         .get_all("Require")
@@ -360,6 +440,16 @@ async fn take(request: &Request) -> Result<(SrsSession, String)> {
         return Err(anyhow!("no audio sections"));
     }
     let call_id = headers.get("Call-ID").unwrap_or("").to_string();
+    let target = match (contact.find('<'), contact.find('>')) {
+        (Some(open), Some(close)) if open < close => contact[open + 1..close].to_string(),
+        _ => return Err(anyhow!("a Contact without a URI: {contact:?}")),
+    };
+    let dialog = SrsDialog {
+        peer,
+        target,
+        local: format!("{};tag={tag}", headers.get("To").unwrap_or("")),
+        remote: headers.get("From").unwrap_or("").to_string(),
+    };
     Ok((
         SrsSession {
             call_id,
@@ -368,13 +458,20 @@ async fn take(request: &Request) -> Result<(SrsSession, String)> {
             metadata_xml,
             streams,
             ended: None,
+            dialog,
         },
         answer,
     ))
 }
 
 /// A response to `request`.
-fn respond(request: &Request, code: u16, sdp: Option<&str>, local: SocketAddr) -> Vec<u8> {
+fn respond(
+    request: &Request,
+    code: u16,
+    sdp: Option<&str>,
+    local: SocketAddr,
+    tag: &str,
+) -> Vec<u8> {
     let reason = match code {
         200 => "OK",
         488 => "Not Acceptable Here",
@@ -394,7 +491,7 @@ fn respond(request: &Request, code: u16, sdp: Option<&str>, local: SocketAddr) -
     if to.contains(";tag=") || request.method().as_str() != "INVITE" {
         out.push_str(&format!("To: {to}\r\n"));
     } else {
-        out.push_str(&format!("To: {to};tag=srs{}\r\n", rand::random::<u32>()));
+        out.push_str(&format!("To: {to};tag={tag}\r\n"));
     }
     if request.method().as_str() == "INVITE" && code == 200 {
         out.push_str(&format!("Contact: <sip:srs@{local}>\r\n"));

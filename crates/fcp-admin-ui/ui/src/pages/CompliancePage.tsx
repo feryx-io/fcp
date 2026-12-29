@@ -167,6 +167,7 @@ function PolicyTab() {
   const [consent, setConsent] = useState('none')
   const [promptId, setPromptId] = useState('')
   const [onFailure, setOnFailure] = useState('record')
+  const [destinations, setDestinations] = useState('file')
   const [cdrErasure, setCdrErasure] = useState('pseudonymise')
   const [archiveRequired, setArchiveRequired] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -184,6 +185,7 @@ function PolicyTab() {
     setConsent(p.recording_consent)
     setPromptId(p.recording_consent_prompt_id ?? '')
     setOnFailure(p.recording_consent_on_failure)
+    setDestinations([...p.recording_destinations].sort().join('+'))
     setCdrErasure(p.cdr_erasure)
     setArchiveRequired(p.cdr_archive_required)
   }, [policy.data])
@@ -194,6 +196,7 @@ function PolicyTab() {
         recording_consent: consent,
         recording_consent_prompt_id: promptId || null,
         recording_consent_on_failure: onFailure,
+        recording_destinations: destinations.split('+') as UpdateCompliancePolicy['recording_destinations'],
         recording_notice_interval_secs: days(form.recording_notice_interval_secs ?? ''),
         subject_request_days: Number(form.subject_request_days),
         cdr_erasure: cdrErasure,
@@ -289,6 +292,20 @@ function PolicyTab() {
               </div>
             </>
           )}
+          <div className="space-y-1">
+            <Label>Recordings go to</Label>
+            <Select value={destinations} onValueChange={setDestinations}>
+              <SelectTrigger aria-label="Recordings go to"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="file">A file on the node</SelectItem>
+                <SelectItem value="siprec">The recording servers (SIPREC)</SelectItem>
+                <SelectItem value="file+siprec">Both</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">
+              For recordings that do not say: a user's or a number's, on demand, a flow's or the API's.
+            </p>
+          </div>
           <div className="space-y-1">
             <Label htmlFor="notice">Notice tone every (seconds)</Label>
             <Input id="notice" type="number" min={1} placeholder="None" {...field('recording_notice_interval_secs')} />
